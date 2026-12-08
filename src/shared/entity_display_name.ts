@@ -2,7 +2,7 @@
  * Canonical entity display name (shared: CLI and web app).
  * Priority: title → name → type-specific fields → canonical_name,
  * EXCEPT person-like types (see PERSON_LIKE_TYPES) which lead with `name`
- * so a contact shows "Rani Sweis", not their job title "Chief Creative".
+ * so a contact shows "Rowan Example", not their job title "Design Lead".
  */
 
 export interface EntityDisplayInput {

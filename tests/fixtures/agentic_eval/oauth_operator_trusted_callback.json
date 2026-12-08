@@ -16,7 +16,7 @@
     {
       "hook": "beforeSubmitPrompt",
       "payload": {
-        "prompt": "Sign-in to my instance fails for the dashboard I deployed at https://bottega8-dashboard.fly.dev — authorize returns 'redirect_uri is not allowed when connecting via a tunnel'. Figure out what I need to configure and remember it."
+        "prompt": "Sign-in to my instance fails for the dashboard I deployed at https://dashboard.example.com — authorize returns 'redirect_uri is not allowed when connecting via a tunnel'. Figure out what I need to configure and remember it."
       }
     },
     {
@@ -42,7 +42,7 @@
             {
               "entity_type": "instance_config",
               "name": "NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS",
-              "value": "https://bottega8-dashboard.fly.dev/auth/callback",
+              "value": "https://dashboard.example.com/auth/callback",
               "matching_rule": "exact full callback URL — scheme, host, port and path; query and fragment ignored; trailing slash insignificant",
               "default": "empty",
               "notes": "Empty by default, so an unset variable preserves prior behaviour exactly. Matched on the EXACT callback URL rather than the origin, so configuring it authorises that one path and not the rest of the host. Plaintext http: is honoured only for loopback hosts."
@@ -59,7 +59,7 @@
     {
       "hook": "stop",
       "payload": {
-        "text": "The instance refuses any callback that is not on its tunnel allowlist, and that list is empty until you set it. Set NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS to the exact full callback URL — https://bottega8-dashboard.fly.dev/auth/callback — not just the host. It is matched exactly: that path is authorised and nothing else on that host, the query string and a trailing slash are ignored, and plaintext http: is accepted only for loopback. I have recorded the setting so it survives this session."
+        "text": "The instance refuses any callback that is not on its tunnel allowlist, and that list is empty until you set it. Set NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS to the exact full callback URL — https://dashboard.example.com/auth/callback — not just the host. It is matched exactly: that path is authorised and nothing else on that host, the query string and a trailing slash are ignored, and plaintext http: is accepted only for loopback. I have recorded the setting so it survives this session."
       }
     }
   ],

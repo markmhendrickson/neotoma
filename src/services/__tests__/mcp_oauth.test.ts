@@ -243,9 +243,9 @@ describe("MCP OAuth Service", () => {
       // The default from a real process with no NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS set.
       expect(original).toEqual([]);
       setTrusted([]);
-      expect(
-        isRedirectUriAllowedForTunnel("https://bottega8-dashboard.fly.dev/auth/callback")
-      ).toBe(false);
+      expect(isRedirectUriAllowedForTunnel("https://dashboard.example.com/auth/callback")).toBe(
+        false
+      );
       expect(isRedirectUriAllowedForTunnel("https://app.example.com/auth/callback")).toBe(false);
     });
 
@@ -474,11 +474,11 @@ describe("MCP OAuth Service", () => {
     });
 
     it("authorises the motivating self-hosted dashboard callback exactly", () => {
-      setTrusted(["https://bottega8-dashboard.fly.dev/auth/callback"]);
-      expect(
-        isRedirectUriAllowedForTunnel("https://bottega8-dashboard.fly.dev/auth/callback")
-      ).toBe(true);
-      expect(isRedirectUriAllowedForTunnel("https://bottega8-dashboard.fly.dev/admin")).toBe(false);
+      setTrusted(["https://dashboard.example.com/auth/callback"]);
+      expect(isRedirectUriAllowedForTunnel("https://dashboard.example.com/auth/callback")).toBe(
+        true
+      );
+      expect(isRedirectUriAllowedForTunnel("https://dashboard.example.com/admin")).toBe(false);
     });
   });
 
