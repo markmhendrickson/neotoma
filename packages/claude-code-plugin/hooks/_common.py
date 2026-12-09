@@ -24,9 +24,16 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 try:
     from neotoma_client import NeotomaClient, NeotomaClientError  # type: ignore
-except Exception:  # pragma: no cover
+except Exception as _import_exc:  # pragma: no cover
     NeotomaClient = None  # type: ignore[assignment]
     NeotomaClientError = Exception  # type: ignore[assignment]
+    # Kept so the once-per-session notice can say why (an ImportError message
+    # names a module, never a value).
+    _CLIENT_IMPORT_ERROR: str | None = (
+        str(_import_exc)[:120] if isinstance(_import_exc, ImportError) else type(_import_exc).__name__
+    )
+else:
+    _CLIENT_IMPORT_ERROR = None
 
 
 NEOTOMA_BASE_URL = os.environ.get("NEOTOMA_BASE_URL", "http://127.0.0.1:3080")
@@ -34,10 +41,15 @@ NEOTOMA_TOKEN = os.environ.get("NEOTOMA_TOKEN") or None
 NEOTOMA_LOG_LEVEL = os.environ.get("NEOTOMA_LOG_LEVEL", "warn").lower()
 
 
+def log_enabled(level: str) -> bool:
+    """True when a message at ``level`` passes NEOTOMA_LOG_LEVEL."""
+    order = {"debug": 0, "info": 1, "warn": 2, "error": 3, "silent": 4}
+    return order.get(level, 3) >= order.get(NEOTOMA_LOG_LEVEL, 2)
+
+
 def log(level: str, message: str) -> None:
     """Write a single-line log to stderr when level is enabled."""
-    order = {"debug": 0, "info": 1, "warn": 2, "error": 3, "silent": 4}
-    if order.get(level, 3) >= order.get(NEOTOMA_LOG_LEVEL, 2):
+    if log_enabled(level):
         sys.stderr.write(f"[neotoma-claude-code] {level}: {message}\n")
 
 
@@ -69,10 +81,9 @@ def get_client() -> Any | None:
     agent turn. Instead we log a one-line warning the first time.
     """
     if NeotomaClient is None:
-        log(
-            "warn",
-            "neotoma-client not installed; skipping. Run `pip install neotoma-client`.",
-        )
+        import _visibility
+
+        _visibility.note_client_unavailable(_CLIENT_IMPORT_ERROR)
         return None
     try:
         return NeotomaClient(base_url=NEOTOMA_BASE_URL, token=NEOTOMA_TOKEN)

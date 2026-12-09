@@ -30,6 +30,11 @@ jobs:
       - name: Check Docker build context exclusions (#2608)
         run: python3 -m unittest discover -s tests/scripts -p test_docker_context.py -v
 
+      # Claude Code plugin hooks: invoked_at on tool_invocation and visible
+      # failed writes. Pure stdlib with an in-process fake client; no server.
+      - name: Test Claude Code plugin hooks (invoked_at, failed-write visibility)
+        run: python3 -m unittest discover -s tests/scripts -p test_claude_code_plugin_hook_visibility.py -v
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
