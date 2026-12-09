@@ -41,10 +41,15 @@ NEOTOMA_TOKEN = os.environ.get("NEOTOMA_TOKEN") or None
 NEOTOMA_LOG_LEVEL = os.environ.get("NEOTOMA_LOG_LEVEL", "warn").lower()
 
 
+def log_enabled(level: str) -> bool:
+    """True when a message at ``level`` passes NEOTOMA_LOG_LEVEL."""
+    order = {"debug": 0, "info": 1, "warn": 2, "error": 3, "silent": 4}
+    return order.get(level, 3) >= order.get(NEOTOMA_LOG_LEVEL, 2)
+
+
 def log(level: str, message: str) -> None:
     """Write a single-line log to stderr when level is enabled."""
-    order = {"debug": 0, "info": 1, "warn": 2, "error": 3, "silent": 4}
-    if order.get(level, 3) >= order.get(NEOTOMA_LOG_LEVEL, 2):
+    if log_enabled(level):
         sys.stderr.write(f"[neotoma-claude-code] {level}: {message}\n")
 
 
