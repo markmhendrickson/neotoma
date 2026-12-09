@@ -25,6 +25,7 @@ except ImportError:
     _urllib_request = None  # type: ignore[assignment]
 
 sys.path.insert(0, str(Path(__file__).parent))
+import _visibility  # noqa: E402
 from _common import (  # noqa: E402
     NEOTOMA_BASE_URL,
     get_client,
@@ -55,9 +56,16 @@ def _prefetch_mcp_instructions() -> None:
 
 def main() -> int:
     payload = read_hook_input()
+    _visibility.reset_pending()
+    _visibility.set_session(payload.get("session_id"))
+    # Check before this hook's own write so it reports the state left by
+    # earlier sessions, not the outcome of the write it is about to make.
+    _visibility.warn_if_recently_failing()
+    _visibility.note_configuration()
     _prefetch_mcp_instructions()
     client = get_client()
     if client is None:
+        write_hook_output(_visibility.hook_output())
         return 0
 
     # Claude Code supplies a raw UUID in `session_id`. Persist it under both
@@ -87,15 +95,13 @@ def main() -> int:
 
     entities = [conversation_entity]
 
-    try:
-        client.store(
-            {
-                "entities": entities,
-                "idempotency_key": make_idempotency_key(session_id, "session", "start"),
-            }
-        )
-    except Exception as exc:
-        log("warn", f"SessionStart store failed: {exc}")
+    _visibility.store_with_health(
+        client,
+        {
+            "entities": entities,
+            "idempotency_key": make_idempotency_key(session_id, "session", "start"),
+        },
+    )
 
     record_conversation_turn(
         client,
@@ -110,7 +116,7 @@ def main() -> int:
     except Exception:
         pass
 
-    write_hook_output({})
+    write_hook_output(_visibility.hook_output())
     return 0
 
 

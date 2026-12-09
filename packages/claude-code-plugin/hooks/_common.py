@@ -24,9 +24,16 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).parent))
 try:
     from neotoma_client import NeotomaClient, NeotomaClientError  # type: ignore
-except Exception:  # pragma: no cover
+except Exception as _import_exc:  # pragma: no cover
     NeotomaClient = None  # type: ignore[assignment]
     NeotomaClientError = Exception  # type: ignore[assignment]
+    # Kept so the once-per-session notice can say why (an ImportError message
+    # names a module, never a value).
+    _CLIENT_IMPORT_ERROR: str | None = (
+        str(_import_exc)[:120] if isinstance(_import_exc, ImportError) else type(_import_exc).__name__
+    )
+else:
+    _CLIENT_IMPORT_ERROR = None
 
 
 NEOTOMA_BASE_URL = os.environ.get("NEOTOMA_BASE_URL", "http://127.0.0.1:3080")
@@ -69,10 +76,9 @@ def get_client() -> Any | None:
     agent turn. Instead we log a one-line warning the first time.
     """
     if NeotomaClient is None:
-        log(
-            "warn",
-            "neotoma-client not installed; skipping. Run `pip install neotoma-client`.",
-        )
+        import _visibility
+
+        _visibility.note_client_unavailable(_CLIENT_IMPORT_ERROR)
         return None
     try:
         return NeotomaClient(base_url=NEOTOMA_BASE_URL, token=NEOTOMA_TOKEN)
