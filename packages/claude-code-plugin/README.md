@@ -62,6 +62,8 @@ Environment variables:
 
 All hooks are best-effort: a failure in the plugin never blocks your turn. Errors are logged to stderr and the agent continues.
 
+A failed write is not silent. Hooks stay fail-open and never retry, but a failed write shows one warning per session (also returned as the hook `systemMessage`) that names the failure class and HTTP status only, never the payload, address or token. The plugin also says once per session when `NEOTOMA_BASE_URL` or `NEOTOMA_TOKEN` is not set, or when the bundled client cannot be imported (for example a Python without `httpx`). It keeps the time of the last successful write and a count of consecutive failures in `write-health.json` in the hook state directory (`NEOTOMA_HOOK_STATE_DIR`, default `~/.neotoma/hook-state`), and session start warns when recent writes have been failing.
+
 ## Relationship to the MCP server
 
 You can run both at once — they are designed to coexist:
