@@ -111,7 +111,8 @@ type Result = { status: number; body: string };
 /** A non-loopback request: without a credential it is not the local owner. */
 async function guestGet(path: string, token: string, via: "query" | "bearer"): Promise<Result> {
   const sep = path.includes("?") ? "&" : "?";
-  const url = via === "query" ? `${baseUrl}${path}${sep}access_token=${token}` : `${baseUrl}${path}`;
+  const url =
+    via === "query" ? `${baseUrl}${path}${sep}access_token=${token}` : `${baseUrl}${path}`;
   const headers: Record<string, string> = { "x-forwarded-for": "203.0.113.9" };
   if (via === "bearer") headers.authorization = `Bearer ${token}`;
   const response = await fetch(url, { headers });

@@ -529,7 +529,7 @@ describe("guest_access_token precedence over closed type-level policy (#1948)", 
     }
   });
 
-  it("deleted: a token for a deleted page answers 404 on the link, observations and relationships routes", async () => {
+  it("deleted: a token for a deleted page answers 404 on the link and detail routes, and 403 on the list routes", async () => {
     const page = await createRenderedPage({
       title: "Deleted Page",
       htmlBody: "<p>DELETED-PAGE-CONTENT</p>",
@@ -551,14 +551,14 @@ describe("guest_access_token precedence over closed type-level policy (#1948)", 
       source_priority: 1000,
     });
 
-    for (const path of [
-      `/entities/${page}/html`,
-      `/entities/${page}`,
-      `/entities/${page}/observations`,
-      `/entities/${page}/relationships`,
-    ]) {
+    for (const [path, status] of [
+      [`/entities/${page}/html`, 404],
+      [`/entities/${page}`, 404],
+      [`/entities/${page}/observations`, 403],
+      [`/entities/${page}/relationships`, 403],
+    ] as const) {
       const response = await fetch(`${API_BASE}${path}?access_token=${token}`);
-      expect(response.status, path).toBe(404);
+      expect(response.status, path).toBe(status);
       expect(await response.text()).not.toContain("DELETED-PAGE-CONTENT");
     }
   });
