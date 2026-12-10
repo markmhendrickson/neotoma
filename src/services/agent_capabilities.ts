@@ -25,7 +25,11 @@
 
 import type { AttributionTier, AgentIdentity } from "../crypto/agent_identity.js";
 import { logger } from "../utils/logger.js";
-import { getCurrentAAuthAdmission, getCurrentAgentIdentity } from "./request_context.js";
+import {
+  getCurrentAAuthAdmission,
+  getCurrentAgentIdentity,
+  getCurrentRetrieveAuditRunId,
+} from "./request_context.js";
 import type { AAuthAdmissionContext, AAuthAdmissionReason } from "./protected_entity_types.js";
 import { runtimeEnv } from "../config_embedded.js";
 import { recordRetrieveScopeAudit } from "./retrieve_scope_audit.js";
@@ -774,6 +778,17 @@ export interface RetrieveScopeCallOptions {
   requireAll?: { entityType: string; hint: (allowedTypes: string[]) => string };
   /** A fixed label for the audit line (operation id, tool name); never a raw path. */
   operation?: string;
+  /**
+   * Audit mode only: the caller has already checked, and logged, the refusal
+   * for this request, so a refusal found here is not written a second time.
+   */
+  refusalLogged?: boolean;
+  /**
+   * Audit mode only: set to `true` when a `would_refuse` decision was reached
+   * (whether or not a line was written), so a caller can skip a `would_narrow`
+   * that enforce mode would never reach (it refuses first).
+   */
+  outcome?: { wouldRefuse: boolean };
 }
 
 /**
@@ -841,6 +856,8 @@ export function enforceAgentRetrieveScope(
   }
 
   // audit: log what enforce would have done, then let the read through.
+  if (options?.outcome) options.outcome.wouldRefuse = !!refusal;
+  if (refusal && options?.refusalLogged) return null;
   const narrows =
     !refusal && decision.kind === "scope" && decision.scope.kind === "types" && !!options?.narrows;
   if (refusal || narrows) {
@@ -849,6 +866,7 @@ export function enforceAgentRetrieveScope(
         agentLabel: ctx.agentLabel,
         operation: options?.operation ?? null,
         outcome: refusal ? "would_refuse" : "would_narrow",
+        runId: getCurrentRetrieveAuditRunId(),
         requestedTypes: decision.requested,
         allowedTypes: allowed,
         allowsAll,

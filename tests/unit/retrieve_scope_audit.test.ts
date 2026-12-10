@@ -12,6 +12,7 @@ import {
   recordRetrieveScopeAudit,
   resetRetrieveScopeAudit,
   runInRetrieveAuditOperation,
+  retrieveAuditRunIdFromHeaders,
   sanitizeRetrieveAuditRunId,
   type RetrieveAuditEvent,
 } from "../../src/services/retrieve_scope_audit.js";
@@ -99,6 +100,23 @@ describe("retrieve scope audit log", () => {
     recordRetrieveScopeAudit(event({ runId: "run-42" }));
     recordRetrieveScopeAudit(event({ runId: "bad value\n", operation: "op_b" }));
     expect(lines().map((l) => l.run_id)).toEqual(["run-42", null]);
+  });
+
+  it("reads the run id from the x-neotoma-run-id header only, through the sanitiser", () => {
+    expect(retrieveAuditRunIdFromHeaders({ "x-neotoma-run-id": "run-1" })).toBe("run-1");
+    const bad: Array<Record<string, string | string[] | undefined> | undefined> = [
+      undefined,
+      {},
+      { "x-neotoma-run-id": "" },
+      { "x-neotoma-run-id": "x".repeat(65) },
+      { "x-neotoma-run-id": "has space" },
+      { "x-neotoma-run-id": ["a", "b"] },
+      { "x-other": "run-1" },
+      { "x-request-id": "run-1" },
+    ];
+    for (const headers of bad) {
+      expect(retrieveAuditRunIdFromHeaders(headers), JSON.stringify(headers)).toBeNull();
+    }
   });
 
   it("renders a grant that covers every type as * with no count", () => {

@@ -34,6 +34,7 @@ import {
 } from "../crypto/agent_identity.js";
 import { getAttributionDecisionFromRequest } from "./aauth_verify.js";
 import { runWithRequestContext } from "../services/request_context.js";
+import { retrieveAuditRunIdFromHeaders } from "../services/retrieve_scope_audit.js";
 
 function headerString(req: Request, name: string): string | null {
   const value = req.headers[name];
@@ -112,6 +113,8 @@ export function attributionContext(): RequestHandler {
         agentIdentity: identity,
         attributionDecision: decision,
         externalActor,
+        // Log label only (retrieve-scope audit); never attribution or an auth input.
+        retrieveAuditRunId: retrieveAuditRunIdFromHeaders(req.headers),
       },
       () => {
         next();

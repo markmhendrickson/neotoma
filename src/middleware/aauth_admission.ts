@@ -62,6 +62,7 @@ export function aauthAdmission(): RequestHandler {
           agentIdentity: outer?.agentIdentity ?? null,
           attributionDecision: outer?.attributionDecision ?? null,
           aauthAdmission: negative,
+          retrieveAuditRunId: outer?.retrieveAuditRunId ?? null,
         },
         () => {
           next();
@@ -91,6 +92,7 @@ export function aauthAdmission(): RequestHandler {
             agentIdentity: outer?.agentIdentity ?? null,
             attributionDecision: outer?.attributionDecision ?? null,
             aauthAdmission: admission,
+            retrieveAuditRunId: outer?.retrieveAuditRunId ?? null,
           },
           () => {
             next();
@@ -118,6 +120,7 @@ export function aauthAdmission(): RequestHandler {
             agentIdentity: outer?.agentIdentity ?? null,
             attributionDecision: outer?.attributionDecision ?? null,
             aauthAdmission: fallback,
+            retrieveAuditRunId: outer?.retrieveAuditRunId ?? null,
           },
           () => {
             next(err instanceof Error ? undefined : undefined);

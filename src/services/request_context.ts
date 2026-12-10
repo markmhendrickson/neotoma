@@ -94,6 +94,14 @@ export interface RequestContext {
   requestId?: string | null;
   /** The access log's auth method label for the HTTP request, when known. */
   authMethod?: string | null;
+  /**
+   * Run label from the `x-neotoma-run-id` request header, already passed
+   * through the audit sanitiser (retrieve_scope_audit.ts), or null when the
+   * header is absent or not a valid label. A log label for the retrieve-scope
+   * audit line only: never stamped into write attribution or stored data, and
+   * never an input to any authorization decision.
+   */
+  retrieveAuditRunId?: string | null;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -168,6 +176,11 @@ export function runWithAuthenticatedPrincipal<T>(
  */
 export function getCurrentExternalActor(): ExternalActor | null {
   return storage.getStore()?.externalActor ?? null;
+}
+
+/** The sanitised run label of the active request (audit log label only), or null. */
+export function getCurrentRetrieveAuditRunId(): string | null {
+  return storage.getStore()?.retrieveAuditRunId ?? null;
 }
 
 /** Read the middleware-stashed decision from the active async context. */

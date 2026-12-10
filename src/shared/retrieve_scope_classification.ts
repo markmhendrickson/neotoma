@@ -10,7 +10,9 @@
  *     (round 1: entity query, detail, snapshot, observations, provenance,
  *     identifier lookup).
  *   - `read_scoped`: a read with its own root check and narrowing (round 2:
- *     related entities, graph neighbourhood, entity type counts).
+ *     related entities, graph neighbourhood, entity type counts; round 3: the
+ *     relationship, timeline and recent-change lists, narrowed in the query
+ *     before counting and paging).
  *   - `read_full_scope`: a read that returns entity-derived data with no
  *     per-type check of its own. A grant bound by the retrieve scope may use
  *     it only with a `"*"` retrieve entry; a type-limited grant is refused
@@ -98,18 +100,20 @@ export const OPERATION_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   getFieldProvenance: R1("one named entity"),
   retrieveEntityByIdentifier: R1("identifier search: every matched type checked"),
   // Round 2 scoped reads
-  getEntityRelationships: FULL("paged relationship list; per-type narrowing not yet added"),
-  listRelationshipsForEntity: FULL("paged relationship list; per-type narrowing not yet added"),
+  getEntityRelationships: R2("root entity checked; edges to other types narrowed"),
+  listRelationshipsForEntity: R2("edges narrowed to those with both endpoints of allowed types"),
   retrieveRelatedEntities: R2("root entity checked; neighbours narrowed"),
   retrieveGraphNeighborhood: R2("root entity checked; neighbours narrowed"),
-  listTimeline: FULL("paged event list; per-type narrowing not yet added"),
+  listTimeline: R2("events narrowed to those whose entity has an allowed type"),
+  listRelationships: R2("edges narrowed to those with both endpoints of allowed types"),
+  getRecordActivity: R2("rows narrowed to those whose entity or endpoints have allowed types"),
+  getTimelineById: R1("one named event: its entity is checked"),
   // Reads with no per-type check: a type-limited grant is refused
   getFileUrl: FULL("file of a source that may back any entity type"),
   listPotentialDuplicates: FULL("candidate entity pairs across types"),
   listSources: FULL("sources may back any entity type"),
   getSourceById: FULL("source may back any entity type"),
   getSourceRelationships: FULL("entities derived from a source"),
-  getRecordActivity: FULL("recent changes across entity types"),
   getComplianceScorecard: FULL("per-agent write activity across entity types"),
   getAgentRecords: FULL("per-agent record activity rows with entity ids and types"),
   listAgentGrants: FULL("agent_grant records"),
@@ -117,10 +121,8 @@ export const OPERATION_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   getRecentConversations: FULL("conversation records and their messages"),
   getRecentConversation: FULL("conversation record and its messages"),
   getConversationTurnIndex: FULL("conversation message records"),
-  listRelationships: FULL("relationships across all entities"),
   getRelationshipById: FULL("relationship between entities of any type"),
   getRelationshipSnapshot: FULL("relationship between entities of any type"),
-  getTimelineById: FULL("timeline event of any entity"),
   listInterpretations: FULL("interpretation records across entity types"),
   getStats: FULL("dashboard statistics across entity types"),
   getUsage: FULL("usage statistics across entity types"),
@@ -195,13 +197,13 @@ export const MCP_RESOURCE_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   entity_collection: R1("typed entity collection checked before reading"),
   entity: R1("named entity and merge chain checked before reading"),
   entity_observations: R1("named entity and merge chain checked before reading"),
-  entity_relationships: FULL("relationship collection may contain other entity types"),
-  timeline_year: FULL("timeline includes events across entity types"),
-  timeline_month: FULL("timeline includes events across entity types"),
+  entity_relationships: R2("named entity checked; edges to other types narrowed"),
+  timeline_year: R2("events narrowed to those whose entity has an allowed type"),
+  timeline_month: R2("events narrowed to those whose entity has an allowed type"),
   source: FULL("source may back several entity types"),
   source_collection: FULL("sources may back several entity types"),
-  relationship_collection_all: FULL("relationships span entity types"),
-  relationship_collection: FULL("relationships span entity types"),
+  relationship_collection_all: R2("edges narrowed to those with both endpoints of allowed types"),
+  relationship_collection: R2("edges narrowed to those with both endpoints of allowed types"),
   entity_types: EX("schema metadata only"),
   ui_timeline_widget: EX("static widget markup"),
   ui_turn_summary_widget: EX("static widget markup"),

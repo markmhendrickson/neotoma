@@ -293,14 +293,20 @@ import { queryEntitiesWithCount } from "./shared/action_handlers/entity_handlers
 import {
   currentRetrieveScope,
   enforceFullRetrieveScope,
+  enforceRetrieveBinding,
   enforceRetrieveForEntityIds,
   enforceRetrieveForEntityTypes,
+  enforceRetrieveForEventEntity,
   filterEdgesToScope,
+  filterRelationshipRowsToScope,
+  narrowQueryToScope,
   narrowTraversalToScope,
+  narrowingScopeForList,
   retrieveScopeIsTypeLimited,
   runWithRetrieveAuditOperation,
   filterSourceIdsToScope,
 } from "./services/retrieve_capability.js";
+import { retrieveAuditRunIdFromHeaders } from "./services/retrieve_scope_audit.js";
 import {
   retrieveGateTargetForRequest,
   retrieveRouteAuditLabel,
@@ -1643,9 +1649,15 @@ function unmapIPv4(ip: string): string {
 function readLogRequestFields(req: express.Request): {
   requestId: string | null;
   authMethod: string | null;
+  retrieveAuditRunId: string | null;
 } {
   const r = req as express.Request & { requestId?: string; authMethod?: string };
-  return { requestId: r.requestId ?? null, authMethod: r.authMethod ?? null };
+  return {
+    requestId: r.requestId ?? null,
+    authMethod: r.authMethod ?? null,
+    // Run label for the retrieve-scope audit line only (never stored or an auth input).
+    retrieveAuditRunId: retrieveAuditRunIdFromHeaders(req.headers),
+  };
 }
 
 /**
@@ -6501,6 +6513,7 @@ app.get("/entities/:id/relationships", async (req, res) => {
     const entityId = req.params.id;
     const principal = await resolveRoutePrincipal(req, ["user", "guest"]);
     let userId: string;
+    let bindingRefusalLogged = false;
 
     if (principal.kind === "guest") {
       const access = await resolveGuestEntityReadAccess(principal, entityId);
@@ -6510,6 +6523,9 @@ app.get("/entities/:id/relationships", async (req, res) => {
       userId = access.userId;
     } else {
       userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
+      // A grant with no retrieve entry is refused whether or not the entity
+      // exists (enforce: 403; audit: one would_refuse line), before any lookup.
+      bindingRefusalLogged = enforceRetrieveBinding();
       const { data: entity, error: entityError } = await db
         .from("entities")
         .select("id")
@@ -6522,21 +6538,42 @@ app.get("/entities/:id/relationships", async (req, res) => {
       }
     }
 
+    // Opt-in agent-grant retrieve scope: the named entity must be covered,
+    // and edges whose other endpoint is of a type the grant may not read are
+    // dropped by the query itself.
+    const rootWouldBeRefused =
+      (await enforceRetrieveForEntityIds([entityId], userId, {
+        refusalLogged: bindingRefusalLogged,
+      })) || bindingRefusalLogged;
+    // Audit mode: a read enforce would refuse has no `would_narrow` to log.
+    const retrieveScope = narrowingScopeForList(undefined, { skipAuditLog: rootWouldBeRefused });
+    const relationshipColumns = ["source_entity_id", "target_entity_id"];
+
     // Get relationships where this entity is the source - filter by user_id
-    const { data: outgoing, error: outgoingError } = await db
-      .from("relationship_snapshots")
-      .select("*")
-      .eq("source_entity_id", entityId)
-      .eq("user_id", userId); // SECURITY: Only return relationships for authenticated user
+    const { data: outgoing, error: outgoingError } = await narrowQueryToScope(
+      db
+        .from("relationship_snapshots")
+        .select("*")
+        .eq("source_entity_id", entityId)
+        .eq("user_id", userId), // SECURITY: Only return relationships for authenticated user
+      retrieveScope,
+      relationshipColumns,
+      userId
+    );
 
     if (outgoingError) throw outgoingError;
 
     // Get relationships where this entity is the target - filter by user_id
-    const { data: incoming, error: incomingError } = await db
-      .from("relationship_snapshots")
-      .select("*")
-      .eq("target_entity_id", entityId)
-      .eq("user_id", userId); // SECURITY: Only return relationships for authenticated user
+    const { data: incoming, error: incomingError } = await narrowQueryToScope(
+      db
+        .from("relationship_snapshots")
+        .select("*")
+        .eq("target_entity_id", entityId)
+        .eq("user_id", userId), // SECURITY: Only return relationships for authenticated user
+      retrieveScope,
+      relationshipColumns,
+      userId
+    );
 
     if (incomingError) throw incomingError;
 
@@ -6679,6 +6716,7 @@ app.get("/entities/:id/relationships", async (req, res) => {
       outgoing: decoratedOutgoing,
       incoming: decoratedIncoming,
       relationships: [...decoratedOutgoing, ...decoratedIncoming],
+      ...(retrieveScope ? { narrowed_by_capability: true } : {}),
     };
     if (relatedEntities) {
       responseBody.related_entities = relatedEntities;
@@ -7030,6 +7068,16 @@ app.get("/relationships", async (req, res) => {
       query = query.eq("target_entity_id", targetEntityId);
     }
 
+    // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
+    // allowed type, applied before the count and the page.
+    const retrieveScope = narrowingScopeForList();
+    query = narrowQueryToScope(
+      query,
+      retrieveScope,
+      ["source_entity_id", "target_entity_id"],
+      userId
+    );
+
     // Stable pagination: tiebreak on the `relationship_key` primary key so rows
     // sharing a `last_observation_at` value (batch upserts) keep a fixed order
     // across paginated calls (docs/architecture/determinism.md). Same defect
@@ -7098,6 +7146,7 @@ app.get("/relationships", async (req, res) => {
       total: count || 0,
       limit,
       offset,
+      ...(retrieveScope ? { narrowed_by_capability: true } : {}),
     });
   } catch (error) {
     return handleApiError(
@@ -7274,6 +7323,8 @@ app.get("/timeline", async (req, res) => {
       .trim()
       .toLowerCase();
 
+    // Opt-in agent-grant retrieve scope: only events whose entity has an
+    // allowed type, applied before the count and the page.
     const timeline = await listTimelineEventsForUser(userId, {
       startDate,
       endDate,
@@ -7282,11 +7333,15 @@ app.get("/timeline", async (req, res) => {
       limit,
       offset,
       orderBy: rawOrderBy,
+      retrieveScope: narrowingScopeForList(),
     });
     return res.json(timeline);
   } catch (error) {
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
+    }
+    if (error instanceof AgentCapabilityError) {
+      return handleApiError(req, res, error, "Failed to get timeline");
     }
     logError("APIError:timeline", req, error);
     const message = error instanceof Error ? error.message : "Failed to get timeline";
@@ -7303,16 +7358,26 @@ app.get("/timeline/:id", async (req, res) => {
   try {
     const eventId = decodeURIComponent(req.params.id);
     const userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
+    // A grant with no retrieve entry is refused whether or not the event exists
+    // (enforce: 403; audit: one would_refuse line), before any lookup.
+    const bindingRefusalLogged = enforceRetrieveBinding();
 
     const event = await getTimelineEventForUser(userId, eventId);
     if (!event) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Timeline event not found");
     }
+    // Opt-in agent-grant retrieve scope: the event's entity must be covered.
+    await enforceRetrieveForEventEntity(event.entity_id, userId, "getTimelineById", {
+      refusalLogged: bindingRefusalLogged,
+    });
 
     return res.json({ event });
   } catch (error) {
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
+    }
+    if (error instanceof AgentCapabilityError) {
+      return handleApiError(req, res, error, "Failed to get timeline event");
     }
     logError("APIError:timeline_detail", req, error);
     const message = error instanceof Error ? error.message : "Failed to get timeline event";
@@ -7330,12 +7395,16 @@ app.get("/record_activity", async (req, res) => {
     const limit = parseInt(String(req.query.limit ?? "50"), 10) || 50;
     const offset = parseInt(String(req.query.offset ?? "0"), 10) || 0;
     const recordTypes = parseRecordActivityTypesQuery(req.query.record_types);
+    // Opt-in agent-grant retrieve scope: only rows whose entity (or, for an
+    // edge, both endpoints) has an allowed type, applied before paging.
+    const retrieveScope = narrowingScopeForList();
     const result = await listRecentRecordActivity(userId, {
       limit,
       offset,
       ...(recordTypes?.length ? { recordTypes } : {}),
+      ...(retrieveScope ? { retrieveScopeTypes: retrieveScope.types } : {}),
     });
-    return res.json(result);
+    return res.json(retrieveScope ? { ...result, narrowed_by_capability: true } : result);
   } catch (error) {
     return handleApiError(
       req,
@@ -11732,11 +11801,16 @@ app.post("/list_relationships", async (req, res) => {
     // endpoint-tenant-isolation.md for context.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
 
+    // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
+    // allowed type, applied before the count and the page.
+    const retrieveScope = narrowingScopeForList();
+    const narrowedByCapability = retrieveScope ? { narrowed_by_capability: true } : {};
+
     // Record-wide as-of read (#2700): same `at` / `at_ingested` write-clock
     // cutoffs as the single-entity snapshot. Replays relationship observations
     // instead of reading the materialized (current) snapshot rows.
     if (hasAsOfCutoff({ at, at_ingested })) {
-      const all = await listRelationshipsAsOf(
+      const replayed = await listRelationshipsAsOf(
         {
           userId,
           entityId: entity_id,
@@ -11748,6 +11822,8 @@ app.post("/list_relationships", async (req, res) => {
         },
         { at, at_ingested }
       );
+      // The replay is held in memory, so it is narrowed before `total` and the page.
+      const all = await filterRelationshipRowsToScope(replayed, retrieveScope, userId);
       const page = all.slice(offset, offset + limit);
       return res.json({
         relationships: page,
@@ -11756,6 +11832,7 @@ app.post("/list_relationships", async (req, res) => {
         limit,
         offset,
         as_of: asOfEcho({ at, at_ingested }),
+        ...narrowedByCapability,
       });
     }
 
@@ -11820,6 +11897,13 @@ app.post("/list_relationships", async (req, res) => {
       .order("last_observation_at", { ascending: false })
       .order("relationship_key", { ascending: true });
 
+    query = narrowQueryToScope(
+      query,
+      retrieveScope,
+      ["source_entity_id", "target_entity_id"],
+      userId
+    );
+
     // Both paths paginate at the DB now that liveness is a column (#1570): the
     // `is_live` predicate above already excludes soft-deleted edges on the
     // default path, so the exact count and the page slice both reflect the
@@ -11856,6 +11940,7 @@ app.post("/list_relationships", async (req, res) => {
       total_count: total,
       limit,
       offset,
+      ...narrowedByCapability,
     });
   } catch (error) {
     return handleApiError(
