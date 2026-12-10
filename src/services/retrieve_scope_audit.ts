@@ -111,11 +111,27 @@ const RUN_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
  * underscore or dot, at most 64 characters; anything else (spaces, control
  * characters, other punctuation, too long, not a string) becomes null.
  *
- * No request header currently carries a run id, so audit lines write `null`
- * until a caller-supplied header is wired to this function.
+ * The `x-neotoma-run-id` request header is the source
+ * ({@link retrieveAuditRunIdFromHeaders}); audit lines write `null` when it is
+ * absent or invalid.
  */
 export function sanitizeRetrieveAuditRunId(value: unknown): string | null {
   return typeof value === "string" && RUN_ID_PATTERN.test(value) ? value : null;
+}
+
+/** Request header carrying the caller's run label (read case-insensitively). */
+export const RETRIEVE_AUDIT_RUN_ID_HEADER = "x-neotoma-run-id";
+
+/**
+ * The run label a request's headers carry, after {@link sanitizeRetrieveAuditRunId}:
+ * `null` when the header is absent, repeated, or not a valid label. The raw
+ * value is never returned or logged when invalid.
+ */
+export function retrieveAuditRunIdFromHeaders(
+  headers: Record<string, string | string[] | undefined> | undefined
+): string | null {
+  const raw = headers?.[RETRIEVE_AUDIT_RUN_ID_HEADER];
+  return typeof raw === "string" ? sanitizeRetrieveAuditRunId(raw) : null;
 }
 
 function clip(value: string, max: number): string {

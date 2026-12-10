@@ -25,7 +25,11 @@
 
 import type { AttributionTier, AgentIdentity } from "../crypto/agent_identity.js";
 import { logger } from "../utils/logger.js";
-import { getCurrentAAuthAdmission, getCurrentAgentIdentity } from "./request_context.js";
+import {
+  getCurrentAAuthAdmission,
+  getCurrentAgentIdentity,
+  getCurrentRetrieveAuditRunId,
+} from "./request_context.js";
 import type { AAuthAdmissionContext, AAuthAdmissionReason } from "./protected_entity_types.js";
 import { runtimeEnv } from "../config_embedded.js";
 import { recordRetrieveScopeAudit } from "./retrieve_scope_audit.js";
@@ -862,6 +866,7 @@ export function enforceAgentRetrieveScope(
         agentLabel: ctx.agentLabel,
         operation: options?.operation ?? null,
         outcome: refusal ? "would_refuse" : "would_narrow",
+        runId: getCurrentRetrieveAuditRunId(),
         requestedTypes: decision.requested,
         allowedTypes: allowed,
         allowsAll,

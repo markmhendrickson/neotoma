@@ -2823,6 +2823,8 @@ export class NeotomaServer {
             // read log line (src/services/read_log.ts) shares them.
             requestId: getRequestContext()?.requestId ?? null,
             authMethod: getRequestContext()?.authMethod ?? null,
+            // Log label for the retrieve-scope audit line; nothing else reads it.
+            retrieveAuditRunId: getRequestContext()?.retrieveAuditRunId ?? null,
           },
           () => this.executeToolWithReadLog(name, args)
         );

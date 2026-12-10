@@ -306,6 +306,7 @@ import {
   runWithRetrieveAuditOperation,
   filterSourceIdsToScope,
 } from "./services/retrieve_capability.js";
+import { retrieveAuditRunIdFromHeaders } from "./services/retrieve_scope_audit.js";
 import {
   retrieveGateTargetForRequest,
   retrieveRouteAuditLabel,
@@ -1648,9 +1649,15 @@ function unmapIPv4(ip: string): string {
 function readLogRequestFields(req: express.Request): {
   requestId: string | null;
   authMethod: string | null;
+  retrieveAuditRunId: string | null;
 } {
   const r = req as express.Request & { requestId?: string; authMethod?: string };
-  return { requestId: r.requestId ?? null, authMethod: r.authMethod ?? null };
+  return {
+    requestId: r.requestId ?? null,
+    authMethod: r.authMethod ?? null,
+    // Run label for the retrieve-scope audit line only (never stored or an auth input).
+    retrieveAuditRunId: retrieveAuditRunIdFromHeaders(req.headers),
+  };
 }
 
 /**
