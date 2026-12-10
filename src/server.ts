@@ -102,6 +102,7 @@ import {
   entityTypesById,
   filterSourceIdsToScope,
   enforceFullRetrieveScope,
+  enforceRetrieveBinding,
   enforceRetrieveForEntityIds,
   enforceRetrieveForEntityTypes,
   filterEdgesToScope,
@@ -3445,7 +3446,13 @@ export class NeotomaServer {
                 enforceRetrieveForEntityTypes([
                   (parsed.entityType ?? parsed.queryParams?.entity_type)!,
                 ]);
+              } else {
+                enforceRetrieveBinding();
               }
+            } else {
+              // Kinds exempt from a per-type check still need a usable grant:
+              // enforce refuses one with no retrieve entry; audit logs it.
+              enforceRetrieveBinding();
             }
           });
         }
@@ -5211,6 +5218,8 @@ export class NeotomaServer {
               .map((obs: any) => obs.source_id)
               .filter((id: string) => id);
             if (sourceIds.length > 0) {
+              // Reads the scope only; `filterSourceIdsToScope` below is the call
+              // that narrows (and logs `would_narrow` in audit mode).
               const scope = currentRetrieveScope();
               const allowedSourceIds = await filterSourceIdsToScope(sourceIds, userId);
               const { data: sources, error: sourceError } =

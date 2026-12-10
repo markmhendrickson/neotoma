@@ -127,25 +127,69 @@ function nameList(names: string[]): { shown: string[]; count: number } {
   return { shown: unique.slice(0, MAX_TYPE_NAMES), count: unique.length };
 }
 
+/**
+ * Audit is a diagnostic. Nothing in this file may fail a read or take the
+ * process down, so every entry point below swallows its own errors: a line
+ * that cannot be written is dropped. One best-effort fallback write is made
+ * (also guarded) so a broken logger is not entirely silent.
+ */
+let lastFailureReportAt = 0;
+
+/**
+ * Write one neutral line saying an audit step failed (no ids, values or error
+ * text), at most once per window. Never throws.
+ */
+export function reportRetrieveScopeAuditError(
+  reason: "write_failed" | "lookup_failed" = "write_failed"
+): void {
+  try {
+    const now = Date.now();
+    if (lastFailureReportAt !== 0 && now - lastFailureReportAt < RETRIEVE_SCOPE_AUDIT_WINDOW_MS) {
+      return;
+    }
+    lastFailureReportAt = now;
+    console.error(JSON.stringify({ event: "retrieve_scope_audit_error", reason }));
+  } catch {
+    // Dropped: the audit path never throws.
+  }
+}
+
+function reportAuditFailure(): void {
+  reportRetrieveScopeAuditError("write_failed");
+}
+
 /** Write the entry's line; `count` is how many occurrences the line stands for. */
 function emit(entry: AuditEntry, count: number): void {
-  logger.warn(JSON.stringify({ ...entry.line, count }));
+  try {
+    logger.warn(JSON.stringify({ ...entry.line, count }));
+  } catch {
+    reportAuditFailure();
+  }
 }
 
 /** End the entry's window: write the pending repeat count, if any. */
 function closeWindow(entry: AuditEntry): void {
-  if (entry.timer) clearTimeout(entry.timer);
-  entry.timer = null;
-  if (entry.pending > 0) {
-    emit(entry, entry.pending);
-    entry.pending = 0;
+  try {
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = null;
+    if (entry.pending > 0) {
+      const pending = entry.pending;
+      entry.pending = 0;
+      emit(entry, pending);
+    }
+  } catch {
+    reportAuditFailure();
   }
 }
 
 function armTimer(entry: AuditEntry): void {
-  const timer = setTimeout(() => closeWindow(entry), RETRIEVE_SCOPE_AUDIT_WINDOW_MS);
-  if (typeof timer === "object" && timer && "unref" in timer) timer.unref();
-  entry.timer = timer;
+  try {
+    const timer = setTimeout(() => closeWindow(entry), RETRIEVE_SCOPE_AUDIT_WINDOW_MS);
+    if (typeof timer === "object" && timer && "unref" in timer) timer.unref();
+    entry.timer = timer;
+  } catch {
+    reportAuditFailure();
+  }
 }
 
 /**
@@ -153,6 +197,14 @@ function armTimer(entry: AuditEntry): void {
  * now (the first in a window) and counts repeats.
  */
 export function recordRetrieveScopeAudit(event: RetrieveAuditEvent): void {
+  try {
+    recordRetrieveScopeAuditUnguarded(event);
+  } catch {
+    reportAuditFailure();
+  }
+}
+
+function recordRetrieveScopeAuditUnguarded(event: RetrieveAuditEvent): void {
   const store = operationStorage.getStore();
   const rawOperation = event.operation || store?.operation || null;
   const operation = rawOperation ? clip(rawOperation, MAX_LABEL_LENGTH) : null;
@@ -223,8 +275,9 @@ export function recordRetrieveScopeAudit(event: RetrieveAuditEvent): void {
   while (entries.size >= RETRIEVE_SCOPE_AUDIT_MAX_KEYS) {
     const oldest = entries.entries().next().value as [string, AuditEntry] | undefined;
     if (!oldest) break;
-    closeWindow(oldest[1]);
+    // Delete first so a failure while flushing cannot leave the map full.
     entries.delete(oldest[0]);
+    closeWindow(oldest[1]);
   }
   entries.set(key, entry);
   emit(entry, 1);
@@ -246,11 +299,16 @@ export function getRetrieveScopeAuditCounters(): RetrieveAuditCounter[] {
 
 /** Write every pending repeat count now and stop all window timers. */
 export function flushRetrieveScopeAudit(): void {
-  for (const entry of entries.values()) closeWindow(entry);
+  try {
+    for (const entry of Array.from(entries.values())) closeWindow(entry);
+  } catch {
+    reportAuditFailure();
+  }
 }
 
 /** Drop all counters and timers without writing anything (tests). */
 export function resetRetrieveScopeAudit(): void {
   for (const entry of entries.values()) if (entry.timer) clearTimeout(entry.timer);
   entries.clear();
+  lastFailureReportAt = 0;
 }

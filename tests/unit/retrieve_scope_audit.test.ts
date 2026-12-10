@@ -200,4 +200,79 @@ describe("retrieve scope audit log", () => {
     expect(written[0]).toMatchObject({ operation: "op_0", count: 1 });
     expect(written[1]).toMatchObject({ operation: "overflow" });
   });
+
+  describe("never fails the caller or the process", () => {
+    let consoleError: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      consoleError.mockRestore();
+    });
+    const broken = () =>
+      warn.mockImplementation(() => {
+        throw new Error("sink unavailable");
+      });
+
+    it("drops the line when the log sink throws on the first write", () => {
+      broken();
+      expect(() => recordRetrieveScopeAudit(event())).not.toThrow();
+      expect(() => recordRetrieveScopeAudit(event())).not.toThrow();
+      expect(() => flushRetrieveScopeAudit()).not.toThrow();
+    });
+
+    it("does not throw from the window-close timer when the sink throws", () => {
+      recordRetrieveScopeAudit(event());
+      recordRetrieveScopeAudit(event()); // pending repeat, written when the window closes
+      broken();
+      expect(() => vi.advanceTimersByTime(RETRIEVE_SCOPE_AUDIT_WINDOW_MS + 1)).not.toThrow();
+    });
+
+    it("does not throw from the eviction path when the sink throws", () => {
+      for (let i = 0; i < RETRIEVE_SCOPE_AUDIT_MAX_KEYS; i++) {
+        recordRetrieveScopeAudit(event({ operation: `op_${i}` }));
+      }
+      recordRetrieveScopeAudit(event({ operation: "op_0" })); // pending on the oldest
+      broken();
+      expect(() => recordRetrieveScopeAudit(event({ operation: "overflow" }))).not.toThrow();
+      expect(getRetrieveScopeAuditCounters()).toHaveLength(RETRIEVE_SCOPE_AUDIT_MAX_KEYS);
+    });
+
+    it("does not throw from flush when the sink throws", () => {
+      recordRetrieveScopeAudit(event());
+      recordRetrieveScopeAudit(event());
+      broken();
+      expect(() => flushRetrieveScopeAudit()).not.toThrow();
+    });
+
+    it("keeps working once the sink recovers", () => {
+      broken();
+      recordRetrieveScopeAudit(event({ operation: "first" }));
+      warn.mockImplementation(() => undefined);
+      warn.mockClear();
+      recordRetrieveScopeAudit(event({ operation: "second" }));
+      expect(lines().map((l) => l.operation)).toEqual(["second"]);
+    });
+
+    it("writes a neutral error line at most once per window", () => {
+      broken();
+      recordRetrieveScopeAudit(event({ operation: "a" }));
+      recordRetrieveScopeAudit(event({ operation: "b" }));
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      const written = String(consoleError.mock.calls[0][0]);
+      expect(JSON.parse(written)).toEqual({
+        event: "retrieve_scope_audit_error",
+        reason: "write_failed",
+      });
+      expect(written).not.toContain("sink unavailable");
+    });
+
+    it("does not throw even when the error fallback itself throws", () => {
+      broken();
+      consoleError.mockImplementation(() => {
+        throw new Error("no console");
+      });
+      expect(() => recordRetrieveScopeAudit(event())).not.toThrow();
+    });
+  });
 });

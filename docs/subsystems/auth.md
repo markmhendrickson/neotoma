@@ -183,7 +183,7 @@ An agent grant lists capabilities as `(op, entity_types)` entries. Writes have a
 | `audit` | `audit` | The same decisions as `1` are computed, but nothing is refused or narrowed: every read runs as if the setting were off, and one log line is written per decision `1` would have refused or narrowed. |
 | `1` | `enforce` | The `retrieve` list is enforced, as described below. |
 
-Only the exact values `1` and `audit` count (`AUDIT`, `true`, `yes`, `0` and an empty value are `off`). At startup the server writes one log line, `{"event":"retrieve_scope_mode","mode":"off"|"audit"|"enforce"}`, so the log shows which mode a running instance is in.
+Only the exact values `1` and `audit` count (`AUDIT`, `true`, `yes`, `0` and an empty value are `off`). At startup the server writes one log line, `{"event":"retrieve_scope_mode","mode":"off"|"audit"|"enforce"}`, so the log shows which mode a running instance is in. A near-miss value (set, non-empty, and neither `1` nor `audit`) is treated as `off` and also writes one warn line, `retrieve_scope_setting_unrecognised`, saying a retrieve-scope setting is set but not recognised; the value itself is never written.
 
 Only a request signed with a key pinned to an active grant (an admitted grant) is bound by the grant's `retrieve` list. A plain bearer token, OAuth, local or unsigned caller is never limited by a grant. This is by design: a grant scopes an agent, not the account owner.
 
@@ -234,7 +234,7 @@ Out of scope, stated plainly:
 
 Only requests with an admitted grant are audited, the same condition as enforce mode. Plain bearer, OAuth, local and unsigned callers, and signed callers whose key matches no grant, write no line.
 
-Each decision that `1` would have refused is logged as `would_refuse`; each untyped read that `1` would have limited to the grant's types is logged as `would_narrow`. A line is a JSON object logged at warn level, with exactly these fields:
+Each decision that `1` would have refused is logged as `would_refuse`; each untyped read that `1` would have limited to the grant's types is logged as `would_narrow`. `would_narrow` is written whenever a type-limited grant reaches a site that narrows (an untyped list, count, or the edge and source branches of a graph read that actually run); it states that enforce would have applied the grant's types there, and may overstate what enforce would drop, since the read can contain nothing outside those types. A line is a JSON object logged at warn level, with exactly these fields:
 
 ```json
 {"event":"retrieve_scope_audit","agent_label":"...","operation":"...","tool":null,"outcome":"would_refuse","entity_types":["contact"],"allowed_types":["task"],"allowed_count":1,"count":1,"run_id":null}
@@ -248,7 +248,9 @@ Each decision that `1` would have refused is logged as `would_refuse`; each unty
 - `count` is how many occurrences the line stands for: `1` for the line written at the first occurrence, and the number of repeats for the summary line written when the window ends (below).
 - `run_id` is a caller-supplied run identifier, sanitized to letters, digits, dash, underscore and dot, at most 64 characters, and `null` otherwise (spaces, control characters or anything else). No request header carries a run id today, so it is always `null`; wiring a caller-supplied header to `sanitizeRetrieveAuditRunId` in `src/services/retrieve_scope_audit.ts` is the follow-up. The closest existing self-reported headers are `x-client-name` and `x-client-version`, but both are stamped into write attribution, so a dedicated header is preferable to overloading them.
 
-A line never holds entity ids, field values, content, query text, tokens, keys or headers.
+A line never holds entity ids, field values, content, query text, tokens, keys or headers. Type names are the strings the request named (cut at 64 characters), not values read from data.
+
+Audit never fails a read and never takes the process down. Every step of it (writing a line, the window timer, eviction, the call from the decision helper) swallows its own errors, and the extra lookups audit mode runs to compute a decision (for example resolving an entity's type before a by-id read) also swallow theirs: on an audit-side error the line is dropped and the read proceeds exactly as with the setting off. At most once per 60 seconds one neutral `retrieve_scope_audit_error` line (a reason, never ids or error text) is written to the error stream. Enforce mode is unchanged: a lookup error there still fails the read.
 
 Repeats are folded so a chatty agent cannot flood the log. A decision is written once per request, the first occurrence of an (agent label, operation, tool, outcome, type set, run id) key is written at once, and repeats within 60 seconds are only counted. The count is written as one more line (`count` greater than 1) when the window ends or at the key's next occurrence. At most 1000 keys are held; the oldest are evicted first (their pending count is written). The in-memory counters are readable with `getRetrieveScopeAuditCounters()` in `src/services/retrieve_scope_audit.ts`.
 

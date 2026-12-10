@@ -25,7 +25,11 @@ import {
   type AgentCapabilityContext,
   type AgentRetrieveScope,
 } from "./agent_capabilities.js";
-import { runInRetrieveAuditOperation, type RetrieveAuditLabel } from "./retrieve_scope_audit.js";
+import {
+  reportRetrieveScopeAuditError,
+  runInRetrieveAuditOperation,
+  type RetrieveAuditLabel,
+} from "./retrieve_scope_audit.js";
 
 /**
  * The capability context when the retrieve scope binds this request (enforce
@@ -48,6 +52,20 @@ export function runWithRetrieveAuditOperation<T>(label: RetrieveAuditLabel, fn: 
 /** True when a grant scope binds this request (enforce or audit mode). */
 export function isRetrieveScopeBound(): boolean {
   return boundRetrieveContext() !== null;
+}
+
+/**
+ * Decision for a read the retrieve scope exempts from any per-type check
+ * (for example a registry or widget resource). Enforce mode refuses a grant
+ * with no usable `retrieve` entry when the request is bound
+ * ({@link bindRetrieveContext}); this makes audit mode log that same refusal as
+ * `would_refuse` (once per request), and changes nothing in enforce mode: a
+ * grant with a `retrieve` entry is never refused here.
+ */
+export function enforceRetrieveBinding(): void {
+  const ctx = boundRetrieveContext();
+  if (!ctx) return;
+  enforceAgentRetrieveScope(ctx, []);
 }
 
 /** Refuse unless the grant covers every listed entity type. */
@@ -87,6 +105,25 @@ export async function enforceRetrieveForEntityIds(
     enforceAgentRetrieveScope(ctx, []);
     return;
   }
+  if (getAgentRetrieveMode() === "audit") {
+    // The lookups below exist only to compute what enforce mode would do. An
+    // error in them must not fail a read the setting would not touch: drop the
+    // line and let the read proceed as if the setting were off.
+    try {
+      await checkEntityIdsAgainstScope(ctx, ids, userId);
+    } catch {
+      reportRetrieveScopeAuditError("lookup_failed");
+    }
+    return;
+  }
+  await checkEntityIdsAgainstScope(ctx, ids, userId);
+}
+
+async function checkEntityIdsAgainstScope(
+  ctx: AgentCapabilityContext,
+  ids: string[],
+  userId: string
+): Promise<void> {
   const chainIds = new Set<string>(ids);
   const resolvedIds = new Map<string, string>();
   let unresolvedChainFrom: string | null = null;

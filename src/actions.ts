@@ -12158,7 +12158,10 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
     // node returns observations of any type, so it needs a "*" grant.
     if (node_type === "entity") await enforceRetrieveForEntityIds([node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
-    const narrowEdges = node_type === "entity" && retrieveScopeIsTypeLimited();
+    // Consult the scope (which logs `would_narrow` in audit mode) only when the
+    // edge branch will run, so a read that returns no edges logs nothing.
+    const narrowEdges =
+      node_type === "entity" && include_relationships && retrieveScopeIsTypeLimited();
 
     if (node_type === "entity") {
       // Get entity
@@ -12306,6 +12309,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
 
           if (!srcError) {
             result.sources = sources || [];
+            // Reached only when sources were read and filtered above.
             if (retrieveScopeIsTypeLimited()) result.narrowed_by_capability = true;
           }
         }

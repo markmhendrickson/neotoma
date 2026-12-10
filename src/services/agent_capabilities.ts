@@ -620,11 +620,24 @@ export function getAgentRetrieveMode(): AgentRetrieveMode {
 
 /**
  * Write one startup log line naming the retrieve-scope mode (`off`, `audit` or
- * `enforce`) and nothing else, so the log shows which mode an instance runs in.
+ * `enforce`) and nothing else. When the setting is present but is neither `1`
+ * nor `audit` (a near miss such as `AUDIT` or `true`), also write one warn
+ * line saying so; the value itself is never written.
  */
 export function announceAgentRetrieveMode(): AgentRetrieveMode {
   const mode = getAgentRetrieveMode();
   logger.info(JSON.stringify({ event: "retrieve_scope_mode", mode }));
+  const raw = runtimeEnv().NEOTOMA_ENFORCE_AGENT_RETRIEVE;
+  if (mode === "off" && typeof raw === "string" && raw.length > 0) {
+    logger.warn(
+      JSON.stringify({
+        event: "retrieve_scope_setting_unrecognised",
+        message:
+          'A retrieve-scope setting is set but is not "1" or "audit"; it is not recognised and is treated as off.',
+        mode,
+      })
+    );
+  }
   return mode;
 }
 
@@ -831,14 +844,18 @@ export function enforceAgentRetrieveScope(
   const narrows =
     !refusal && decision.kind === "scope" && decision.scope.kind === "types" && !!options?.narrows;
   if (refusal || narrows) {
-    recordRetrieveScopeAudit({
-      agentLabel: ctx.agentLabel,
-      operation: options?.operation ?? null,
-      outcome: refusal ? "would_refuse" : "would_narrow",
-      requestedTypes: decision.requested,
-      allowedTypes: allowed,
-      allowsAll,
-    });
+    try {
+      recordRetrieveScopeAudit({
+        agentLabel: ctx.agentLabel,
+        operation: options?.operation ?? null,
+        outcome: refusal ? "would_refuse" : "would_narrow",
+        requestedTypes: decision.requested,
+        allowedTypes: allowed,
+        allowsAll,
+      });
+    } catch {
+      // Audit never fails a read; the line is dropped.
+    }
   }
   return null;
 }

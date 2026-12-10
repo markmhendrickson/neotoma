@@ -32,6 +32,10 @@ const GRANTS = vi.hoisted(
     ],
     "no-retrieve": [{ op: "store", entity_types: ["*"] }],
     "retrieve-star": [{ op: "retrieve", entity_types: ["*"] }],
+    "retrieve-empty": [
+      { op: "store", entity_types: ["*"] },
+      { op: "retrieve", entity_types: [] },
+    ],
   })
 );
 
@@ -646,6 +650,159 @@ describe("agent grant retrieve scope: audit mode", () => {
       mode(undefined);
       expect((await get(`/entities/${taskId}`, G)).status).toBe(200);
       expect(auditLines()).toEqual([]);
+    });
+  });
+
+  describe("resources the scope classes as exempt from a per-type check", () => {
+    const URIS = [
+      "neotoma://entity_types",
+      "ui://neotoma/timeline_widget",
+      "ui://neotoma/turn-summary",
+    ];
+
+    for (const grant of ["no-retrieve", "retrieve-empty"]) {
+      it(`grant "${grant}": enforce refuses, audit allows and logs one would_refuse, off is silent`, async () => {
+        for (const uri of URIS) {
+          mode("1");
+          expect(await capture(() => resource(uri, grant)), uri).toBeInstanceOf(
+            AgentCapabilityError
+          );
+          expect(auditLines(), uri).toEqual([]);
+
+          mode("audit");
+          const read = await resource(uri, grant);
+          expect(read.contents.length, uri).toBeGreaterThan(0);
+          const lines = auditLines();
+          expect(lines, uri).toHaveLength(1);
+          expect(lines[0]).toMatchObject({
+            outcome: "would_refuse",
+            operation: "resources/read",
+            entity_types: ["*"],
+            count: 1,
+          });
+
+          mode(undefined);
+          expect((await resource(uri, grant)).contents.length, uri).toBeGreaterThan(0);
+          expect(auditLines(), uri).toEqual([]);
+        }
+      });
+    }
+
+    it("a grant with a retrieve entry is neither refused nor logged for them", async () => {
+      for (const grant of ["retrieve-task", "retrieve-star"]) {
+        for (const value of ["1", "audit"]) {
+          mode(value);
+          for (const uri of URIS) {
+            expect(
+              (await resource(uri, grant)).contents.length,
+              `${grant} ${value} ${uri}`
+            ).toBeGreaterThan(0);
+          }
+          expect(auditLines(), `${grant} ${value}`).toEqual([]);
+        }
+      }
+    });
+  });
+
+  describe("audit never fails a read", () => {
+    const G = "retrieve-task";
+    let consoleError: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      consoleError.mockRestore();
+    });
+
+    it("a log sink that throws on the audit line neither throws from the decision nor fails a REST read", async () => {
+      const limitedCtx: AgentCapabilityContext = {
+        admitted: true,
+        agentLabel: "sink-agent",
+        capabilities: [{ op: "retrieve", entity_types: ["task"] }],
+        tier: "software",
+      };
+      mode("audit");
+      warnSpy.mockImplementation((...args: unknown[]) => {
+        if (args.some((a) => typeof a === "string" && a.includes(AUDIT_EVENT))) {
+          throw new Error("sink unavailable");
+        }
+      });
+      expect(() => enforceAgentRetrieveScope(limitedCtx, ["contact"])).not.toThrow();
+      expect(enforceAgentRetrieveScope(limitedCtx, ["contact"])).toBeNull();
+      const read = await get(`/entities/${contactId}`, G);
+      expect(read.status).toBe(200);
+      expect(consoleError).toHaveBeenCalled();
+      // The line the sink refused was attempted, so the failure path really ran.
+      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes(AUDIT_EVENT))).toBe(true);
+    });
+
+    it("a failed lookup in audit mode drops the line and the read proceeds; enforce still throws", async () => {
+      let fromSpyArmed = true;
+      const realFrom = db.from.bind(db);
+      const failing = {
+        select: () => ({
+          in: () => ({
+            eq: async () => ({ data: null, error: new Error("lookup failed") }),
+          }),
+        }),
+      };
+      const fromSpy = vi.spyOn(db, "from").mockImplementation(((table: string) =>
+        table === "entities" && fromSpyArmed
+          ? ({
+              select: (columns: string, ...rest: unknown[]) =>
+                columns === "id, entity_type, merged_to_entity_id"
+                  ? failing.select()
+                  : (realFrom(table) as any).select(columns, ...rest),
+            } as any)
+          : realFrom(table)) as typeof db.from);
+      try {
+        mode("1");
+        const enforced = await get(`/entities/${contactId}`, G);
+        expect(enforced.status).not.toBe(200);
+        expect(enforced.status).not.toBe(403);
+
+        mode("audit");
+        const audited = await get(`/entities/${contactId}`, G);
+        expect(audited.status).toBe(200);
+        expect(auditLines()).toEqual([]);
+        const mcp1 = await capture(() => resource(`neotoma://entity/${contactId}`, G));
+        expect(mcp1).toBeUndefined();
+        expect(auditLines()).toEqual([]);
+      } finally {
+        fromSpyArmed = false;
+        fromSpy.mockRestore();
+      }
+    });
+
+    it("a neighbourhood read that returns no edges or sources logs nothing in audit", async () => {
+      mode("audit");
+      const bare = await post(
+        "/retrieve_graph_neighborhood",
+        {
+          node_id: hubId,
+          node_type: "entity",
+          include_relationships: false,
+          include_sources: false,
+          include_observations: false,
+          include_entities: false,
+        },
+        G
+      );
+      expect(bare.status).toBe(200);
+      expect(auditLines()).toEqual([]);
+
+      const withEdges = await post(
+        "/retrieve_graph_neighborhood",
+        {
+          node_id: hubId,
+          node_type: "entity",
+          include_relationships: true,
+          include_sources: false,
+        },
+        G
+      );
+      expect(withEdges.status).toBe(200);
+      expect(auditLines().map((l) => l.outcome)).toEqual(["would_narrow"]);
     });
   });
 
