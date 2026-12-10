@@ -6701,6 +6701,14 @@ export interface operations {
             outgoing?: components["schemas"]["RelationshipSnapshot"][];
             incoming?: components["schemas"]["RelationshipSnapshot"][];
             relationships?: components["schemas"]["RelationshipSnapshot"][];
+            /**
+             * @description Present (`true`) only when this relationship list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     Edges whose other endpoint is of a type outside the grant were dropped.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
             /** @description Keyed by entity_id; present when `expand_entities=true` and related entities were found. */
             related_entities?: {
               [key: string]: {
@@ -7144,6 +7152,14 @@ export interface operations {
             has_more?: boolean;
             limit?: number;
             offset?: number;
+            /**
+             * @description Present (`true`) only when this list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     Rows whose entity, or either edge endpoint, is of a type outside the grant, and rows that name no entity, were dropped.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
           };
         };
       };
@@ -7589,6 +7605,14 @@ export interface operations {
         content: {
           "application/json": {
             relationships?: components["schemas"]["RelationshipSnapshot"][];
+            /**
+             * @description Present (`true`) only when this list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     An edge qualifies only when both endpoints are of allowed types.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
           };
         };
       };
@@ -7666,6 +7690,14 @@ export interface operations {
         content: {
           "application/json": {
             events?: components["schemas"]["TimelineEvent"][];
+            /**
+             * @description Present (`true`) only when this list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     An event qualifies only when its entity is of an allowed type.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
           };
         };
       };
@@ -8420,6 +8452,14 @@ export interface operations {
               at?: string | null;
               at_ingested?: string | null;
             };
+            /**
+             * @description Present (`true`) only when this list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     An edge qualifies only when both endpoints are of allowed types.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
           };
         };
       };

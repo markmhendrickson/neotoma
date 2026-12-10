@@ -5299,6 +5299,14 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/RelationshipSnapshot"
+                  narrowed_by_capability:
+                    type: boolean
+                    description: |
+                      Present (`true`) only when this relationship list was narrowed to the entity types the
+                      caller's admitted agent grant may `retrieve`.
+                      Edges whose other endpoint is of a type outside the grant were dropped.
+                      Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+                      Totals and pagination describe the narrowed result. Omitted otherwise.
                   related_entities:
                     type: object
                     nullable: true
@@ -5865,6 +5873,14 @@ paths:
                     type: integer
                   offset:
                     type: integer
+                  narrowed_by_capability:
+                    type: boolean
+                    description: |
+                      Present (`true`) only when this list was narrowed to the entity types the
+                      caller's admitted agent grant may `retrieve`.
+                      Rows whose entity, or either edge endpoint, is of a type outside the grant, and rows that name no entity, were dropped.
+                      Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+                      Totals and pagination describe the narrowed result. Omitted otherwise.
 
   /admin/compliance/scorecard:
     get:
@@ -6457,6 +6473,14 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/RelationshipSnapshot"
+                  narrowed_by_capability:
+                    type: boolean
+                    description: |
+                      Present (`true`) only when this list was narrowed to the entity types the
+                      caller's admitted agent grant may `retrieve`.
+                      An edge qualifies only when both endpoints are of allowed types.
+                      Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+                      Totals and pagination describe the narrowed result. Omitted otherwise.
 
   /relationships/{id}:
     get:
@@ -6539,6 +6563,14 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/TimelineEvent"
+                  narrowed_by_capability:
+                    type: boolean
+                    description: |
+                      Present (`true`) only when this list was narrowed to the entity types the
+                      caller's admitted agent grant may `retrieve`.
+                      An event qualifies only when its entity is of an allowed type.
+                      Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+                      Totals and pagination describe the narrowed result. Omitted otherwise.
 
   /timeline/{id}:
     get:
@@ -7364,6 +7396,14 @@ paths:
                       at_ingested:
                         type: string
                         nullable: true
+                  narrowed_by_capability:
+                    type: boolean
+                    description: |
+                      Present (`true`) only when this list was narrowed to the entity types the
+                      caller's admitted agent grant may `retrieve`.
+                      An edge qualifies only when both endpoints are of allowed types.
+                      Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+                      Totals and pagination describe the narrowed result. Omitted otherwise.
 
   /query_contacts_at_company:
     post:
