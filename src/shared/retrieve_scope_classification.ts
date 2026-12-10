@@ -1,8 +1,8 @@
 /**
  * Classification of every REST operation (openapi.yaml `operationId`) and
  * every MCP tool for the opt-in agent-grant retrieve scope
- * (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`). See docs/subsystems/auth.md
- * "Agent grants: retrieve scope".
+ * (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, or `audit` to log without enforcing).
+ * See docs/subsystems/auth.md "Agent grants: retrieve scope".
  *
  * Classes:
  *   - `write`: a mutation, governed by the write capabilities, not `retrieve`.
@@ -218,6 +218,11 @@ export function retrieveClassForTool(toolName: string): RetrieveScopeEntry | und
   return MCP_ONLY_TOOL_RETRIEVE_CLASS[toolName];
 }
 
+/** The REST operation id an MCP tool maps to, or `null` when it has none. */
+export function retrieveOperationIdForTool(toolName: string): string | null {
+  return MCP_TOOL_TO_OPERATION_ID[toolName] ?? null;
+}
+
 /** The class of an operation by id. */
 export function retrieveClassForOperation(operationId: string): RetrieveScopeEntry | undefined {
   return OPERATION_RETRIEVE_CLASS[operationId];
@@ -405,6 +410,22 @@ export function retrieveGateTargetForRequest(method: string, path: string): stri
   if (matches.length === 0) return `${effective} ${path}`;
   const full = matches.find((r) => r.entry.class === "read_full_scope");
   return full ? full.id : null;
+}
+
+/**
+ * A fixed, log-safe label for a REST request: the id of the classified route
+ * it matches (an operation id, or the route pattern for an undeclared route),
+ * preferring a `read_full_scope` match, else `unclassified_route`. Never the
+ * raw path, which can carry entity ids.
+ */
+export function retrieveRouteAuditLabel(method: string, path: string): string {
+  const upper = method.toUpperCase();
+  const effective = upper === "HEAD" ? "GET" : upper;
+  const matches = GATE_ROUTES.filter(
+    (r) => (r.methods.includes(effective) || r.methods.includes("*")) && r.re.test(path)
+  );
+  if (matches.length === 0) return "unclassified_route";
+  return (matches.find((r) => r.entry.class === "read_full_scope") ?? matches[0]).id;
 }
 
 /**

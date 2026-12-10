@@ -28,6 +28,7 @@ import { logger } from "../utils/logger.js";
 import { getCurrentAAuthAdmission, getCurrentAgentIdentity } from "./request_context.js";
 import type { AAuthAdmissionContext, AAuthAdmissionReason } from "./protected_entity_types.js";
 import { runtimeEnv } from "../config_embedded.js";
+import { recordRetrieveScopeAudit } from "./retrieve_scope_audit.js";
 
 /**
  * Canonical operation identifier. Mirrors the top-level MCP/REST entry
@@ -599,13 +600,54 @@ export function enforceAgentCapability(
 /** ---------- Retrieve scope (opt-in) ---------- */
 
 /**
- * Whether the `retrieve` capability of an admitted agent grant is enforced on
- * entity reads. Opt-in: only the exact value `"1"` turns it on. With it off,
- * {@link enforceAgentRetrieveScope} returns `null` before reading anything else,
- * so no new check runs on any read.
+ * How the `retrieve` capability of an admitted agent grant is applied to
+ * entity reads, from `NEOTOMA_ENFORCE_AGENT_RETRIEVE`:
+ *   - `"1"`     -> `enforce`: reads outside the grant are refused or narrowed;
+ *   - `"audit"` -> `audit`: the same decisions are computed and logged
+ *                  (see retrieve_scope_audit.ts), but every read proceeds
+ *                  exactly as with the setting off;
+ *   - anything else (including unset) -> `off`.
+ * Only the exact values above count.
+ */
+export type AgentRetrieveMode = "off" | "audit" | "enforce";
+
+export function getAgentRetrieveMode(): AgentRetrieveMode {
+  const value = runtimeEnv().NEOTOMA_ENFORCE_AGENT_RETRIEVE;
+  if (value === "1") return "enforce";
+  if (value === "audit") return "audit";
+  return "off";
+}
+
+/**
+ * Write one startup log line naming the retrieve-scope mode (`off`, `audit` or
+ * `enforce`) and nothing else. When the setting is present but is neither `1`
+ * nor `audit` (a near miss such as `AUDIT` or `true`), also write one warn
+ * line saying so; the value itself is never written.
+ */
+export function announceAgentRetrieveMode(): AgentRetrieveMode {
+  const mode = getAgentRetrieveMode();
+  logger.info(JSON.stringify({ event: "retrieve_scope_mode", mode }));
+  const raw = runtimeEnv().NEOTOMA_ENFORCE_AGENT_RETRIEVE;
+  if (mode === "off" && typeof raw === "string" && raw.length > 0) {
+    logger.warn(
+      JSON.stringify({
+        event: "retrieve_scope_setting_unrecognised",
+        message:
+          'A retrieve-scope setting is set but is not "1" or "audit"; it is not recognised and is treated as off.',
+        mode,
+      })
+    );
+  }
+  return mode;
+}
+
+/**
+ * Whether the `retrieve` capability of an admitted agent grant is ENFORCED on
+ * entity reads (mode `enforce`). With the setting off, or in `audit` mode,
+ * nothing is refused or narrowed; see {@link getAgentRetrieveMode}.
  */
 export function isAgentRetrieveEnforcementEnabled(): boolean {
-  return runtimeEnv().NEOTOMA_ENFORCE_AGENT_RETRIEVE === "1";
+  return getAgentRetrieveMode() === "enforce";
 }
 
 /**
@@ -624,31 +666,25 @@ function retrieveDenial(ctx: AgentCapabilityContext, entityType: string, hint: s
   });
 }
 
+type RetrieveDecision =
+  | {
+      kind: "refuse";
+      error: AgentCapabilityError;
+      requested: string[];
+      allowed: string[];
+      allowsAll: boolean;
+    }
+  | { kind: "scope"; scope: AgentRetrieveScope; requested: string[] };
+
 /**
- * Shared retrieve-scope check for every entity read entry point (REST and
- * MCP), so the two surfaces cannot drift.
- *
- * Returns `null` (no limit) unless {@link isAgentRetrieveEnforcementEnabled}
- * AND the request carries an ADMITTED grant (`grant` ceiling). Plain bearer,
- * OAuth, local and unsigned callers are never limited by a grant.
- *
- * When bound:
- *   - a grant with no `retrieve` entry refuses every read (fail closed);
- *   - each requested type must be covered, else {@link AgentCapabilityError}
- *     (the same 403 `capability_denied` envelope as writes) naming the
- *     first refused type;
- *   - a grant whose `retrieve` entries name no type at all refuses (an
- *     empty allowed set must never widen into "no type filter").
- *
- * Callers with an untyped query use the returned scope as the type filter
- * BEFORE the query runs, so totals and pagination stay consistent.
- * Emits no log line; the caller's error path decides what to report.
+ * The retrieve decision for a request, with no side effect. `null` when no
+ * grant scope binds it (not an admitted grant); otherwise either a refusal
+ * (carrying the error enforce mode throws) or the scope that applies.
  */
-export function enforceAgentRetrieveScope(
+function decideAgentRetrieveScope(
   ctx: AgentCapabilityContext | null | undefined,
   entityTypes: string[]
-): AgentRetrieveScope | null {
-  if (!isAgentRetrieveEnforcementEnabled()) return null;
+): RetrieveDecision | null {
   if (!ctx || !ctx.admitted) return null;
   const ceiling = ceilingOf(ctx);
   if (ceiling.kind !== "grant") return null;
@@ -658,13 +694,19 @@ export function enforceAgentRetrieveScope(
   );
   const entries = ceiling.capabilities.filter((cap) => cap.op === "retrieve");
   if (entries.length === 0) {
-    throw retrieveDenial(
-      ctx,
-      requested[0] ?? "*",
-      `Admitted agent "${ctx.agentLabel}" has no "retrieve" capability, so entity reads ` +
-        `are refused. Edit the grant in Inspector → Agents → Grants and add ` +
-        `{ op: "retrieve", entity_types: [...] }.`
-    );
+    return {
+      kind: "refuse",
+      requested,
+      allowed: [],
+      allowsAll: false,
+      error: retrieveDenial(
+        ctx,
+        requested[0] ?? "*",
+        `Admitted agent "${ctx.agentLabel}" has no "retrieve" capability, so entity reads ` +
+          `are refused. Edit the grant in Inspector → Agents → Grants and add ` +
+          `{ op: "retrieve", entity_types: [...] }.`
+      ),
+    };
   }
   const allowsAll = entries.some(
     (cap) => Array.isArray(cap.entity_types) && cap.entity_types.includes("*")
@@ -679,10 +721,15 @@ export function enforceAgentRetrieveScope(
     )
   ).sort();
 
-  if (!allowsAll) {
-    const denied = requested.filter((t) => !allowed.includes(t));
-    if (denied.length > 0) {
-      throw retrieveDenial(
+  if (allowsAll) return { kind: "scope", scope: { kind: "all" }, requested };
+  const denied = requested.filter((t) => !allowed.includes(t));
+  if (denied.length > 0) {
+    return {
+      kind: "refuse",
+      requested,
+      allowed,
+      allowsAll,
+      error: retrieveDenial(
         ctx,
         denied[0],
         `Admitted agent "${ctx.agentLabel}" has no "retrieve" capability for ` +
@@ -690,31 +737,161 @@ export function enforceAgentRetrieveScope(
           `${denied.map((t) => `"${t}"`).join(", ")}. ` +
           `Edit the grant in Inspector → Agents → Grants and add ` +
           `{ op: "retrieve", entity_types: [${denied.map((t) => `"${t}"`).join(", ")}] }.`
-      );
-    }
-    if (allowed.length === 0) {
-      throw retrieveDenial(
+      ),
+    };
+  }
+  if (allowed.length === 0) {
+    return {
+      kind: "refuse",
+      requested,
+      allowed,
+      allowsAll,
+      error: retrieveDenial(
         ctx,
         requested[0] ?? "*",
         `Admitted agent "${ctx.agentLabel}" has a "retrieve" capability that names no ` +
           `entity_types, so entity reads are refused.`
+      ),
+    };
+  }
+  return { kind: "scope", scope: { kind: "types", types: allowed }, requested };
+}
+
+/** Options for {@link enforceAgentRetrieveScope}. */
+export interface RetrieveScopeCallOptions {
+  /**
+   * The caller will limit the result to the returned `types` scope (an
+   * untyped list read). Only used by audit mode, which logs `would_narrow`
+   * for a type-limited grant instead of narrowing.
+   */
+  narrows?: boolean;
+  /**
+   * The read is refused unless the grant covers every type (`"*"`): a
+   * type-limited grant is refused (`would_refuse` in audit mode). Used for
+   * reads with no per-type check of their own and for reads whose type cannot
+   * be resolved. `hint` is built from the grant's allowed types.
+   */
+  requireAll?: { entityType: string; hint: (allowedTypes: string[]) => string };
+  /** A fixed label for the audit line (operation id, tool name); never a raw path. */
+  operation?: string;
+}
+
+/**
+ * Shared retrieve-scope check for every entity read entry point (REST and
+ * MCP), so the two surfaces cannot drift. This is the single place the
+ * decision is made; the helpers in retrieve_capability.ts only supply
+ * context.
+ *
+ * Returns `null` (no limit) unless the mode is not `off` AND the request
+ * carries an ADMITTED grant (`grant` ceiling). Plain bearer, OAuth, local and
+ * unsigned callers are never limited by a grant, and never audited.
+ *
+ * When bound, in `enforce` mode:
+ *   - a grant with no `retrieve` entry refuses every read (fail closed);
+ *   - each requested type must be covered, else {@link AgentCapabilityError}
+ *     (the same 403 `capability_denied` envelope as writes) naming the
+ *     first refused type;
+ *   - a grant whose `retrieve` entries name no type at all refuses (an
+ *     empty allowed set must never widen into "no type filter");
+ *   - with `requireAll`, a type-limited grant is refused too.
+ *
+ * Callers with an untyped query use the returned scope as the type filter
+ * BEFORE the query runs, so totals and pagination stay consistent.
+ *
+ * In `audit` mode the same decision is computed, but this function never
+ * throws and always returns `null`: a decision that enforce mode would have
+ * refused is logged as `would_refuse`, and, when `narrows` is set, one it
+ * would have narrowed as `would_narrow` (retrieve_scope_audit.ts).
+ * In `enforce` mode it emits no log line; the caller's error path decides
+ * what to report.
+ */
+export function enforceAgentRetrieveScope(
+  ctx: AgentCapabilityContext | null | undefined,
+  entityTypes: string[],
+  options?: RetrieveScopeCallOptions
+): AgentRetrieveScope | null {
+  const mode = getAgentRetrieveMode();
+  if (mode === "off") return null;
+  const decision = decideAgentRetrieveScope(ctx, entityTypes);
+  if (!decision || !ctx) return null;
+
+  let refusal: AgentCapabilityError | null = null;
+  let allowed: string[] = [];
+  let allowsAll = false;
+  if (decision.kind === "refuse") {
+    refusal = decision.error;
+    allowed = decision.allowed;
+    allowsAll = decision.allowsAll;
+  } else if (decision.scope.kind === "types") {
+    allowed = decision.scope.types;
+    if (options?.requireAll) {
+      refusal = retrieveDenial(
+        ctx,
+        options.requireAll.entityType,
+        options.requireAll.hint(decision.scope.types)
       );
     }
-    return { kind: "types", types: allowed };
+  } else {
+    allowsAll = true;
   }
-  return { kind: "all" };
+
+  if (mode === "enforce") {
+    if (refusal) throw refusal;
+    return decision.kind === "scope" ? decision.scope : null;
+  }
+
+  // audit: log what enforce would have done, then let the read through.
+  const narrows =
+    !refusal && decision.kind === "scope" && decision.scope.kind === "types" && !!options?.narrows;
+  if (refusal || narrows) {
+    try {
+      recordRetrieveScopeAudit({
+        agentLabel: ctx.agentLabel,
+        operation: options?.operation ?? null,
+        outcome: refusal ? "would_refuse" : "would_narrow",
+        requestedTypes: decision.requested,
+        allowedTypes: allowed,
+        allowsAll,
+      });
+    } catch {
+      // Audit never fails a read; the line is dropped.
+    }
+  }
+  return null;
 }
 
 /**
  * {@link enforceAgentRetrieveScope} for the current request's agent identity.
  * Returns `null` without reading the request context when the setting is off.
  */
-export function enforceCurrentAgentRetrieveScope(entityTypes: string[]): AgentRetrieveScope | null {
-  if (!isAgentRetrieveEnforcementEnabled()) return null;
+export function enforceCurrentAgentRetrieveScope(
+  entityTypes: string[],
+  options?: RetrieveScopeCallOptions
+): AgentRetrieveScope | null {
+  if (getAgentRetrieveMode() === "off") return null;
   return enforceAgentRetrieveScope(
     contextFromAgentIdentity(getCurrentAgentIdentity()),
-    entityTypes
+    entityTypes,
+    options
   );
+}
+
+/**
+ * Enforce-mode probe used before a per-read check: throws when the grant has
+ * no `retrieve` entry (fail closed, as every read would be refused). Returns
+ * the capability context when a grant scope binds the request in `enforce` or
+ * `audit` mode, else `null`. In audit mode it neither throws nor logs: the
+ * read's own {@link enforceAgentRetrieveScope} call makes and logs the
+ * decision.
+ */
+export function bindRetrieveContext(): AgentCapabilityContext | null {
+  const mode = getAgentRetrieveMode();
+  if (mode === "off") return null;
+  const ctx = contextFromAgentIdentity(getCurrentAgentIdentity());
+  const decision = decideAgentRetrieveScope(ctx, []);
+  if (!decision) return null;
+  if (decision.kind === "refuse" && mode === "enforce") throw decision.error;
+  return ctx;
 }
 
 /**

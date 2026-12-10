@@ -63,7 +63,7 @@ import { assertNoShadowedRoutes } from "./services/route_shadowing.js";
 import { StorePolicyDeniedError, StorePolicyUnavailableError } from "./services/instance_policy.js";
 import {
   AgentCapabilityError,
-  isAgentRetrieveEnforcementEnabled,
+  getAgentRetrieveMode,
   contextFromAgentIdentity,
   enforceAgentCapability,
 } from "./services/agent_capabilities.js";
@@ -298,9 +298,13 @@ import {
   filterEdgesToScope,
   narrowTraversalToScope,
   retrieveScopeIsTypeLimited,
+  runWithRetrieveAuditOperation,
   filterSourceIdsToScope,
 } from "./services/retrieve_capability.js";
-import { retrieveGateTargetForRequest } from "./shared/retrieve_scope_classification.js";
+import {
+  retrieveGateTargetForRequest,
+  retrieveRouteAuditLabel,
+} from "./shared/retrieve_scope_classification.js";
 import {
   EXACT_IDENTITY_REQUEST_MESSAGE,
   exactIdentityRequested,
@@ -2358,21 +2362,30 @@ app.use(aauthAdmission());
 // route, aliases included) needs a `"*"` retrieve entry on an admitted grant.
 // Callers without a grant are unaffected. With the setting off this returns
 // before reading the request context. Logs nothing.
+//
+// With NEOTOMA_ENFORCE_AGENT_RETRIEVE=audit the same decision is computed but
+// nothing is refused: a refusal enforce mode would have made is logged once
+// (src/services/retrieve_scope_audit.ts) and the request proceeds. The route's
+// operation id labels every audit line written while the request runs.
 app.use((req, res, next) => {
-  if (!isAgentRetrieveEnforcementEnabled()) return next();
+  const mode = getAgentRetrieveMode();
+  if (mode === "off") return next();
   const operationId = retrieveGateTargetForRequest(req.method, req.path);
-  if (!operationId) return next();
-  try {
-    enforceFullRetrieveScope(operationId);
-  } catch (error) {
-    if (error instanceof AgentCapabilityError) {
-      return res
-        .status(403)
-        .json(buildErrorEnvelope(error.code, error.message, error.toErrorEnvelope()));
+  const operation = mode === "audit" ? retrieveRouteAuditLabel(req.method, req.path) : null;
+  return runWithRetrieveAuditOperation({ operation }, () => {
+    if (!operationId) return next();
+    try {
+      enforceFullRetrieveScope(operationId);
+    } catch (error) {
+      if (error instanceof AgentCapabilityError) {
+        return res
+          .status(403)
+          .json(buildErrorEnvelope(error.code, error.message, error.toErrorEnvelope()));
+      }
+      return next(error);
     }
-    return next(error);
-  }
-  return next();
+    return next();
+  });
 });
 
 // MCP StreamableHTTP endpoint (GET, POST, DELETE)
@@ -8471,7 +8484,7 @@ app.get("/observations", async (req, res) => {
     // Opt-in agent-grant retrieve scope: a named entity must be covered;
     // otherwise the grant's types become the filter before the query runs.
     if (entityId) await enforceRetrieveForEntityIds([entityId], userId);
-    const retrieveScope = currentRetrieveScope();
+    const retrieveScope = currentRetrieveScope({ narrows: !entityId });
     const narrowedByCapability = retrieveScope?.kind === "types" && !entityId;
     if (retrieveScope?.kind === "types") {
       query = query.in("entity_type", retrieveScope.types);
@@ -11182,7 +11195,7 @@ app.post("/observations/query", async (req, res) => {
     // the query runs, so `total` matches the rows.
     if (entity_type) enforceRetrieveForEntityTypes([entity_type]);
     if (entity_id) await enforceRetrieveForEntityIds([entity_id], userId);
-    const retrieveScope = currentRetrieveScope();
+    const retrieveScope = currentRetrieveScope({ narrows: !entity_type && !entity_id });
     const narrowedByCapability = retrieveScope?.kind === "types" && !entity_type && !entity_id;
     if (retrieveScope?.kind === "types") {
       query = query.in("entity_type", retrieveScope.types);
@@ -11976,9 +11989,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
     // snapshots are all answered as recorded by the cutoff.
     if (hasAsOfCutoff({ at, at_ingested })) {
-      if (retrieveScopeIsTypeLimited()) {
-        enforceFullRetrieveScope("retrieve_related_entities with an as-of cutoff");
-      }
+      enforceFullRetrieveScope("retrieve_related_entities with an as-of cutoff");
       const result = await retrieveRelatedEntitiesAsOf(
         {
           entityId: entity_id,
@@ -12147,7 +12158,10 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
     // node returns observations of any type, so it needs a "*" grant.
     if (node_type === "entity") await enforceRetrieveForEntityIds([node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
-    const narrowEdges = node_type === "entity" && retrieveScopeIsTypeLimited();
+    // Consult the scope (which logs `would_narrow` in audit mode) only when the
+    // edge branch will run, so a read that returns no edges logs nothing.
+    const narrowEdges =
+      node_type === "entity" && include_relationships && retrieveScopeIsTypeLimited();
 
     if (node_type === "entity") {
       // Get entity
@@ -12295,6 +12309,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
 
           if (!srcError) {
             result.sources = sources || [];
+            // Reached only when sources were read and filtered above.
             if (retrieveScopeIsTypeLimited()) result.narrowed_by_capability = true;
           }
         }
@@ -15058,8 +15073,9 @@ export async function startHTTPServer() {
   // entities. If the legacy NEOTOMA_AGENT_CAPABILITIES_* env vars are
   // still set, fail fast with a structured pointer to the migration
   // command. See docs/subsystems/agent_attribution_integration.md.
-  const { assertNoLegacyCapabilityEnv, LegacyAgentCapabilityEnvError } =
+  const { assertNoLegacyCapabilityEnv, LegacyAgentCapabilityEnvError, announceAgentRetrieveMode } =
     await import("./services/agent_capabilities.js");
+  announceAgentRetrieveMode();
   try {
     assertNoLegacyCapabilityEnv();
   } catch (err) {
