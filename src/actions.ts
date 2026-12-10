@@ -4437,8 +4437,11 @@ export function routeAcceptsGuestPrincipal(req: Pick<express.Request, "method" |
 }
 
 /**
- * GET /entities/:id and its /observations, /relationships and /html reads: the
- * guest-capable routes that read one entity.
+ * GET /entities/:id and its /observations, /relationships and /html reads. A
+ * guest principal is stamped on all of them so the answer is uniform; the
+ * handlers of /observations and /relationships then refuse it
+ * (`refuseGuestEntityListRead`), and an admitted agent with no guest token
+ * reads all of them as its grant owner (`maybeStampAdmittedEntityReader`).
  */
 function routeIsEntityDetailRead(req: Pick<express.Request, "method" | "path">): boolean {
   if (req.method !== "GET") return false;
@@ -4981,102 +4984,6 @@ async function resolveGuestShareLinkEntityAccess(
   return { kind: "found", ...access, viaToken: false };
 }
 
-/**
- * Whether an entity is currently deleted, decided the same way as the entity
- * detail and HTML routes (see `getEntityWithProvenance`).
- */
-async function entityIsHiddenNow(entity: {
-  id: string;
-  user_id: string;
-  entity_type: string;
-}): Promise<boolean> {
-  const { isEntityHiddenNow } = await import("./services/current_state_reads.js");
-  const hidden = await isEntityHiddenNow(entity);
-  if (hidden !== undefined) return hidden;
-  const { isEntityDeleted } = await import("./services/deletion.js");
-  return isEntityDeleted(entity.id, entity.user_id);
-}
-
-type GuestEntityReadAccess =
-  | { kind: "not_found" }
-  | { kind: "found"; userId: string; entityType: string };
-
-/** Whether the owner's entity row records a merge into another entity. */
-async function entityIsMergedAway(entityId: string, userId: string): Promise<boolean> {
-  const { data, error } = await db
-    .from("entities")
-    .select("id, merged_to_entity_id")
-    .eq("id", entityId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  return Boolean((data as { merged_to_entity_id?: string | null } | null)?.merged_to_entity_id);
-}
-
-/**
- * Guest READ access for GET /entities/:id/observations and
- * GET /entities/:id/relationships. Access is decided by the policy-governed
- * resolver; a deleted or merged entity then answers `not_found`, as the entity
- * detail and HTML routes do. When the caller's token covers the entity,
- * deletion is reported before the type policy, matching the share-link routes;
- * a merge is reported before the type policy when the token names the entity,
- * exactly as `decideGuestEntityDetailRead` does. Otherwise both are reported
- * only after access is granted, so an entity the caller may not read never
- * answers differently for being deleted or merged. A merge redirect is never
- * followed: the decision is about the requested entity only.
- */
-async function resolveGuestEntityReadAccess(
-  principal: GuestPrincipal,
-  entityId: string
-): Promise<GuestEntityReadAccess> {
-  await assertValidGuestAccessToken(principal);
-  const token = principal.guestId.accessToken;
-  if (token) {
-    const { data: entity } = await db
-      .from("entities")
-      .select("id, entity_type, user_id, merged_to_entity_id")
-      .eq("id", entityId)
-      .maybeSingle();
-    const row = entity as {
-      id: string;
-      entity_type: string;
-      user_id: string;
-      merged_to_entity_id?: string | null;
-    } | null;
-    if (row) {
-      const check = await checkGuestTokenForEntity(
-        token,
-        entityId,
-        row,
-        await principalGuestGrant(principal)
-      );
-      if (check.state === "granted" && check.reason === "named" && row.merged_to_entity_id) {
-        return { kind: "not_found" };
-      }
-      if (check.state === "granted" && (await entityIsHiddenNow(row))) {
-        return { kind: "not_found" };
-      }
-    }
-  }
-  const access = await resolveGuestPolicyGovernedEntityAccess(principal, entityId);
-  if (await entityIsMergedAway(entityId, access.userId)) {
-    return { kind: "not_found" };
-  }
-  if (
-    await entityIsHiddenNow({
-      id: entityId,
-      user_id: access.userId,
-      entity_type: access.entityType,
-    })
-  ) {
-    return { kind: "not_found" };
-  }
-  return { kind: "found", ...access };
-}
-
-/** Upper bound on related entities evaluated for one guest expansion request. */
-export const GUEST_EXPANSION_MAX_RELATED_ENTITIES = 50;
-
 type GuestEntityDetailRead =
   | { kind: "readable"; entity: EntityWithProvenance }
   | { kind: "not_found" }
@@ -5084,8 +4991,7 @@ type GuestEntityDetailRead =
 
 /**
  * The single read decision for one entity and one guest caller, used by
- * GET /entities/:id, GET /entities/:id/html and related-entity expansion, so
- * they cannot differ. Access is resolved by `resolveGuestShareLinkEntityAccess`
+ * GET /entities/:id and GET /entities/:id/html, so they cannot differ. Access is resolved by `resolveGuestShareLinkEntityAccess`
  * (a token that names the entity, otherwise the type policy with the
  * submitter-scoped rules); a deleted or merged entity is `not_found` for every
  * caller. Whatever it returns as `readable` has `entity_id` equal to the
@@ -5132,42 +5038,19 @@ async function decideGuestEntityDetailRead(
 }
 
 /**
- * The related entities a guest caller may see expanded: exactly those for which
- * `decideGuestEntityDetailRead` answers `readable` with that same entity, owned
- * by the owner whose graph is being read. Applies to every guest caller (token
- * only, token with a signed identity, signed identity only). Every other
- * related entity keeps its relationship row but is not expanded.
+ * A guest link serves the current view of a record: `GET /entities/:id` and
+ * `GET /entities/:id/html`. The per-entity observation list and relationship
+ * list are for the owner and for an admitted agent that presents no guest
+ * token, so a guest principal (token as `access_token` or Bearer, or a signed
+ * identity with no matching grant) is answered here under every access mode.
  *
- * At most `GUEST_EXPANSION_MAX_RELATED_ENTITIES` related entities are evaluated
- * per request, in ascending id order; any beyond that bound are not expanded.
+ * A presented token is validated first, so an unknown, expired or revoked token
+ * answers 401 as on every other guest route. Every other guest then gets the
+ * same 403 whether or not the entity exists or the token names it.
  */
-async function relatedEntitiesReadableByGuest(
-  principal: GuestPrincipal,
-  ownerId: string,
-  relatedIds: string[]
-): Promise<Set<string>> {
-  const readable = new Set<string>();
-  if (relatedIds.length === 0) return readable;
-  // Only entities that exist in the owner's graph are considered.
-  const { data: rows, error } = await db
-    .from("entities")
-    .select("id, user_id")
-    .in("id", relatedIds);
-  if (error) throw error;
-  // Filter by owner here: with user_id in the WHERE clause the planner picks
-  // the user_id index and reads every entity of a single-user instance.
-  const candidates = ((rows ?? []) as Array<{ id: string; user_id: string }>)
-    .filter((row) => row.user_id === ownerId)
-    .map((row) => row.id)
-    .sort()
-    .slice(0, GUEST_EXPANSION_MAX_RELATED_ENTITIES);
-  for (const id of candidates) {
-    const decision = await decideGuestEntityDetailRead(principal, id);
-    if (decision.kind === "readable" && decision.entity.entity_id === id) {
-      readable.add(id);
-    }
-  }
-  return readable;
+async function refuseGuestEntityListRead(principal: GuestPrincipal): Promise<never> {
+  await assertValidGuestAccessToken(principal);
+  throw new GuestTokenScopeError();
 }
 
 // Inspector SPA shell — early content-negotiation handler. Registered BEFORE
@@ -6448,28 +6331,20 @@ app.get("/entities/:id/observations", async (req, res) => {
   try {
     const entityId = req.params.id;
     const principal = await resolveRoutePrincipal(req, ["user", "guest"]);
-    let userId: string;
+    // A guest link serves the current view only (GET /entities/:id and /html).
+    if (principal.kind === "guest") await refuseGuestEntityListRead(principal);
+    const userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
+    const { data: entity, error: entityError } = await db
+      .from("entities")
+      .select("id")
+      .eq("id", entityId)
+      .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
+      .single();
 
-    if (principal.kind === "guest") {
-      const access = await resolveGuestEntityReadAccess(principal, entityId);
-      if (access.kind === "not_found") {
-        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
-      }
-      userId = access.userId;
-    } else {
-      userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
-      const { data: entity, error: entityError } = await db
-        .from("entities")
-        .select("id")
-        .eq("id", entityId)
-        .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
-        .single();
-
-      if (entityError || !entity) {
-        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
-      }
-      await enforceRetrieveForEntityIds([entityId], userId);
+    if (entityError || !entity) {
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
+    await enforceRetrieveForEntityIds([entityId], userId);
 
     const limit = parseInt(req.query.limit as string) || 100;
     const offset = parseInt(req.query.offset as string) || 0;
@@ -6512,30 +6387,21 @@ app.get("/entities/:id/relationships", async (req, res) => {
   try {
     const entityId = req.params.id;
     const principal = await resolveRoutePrincipal(req, ["user", "guest"]);
-    let userId: string;
-    let bindingRefusalLogged = false;
+    // A guest link serves the current view only (GET /entities/:id and /html).
+    if (principal.kind === "guest") await refuseGuestEntityListRead(principal);
+    const userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
+    // A grant with no retrieve entry is refused whether or not the entity
+    // exists (enforce: 403; audit: one would_refuse line), before any lookup.
+    const bindingRefusalLogged = enforceRetrieveBinding();
+    const { data: entity, error: entityError } = await db
+      .from("entities")
+      .select("id")
+      .eq("id", entityId)
+      .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
+      .single();
 
-    if (principal.kind === "guest") {
-      const access = await resolveGuestEntityReadAccess(principal, entityId);
-      if (access.kind === "not_found") {
-        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
-      }
-      userId = access.userId;
-    } else {
-      userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
-      // A grant with no retrieve entry is refused whether or not the entity
-      // exists (enforce: 403; audit: one would_refuse line), before any lookup.
-      bindingRefusalLogged = enforceRetrieveBinding();
-      const { data: entity, error: entityError } = await db
-        .from("entities")
-        .select("id")
-        .eq("id", entityId)
-        .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
-        .single();
-
-      if (entityError || !entity) {
-        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
-      }
+    if (entityError || !entity) {
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
 
     // Opt-in agent-grant retrieve scope: the named entity must be covered,
@@ -6600,32 +6466,14 @@ app.get("/entities/:id/relationships", async (req, res) => {
       }
       if (relatedIds.size > 0) {
         const idsArr = Array.from(relatedIds);
-        // A guest caller sees expanded content only for related entities it
-        // could read through GET /entities/:id. The others keep their
-        // relationship rows and an entry with no name, type or snapshot.
-        let expandIds = idsArr;
-        if (principal.kind === "guest") {
-          const readable = await relatedEntitiesReadableByGuest(principal, userId, idsArr);
-          expandIds = idsArr.filter((id) => readable.has(id));
-        }
-        const [snapshotsResult, entitiesResult] =
-          expandIds.length > 0
-            ? await Promise.all([
-                db
-                  .from("entity_snapshots")
-                  .select("*")
-                  .in("entity_id", expandIds)
-                  .eq("user_id", userId),
-                db
-                  .from("entities")
-                  .select("id, canonical_name, entity_type")
-                  .in("id", expandIds)
-                  .eq("user_id", userId),
-              ])
-            : [
-                { data: [] as any[], error: null },
-                { data: [] as any[], error: null },
-              ];
+        const [snapshotsResult, entitiesResult] = await Promise.all([
+          db.from("entity_snapshots").select("*").in("entity_id", idsArr).eq("user_id", userId),
+          db
+            .from("entities")
+            .select("id, canonical_name, entity_type")
+            .in("id", idsArr)
+            .eq("user_id", userId),
+        ]);
 
         // Merge snapshot + entity rows so callers always get canonical_name
         // and entity_type even when the snapshot row is missing.
