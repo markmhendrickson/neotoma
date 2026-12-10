@@ -17,7 +17,10 @@
  */
 
 import { db } from "../db.js";
-import { resolveAttachmentTarget } from "./attachment_resolution.js";
+import {
+  MAX_ATTACHMENT_RESOLUTION_DEPTH,
+  resolveAttachmentTarget,
+} from "./attachment_resolution.js";
 import {
   bindRetrieveContext,
   enforceAgentRetrieveScope,
@@ -252,6 +255,123 @@ export async function entityTypesById(ids: string[], userId: string): Promise<Ma
     }
   }
   return out;
+}
+
+type TypesScope = AgentRetrieveScope & { kind: "types" };
+
+/** A query builder that can keep rows by the type of the entity a column names. */
+type ScopedEntityQuery<Q> = {
+  inScopedEntityIds(column: string, userId: string, types: string[], maxDepth: number): Q;
+};
+
+/**
+ * The type-limited scope a list read narrows to, or `null` when it does not
+ * narrow (no bound grant, a `"*"` grant, or audit mode, which logs
+ * `would_narrow` instead). Call once per read and pass the result to
+ * {@link narrowQueryToScope} for each query of that read (rows and count), so
+ * audit writes one line. `operation` labels the audit line where no ambient
+ * label exists (MCP resource reads).
+ */
+export function narrowingScopeForList(operation?: string): TypesScope | null {
+  const scope = currentRetrieveScope({ narrows: true, operation });
+  return scope?.kind === "types" ? scope : null;
+}
+
+/**
+ * Narrow a query so every listed column names an entity of an allowed type
+ * (merge chains followed, an id that resolves to nothing excluded, a NULL
+ * column excluded: fail closed). The filter is part of the query, so totals
+ * and pages describe the narrowed rows. With `scope` null the query is returned
+ * unchanged.
+ */
+export function narrowQueryToScope<Q extends ScopedEntityQuery<Q>>(
+  query: Q,
+  scope: TypesScope | null,
+  columns: string[],
+  userId: string
+): Q {
+  if (!scope) return query;
+  let narrowed = query;
+  for (const column of columns) {
+    narrowed = narrowed.inScopedEntityIds(
+      column,
+      userId,
+      scope.types,
+      MAX_ATTACHMENT_RESOLUTION_DEPTH
+    );
+  }
+  return narrowed;
+}
+
+/**
+ * The subset of `ids` the scope allows, by the same rule as
+ * {@link narrowQueryToScope}. For rows already held in memory (an as-of replay)
+ * that are filtered before `total` and paging are computed.
+ */
+export async function entityIdsAllowedByScope(
+  ids: Array<string | null | undefined>,
+  scope: TypesScope,
+  userId: string
+): Promise<Set<string>> {
+  const unique = Array.from(
+    new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0))
+  );
+  const allowed = new Set<string>();
+  for (let i = 0; i < unique.length; i += 500) {
+    const query = db
+      .from("entities")
+      .select("id")
+      .eq("user_id", userId)
+      .in("id", unique.slice(i, i + 500));
+    const { data, error } = await narrowQueryToScope(query, scope, ["id"], userId);
+    if (error) throw error;
+    for (const row of (data ?? []) as Array<{ id: string }>) allowed.add(row.id);
+  }
+  return allowed;
+}
+
+/** Keep the relationship rows whose two endpoints the scope allows. */
+export async function filterRelationshipRowsToScope<E extends Edge>(
+  rows: E[],
+  scope: TypesScope | null,
+  userId: string
+): Promise<E[]> {
+  if (!scope) return rows;
+  const allowed = await entityIdsAllowedByScope(
+    rows.flatMap((row) => [row.source_entity_id, row.target_entity_id]),
+    scope,
+    userId
+  );
+  return rows.filter(
+    (row) => allowed.has(row.source_entity_id) && allowed.has(row.target_entity_id)
+  );
+}
+
+/**
+ * Read of one named event (timeline event): the event's entity is checked as
+ * a named entity is, merge chain included. An event with no entity, or whose
+ * entity does not resolve, has no type to check and needs a `"*"` retrieve
+ * entry (fail closed). `operation` names the read in the refusal text.
+ */
+export async function enforceRetrieveForEventEntity(
+  entityId: string | null | undefined,
+  userId: string,
+  operation: string
+): Promise<void> {
+  if (!boundRetrieveContext()) return;
+  if (!entityId) {
+    enforceFullRetrieveScope(operation);
+    return;
+  }
+  await enforceRetrieveForEntityIds([entityId], userId);
+  const { data, error } = await db
+    .from("entities")
+    .select("id")
+    .eq("id", entityId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) enforceFullRetrieveScope(operation);
 }
 
 /**

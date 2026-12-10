@@ -568,12 +568,12 @@ describe("agent grant retrieve scope: audit mode", () => {
   describe("a full-scope read under a limited grant", () => {
     const G = "retrieve-task";
 
-    it("REST relationship list: enforce 403, audit 200 with a would_refuse line", async () => {
+    it("REST source list: enforce 403, audit 200 with a would_refuse line", async () => {
       mode("1");
-      expectRest403(await get("/relationships", G));
+      expectRest403(await get("/sources", G));
 
       mode("audit");
-      const res = await get("/relationships", G);
+      const res = await get("/sources", G);
       expect(res.status).toBe(200);
       expect(res.body.error_code).not.toBe("capability_denied");
       const lines = auditLines();
@@ -583,10 +583,10 @@ describe("agent grant retrieve scope: audit mode", () => {
         entity_types: ["*"],
         allowed_types: ["task"],
       });
-      expect(lines[0].operation).not.toMatch(/\/relationships\/|ent_/);
+      expect(lines[0].operation).not.toMatch(/\/sources\/|ent_/);
 
       mode(undefined);
-      expect((await get("/relationships", G)).status).toBe(200);
+      expect((await get("/sources", G)).status).toBe(200);
       expect(auditLines()).toEqual([]);
     });
 
@@ -606,16 +606,16 @@ describe("agent grant retrieve scope: audit mode", () => {
     it("MCP tool, resource and the as-of read: enforce refuses, audit allows and logs", async () => {
       const asOf = { entity_id: hubId, at: new Date().toISOString() };
       mode("1");
-      expect(
-        await capture(() => dispatched("list_relationships", { entity_id: hubId }, G))
-      ).toBeInstanceOf(AgentCapabilityError);
+      expect(await capture(() => dispatched("list_interpretations", {}, G))).toBeInstanceOf(
+        AgentCapabilityError
+      );
       expect(await capture(() => resource("neotoma://sources", G))).toBeInstanceOf(
         AgentCapabilityError
       );
       expectRest403(await post("/retrieve_related_entities", asOf, G));
 
       mode("audit");
-      await dispatched("list_relationships", { entity_id: hubId }, G);
+      await dispatched("list_interpretations", {}, G);
       await resource("neotoma://sources", G);
       const related = await post("/retrieve_related_entities", asOf, G);
       expect(related.body.error_code).not.toBe("capability_denied");

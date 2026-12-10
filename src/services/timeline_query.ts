@@ -1,4 +1,6 @@
 import { db } from "../db.js";
+import type { AgentRetrieveScope } from "./agent_capabilities.js";
+import { narrowQueryToScope } from "./retrieve_capability.js";
 
 type DbError = {
   message?: string;
@@ -32,6 +34,12 @@ export interface ListTimelineEventsForUserParams {
   limit?: number;
   offset?: number;
   orderBy?: string;
+  /**
+   * A type-limited retrieve scope (`narrowingScopeForList()`): only events whose
+   * entity has an allowed type are counted and returned. An event with no entity
+   * is excluded. Omit for no narrowing.
+   */
+  retrieveScope?: (AgentRetrieveScope & { kind: "types" }) | null;
 }
 
 export interface ListTimelineEventsForUserResult {
@@ -39,6 +47,8 @@ export interface ListTimelineEventsForUserResult {
   total: number;
   limit: number;
   offset: number;
+  /** Present (`true`) only when the list was narrowed to the retrieve scope. */
+  narrowed_by_capability?: true;
 }
 
 function normalizeOrderBy(orderBy: string | undefined): TimelineOrderBy {
@@ -74,6 +84,8 @@ export async function listTimelineEventsForUser(
   if (params.entityId) {
     query = query.eq("entity_id", params.entityId);
   }
+
+  query = narrowQueryToScope(query, params.retrieveScope ?? null, ["entity_id"], userId);
 
   const { data, error, count } = await query
     .order(orderByColumn, { ascending: false })
@@ -113,6 +125,7 @@ export async function listTimelineEventsForUser(
     total: count || 0,
     limit,
     offset,
+    ...(params.retrieveScope ? { narrowed_by_capability: true as const } : {}),
   };
 }
 

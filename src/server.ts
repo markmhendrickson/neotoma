@@ -106,8 +106,11 @@ import {
   enforceRetrieveForEntityIds,
   enforceRetrieveForEntityTypes,
   filterEdgesToScope,
+  filterRelationshipRowsToScope,
   isRetrieveScopeBound,
+  narrowQueryToScope,
   narrowTraversalToScope,
+  narrowingScopeForList,
   runWithRetrieveAuditOperation,
 } from "./services/retrieve_capability.js";
 import {
@@ -1825,8 +1828,17 @@ export class NeotomaServer {
     const parsed = schema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     const { listRecentRecordActivity } = await import("./services/recent_record_activity.js");
-    const result = await listRecentRecordActivity(userId, parsed.limit, parsed.offset);
-    return this.buildTextResponse(result);
+    // Opt-in agent-grant retrieve scope: only rows whose entity (or, for an
+    // edge, both endpoints) has an allowed type, applied before paging.
+    const retrieveScope = narrowingScopeForList();
+    const result = await listRecentRecordActivity(userId, {
+      limit: parsed.limit,
+      offset: parsed.offset,
+      ...(retrieveScope ? { retrieveScopeTypes: retrieveScope.types } : {}),
+    });
+    return this.buildTextResponse(
+      retrieveScope ? { ...result, narrowed_by_capability: true } : result
+    );
   }
 
   private async npmCheckUpdate(
@@ -3439,6 +3451,12 @@ export class NeotomaServer {
           await runWithRetrieveAuditOperation({ operation: "resources/read" }, async () => {
             if (!resourceClass || resourceClass === "read_full_scope") {
               enforceFullRetrieveScope(`resources/read ${parsed.type}`);
+            } else if (resourceClass === "read_scoped") {
+              // The handler narrows its list to the grant's types; a named
+              // entity (the relationships of one entity) is checked here.
+              if (parsed.entityId) {
+                await enforceRetrieveForEntityIds([parsed.entityId], this.getAuthenticatedUserId());
+              }
             } else if (resourceClass === "read_entity") {
               if (parsed.entityId) {
                 await enforceRetrieveForEntityIds([parsed.entityId], this.getAuthenticatedUserId());
@@ -4445,8 +4463,13 @@ export class NeotomaServer {
     const asOf = { at: parsed.at, at_ingested: parsed.at_ingested };
     const asOfActive = hasAsOfCutoff(asOf);
 
+    // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
+    // allowed type, applied before `total` and paging.
+    const retrieveScope = narrowingScopeForList();
+    const relationshipColumns = ["source_entity_id", "target_entity_id"];
+
     if (asOfActive) {
-      const rows = await listRelationshipsAsOf(
+      const replayed = await listRelationshipsAsOf(
         {
           userId,
           entityId: parsed.entity_id,
@@ -4458,6 +4481,7 @@ export class NeotomaServer {
         },
         asOf
       );
+      const rows = await filterRelationshipRowsToScope(replayed, retrieveScope, userId);
       if (useDirectionalEntityIdPath) {
         // Tag each row with the side it was matched on, as the live path does
         // (a self-edge matches both sides under direction "both").
@@ -4497,7 +4521,12 @@ export class NeotomaServer {
         query = query.eq("relationship_type", parsed.relationship_type);
       }
 
-      const { data, error } = await query;
+      const { data, error } = await narrowQueryToScope(
+        query,
+        retrieveScope,
+        relationshipColumns,
+        userId
+      );
       if (!error && data) {
         relationships.push(...data.map((r: any) => decorate(r)));
       }
@@ -4520,7 +4549,12 @@ export class NeotomaServer {
           outboundQuery = outboundQuery.eq("relationship_type", parsed.relationship_type);
         }
 
-        const { data: outbound, error: outboundError } = await outboundQuery;
+        const { data: outbound, error: outboundError } = await narrowQueryToScope(
+          outboundQuery,
+          retrieveScope,
+          relationshipColumns,
+          userId
+        );
 
         if (!outboundError && outbound) {
           relationships.push(...outbound.map((r: any) => decorate(r, "outbound")));
@@ -4543,7 +4577,12 @@ export class NeotomaServer {
           inboundQuery = inboundQuery.eq("relationship_type", parsed.relationship_type);
         }
 
-        const { data: inbound, error: inboundError } = await inboundQuery;
+        const { data: inbound, error: inboundError } = await narrowQueryToScope(
+          inboundQuery,
+          retrieveScope,
+          relationshipColumns,
+          userId
+        );
 
         if (!inboundError && inbound) {
           relationships.push(...inbound.map((r: any) => decorate(r, "inbound")));
@@ -4580,6 +4619,7 @@ export class NeotomaServer {
       limit: parsed.limit,
       offset: parsed.offset,
       ...(asOfActive ? { as_of: asOfEcho(asOf) } : {}),
+      ...(retrieveScope ? { narrowed_by_capability: true } : {}),
     });
   }
 
@@ -4811,7 +4851,16 @@ export class NeotomaServer {
     const parsed = TimelineEventsRequestSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId();
 
-    let query = db.from("timeline_events").select("*").eq("user_id", userId);
+    // Opt-in agent-grant retrieve scope: only events whose entity has an
+    // allowed type, applied to the rows and the count alike.
+    const retrieveScope = narrowingScopeForList();
+
+    let query = narrowQueryToScope(
+      db.from("timeline_events").select("*").eq("user_id", userId),
+      retrieveScope,
+      ["entity_id"],
+      userId
+    );
 
     if (parsed.event_type) {
       query = query.eq("event_type", parsed.event_type);
@@ -4830,13 +4879,18 @@ export class NeotomaServer {
     }
 
     // Get total count
-    let countQuery = db
-      .from("timeline_events")
-      .select("*", {
-        count: "exact",
-        head: true,
-      })
-      .eq("user_id", userId);
+    let countQuery = narrowQueryToScope(
+      db
+        .from("timeline_events")
+        .select("*", {
+          count: "exact",
+          head: true,
+        })
+        .eq("user_id", userId),
+      retrieveScope,
+      ["entity_id"],
+      userId
+    );
 
     if (parsed.event_type) {
       countQuery = countQuery.eq("event_type", parsed.event_type);
@@ -4900,6 +4954,7 @@ export class NeotomaServer {
     const total = count ?? 0;
     const eventList = events || [];
     const result: Record<string, unknown> = { events: eventList, total };
+    if (retrieveScope) result.narrowed_by_capability = true;
     if (parsed.event_type && eventList.length === 0) {
       result.message = `No timeline events found for event_type: "${parsed.event_type}". The type may not exist or have no events yet.`;
     }
@@ -10130,13 +10185,20 @@ export class NeotomaServer {
    */
   private async handleEntityRelationships(entityId: string): Promise<any> {
     const userId = this.getAuthenticatedUserId();
+    const retrieveScope = narrowingScopeForList("resources/read");
+    const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
     // Get outbound relationships
-    const { data: outbound, error: outError } = await db
-      .from("relationship_snapshots")
-      .select("*")
-      .eq("source_entity_id", entityId)
-      .eq("user_id", userId);
+    const { data: outbound, error: outError } = await narrowQueryToScope(
+      db
+        .from("relationship_snapshots")
+        .select("*")
+        .eq("source_entity_id", entityId)
+        .eq("user_id", userId),
+      retrieveScope,
+      relationshipColumns,
+      userId
+    );
 
     if (outError) {
       throw new McpError(
@@ -10146,11 +10208,16 @@ export class NeotomaServer {
     }
 
     // Get inbound relationships
-    const { data: inbound, error: inError } = await db
-      .from("relationship_snapshots")
-      .select("*")
-      .eq("target_entity_id", entityId)
-      .eq("user_id", userId);
+    const { data: inbound, error: inError } = await narrowQueryToScope(
+      db
+        .from("relationship_snapshots")
+        .select("*")
+        .eq("target_entity_id", entityId)
+        .eq("user_id", userId),
+      retrieveScope,
+      relationshipColumns,
+      userId
+    );
 
     if (inError) {
       throw new McpError(
@@ -10166,6 +10233,7 @@ export class NeotomaServer {
       inbound_relationships: inbound || [],
       total_outbound: outbound?.length || 0,
       total_inbound: inbound?.length || 0,
+      ...(retrieveScope ? { narrowed_by_capability: true } : {}),
       uri: `neotoma://entity/${entityId}/relationships`,
     };
   }
@@ -10190,14 +10258,19 @@ export class NeotomaServer {
       // Apply query parameters
       const limit = queryParams?.limit || 1000;
       const offset = queryParams?.offset || 0;
+      const retrieveScope = narrowingScopeForList("resources/read");
 
-      let query = db
-        .from("timeline_events")
-        .select("*")
-        .eq("user_id", userId)
-        .gte("event_timestamp", startDate)
-        .lt("event_timestamp", endDate)
-        .order("event_timestamp", { ascending: false });
+      let query = narrowQueryToScope(
+        db
+          .from("timeline_events")
+          .select("*")
+          .eq("user_id", userId)
+          .gte("event_timestamp", startDate)
+          .lt("event_timestamp", endDate),
+        retrieveScope,
+        ["entity_id"],
+        userId
+      ).order("event_timestamp", { ascending: false });
 
       if (offset > 0) {
         query = query.range(offset, offset + limit - 1);
@@ -10212,12 +10285,17 @@ export class NeotomaServer {
       }
 
       // Get total count
-      const { count, error: countError } = await db
-        .from("timeline_events")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", userId)
-        .gte("event_timestamp", startDate)
-        .lt("event_timestamp", endDate);
+      const { count, error: countError } = await narrowQueryToScope(
+        db
+          .from("timeline_events")
+          .select("*", { count: "exact", head: true })
+          .eq("user_id", userId)
+          .gte("event_timestamp", startDate)
+          .lt("event_timestamp", endDate),
+        retrieveScope,
+        ["entity_id"],
+        userId
+      );
 
       if (countError) {
         logger.warn("Failed to count timeline events:", countError);
@@ -10230,6 +10308,7 @@ export class NeotomaServer {
         events: events || [],
         total: count || 0,
         returned: (events || []).length,
+        ...(retrieveScope ? { narrowed_by_capability: true } : {}),
         has_more: (count || 0) > (events || []).length,
         last_updated:
           events && events.length > 0 ? events[0].event_timestamp : new Date().toISOString(),
@@ -10275,13 +10354,19 @@ export class NeotomaServer {
       // Apply query parameters
       const limit = queryParams?.limit || 1000;
       const offset = queryParams?.offset || 0;
+      const retrieveScope = narrowingScopeForList("resources/read");
 
-      let query = db
-        .from("timeline_events")
-        .select("*")
-        .eq("user_id", userId)
-        .gte("event_timestamp", startDate)
-        .lt("event_timestamp", endDate);
+      let query = narrowQueryToScope(
+        db
+          .from("timeline_events")
+          .select("*")
+          .eq("user_id", userId)
+          .gte("event_timestamp", startDate)
+          .lt("event_timestamp", endDate),
+        retrieveScope,
+        ["entity_id"],
+        userId
+      );
 
       query = query.order("event_timestamp", { ascending: false });
 
@@ -10298,12 +10383,17 @@ export class NeotomaServer {
       }
 
       // Get total count
-      const { count, error: countError } = await db
-        .from("timeline_events")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", userId)
-        .gte("event_timestamp", startDate)
-        .lt("event_timestamp", endDate);
+      const { count, error: countError } = await narrowQueryToScope(
+        db
+          .from("timeline_events")
+          .select("*", { count: "exact", head: true })
+          .eq("user_id", userId)
+          .gte("event_timestamp", startDate)
+          .lt("event_timestamp", endDate),
+        retrieveScope,
+        ["entity_id"],
+        userId
+      );
 
       if (countError) {
         logger.warn("Failed to count timeline events:", countError);
@@ -10317,6 +10407,7 @@ export class NeotomaServer {
         events: events || [],
         total: count || 0,
         returned: (events || []).length,
+        ...(retrieveScope ? { narrowed_by_capability: true } : {}),
         has_more: (count || 0) > (events || []).length,
         last_updated:
           events && events.length > 0 ? events[0].event_timestamp : new Date().toISOString(),
@@ -10481,6 +10572,8 @@ export class NeotomaServer {
       const sortField = queryParams?.sort || "last_observation_at";
       const sortOrder = queryParams?.order === "asc";
       const relationshipTypeFilter = queryParams?.relationship_type;
+      const retrieveScope = narrowingScopeForList("resources/read");
+      const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
       let query = db
         .from("relationship_snapshots")
@@ -10492,6 +10585,7 @@ export class NeotomaServer {
       if (relationshipTypeFilter) {
         query = query.eq("relationship_type", relationshipTypeFilter);
       }
+      query = narrowQueryToScope(query, retrieveScope, relationshipColumns, userId);
 
       query = query.order(sortField, { ascending: sortOrder });
 
@@ -10516,6 +10610,7 @@ export class NeotomaServer {
       if (relationshipTypeFilter) {
         countQuery = countQuery.eq("relationship_type", relationshipTypeFilter);
       }
+      countQuery = narrowQueryToScope(countQuery, retrieveScope, relationshipColumns, userId);
 
       const { count, error: countError } = await countQuery;
 
@@ -10529,6 +10624,7 @@ export class NeotomaServer {
         relationships: relationships || [],
         total: count || 0,
         returned: (relationships || []).length,
+        ...(retrieveScope ? { narrowed_by_capability: true } : {}),
         has_more: (count || 0) > (relationships || []).length,
         last_updated:
           relationships && relationships.length > 0
@@ -10572,14 +10668,21 @@ export class NeotomaServer {
       const offset = queryParams?.offset || 0;
       const sortField = queryParams?.sort || "last_observation_at";
       const sortOrder = queryParams?.order === "asc";
+      const retrieveScope = narrowingScopeForList("resources/read");
+      const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
-      let query = db
-        .from("relationship_snapshots")
-        .select(
-          "relationship_key, relationship_type, source_entity_id, target_entity_id, snapshot, computed_at, last_observation_at"
-        )
-        .eq("user_id", userId)
-        .eq("relationship_type", relationshipType);
+      let query = narrowQueryToScope(
+        db
+          .from("relationship_snapshots")
+          .select(
+            "relationship_key, relationship_type, source_entity_id, target_entity_id, snapshot, computed_at, last_observation_at"
+          )
+          .eq("user_id", userId)
+          .eq("relationship_type", relationshipType),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      );
 
       query = query.order(sortField, { ascending: sortOrder });
 
@@ -10596,11 +10699,16 @@ export class NeotomaServer {
       }
 
       // Get total count for this type
-      const countQuery = db
-        .from("relationship_snapshots")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", userId)
-        .eq("relationship_type", relationshipType);
+      const countQuery = narrowQueryToScope(
+        db
+          .from("relationship_snapshots")
+          .select("*", { count: "exact", head: true })
+          .eq("user_id", userId)
+          .eq("relationship_type", relationshipType),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      );
 
       const { count, error: countError } = await countQuery;
 
@@ -10615,6 +10723,7 @@ export class NeotomaServer {
         relationships: relationships || [],
         total: count || 0,
         returned: (relationships || []).length,
+        ...(retrieveScope ? { narrowed_by_capability: true } : {}),
         has_more: (count || 0) > (relationships || []).length,
         last_updated:
           relationships && relationships.length > 0

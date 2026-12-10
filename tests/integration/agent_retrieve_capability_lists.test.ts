@@ -1,0 +1,882 @@
+/**
+ * Relationship, timeline and recent-change lists under the agent-grant retrieve
+ * scope (`NEOTOMA_ENFORCE_AGENT_RETRIEVE`). A type-limited grant used to be
+ * refused on these reads; they now narrow to the grant's types inside the query,
+ * so `total` and paging describe the narrowed rows:
+ *
+ *   - a relationship qualifies only when BOTH endpoints have an allowed type;
+ *   - a timeline event only when its entity has an allowed type;
+ *   - a recent-change row only when its entity (or both edge endpoints) has one.
+ *
+ * Anything that cannot be resolved is excluded: an endpoint whose entity row is
+ * gone, an event with no entity, an id merged away into an entity of another
+ * type. Each read is exercised through REST and through MCP (tools and
+ * resources), in enforce, audit and off mode, for a one-type grant, a `*` grant,
+ * a grant with no `retrieve` entry and an unsigned caller.
+ *
+ * Agent admission is injected the way agent_retrieve_capability_audit.test.ts
+ * does it: the AAuth verifier and the grant lookup are mocked.
+ */
+
+import { randomBytes, randomUUID } from "node:crypto";
+import { createServer, type Server } from "node:http";
+import type { NextFunction, Request, Response } from "express";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const GRANT_HEADER = "x-test-retrieve-lists-grant";
+const THUMBPRINT_PREFIX = "tp-retrieve-lists-";
+const SETTING = "NEOTOMA_ENFORCE_AGENT_RETRIEVE";
+const AUDIT_EVENT = "retrieve_scope_audit";
+
+const GRANTS = vi.hoisted(
+  (): Record<string, Array<{ op: string; entity_types: string[] }>> => ({
+    "retrieve-task": [
+      { op: "store", entity_types: ["*"] },
+      { op: "retrieve", entity_types: ["task"] },
+    ],
+    "no-retrieve": [{ op: "store", entity_types: ["*"] }],
+    "retrieve-star": [{ op: "retrieve", entity_types: ["*"] }],
+  })
+);
+
+vi.mock("../../src/middleware/aauth_verify.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../src/middleware/aauth_verify.js")>();
+  return {
+    ...original,
+    aauthVerify: () => (req: Request, _res: Response, next: NextFunction) => {
+      const grant = req.headers[GRANT_HEADER];
+      if (typeof grant === "string") {
+        (req as Request & { aauth?: unknown }).aauth = {
+          verified: true,
+          publicKey: '{"kty":"EC"}',
+          thumbprint: `${THUMBPRINT_PREFIX}${grant}`,
+          algorithm: "ES256",
+          sub: "reader@swarm.test",
+          iss: "https://swarm.test",
+        };
+      }
+      next();
+    },
+  };
+});
+
+vi.mock("../../src/services/aauth_admission.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../src/services/aauth_admission.js")>();
+  const { LOCAL_DEV_USER_ID: owner } = await import("../../src/services/local_auth.js");
+  return {
+    ...original,
+    admitFromAAuthContext: async (ctx: { verified?: boolean; thumbprint?: string } | null) => {
+      if (!ctx?.verified) return { admitted: false, reason: "not_signed" };
+      const key = (ctx.thumbprint ?? "").slice(THUMBPRINT_PREFIX.length);
+      const capabilities = GRANTS[key];
+      if (!capabilities) return { admitted: false, reason: "no_match" };
+      return {
+        admitted: true,
+        reason: "admitted",
+        user_id: owner,
+        grant_id: `ent_test_retrieve_lists_${key}`,
+        agent_label: `retrieve lists ${key}`,
+        capabilities,
+      };
+    },
+  };
+});
+
+import { app } from "../../src/actions.js";
+import { db } from "../../src/db.js";
+import { NeotomaServer } from "../../src/server.js";
+import {
+  AgentCapabilityError,
+  type AgentCapabilityEntry,
+} from "../../src/services/agent_capabilities.js";
+import type { AgentIdentity } from "../../src/crypto/agent_identity.js";
+import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
+import { runWithRequestContext } from "../../src/services/request_context.js";
+import { resetRetrieveScopeAudit } from "../../src/services/retrieve_scope_audit.js";
+import { logger } from "../../src/utils/logger.js";
+
+const USER_ID = LOCAL_DEV_USER_ID;
+const G = "retrieve-task";
+
+type ToolResult = { content: Array<{ text: string }> };
+type Body = Record<string, unknown>;
+type Row = Record<string, string>;
+type AuditLine = {
+  event: string;
+  operation: string | null;
+  tool: string | null;
+  outcome: "would_refuse" | "would_narrow";
+  allowed_types: string[];
+};
+
+function runAsGrant<T>(grant: string, fn: () => Promise<T>): Promise<T> {
+  const agentIdentity: AgentIdentity = {
+    sub: "reader@swarm.test",
+    iss: "https://swarm.test",
+    thumbprint: `${THUMBPRINT_PREFIX}${grant}`,
+    algorithm: "ES256",
+    publicKey: '{"kty":"EC"}',
+    tier: "software",
+  };
+  return runWithRequestContext(
+    {
+      agentIdentity,
+      attributionDecision: null,
+      aauthAdmission: {
+        admitted: true,
+        reason: "admitted",
+        user_id: USER_ID,
+        grant_id: `ent_test_retrieve_lists_${grant}`,
+        agent_label: `retrieve lists ${grant}`,
+        capabilities: GRANTS[grant] as AgentCapabilityEntry[],
+      },
+    },
+    fn
+  ) as Promise<T>;
+}
+
+describe("agent grant retrieve scope: relationship, timeline and recent-change lists", () => {
+  let httpServer: Server;
+  let baseUrl: string;
+  let mcp: NeotomaServer;
+  let previousSetting: string | undefined;
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+  const createdEntityIds: string[] = [];
+  const eventIds: string[] = [];
+  let sourceId: string;
+  let tag: string;
+  let eventType: string;
+  // Allowed (task) entities and the ones that must never surface.
+  let t1: string;
+  let t2: string;
+  let hub: string;
+  let contact: string;
+  let ghost: string; // a task whose entity row is deleted: an unresolvable endpoint
+  let mergedToContact: string; // task merged into a contact: the chain has a disallowed type
+  let mergedToTask: string; // task merged into a task: the chain is allowed
+  const ev: Record<string, string> = {};
+  const key = (source: string, target: string) => `REFERS_TO:${source}:${target}`;
+
+  async function request(method: "GET" | "POST", path: string, body?: Body, grant?: string) {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: {
+        ...(body ? { "content-type": "application/json" } : {}),
+        ...(grant ? { [GRANT_HEADER]: grant } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const text = await res.text();
+    let json: Body = {};
+    try {
+      json = JSON.parse(text) as Body;
+    } catch {
+      json = { raw: text };
+    }
+    return { status: res.status, body: json };
+  }
+  const get = (path: string, grant?: string) => request("GET", path, undefined, grant);
+  const post = (path: string, body: Body, grant?: string) => request("POST", path, body, grant);
+
+  /** Through `executeTool`, as the MCP transport does (adds the tool-name label). */
+  function dispatched(name: string, args: Body, grant?: string): Promise<ToolResult> {
+    const call = () =>
+      (
+        mcp as unknown as { executeTool: (n: string, a: unknown) => Promise<ToolResult> }
+      ).executeTool(name, args);
+    return grant ? runAsGrant(grant, call) : call();
+  }
+  const tool = async (name: string, args: Body, grant?: string): Promise<Body> =>
+    JSON.parse((await dispatched(name, args, grant)).content[0].text) as Body;
+
+  async function resource(uri: string, grant?: string): Promise<Body> {
+    const handlers = (
+      mcp as unknown as {
+        mcpServer: {
+          server: {
+            _requestHandlers: Map<
+              string,
+              (request: {
+                method: string;
+                params: { uri: string };
+              }) => Promise<{ contents: Array<{ text: string }> }>
+            >;
+          };
+        };
+      }
+    ).mcpServer.server._requestHandlers;
+    const handler = handlers.get("resources/read");
+    if (!handler) throw new Error("resources/read handler not registered");
+    const call = () => handler({ method: "resources/read", params: { uri } });
+    const result = await (grant ? runAsGrant(grant, call) : call());
+    return JSON.parse(result.contents[0].text) as Body;
+  }
+
+  async function capture(fn: () => Promise<unknown>): Promise<unknown> {
+    try {
+      await fn();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  function expectRest403(res: { status: number; body: Body }) {
+    expect(res.status).toBe(403);
+    expect(res.body.error_code).toBe("capability_denied");
+    expect((res.body.details as Body).op).toBe("retrieve");
+  }
+
+  function auditLines(): AuditLine[] {
+    const lines: AuditLine[] = [];
+    for (const call of warnSpy.mock.calls) {
+      for (const arg of call) {
+        if (typeof arg !== "string") continue;
+        const start = arg.indexOf("{");
+        if (start < 0) continue;
+        try {
+          const parsed = JSON.parse(arg.slice(start)) as AuditLine;
+          if (parsed.event === AUDIT_EVENT) lines.push(parsed);
+        } catch {
+          // not a JSON log line
+        }
+      }
+    }
+    return lines;
+  }
+  function rawAuditText(): string {
+    return warnSpy.mock.calls
+      .flat()
+      .filter((a): a is string => typeof a === "string" && a.includes(AUDIT_EVENT))
+      .join("\n");
+  }
+  function mode(value: string | undefined): void {
+    if (value === undefined) delete process.env[SETTING];
+    else process.env[SETTING] = value;
+    warnSpy.mockClear();
+    resetRetrieveScopeAudit();
+  }
+
+  const endpointsOf = (rows: unknown): string[] =>
+    (rows as Row[]).map((r) => `${r.source_entity_id}>${r.target_entity_id}`);
+  const keysOf = (rows: unknown): string[] => (rows as Row[]).map((r) => r.relationship_key).sort();
+  const sorted = (values: string[]): string[] => [...values].sort();
+
+  async function seed(entity: Body): Promise<string> {
+    const res = await post("/store", {
+      idempotency_key: `retrlists-seed-${randomUUID()}`,
+      entities: [entity],
+    });
+    expect(res.status).toBe(200);
+    const id = (res.body.entities as Array<{ entity_id: string }>)[0].entity_id;
+    createdEntityIds.push(id);
+    return id;
+  }
+  async function relate(source: string, target: string): Promise<void> {
+    const res = await post("/create_relationship", {
+      relationship_type: "REFERS_TO",
+      source_entity_id: source,
+      target_entity_id: target,
+    });
+    expect(res.status).toBe(200);
+  }
+
+  // Edges: from the hub to a task, an unresolvable task, a contact, an id merged into
+  // a contact and an id merged into a task; and into the hub from a task and a contact.
+  // Allowed under a task-only grant: hub>t2, hub>mergedToTask, t1>hub.
+  const allowedFromHub = () => sorted([key(hub, t2), key(hub, mergedToTask)]);
+  const allowedAll = () => sorted([...allowedFromHub(), key(t1, hub)]);
+  const forbiddenKeys = () => [
+    key(hub, contact),
+    key(hub, ghost),
+    key(hub, mergedToContact),
+    key(contact, hub),
+  ];
+
+  beforeAll(async () => {
+    previousSetting = process.env[SETTING];
+    delete process.env[SETTING];
+    httpServer = createServer(app);
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
+    const address = httpServer.address();
+    if (!address || typeof address === "string") throw new Error("expected TCP address");
+    baseUrl = `http://127.0.0.1:${address.port}`;
+    mcp = new NeotomaServer();
+    (mcp as unknown as Record<string, unknown>).authenticatedUserId = USER_ID;
+    tag = randomBytes(5).toString("hex");
+    eventType = `retrlists_${tag}`;
+
+    t1 = await seed({ entity_type: "task", title: `retrlists-t1-${tag}` });
+    t2 = await seed({ entity_type: "task", title: `retrlists-t2-${tag}` });
+    hub = await seed({ entity_type: "task", title: `retrlists-hub-${tag}` });
+    contact = await seed({ entity_type: "contact", name: `retrlists-contact-${tag}` });
+    ghost = await seed({ entity_type: "task", title: `retrlists-ghost-${tag}` });
+    mergedToContact = await seed({ entity_type: "task", title: `retrlists-mc-${tag}` });
+    mergedToTask = await seed({ entity_type: "task", title: `retrlists-mt-${tag}` });
+
+    for (const target of [t2, contact, ghost, mergedToContact, mergedToTask]) {
+      await relate(hub, target);
+    }
+    await relate(t1, hub);
+    await relate(contact, hub);
+
+    const now = new Date().toISOString();
+    sourceId = randomUUID();
+    expect(
+      (
+        await db.from("sources").insert({
+          id: sourceId,
+          user_id: USER_ID,
+          content_hash: `retrlists-${sourceId}`,
+          mime_type: "text/plain",
+          storage_url: "internal://test/lists-source",
+          file_size: 0,
+        })
+      ).error
+    ).toBeNull();
+    const eventEntities: Record<string, string | null> = {
+      t1,
+      t2,
+      contact,
+      ghost,
+      none: null,
+      mergedToContact,
+      mergedToTask,
+    };
+    for (const [name, entityId] of Object.entries(eventEntities)) {
+      ev[name] = randomUUID();
+      eventIds.push(ev[name]);
+      expect(
+        (
+          await db.from("timeline_events").insert({
+            id: ev[name],
+            entity_id: entityId,
+            source_id: sourceId,
+            event_type: eventType,
+            event_timestamp: now,
+            created_at: now,
+            user_id: USER_ID,
+          })
+        ).error
+      ).toBeNull();
+    }
+
+    // An id merged away into an entity of another type, and one merged into the same type.
+    expect(
+      (
+        await db
+          .from("entities")
+          .update({ merged_to_entity_id: contact })
+          .eq("id", mergedToContact)
+          .eq("user_id", USER_ID)
+      ).error
+    ).toBeNull();
+    expect(
+      (
+        await db
+          .from("entities")
+          .update({ merged_to_entity_id: t2 })
+          .eq("id", mergedToTask)
+          .eq("user_id", USER_ID)
+      ).error
+    ).toBeNull();
+    // An endpoint whose entity row no longer exists.
+    expect((await db.from("entities").delete().eq("id", ghost)).error).toBeNull();
+  });
+
+  afterAll(async () => {
+    if (previousSetting === undefined) delete process.env[SETTING];
+    else process.env[SETTING] = previousSetting;
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    for (const t of ["relationship_snapshots", "relationship_observations"]) {
+      await db.from(t).delete().eq("source_entity_id", hub);
+      await db.from(t).delete().eq("target_entity_id", hub);
+    }
+    await db.from("timeline_events").delete().in("id", eventIds);
+    await db.from("sources").delete().eq("id", sourceId);
+    for (const id of createdEntityIds) {
+      for (const t of ["raw_fragments", "timeline_events", "entity_snapshots", "observations"]) {
+        await db.from(t).delete().eq("entity_id", id);
+      }
+      await db.from("entities").delete().eq("id", id);
+    }
+  });
+
+  beforeEach(() => {
+    warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    resetRetrieveScopeAudit();
+  });
+  afterEach(() => {
+    warnSpy.mockRestore();
+    resetRetrieveScopeAudit();
+    delete process.env[SETTING];
+  });
+
+  describe("relationship lists", () => {
+    const fromHub = () => `/relationships?source_entity_id=${hub}&limit=100`;
+
+    it("enforce: GET /relationships keeps only edges with both endpoints allowed", async () => {
+      const bearer = await get(fromHub());
+      expect(keysOf(bearer.body.relationships)).toEqual(
+        sorted([...allowedFromHub(), key(hub, contact), key(hub, ghost), key(hub, mergedToContact)])
+      );
+      mode("1");
+      const res = await get(fromHub(), G);
+      expect(res.status).toBe(200);
+      expect(keysOf(res.body.relationships)).toEqual(allowedFromHub());
+      expect(res.body.total).toBe(2);
+      expect(res.body.narrowed_by_capability).toBe(true);
+      expect(auditLines()).toEqual([]);
+    });
+
+    it("enforce: total and paging describe the narrowed set", async () => {
+      mode("1");
+      const first = await get(`/relationships?source_entity_id=${hub}&limit=1&offset=0`, G);
+      const second = await get(`/relationships?source_entity_id=${hub}&limit=1&offset=1`, G);
+      const third = await get(`/relationships?source_entity_id=${hub}&limit=1&offset=2`, G);
+      expect(first.body.total).toBe(2);
+      expect(second.body.total).toBe(2);
+      expect((first.body.relationships as unknown[]).length).toBe(1);
+      expect((second.body.relationships as unknown[]).length).toBe(1);
+      expect((third.body.relationships as unknown[]).length).toBe(0);
+      expect(
+        sorted([...keysOf(first.body.relationships), ...keysOf(second.body.relationships)])
+      ).toEqual(allowedFromHub());
+    });
+
+    it("enforce: POST /list_relationships narrows live and as-of reads, REST and MCP agree", async () => {
+      mode("1");
+      const live = await post("/list_relationships", { entity_id: hub, limit: 100 }, G);
+      expect(keysOf(live.body.relationships)).toEqual(allowedAll());
+      expect(live.body.total_count).toBe(3);
+      expect(live.body.total).toBe(3);
+      expect(live.body.narrowed_by_capability).toBe(true);
+
+      const pageOne = await post("/list_relationships", { entity_id: hub, limit: 2 }, G);
+      const pageTwo = await post("/list_relationships", { entity_id: hub, limit: 2, offset: 2 }, G);
+      expect(pageOne.body.total_count).toBe(3);
+      expect((pageOne.body.relationships as unknown[]).length).toBe(2);
+      expect((pageTwo.body.relationships as unknown[]).length).toBe(1);
+
+      const at = new Date(Date.now() + 60_000).toISOString();
+      const asOf = await post("/list_relationships", { entity_id: hub, at, limit: 100 }, G);
+      expect(asOf.status).toBe(200);
+      expect(keysOf(asOf.body.relationships)).toEqual(allowedAll());
+      expect(asOf.body.total_count).toBe(3);
+      expect(asOf.body.narrowed_by_capability).toBe(true);
+
+      const viaMcp = await tool("list_relationships", { entity_id: hub, limit: 100 }, G);
+      expect(keysOf(viaMcp.relationships)).toEqual(allowedAll());
+      expect(viaMcp.total).toBe(3);
+      expect(viaMcp.narrowed_by_capability).toBe(true);
+      const mcpAsOf = await tool("list_relationships", { entity_id: hub, at, limit: 100 }, G);
+      expect(keysOf(mcpAsOf.relationships)).toEqual(allowedAll());
+      expect(mcpAsOf.narrowed_by_capability).toBe(true);
+      const mcpSource = await tool("list_relationships", { source_entity_id: hub }, G);
+      expect(keysOf(mcpSource.relationships)).toEqual(allowedFromHub());
+      expect(mcpSource.total).toBe(2);
+      const mcpPage = await tool("list_relationships", { entity_id: hub, limit: 2, offset: 2 }, G);
+      expect(mcpPage.total).toBe(3);
+      expect((mcpPage.relationships as unknown[]).length).toBe(1);
+    });
+
+    it("enforce: GET /entities/:id/relationships narrows both directions", async () => {
+      mode("1");
+      const res = await get(`/entities/${hub}/relationships`, G);
+      expect(res.status).toBe(200);
+      expect(keysOf(res.body.outgoing)).toEqual(allowedFromHub());
+      expect(keysOf(res.body.incoming)).toEqual([key(t1, hub)]);
+      expect(keysOf(res.body.relationships)).toEqual(allowedAll());
+      expect(res.body.narrowed_by_capability).toBe(true);
+      // The root entity is checked as a named entity is.
+      const root = await get(`/entities/${contact}/relationships`, G);
+      expectRest403(root);
+    });
+
+    it("enforce: relationship resources narrow, and the entity resource checks its root", async () => {
+      mode("1");
+      const entity = await resource(`neotoma://entity/${hub}/relationships`, G);
+      expect(
+        sorted((entity.outbound_relationships as Row[]).map((r) => r.relationship_key))
+      ).toEqual(allowedFromHub());
+      expect(entity.total_outbound).toBe(2);
+      expect(entity.total_inbound).toBe(1);
+      expect(entity.narrowed_by_capability).toBe(true);
+      expect(
+        await capture(() => resource(`neotoma://entity/${contact}/relationships`, G))
+      ).toBeInstanceOf(AgentCapabilityError);
+
+      const bearerAll = await resource("neotoma://relationships/REFERS_TO");
+      const typed = await resource("neotoma://relationships/REFERS_TO", G);
+      const all = await resource("neotoma://relationships", G);
+      for (const result of [typed, all]) {
+        expect(result.narrowed_by_capability).toBe(true);
+        const rows = (result.relationships as Row[]).map((r) => r.relationship_key);
+        for (const forbidden of forbiddenKeys()) expect(rows).not.toContain(forbidden);
+        for (const allowed of allowedAll()) expect(rows).toContain(allowed);
+      }
+      expect(typed.total as number).toBeLessThan(bearerAll.total as number);
+      expect(bearerAll.narrowed_by_capability).toBeUndefined();
+    });
+
+    it("a * grant and an unsigned caller see every edge, unflagged", async () => {
+      mode("1");
+      for (const grant of ["retrieve-star", undefined]) {
+        const res = await get(fromHub(), grant);
+        expect(res.status).toBe(200);
+        expect(res.body.total).toBe(5);
+        expect(res.body.narrowed_by_capability).toBeUndefined();
+        const list = await post("/list_relationships", { entity_id: hub, limit: 100 }, grant);
+        expect(list.body.total_count).toBe(7);
+        expect(list.body.narrowed_by_capability).toBeUndefined();
+        const rel = await get(`/entities/${hub}/relationships`, grant);
+        expect(keysOf(rel.body.relationships)).toEqual(
+          sorted([...allowedAll(), ...forbiddenKeys()])
+        );
+        const viaMcp = await tool("list_relationships", { entity_id: hub, limit: 100 }, grant);
+        expect(viaMcp.total).toBe(7);
+        expect(viaMcp.narrowed_by_capability).toBeUndefined();
+      }
+      expect(auditLines()).toEqual([]);
+    });
+
+    it("a grant with no retrieve entry is refused on every relationship read", async () => {
+      mode("1");
+      const g = "no-retrieve";
+      expectRest403(await get(fromHub(), g));
+      expectRest403(await post("/list_relationships", { entity_id: hub }, g));
+      expectRest403(await get(`/entities/${hub}/relationships`, g));
+      expect(
+        await capture(() => dispatched("list_relationships", { entity_id: hub }, g))
+      ).toBeInstanceOf(AgentCapabilityError);
+      expect(
+        await capture(() => resource(`neotoma://entity/${hub}/relationships`, g))
+      ).toBeInstanceOf(AgentCapabilityError);
+      expect(await capture(() => resource("neotoma://relationships", g))).toBeInstanceOf(
+        AgentCapabilityError
+      );
+    });
+
+    it("audit: nothing is narrowed or refused, one would_narrow line per read, no ids", async () => {
+      mode("audit");
+      const rest = await get(fromHub(), G);
+      expect(rest.body.total).toBe(5);
+      expect(rest.body.narrowed_by_capability).toBeUndefined();
+      const list = await post("/list_relationships", { entity_id: hub, limit: 100 }, G);
+      expect(list.body.total_count).toBe(7);
+      expect(list.body.narrowed_by_capability).toBeUndefined();
+      const entityRels = await get(`/entities/${hub}/relationships`, G);
+      expect(entityRels.body.narrowed_by_capability).toBeUndefined();
+      expect(keysOf(entityRels.body.relationships)).toContain(key(hub, contact));
+      const viaMcp = await tool("list_relationships", { entity_id: hub, limit: 100 }, G);
+      expect(viaMcp.total).toBe(7);
+      expect(viaMcp.narrowed_by_capability).toBeUndefined();
+      const res = await resource(`neotoma://entity/${hub}/relationships`, G);
+      expect(res.narrowed_by_capability).toBeUndefined();
+      expect(res.total_outbound).toBe(5);
+      const collection = await resource("neotoma://relationships/REFERS_TO", G);
+      expect(collection.narrowed_by_capability).toBeUndefined();
+
+      const lines = auditLines();
+      expect(lines.every((l) => l.outcome === "would_narrow")).toBe(true);
+      expect(lines.every((l) => l.allowed_types.join() === "task")).toBe(true);
+      const labels = lines.map((l) => l.tool ?? l.operation).sort();
+      expect(labels).toEqual(
+        [
+          "listRelationships",
+          "listRelationshipsForEntity",
+          "getEntityRelationships",
+          "list_relationships",
+          // Two resource reads share one line: repeats inside the window are folded.
+          "resources/read",
+        ].sort()
+      );
+      const text = rawAuditText();
+      for (const id of [hub, t1, t2, contact, ghost, mergedToContact, mergedToTask, tag]) {
+        expect(text).not.toContain(id);
+      }
+    });
+
+    it("audit: a grant with no retrieve entry is logged as would_refuse and the read runs", async () => {
+      mode("audit");
+      const res = await get(fromHub(), "no-retrieve");
+      expect(res.status).toBe(200);
+      expect(res.body.total).toBe(5);
+      expect(auditLines().map((l) => l.outcome)).toEqual(["would_refuse"]);
+    });
+
+    it("off: nothing is narrowed, refused or logged", async () => {
+      mode(undefined);
+      const res = await get(fromHub(), G);
+      expect(res.body.total).toBe(5);
+      expect(res.body.narrowed_by_capability).toBeUndefined();
+      expect((await tool("list_relationships", { entity_id: hub }, G)).total).toBe(7);
+      expect(auditLines()).toEqual([]);
+    });
+  });
+
+  describe("timeline", () => {
+    const list = (limit = 100, offset = 0) =>
+      `/timeline?event_type=${eventType}&limit=${limit}&offset=${offset}`;
+    const idsOf = (events: unknown): string[] => (events as Row[]).map((e) => e.id).sort();
+    const allowedEvents = () => sorted([ev.t1, ev.t2, ev.mergedToTask]);
+    const everyEvent = () => sorted(Object.values(ev));
+
+    it("enforce: GET /timeline keeps only events whose entity has an allowed type", async () => {
+      expect(idsOf((await get(list())).body.events)).toEqual(everyEvent());
+      mode("1");
+      const res = await get(list(), G);
+      expect(res.status).toBe(200);
+      expect(idsOf(res.body.events)).toEqual(allowedEvents());
+      expect(res.body.total).toBe(3);
+      expect(res.body.narrowed_by_capability).toBe(true);
+      // No event with an unresolvable entity, no entity, or a merge chain into a contact.
+      for (const dropped of [ev.contact, ev.ghost, ev.none, ev.mergedToContact]) {
+        expect(idsOf(res.body.events)).not.toContain(dropped);
+      }
+      expect(auditLines()).toEqual([]);
+    });
+
+    it("enforce: total and paging describe the narrowed set, on REST and MCP", async () => {
+      mode("1");
+      const one = await get(list(2, 0), G);
+      const two = await get(list(2, 2), G);
+      expect(one.body.total).toBe(3);
+      expect(two.body.total).toBe(3);
+      expect((one.body.events as unknown[]).length).toBe(2);
+      expect((two.body.events as unknown[]).length).toBe(1);
+      expect(sorted([...idsOf(one.body.events), ...idsOf(two.body.events)])).toEqual(
+        allowedEvents()
+      );
+
+      const mcp1 = await tool("list_timeline_events", { event_type: eventType, limit: 2 }, G);
+      const mcp2 = await tool(
+        "list_timeline_events",
+        { event_type: eventType, limit: 2, offset: 2 },
+        G
+      );
+      expect(mcp1.total).toBe(3);
+      expect(mcp1.narrowed_by_capability).toBe(true);
+      expect((mcp1.events as unknown[]).length).toBe(2);
+      expect((mcp2.events as unknown[]).length).toBe(1);
+      expect(sorted([...idsOf(mcp1.events), ...idsOf(mcp2.events)])).toEqual(allowedEvents());
+    });
+
+    it("enforce: the timeline resources narrow", async () => {
+      const year = String(new Date().getUTCFullYear());
+      const bearer = await resource(`neotoma://timeline/${year}`);
+      mode("1");
+      for (const uri of [
+        `neotoma://timeline/${year}`,
+        `neotoma://timeline/${year}-${String(new Date().getUTCMonth() + 1).padStart(2, "0")}`,
+      ]) {
+        const res = await resource(uri, G);
+        expect(res.narrowed_by_capability).toBe(true);
+        const got = (res.events as Row[]).map((e) => e.id);
+        for (const allowed of allowedEvents()) expect(got).toContain(allowed);
+        for (const dropped of [ev.contact, ev.ghost, ev.none, ev.mergedToContact]) {
+          expect(got).not.toContain(dropped);
+        }
+        expect(res.total as number).toBeLessThan(bearer.total as number);
+      }
+    });
+
+    it("enforce: GET /timeline/:id checks the event's entity; no entity or no resolvable entity needs *", async () => {
+      mode("1");
+      for (const allowed of [ev.t1, ev.t2, ev.mergedToTask]) {
+        expect((await get(`/timeline/${allowed}`, G)).status).toBe(200);
+      }
+      for (const refused of [ev.contact, ev.none, ev.ghost, ev.mergedToContact]) {
+        expectRest403(await get(`/timeline/${refused}`, G));
+      }
+      for (const any of Object.values(ev)) {
+        expect((await get(`/timeline/${any}`, "retrieve-star")).status).toBe(200);
+        expect((await get(`/timeline/${any}`)).status).toBe(200);
+      }
+      // A grant with no retrieve entry is refused whether or not the event exists.
+      expectRest403(await get(`/timeline/${ev.t1}`, "no-retrieve"));
+      expectRest403(await get(`/timeline/${randomUUID()}`, "no-retrieve"));
+    });
+
+    it("a * grant and an unsigned caller see every event; no retrieve entry is refused", async () => {
+      mode("1");
+      for (const grant of ["retrieve-star", undefined]) {
+        const res = await get(list(), grant);
+        expect(res.body.total).toBe(7);
+        expect(res.body.narrowed_by_capability).toBeUndefined();
+        const viaMcp = await tool("list_timeline_events", { event_type: eventType }, grant);
+        expect(viaMcp.total).toBe(7);
+        expect(viaMcp.narrowed_by_capability).toBeUndefined();
+      }
+      expectRest403(await get(list(), "no-retrieve"));
+      expect(
+        await capture(() =>
+          dispatched("list_timeline_events", { event_type: eventType }, "no-retrieve")
+        )
+      ).toBeInstanceOf(AgentCapabilityError);
+      expect(
+        await capture(() =>
+          resource(`neotoma://timeline/${new Date().getUTCFullYear()}`, "no-retrieve")
+        )
+      ).toBeInstanceOf(AgentCapabilityError);
+    });
+
+    it("audit: events are not narrowed and would_narrow is logged once per read; off logs nothing", async () => {
+      mode("audit");
+      const rest = await get(list(), G);
+      expect(rest.body.total).toBe(7);
+      expect(rest.body.narrowed_by_capability).toBeUndefined();
+      const viaMcp = await tool("list_timeline_events", { event_type: eventType }, G);
+      expect(viaMcp.total).toBe(7);
+      expect(viaMcp.narrowed_by_capability).toBeUndefined();
+      const year = await resource(`neotoma://timeline/${new Date().getUTCFullYear()}`, G);
+      expect(year.narrowed_by_capability).toBeUndefined();
+      // The by-id read of an event the grant could not read in enforce mode runs and is logged.
+      expect((await get(`/timeline/${ev.contact}`, G)).status).toBe(200);
+      const lines = auditLines();
+      expect(lines.map((l) => [l.tool ?? l.operation, l.outcome]).sort()).toEqual(
+        [
+          ["listTimeline", "would_narrow"],
+          ["list_timeline_events", "would_narrow"],
+          ["resources/read", "would_narrow"],
+          ["getTimelineById", "would_refuse"],
+        ].sort()
+      );
+      const text = rawAuditText();
+      for (const id of [...Object.values(ev), contact, tag]) expect(text).not.toContain(id);
+
+      mode(undefined);
+      expect((await get(list(), G)).body.total).toBe(7);
+      expect(auditLines()).toEqual([]);
+    });
+  });
+
+  describe("recent changes", () => {
+    const rows = (body: Body) => body.items as Array<Row>;
+    const activityIds = (body: Body) => rows(body).map((r) => r.id);
+
+    it("enforce: only rows whose entity (or both edge endpoints) has an allowed type", async () => {
+      const bearer = await get("/record_activity?limit=200");
+      expect(rows(bearer.body).some((r) => r.record_type === "source")).toBe(true);
+      expect(activityIds(bearer.body)).toContain(key(hub, contact));
+
+      mode("1");
+      const res = await get("/record_activity?limit=200", G);
+      expect(res.status).toBe(200);
+      expect(res.body.narrowed_by_capability).toBe(true);
+      const got = activityIds(res.body);
+      // Rows that name no entity are dropped, and so is anything of another type.
+      expect(rows(res.body).some((r) => ["source", "interpretation"].includes(r.record_type))).toBe(
+        false
+      );
+      for (const dropped of [contact, ev.contact, ev.ghost, ev.none, ev.mergedToContact]) {
+        expect(got).not.toContain(dropped);
+      }
+      for (const key_ of forbiddenKeys()) expect(got).not.toContain(key_);
+      for (const allowed of [t1, t2, hub, ev.t1, ev.mergedToTask, ...allowedAll()]) {
+        expect(got).toContain(allowed);
+      }
+      for (const row of rows(res.body)) {
+        expect(["entity", "observation", "timeline_event", "relationship"]).toContain(
+          row.record_type
+        );
+        if (row.record_type !== "relationship") expect(row.entity_type).toBe("task");
+      }
+    });
+
+    it("enforce: paging is decided after narrowing, on REST and MCP", async () => {
+      mode("1");
+      // A page is filled from the narrowed rows: a page cut before narrowing would come
+      // back short (or carry a forbidden edge). Other test files may add allowed edges, so
+      // the page is checked by size and by the type of every endpoint, not by identity.
+      const page = await get("/record_activity?record_types=relationship&limit=3", G);
+      const edges = rows(page.body);
+      expect(edges).toHaveLength(3);
+      const endpointIds = edges.flatMap((r) => [r.source_entity_id, r.target_entity_id]);
+      const { data: endpointRows } = await db
+        .from("entities")
+        .select("id, entity_type")
+        .in("id", endpointIds);
+      expect(new Set((endpointRows as Row[]).map((r) => r.id)).size).toBe(
+        new Set(endpointIds).size
+      );
+      expect((endpointRows as Row[]).every((r) => r.entity_type === "task")).toBe(true);
+      for (const forbidden of forbiddenKeys())
+        expect(activityIds(page.body)).not.toContain(forbidden);
+      const short = await get("/record_activity?record_types=relationship&limit=2", G);
+      expect(rows(short.body)).toHaveLength(2);
+      expect(short.body.has_more).toBe(true);
+      const mcpPage = await tool("list_recent_changes", { limit: 3 }, G);
+      expect(mcpPage.narrowed_by_capability).toBe(true);
+      expect((mcpPage.items as Row[]).length).toBe(3);
+      for (const row of mcpPage.items as Row[]) {
+        expect(row.record_type).not.toBe("source");
+        if (row.record_type !== "relationship") expect(row.entity_type).toBe("task");
+      }
+      const asEdges = await tool("list_recent_changes", { limit: 200 }, G);
+      const edgeIds = (asEdges.items as Row[])
+        .filter((r) => r.record_type === "relationship")
+        .map((r) => r.id);
+      for (const forbidden of forbiddenKeys()) expect(edgeIds).not.toContain(forbidden);
+    });
+
+    it("a * grant and an unsigned caller see every row; no retrieve entry is refused", async () => {
+      mode("1");
+      for (const grant of ["retrieve-star", undefined]) {
+        const res = await get("/record_activity?limit=200", grant);
+        expect(res.body.narrowed_by_capability).toBeUndefined();
+        expect(activityIds(res.body)).toContain(key(hub, contact));
+        const viaMcp = await tool("list_recent_changes", { limit: 200 }, grant);
+        expect(viaMcp.narrowed_by_capability).toBeUndefined();
+        expect((viaMcp.items as Row[]).map((r) => r.id)).toContain(key(hub, contact));
+      }
+      expectRest403(await get("/record_activity", "no-retrieve"));
+      expect(
+        await capture(() => dispatched("list_recent_changes", {}, "no-retrieve"))
+      ).toBeInstanceOf(AgentCapabilityError);
+    });
+
+    it("audit: rows are not narrowed and one would_narrow line is logged per read; off is silent", async () => {
+      mode("audit");
+      const rest = await get("/record_activity?limit=200", G);
+      expect(rest.body.narrowed_by_capability).toBeUndefined();
+      expect(activityIds(rest.body)).toContain(key(hub, contact));
+      const viaMcp = await tool("list_recent_changes", { limit: 200 }, G);
+      expect(viaMcp.narrowed_by_capability).toBeUndefined();
+      expect((viaMcp.items as Row[]).map((r) => r.id)).toContain(key(hub, contact));
+      expect(
+        auditLines()
+          .map((l) => [l.tool ?? l.operation, l.outcome])
+          .sort()
+      ).toEqual(
+        [
+          ["getRecordActivity", "would_narrow"],
+          ["list_recent_changes", "would_narrow"],
+        ].sort()
+      );
+      const text = rawAuditText();
+      for (const id of [hub, t1, t2, contact, tag]) expect(text).not.toContain(id);
+
+      mode(undefined);
+      expect(activityIds((await get("/record_activity?limit=200", G)).body)).toContain(
+        key(hub, contact)
+      );
+      expect(auditLines()).toEqual([]);
+    });
+  });
+
+  describe("reads that stay full-scope", () => {
+    it("a one-type grant is still refused on single-edge reads", async () => {
+      mode("1");
+      expectRest403(await get(`/relationships/${encodeURIComponent(key(hub, t2))}`, G));
+      expectRest403(
+        await post(
+          "/relationships/snapshot",
+          { relationship_type: "REFERS_TO", source_entity_id: hub, target_entity_id: t2 },
+          G
+        )
+      );
+      expectRest403(await get("/sources", G));
+    });
+  });
+});
