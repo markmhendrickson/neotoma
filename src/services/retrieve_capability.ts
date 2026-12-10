@@ -27,6 +27,7 @@ import {
   getAgentRetrieveMode,
   type AgentCapabilityContext,
   type AgentRetrieveScope,
+  type RetrieveScopeCallOptions,
 } from "./agent_capabilities.js";
 import {
   reportRetrieveScopeAuditError,
@@ -93,40 +94,46 @@ export function enforceRetrieveForEntityTypes(entityTypes: string[]): void {
  * type (`*`). So is a chain whose last entity still carries a merge link: the
  * resolver stops there when a hop lookup fails, and the reader would follow
  * the link to an entity this check never saw (fail closed).
+ *
+ * Resolves to `true` only in audit mode, when the decision was `would_refuse`
+ * (so a caller can skip a `would_narrow` that enforce mode would never reach);
+ * `false` otherwise. A failed lookup in audit mode drops the line and resolves
+ * to `false`; in enforce mode it rejects (fail closed).
  */
 export async function enforceRetrieveForEntityIds(
   entityIds: Array<string | null | undefined>,
   userId: string
-): Promise<void> {
+): Promise<boolean> {
   const ctx = boundRetrieveContext();
-  if (!ctx) return;
+  if (!ctx) return false;
   const ids = Array.from(
     new Set(entityIds.filter((id): id is string => typeof id === "string" && id.length > 0))
   );
   if (ids.length === 0) {
     // Nothing to resolve; a grant with no retrieve entry is still a refusal.
-    enforceAgentRetrieveScope(ctx, []);
-    return;
+    const outcome = { wouldRefuse: false };
+    enforceAgentRetrieveScope(ctx, [], { outcome });
+    return outcome.wouldRefuse;
   }
   if (getAgentRetrieveMode() === "audit") {
     // The lookups below exist only to compute what enforce mode would do. An
     // error in them must not fail a read the setting would not touch: drop the
     // line and let the read proceed as if the setting were off.
     try {
-      await checkEntityIdsAgainstScope(ctx, ids, userId);
+      return await checkEntityIdsAgainstScope(ctx, ids, userId);
     } catch {
       reportRetrieveScopeAuditError("lookup_failed");
+      return false;
     }
-    return;
   }
-  await checkEntityIdsAgainstScope(ctx, ids, userId);
+  return checkEntityIdsAgainstScope(ctx, ids, userId);
 }
 
 async function checkEntityIdsAgainstScope(
   ctx: AgentCapabilityContext,
   ids: string[],
   userId: string
-): Promise<void> {
+): Promise<boolean> {
   const chainIds = new Set<string>(ids);
   const resolvedIds = new Map<string, string>();
   let unresolvedChainFrom: string | null = null;
@@ -165,7 +172,9 @@ async function checkEntityIdsAgainstScope(
     .filter((t): t is string => typeof t === "string" && t.length > 0);
   // A chain that could not be resolved needs a grant that covers every type.
   // The entity id appears in the refusal text only; audit lines never carry it.
+  const outcome = { wouldRefuse: false };
   enforceAgentRetrieveScope(ctx, types, {
+    outcome,
     requireAll:
       unresolvedChainFrom === null
         ? undefined
@@ -177,6 +186,7 @@ async function checkEntityIdsAgainstScope(
               `capability of agent "${ctx.agentLabel}".`,
           },
   });
+  return outcome.wouldRefuse;
 }
 
 /**
@@ -190,10 +200,9 @@ async function checkEntityIdsAgainstScope(
  * audit mode log `would_narrow` for a type-limited grant. `operation` labels
  * the audit line when the ambient label is not enough.
  */
-export function currentRetrieveScope(options?: {
-  narrows?: boolean;
-  operation?: string;
-}): AgentRetrieveScope | null {
+export function currentRetrieveScope(
+  options?: Pick<RetrieveScopeCallOptions, "narrows" | "operation" | "refusalLogged">
+): AgentRetrieveScope | null {
   const ctx = boundRetrieveContext();
   if (!ctx) return null;
   return enforceAgentRetrieveScope(ctx, [], options);
@@ -270,10 +279,23 @@ type ScopedEntityQuery<Q> = {
  * `would_narrow` instead). Call once per read and pass the result to
  * {@link narrowQueryToScope} for each query of that read (rows and count), so
  * audit writes one line. `operation` labels the audit line where no ambient
- * label exists (MCP resource reads).
+ * label exists (MCP resource reads). `refusalLogged` says the request's refusal
+ * was already checked (and logged in audit mode) by the caller, so a grant with
+ * no retrieve entry is not logged twice; `skipAuditLog` skips the audit step
+ * (audit mode only) for a read enforce mode would have refused.
  */
-export function narrowingScopeForList(operation?: string): TypesScope | null {
-  const scope = currentRetrieveScope({ narrows: true, operation });
+export function narrowingScopeForList(
+  operation?: string,
+  options?: { refusalLogged?: boolean; skipAuditLog?: boolean }
+): TypesScope | null {
+  // Audit mode only: enforce refuses before it narrows, so a read already found
+  // refusable (`skipAuditLog`) has no `would_narrow` to log.
+  if (options?.skipAuditLog && getAgentRetrieveMode() === "audit") return null;
+  const scope = currentRetrieveScope({
+    narrows: true,
+    operation,
+    refusalLogged: options?.refusalLogged,
+  });
   return scope?.kind === "types" ? scope : null;
 }
 
@@ -363,7 +385,27 @@ export async function enforceRetrieveForEventEntity(
     enforceFullRetrieveScope(operation);
     return;
   }
-  await enforceRetrieveForEntityIds([entityId], userId);
+  const wouldRefuse = await enforceRetrieveForEntityIds([entityId], userId);
+  if (getAgentRetrieveMode() === "audit") {
+    // Audit mode never fails a read: a lookup made only to decide what enforce
+    // would do is skipped when the entity check already refused, and an error
+    // in it drops the line (the read proceeds as if the setting were off).
+    if (wouldRefuse) return;
+    try {
+      await refuseIfEventEntityMissing(entityId, userId, operation);
+    } catch {
+      reportRetrieveScopeAuditError("lookup_failed");
+    }
+    return;
+  }
+  await refuseIfEventEntityMissing(entityId, userId, operation);
+}
+
+async function refuseIfEventEntityMissing(
+  entityId: string,
+  userId: string,
+  operation: string
+): Promise<void> {
   const { data, error } = await db
     .from("entities")
     .select("id")

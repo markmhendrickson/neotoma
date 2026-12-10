@@ -92,7 +92,10 @@ import {
 import type { AgentIdentity } from "../../src/crypto/agent_identity.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { runWithRequestContext } from "../../src/services/request_context.js";
-import { resetRetrieveScopeAudit } from "../../src/services/retrieve_scope_audit.js";
+import {
+  getRetrieveScopeAuditCounters,
+  resetRetrieveScopeAudit,
+} from "../../src/services/retrieve_scope_audit.js";
 import { logger } from "../../src/utils/logger.js";
 
 const USER_ID = LOCAL_DEV_USER_ID;
@@ -861,6 +864,251 @@ describe("agent grant retrieve scope: relationship, timeline and recent-change l
       expect(activityIds((await get("/record_activity?limit=200", G)).body)).toContain(
         key(hub, contact)
       );
+      expect(auditLines()).toEqual([]);
+    });
+  });
+
+  describe("audit never fails a read; enforce stays closed", () => {
+    type Builder = {
+      table: string;
+      selectColumns: string | null;
+      allowNullSingle: boolean;
+      scoped?: boolean;
+      execute: () => Promise<unknown>;
+    };
+    const proto = () =>
+      Object.getPrototypeOf(db.from("entities")) as Builder & {
+        inScopedEntityIds: (...args: unknown[]) => Builder;
+      };
+    const injected = { error: { message: "injected failure", code: "INJECTED" } };
+    let consoleError: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      consoleError.mockRestore();
+      vi.restoreAllMocks();
+    });
+
+    /** Fail the entity lookups the checks make (type chain, event-entity existence). */
+    function failEntityLookups(): { hits: () => number } {
+      const original = proto().execute;
+      let hits = 0;
+      vi.spyOn(proto(), "execute").mockImplementation(async function (this: Builder) {
+        const chain = this.selectColumns === "id, entity_type, merged_to_entity_id";
+        const exists = this.selectColumns === "id" && this.allowNullSingle;
+        if (this.table === "entities" && (chain || exists)) {
+          hits += 1;
+          return { data: null, ...injected };
+        }
+        return original.call(this);
+      });
+      return { hits: () => hits };
+    }
+
+    /** Fail any query that carries the scoped-entity filter; count how often it is added. */
+    function failScopedQueries(): { added: () => number } {
+      const originalExecute = proto().execute;
+      const originalScoped = proto().inScopedEntityIds;
+      let added = 0;
+      vi.spyOn(proto(), "inScopedEntityIds").mockImplementation(function (
+        this: Builder,
+        ...args: unknown[]
+      ) {
+        added += 1;
+        this.scoped = true;
+        return originalScoped.apply(this, args);
+      });
+      vi.spyOn(proto(), "execute").mockImplementation(async function (this: Builder) {
+        if (this.scoped) return { data: null, ...injected };
+        return originalExecute.call(this);
+      });
+      return { added: () => added };
+    }
+
+    it("a failed lookup does not fail the entity-relationships, timeline-by-id or resource read in audit; enforce does not allow it", async () => {
+      const lookups = failEntityLookups();
+      const byId = `/timeline/${ev.t1}`;
+      const entityRels = `/entities/${hub}/relationships`;
+      const entityResource = `neotoma://entity/${hub}/relationships`;
+
+      mode("1");
+      for (const path of [byId, entityRels]) {
+        const res = await get(path, G);
+        expect(res.status, path).not.toBe(200);
+        expect(res.status, path).not.toBe(403);
+        expect(res.body.event, path).toBeUndefined();
+        expect(res.body.relationships, path).toBeUndefined();
+      }
+      expect(await capture(() => resource(entityResource, G))).toBeDefined();
+      expect(lookups.hits()).toBeGreaterThan(0);
+
+      mode("audit");
+      const hitsBefore = lookups.hits();
+      const timeline = await get(byId, G);
+      expect(timeline.status).toBe(200);
+      expect((timeline.body.event as Row).id).toBe(ev.t1);
+      const rels = await get(entityRels, G);
+      expect(rels.status).toBe(200);
+      expect(rels.body.narrowed_by_capability).toBeUndefined();
+      expect(keysOf(rels.body.relationships)).toContain(key(hub, contact));
+      const res = await resource(entityResource, G);
+      expect(res.narrowed_by_capability).toBeUndefined();
+      expect(res.total_outbound).toBe(5);
+      // The lookups really ran (and failed) in audit mode, so the guard was exercised.
+      expect(lookups.hits()).toBeGreaterThan(hitsBefore);
+    });
+
+    it("the event-entity existence lookup alone failing is dropped in audit and refuses in enforce", async () => {
+      const original = proto().execute;
+      vi.spyOn(proto(), "execute").mockImplementation(async function (this: Builder) {
+        if (this.table === "entities" && this.selectColumns === "id" && this.allowNullSingle) {
+          return { data: null, ...injected };
+        }
+        return original.call(this);
+      });
+      mode("1");
+      const enforced = await get(`/timeline/${ev.t1}`, G);
+      expect(enforced.status).not.toBe(200);
+      expect(enforced.status).not.toBe(403);
+      mode("audit");
+      expect((await get(`/timeline/${ev.t1}`, G)).status).toBe(200);
+    });
+
+    it("audit adds no scoped query to any list read, which runs unnarrowed; enforce fails on a failed scoped query", async () => {
+      const scoped = failScopedQueries();
+      const reads: Array<[string, () => Promise<{ status?: number; body?: Body } | Body>]> = [
+        ["GET /relationships", () => get(`/relationships?source_entity_id=${hub}&limit=100`, G)],
+        ["POST /list_relationships", () => post("/list_relationships", { entity_id: hub }, G)],
+        ["GET /entities/:id/relationships", () => get(`/entities/${hub}/relationships`, G)],
+        ["GET /timeline", () => get(`/timeline?event_type=${eventType}`, G)],
+        ["list_relationships", () => tool("list_relationships", { entity_id: hub, limit: 100 }, G)],
+        ["list_timeline_events", () => tool("list_timeline_events", { event_type: eventType }, G)],
+        ["relationship resource", () => resource("neotoma://relationships/REFERS_TO", G)],
+        [
+          "timeline resource",
+          () => resource(`neotoma://timeline/${new Date().getUTCFullYear()}`, G),
+        ],
+      ];
+
+      mode("audit");
+      for (const [name, run] of reads) {
+        const out = (await run()) as { status?: number; body?: Body } & Body;
+        if (out.status !== undefined) expect(out.status, name).toBe(200);
+        expect((out.body ?? out).narrowed_by_capability, name).toBeUndefined();
+      }
+      expect((await get("/record_activity?limit=200", G)).status).toBe(200);
+      expect((await tool("list_recent_changes", { limit: 200 }, G)).narrowed_by_capability).toBe(
+        undefined
+      );
+      expect(scoped.added()).toBe(0);
+
+      mode("1");
+      for (const [name, run] of reads) {
+        if (!name.startsWith("GET") && !name.startsWith("POST")) {
+          // The MCP tools and resources have always degraded a failed query to
+          // no rows; the failure is never turned into the unnarrowed set.
+          let result: Body | undefined;
+          try {
+            result = (await run()) as Body;
+          } catch {
+            continue; // a rejected read is closed too
+          }
+          expect(result.relationships ?? result.events, name).toEqual([]);
+          continue;
+        }
+        const failure = await capture(async () => {
+          const out = (await run()) as { status?: number };
+          if (out.status !== undefined) {
+            expect(out.status, name).toBeGreaterThanOrEqual(500);
+            throw new Error("rest failure");
+          }
+        });
+        expect(failure, name).toBeDefined();
+      }
+      expect(scoped.added()).toBeGreaterThan(0);
+    });
+
+    it("an audit line that cannot be written does not fail a list read", async () => {
+      mode("audit");
+      warnSpy.mockImplementation(() => {
+        throw new Error("sink unavailable");
+      });
+      expect((await get(`/relationships?source_entity_id=${hub}`, G)).status).toBe(200);
+      expect((await get(`/timeline?event_type=${eventType}`, G)).status).toBe(200);
+      expect((await get("/record_activity?limit=5", G)).status).toBe(200);
+      expect((await tool("list_timeline_events", { event_type: eventType }, G)).total).toBe(7);
+    });
+  });
+
+  describe("resources/read logs one decision per read in audit", () => {
+    const year = () => String(new Date().getUTCFullYear());
+    const scopedUris = () => [
+      "neotoma://relationships",
+      "neotoma://relationships/REFERS_TO",
+      `neotoma://entity/${hub}/relationships`,
+      `neotoma://timeline/${year()}`,
+      `neotoma://timeline/${year()}-${String(new Date().getUTCMonth() + 1).padStart(2, "0")}`,
+    ];
+    const totals = () => {
+      const sums: Record<string, number> = { would_refuse: 0, would_narrow: 0 };
+      for (const counter of getRetrieveScopeAuditCounters()) sums[counter.outcome] += counter.total;
+      return sums;
+    };
+
+    it("a grant with no retrieve entry: exactly one would_refuse per read, no would_narrow, the read runs", async () => {
+      for (const uri of scopedUris()) {
+        mode("audit");
+        const res = await resource(uri, "no-retrieve");
+        expect(res.narrowed_by_capability, uri).toBeUndefined();
+        expect(totals(), uri).toEqual({ would_refuse: 1, would_narrow: 0 });
+        expect(
+          auditLines().map((l) => l.outcome),
+          uri
+        ).toEqual(["would_refuse"]);
+      }
+      mode("1");
+      for (const uri of scopedUris()) {
+        expect(await capture(() => resource(uri, "no-retrieve")), uri).toBeInstanceOf(
+          AgentCapabilityError
+        );
+      }
+    });
+
+    it("a one-type grant: exactly one would_narrow per read, no would_refuse", async () => {
+      for (const uri of scopedUris()) {
+        mode("audit");
+        const res = await resource(uri, G);
+        expect(res.narrowed_by_capability, uri).toBeUndefined();
+        expect(totals(), uri).toEqual({ would_refuse: 0, would_narrow: 1 });
+      }
+    });
+
+    it("a named entity the grant may not read: one would_refuse and no would_narrow", async () => {
+      mode("audit");
+      const res = await resource(`neotoma://entity/${contact}/relationships`, G);
+      expect(res.narrowed_by_capability).toBeUndefined();
+      expect(totals()).toEqual({ would_refuse: 1, would_narrow: 0 });
+      mode("1");
+      expect(
+        await capture(() => resource(`neotoma://entity/${contact}/relationships`, G))
+      ).toBeInstanceOf(AgentCapabilityError);
+    });
+
+    it("a named entity the grant may not read over REST: one would_refuse and no would_narrow", async () => {
+      mode("audit");
+      const res = await get(`/entities/${contact}/relationships`, G);
+      expect(res.status).toBe(200);
+      expect(totals()).toEqual({ would_refuse: 1, would_narrow: 0 });
+    });
+
+    it("a * grant and an unsigned caller log nothing", async () => {
+      mode("audit");
+      for (const uri of scopedUris()) {
+        await resource(uri, "retrieve-star");
+        await resource(uri);
+      }
+      expect(totals()).toEqual({ would_refuse: 0, would_narrow: 0 });
       expect(auditLines()).toEqual([]);
     });
   });

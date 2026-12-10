@@ -3443,6 +3443,7 @@ export class NeotomaServer {
 
         // Resource reads do not pass through executeTool. Unknown kinds take
         // the full-scope branch until explicitly classified.
+        let auditRootWouldBeRefused = false;
         // `isRetrieveScopeBound()` is false when no grant scope binds this request
         // (setting off, or a caller without an admitted grant): nothing below runs.
         // In audit mode the checks below log what they would refuse and let the read on.
@@ -3453,9 +3454,16 @@ export class NeotomaServer {
               enforceFullRetrieveScope(`resources/read ${parsed.type}`);
             } else if (resourceClass === "read_scoped") {
               // The handler narrows its list to the grant's types; a named
-              // entity (the relationships of one entity) is checked here.
+              // entity (the relationships of one entity) is checked here. This
+              // is the one place the refusal is decided (and, in audit mode,
+              // logged): the handler logs only a `would_narrow`.
               if (parsed.entityId) {
-                await enforceRetrieveForEntityIds([parsed.entityId], this.getAuthenticatedUserId());
+                auditRootWouldBeRefused = await enforceRetrieveForEntityIds(
+                  [parsed.entityId],
+                  this.getAuthenticatedUserId()
+                );
+              } else {
+                enforceRetrieveBinding();
               }
             } else if (resourceClass === "read_entity") {
               if (parsed.entityId) {
@@ -3481,7 +3489,7 @@ export class NeotomaServer {
           const data = await this.runWithMcpReadLog(
             resourceReadOperation(parsed.type),
             null,
-            () => this.readEntityResource(parsed),
+            () => this.readEntityResource(parsed, { auditRootWouldBeRefused }),
             (result) => result
           );
           return {
@@ -3555,7 +3563,10 @@ export class NeotomaServer {
    * their observations and relationships, timeline events). Every kind in
    * that set must have a case here.
    */
-  private async readEntityResource(parsed: ReturnType<NeotomaServer["parseResourceUri"]>) {
+  private async readEntityResource(
+    parsed: ReturnType<NeotomaServer["parseResourceUri"]>,
+    audit: { auditRootWouldBeRefused: boolean } = { auditRootWouldBeRefused: false }
+  ) {
     switch (parsed.type) {
       case "entity_collection_all":
         return this.handleEntityCollectionAll(parsed.queryParams);
@@ -3566,7 +3577,7 @@ export class NeotomaServer {
       case "entity_observations":
         return this.handleEntityObservations(parsed.entityId!);
       case "entity_relationships":
-        return this.handleEntityRelationships(parsed.entityId!);
+        return this.handleEntityRelationships(parsed.entityId!, audit.auditRootWouldBeRefused);
       case "timeline_year":
         return this.handleTimelineYear(parsed.year!, parsed.queryParams);
       case "timeline_month":
@@ -10183,9 +10194,15 @@ export class NeotomaServer {
   /**
    * Resource handler: Get entity relationships
    */
-  private async handleEntityRelationships(entityId: string): Promise<any> {
+  private async handleEntityRelationships(
+    entityId: string,
+    auditRootWouldBeRefused = false
+  ): Promise<any> {
     const userId = this.getAuthenticatedUserId();
-    const retrieveScope = narrowingScopeForList("resources/read");
+    const retrieveScope = narrowingScopeForList("resources/read", {
+      refusalLogged: true,
+      skipAuditLog: auditRootWouldBeRefused,
+    });
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
     // Get outbound relationships
@@ -10258,7 +10275,7 @@ export class NeotomaServer {
       // Apply query parameters
       const limit = queryParams?.limit || 1000;
       const offset = queryParams?.offset || 0;
-      const retrieveScope = narrowingScopeForList("resources/read");
+      const retrieveScope = narrowingScopeForList("resources/read", { refusalLogged: true });
 
       let query = narrowQueryToScope(
         db
@@ -10354,7 +10371,7 @@ export class NeotomaServer {
       // Apply query parameters
       const limit = queryParams?.limit || 1000;
       const offset = queryParams?.offset || 0;
-      const retrieveScope = narrowingScopeForList("resources/read");
+      const retrieveScope = narrowingScopeForList("resources/read", { refusalLogged: true });
 
       let query = narrowQueryToScope(
         db
@@ -10572,7 +10589,7 @@ export class NeotomaServer {
       const sortField = queryParams?.sort || "last_observation_at";
       const sortOrder = queryParams?.order === "asc";
       const relationshipTypeFilter = queryParams?.relationship_type;
-      const retrieveScope = narrowingScopeForList("resources/read");
+      const retrieveScope = narrowingScopeForList("resources/read", { refusalLogged: true });
       const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
       let query = db
@@ -10668,7 +10685,7 @@ export class NeotomaServer {
       const offset = queryParams?.offset || 0;
       const sortField = queryParams?.sort || "last_observation_at";
       const sortOrder = queryParams?.order === "asc";
-      const retrieveScope = narrowingScopeForList("resources/read");
+      const retrieveScope = narrowingScopeForList("resources/read", { refusalLogged: true });
       const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
       let query = narrowQueryToScope(

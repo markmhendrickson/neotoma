@@ -6530,8 +6530,9 @@ app.get("/entities/:id/relationships", async (req, res) => {
     // Opt-in agent-grant retrieve scope: the named entity must be covered,
     // and edges whose other endpoint is of a type the grant may not read are
     // dropped by the query itself.
-    await enforceRetrieveForEntityIds([entityId], userId);
-    const retrieveScope = narrowingScopeForList();
+    const rootWouldBeRefused = await enforceRetrieveForEntityIds([entityId], userId);
+    // Audit mode: a read enforce would refuse has no `would_narrow` to log.
+    const retrieveScope = narrowingScopeForList(undefined, { skipAuditLog: rootWouldBeRefused });
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
     // Get relationships where this entity is the source - filter by user_id
