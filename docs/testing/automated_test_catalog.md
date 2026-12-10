@@ -61,21 +61,21 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **910**
-- Backend and repo Vitest files: **856**
+- Total automated test files: **917**
+- Backend and repo Vitest files: **863**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 261 |
+| Vitest unit tests | 264 |
 | Vitest service tests | 69 |
 | Source-adjacent tests | 72 |
-| Vitest integration tests | 275 |
+| Vitest integration tests | 278 |
 | Vitest CLI tests | 99 |
 | Vitest contract tests | 33 |
-| Vitest security tests | 27 |
+| Vitest security tests | 28 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (261):**
+**Files (264):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -304,6 +304,8 @@ flowchart TD
 - `tests/unit/relationship_reducer.test.ts`
 - `tests/unit/relationship_traversal_indexes.test.ts`
 - `tests/unit/request_context.test.ts`
+- `tests/unit/retrieve_scope_audit.test.ts`
+- `tests/unit/retrieve_scope_mode_announce.test.ts`
 - `tests/unit/root_landing_git_sha.test.ts`
 - `tests/unit/root_landing_harness_snippets.test.ts`
 - `tests/unit/root_landing_production_env.test.ts`
@@ -321,6 +323,7 @@ flowchart TD
 - `tests/unit/schema_mode.test.ts`
 - `tests/unit/schema_projection_lag.test.ts`
 - `tests/unit/schema_registry_cache.test.ts`
+- `tests/unit/scoped_entity_ids.test.ts`
 - `tests/unit/search_normalization.test.ts`
 - `tests/unit/security_hardening.test.ts`
 - `tests/unit/seo_metadata.test.ts`
@@ -533,7 +536,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (275):**
+**Files (278):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -550,6 +553,9 @@ flowchart TD
 - `tests/integration/agent_capabilities_store.test.ts`
 - `tests/integration/agent_grant_thumbprint_pin_uniqueness.test.ts`
 - `tests/integration/agent_memory_turn_lifecycle.test.ts`
+- `tests/integration/agent_retrieve_audit_run_id.test.ts`
+- `tests/integration/agent_retrieve_capability_audit.test.ts`
+- `tests/integration/agent_retrieve_capability_lists.test.ts`
 - `tests/integration/agent_retrieve_capability.test.ts`
 - `tests/integration/agentic_eval_matrix.test.ts`
 - `tests/integration/agents_directory_api.test.ts`
@@ -961,14 +967,15 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (27):**
+**Files (28):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
 - `tests/security/exact_identity_transport.test.ts`
+- `tests/security/guest_current_view_only.test.ts`
+- `tests/security/guest_entity_list_reads.test.ts`
 - `tests/security/guest_issue_submit_attribution.test.ts`
 - `tests/security/guest_issue_submit_token_scope.test.ts`
-- `tests/security/guest_relationship_expansion.test.ts`
 - `tests/security/guest_token_entity_binding.test.ts`
 - `tests/security/guest_token_signed_identity.test.ts`
 - `tests/security/http_listener_bind_host.test.ts`

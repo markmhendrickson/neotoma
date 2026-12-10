@@ -78,7 +78,7 @@ Every other route goes through the middleware, which also admits a request witho
 
 - **Local requests.** On a local install, a request from the same machine with no `Authorization` header acts as the local user. In production (`NEOTOMA_ENV=production`) a loopback request counts as local only when `NEOTOMA_TRUST_PROD_LOOPBACK=1` is set and no `X-Forwarded-For` entry is an untrusted address, or when the nearest `X-Forwarded-For` hop is listed in `NEOTOMA_TRUSTED_PROXY_IPS` (see `isLocalRequest` in `src/actions.ts`).
 - **Sandbox mode.** With `NEOTOMA_SANDBOX_MODE` set, a request with no bearer token acts as its sandbox session user, or as the shared public sandbox user, and the `/sandbox/session` routes are registered.
-- **Guest access tokens.** An entity-scoped guest token is accepted on the guest-capable routes: `POST /issues/submit`, `/issues/status`, and `/issues/add_message`; `POST /subscribe`, `/unsubscribe`, `/list_subscriptions`, and `/get_subscription_status`; `GET /events/stream`; and `GET /entities/{id}` with its `/observations`, `/relationships`, and `/html` subpaths (`routeAcceptsGuestPrincipal` in `src/actions.ts`).
+- **Guest access tokens.** An entity-scoped guest token is accepted on the guest-capable routes: `POST /issues/submit`, `/issues/status`, and `/issues/add_message`; `POST /subscribe`, `/unsubscribe`, `/list_subscriptions`, and `/get_subscription_status`; `GET /events/stream`; and `GET /entities/{id}` with its `/html` subpath, which serve the current view of the entity. The `/observations` and `/relationships` subpaths of `GET /entities/{id}` are for the owner and for an admitted agent; a guest token there returns `403` with `GUEST_TOKEN_SCOPE` (`routeAcceptsGuestPrincipal` in `src/actions.ts`).
 
 ## MCP OAuth endpoints
 
