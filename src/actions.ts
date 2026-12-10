@@ -293,12 +293,12 @@ import { queryEntitiesWithCount } from "./shared/action_handlers/entity_handlers
 import {
   currentRetrieveScope,
   enforceFullRetrieveScope,
+  enforceRetrieveBinding,
   enforceRetrieveForEntityIds,
   enforceRetrieveForEntityTypes,
   enforceRetrieveForEventEntity,
   filterEdgesToScope,
   filterRelationshipRowsToScope,
-  isRetrieveScopeBound,
   narrowQueryToScope,
   narrowTraversalToScope,
   narrowingScopeForList,
@@ -6513,6 +6513,7 @@ app.get("/entities/:id/relationships", async (req, res) => {
     const entityId = req.params.id;
     const principal = await resolveRoutePrincipal(req, ["user", "guest"]);
     let userId: string;
+    let bindingRefusalLogged = false;
 
     if (principal.kind === "guest") {
       const access = await resolveGuestEntityReadAccess(principal, entityId);
@@ -6522,6 +6523,9 @@ app.get("/entities/:id/relationships", async (req, res) => {
       userId = access.userId;
     } else {
       userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
+      // A grant with no retrieve entry is refused whether or not the entity
+      // exists (enforce: 403; audit: one would_refuse line), before any lookup.
+      bindingRefusalLogged = enforceRetrieveBinding();
       const { data: entity, error: entityError } = await db
         .from("entities")
         .select("id")
@@ -6537,7 +6541,10 @@ app.get("/entities/:id/relationships", async (req, res) => {
     // Opt-in agent-grant retrieve scope: the named entity must be covered,
     // and edges whose other endpoint is of a type the grant may not read are
     // dropped by the query itself.
-    const rootWouldBeRefused = await enforceRetrieveForEntityIds([entityId], userId);
+    const rootWouldBeRefused =
+      (await enforceRetrieveForEntityIds([entityId], userId, {
+        refusalLogged: bindingRefusalLogged,
+      })) || bindingRefusalLogged;
     // Audit mode: a read enforce would refuse has no `would_narrow` to log.
     const retrieveScope = narrowingScopeForList(undefined, { skipAuditLog: rootWouldBeRefused });
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
@@ -7351,15 +7358,18 @@ app.get("/timeline/:id", async (req, res) => {
   try {
     const eventId = decodeURIComponent(req.params.id);
     const userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
-    // A grant with no retrieve entry is refused whether or not the event exists.
-    isRetrieveScopeBound();
+    // A grant with no retrieve entry is refused whether or not the event exists
+    // (enforce: 403; audit: one would_refuse line), before any lookup.
+    const bindingRefusalLogged = enforceRetrieveBinding();
 
     const event = await getTimelineEventForUser(userId, eventId);
     if (!event) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Timeline event not found");
     }
     // Opt-in agent-grant retrieve scope: the event's entity must be covered.
-    await enforceRetrieveForEventEntity(event.entity_id, userId, "getTimelineById");
+    await enforceRetrieveForEventEntity(event.entity_id, userId, "getTimelineById", {
+      refusalLogged: bindingRefusalLogged,
+    });
 
     return res.json({ event });
   } catch (error) {

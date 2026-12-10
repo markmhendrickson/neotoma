@@ -90,6 +90,10 @@ import {
   type AgentCapabilityEntry,
 } from "../../src/services/agent_capabilities.js";
 import type { AgentIdentity } from "../../src/crypto/agent_identity.js";
+import {
+  MAX_ATTACHMENT_RESOLUTION_DEPTH,
+  resolveAttachmentTarget,
+} from "../../src/services/attachment_resolution.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { runWithRequestContext } from "../../src/services/request_context.js";
 import {
@@ -260,8 +264,6 @@ describe("agent grant retrieve scope: relationship, timeline and recent-change l
     resetRetrieveScopeAudit();
   }
 
-  const endpointsOf = (rows: unknown): string[] =>
-    (rows as Row[]).map((r) => `${r.source_entity_id}>${r.target_entity_id}`);
   const keysOf = (rows: unknown): string[] => (rows as Row[]).map((r) => r.relationship_key).sort();
   const sorted = (values: string[]): string[] => [...values].sort();
 
@@ -522,6 +524,43 @@ describe("agent grant retrieve scope: relationship, timeline and recent-change l
       expect(bearerAll.narrowed_by_capability).toBeUndefined();
     });
 
+    it("a grant with no retrieve entry is refused before the entity lookup: unknown id too, in enforce and audit", async () => {
+      const unknown = () => `/entities/ent_${randomUUID().replace(/-/g, "")}/relationships`;
+      mode("1");
+      expectRest403(await get(unknown(), "no-retrieve"));
+      expectRest403(await get(`/entities/${hub}/relationships`, "no-retrieve"));
+      // Other callers: an unknown id is simply not found.
+      expect((await get(unknown(), G)).status).toBe(404);
+      expect((await get(unknown(), "retrieve-star")).status).toBe(404);
+      expect((await get(unknown())).status).toBe(404);
+
+      mode("audit");
+      expect((await get(unknown(), "no-retrieve")).status).toBe(404);
+      expect(auditLines().map((l) => [l.operation, l.outcome])).toEqual([
+        ["getEntityRelationships", "would_refuse"],
+      ]);
+      // A known entity logs exactly one line, not one for the binding and one for the entity.
+      mode("audit");
+      expect((await get(`/entities/${hub}/relationships`, "no-retrieve")).status).toBe(200);
+      expect(auditLines().map((l) => l.outcome)).toEqual(["would_refuse"]);
+      mode("audit");
+      expect((await get(unknown(), G)).status).toBe(404);
+      expect((await get(unknown(), "retrieve-star")).status).toBe(404);
+      expect(auditLines()).toEqual([]);
+
+      // The MCP resource agrees: refused in enforce, one would_refuse in audit.
+      const unknownResource = `neotoma://entity/ent_${randomUUID().replace(/-/g, "")}/relationships`;
+      mode("1");
+      expect(await capture(() => resource(unknownResource, "no-retrieve"))).toBeInstanceOf(
+        AgentCapabilityError
+      );
+      mode("audit");
+      await resource(unknownResource, "no-retrieve");
+      expect(auditLines().map((l) => [l.operation, l.outcome])).toEqual([
+        ["resources/read", "would_refuse"],
+      ]);
+    });
+
     it("a * grant and an unsigned caller see every edge, unflagged", async () => {
       mode("1");
       for (const grant of ["retrieve-star", undefined]) {
@@ -699,6 +738,45 @@ describe("agent grant retrieve scope: relationship, timeline and recent-change l
       // A grant with no retrieve entry is refused whether or not the event exists.
       expectRest403(await get(`/timeline/${ev.t1}`, "no-retrieve"));
       expectRest403(await get(`/timeline/${randomUUID()}`, "no-retrieve"));
+    });
+
+    it("audit: a grant with no retrieve entry gets one would_refuse for a known or an unknown event id; the others keep their status", async () => {
+      const unknown = () => `/timeline/${randomUUID()}`;
+      // Enforce, for comparison: refused before the lookup.
+      mode("1");
+      expectRest403(await get(unknown(), "no-retrieve"));
+      expectRest403(await get(`/timeline/${ev.t1}`, "no-retrieve"));
+      expect((await get(unknown(), G)).status).toBe(404);
+      expect((await get(unknown(), "retrieve-star")).status).toBe(404);
+
+      mode("audit");
+      const missing = await get(unknown(), "no-retrieve");
+      expect(missing.status).toBe(404);
+      expect(auditLines().map((l) => [l.operation, l.outcome])).toEqual([
+        ["getTimelineById", "would_refuse"],
+      ]);
+
+      mode("audit");
+      for (const id of [ev.t1, ev.contact, ev.none, ev.ghost]) {
+        warnSpy.mockClear();
+        resetRetrieveScopeAudit();
+        expect((await get(`/timeline/${id}`, "no-retrieve")).status, id).toBe(200);
+        expect(
+          auditLines().map((l) => l.outcome),
+          id
+        ).toEqual(["would_refuse"]);
+      }
+
+      // A one-type grant and a * grant with an unknown id: not found, nothing logged.
+      mode("audit");
+      expect((await get(unknown(), G)).status).toBe(404);
+      expect((await get(unknown(), "retrieve-star")).status).toBe(404);
+      expect(auditLines()).toEqual([]);
+
+      // A one-type grant on an event enforce would refuse: still exactly one line.
+      mode("audit");
+      expect((await get(`/timeline/${ev.contact}`, G)).status).toBe(200);
+      expect(auditLines().map((l) => l.outcome)).toEqual(["would_refuse"]);
     });
 
     it("a * grant and an unsigned caller see every event; no retrieve entry is refused", async () => {
@@ -1110,6 +1188,165 @@ describe("agent grant retrieve scope: relationship, timeline and recent-change l
       }
       expect(totals()).toEqual({ would_refuse: 0, would_narrow: 0 });
       expect(auditLines()).toEqual([]);
+    });
+  });
+
+  describe("merge chains: the SQL subquery agrees with the resolver", () => {
+    // One edge from a hub to the head of each chain. A head qualifies in a list read
+    // exactly when the SQL subquery allows it, and that must equal what a reference
+    // built on resolveAttachmentTarget (the resolver the entity readers use) decides:
+    // resolved without truncation, every hop a live row of the caller with an allowed
+    // type, and the last row not merged.
+    const MAX = MAX_ATTACHMENT_RESOLUTION_DEPTH;
+    const OTHER_USER = "00000000-0000-0000-0000-0000000000f1";
+    const ids: string[] = [];
+    const heads: Record<string, string> = {};
+    const expected: Record<string, boolean> = {};
+    let chainHub: string;
+
+    const newId = (_name: string) => {
+      const id = `ent_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
+      ids.push(id);
+      return id;
+    };
+    async function insert(id: string, type: string, user: string = USER_ID) {
+      const now = new Date().toISOString();
+      const res = await db.from("entities").insert({
+        id,
+        entity_type: type,
+        canonical_name: `retrchain-${id}`,
+        user_id: user,
+        created_at: now,
+        updated_at: now,
+      });
+      expect(res.error).toBeNull();
+    }
+    async function link(from: string, to: string) {
+      const res = await db.from("entities").update({ merged_to_entity_id: to }).eq("id", from);
+      expect(res.error).toBeNull();
+    }
+    /** `count` entities head -> ... -> last, `last` not merged; returns the ids. */
+    async function chainOf(count: number, type = "task") {
+      const out = Array.from({ length: count }, () => newId("c"));
+      for (const id of out) await insert(id, type);
+      return out;
+    }
+    async function linkAll(chain: string[]) {
+      for (let i = 0; i + 1 < chain.length; i++) await link(chain[i], chain[i + 1]);
+    }
+
+    async function referenceAllows(head: string): Promise<boolean> {
+      const resolved = await resolveAttachmentTarget(head, USER_ID);
+      if (resolved.truncated) return false;
+      const { data } = await db
+        .from("entities")
+        .select("id, entity_type, merged_to_entity_id")
+        .in("id", resolved.path)
+        .eq("user_id", USER_ID);
+      const rows = (data ?? []) as Array<{
+        id: string;
+        entity_type: string | null;
+        merged_to_entity_id: string | null;
+      }>;
+      if (rows.length !== resolved.path.length) return false;
+      if (!rows.every((r) => r.entity_type === "task")) return false;
+      const last = rows.find((r) => r.id === resolved.resolvedEntityId);
+      return Boolean(last) && !last!.merged_to_entity_id;
+    }
+
+    beforeAll(async () => {
+      chainHub = newId("hub");
+      await insert(chainHub, "task");
+      const add = (name: string, head: string, allowed: boolean) => {
+        heads[name] = head;
+        expected[name] = allowed;
+      };
+
+      const plain = newId("plain");
+      await insert(plain, "task");
+      add("an allowed type never merged", plain, true);
+
+      const survivor = newId("survivor");
+      await insert(survivor, "task");
+      const alias = newId("alias");
+      await insert(alias, "task");
+      add("a merge into an allowed type", alias, true);
+      // (alias -> survivor is linked below, after the edges exist)
+
+      const cycle = await chainOf(2);
+      add("a two-entity cycle", cycle[0], false);
+      const self = await chainOf(1);
+      add("an entity merged into itself", self[0], false);
+
+      const within = await chainOf(MAX);
+      add(`a chain of ${MAX} entities (${MAX - 1} links)`, within[0], true);
+      const beyond = await chainOf(MAX + 1);
+      add(`a chain of ${MAX + 1} entities (${MAX} links)`, beyond[0], false);
+
+      const emptyLink = await chainOf(1);
+      add("an empty-string merge link", emptyLink[0], true);
+
+      const foreign = newId("foreign");
+      await insert(foreign, "task", OTHER_USER);
+      const intoForeign = await chainOf(1);
+      add("a chain into another user's entity", intoForeign[0], false);
+
+      const missing = await chainOf(1);
+      add("a missing hop", missing[0], false);
+
+      const disallowedMiddle = await chainOf(3);
+      add("a disallowed intermediate entity", disallowedMiddle[0], false);
+
+      for (const head of Object.values(heads)) await relate(chainHub, head);
+
+      await link(alias, survivor);
+      await linkAll(cycle);
+      await link(cycle[1], cycle[0]);
+      await link(self[0], self[0]);
+      await linkAll(within);
+      await linkAll(beyond);
+      await link(emptyLink[0], "");
+      await link(intoForeign[0], foreign);
+      await link(missing[0], `ent_missing_${randomUUID().replace(/-/g, "").slice(0, 12)}`);
+      await linkAll(disallowedMiddle);
+      expect(
+        (await db.from("entities").update({ entity_type: "contact" }).eq("id", disallowedMiddle[1]))
+          .error
+      ).toBeNull();
+    });
+
+    afterAll(async () => {
+      for (const t of ["relationship_snapshots", "relationship_observations"]) {
+        await db.from(t).delete().eq("source_entity_id", chainHub);
+      }
+      for (const id of ids) await db.from("entities").delete().eq("id", id);
+    });
+
+    it("every case: the list read keeps the edge exactly when the resolver-based reference allows it", async () => {
+      mode("1");
+      const res = await get(`/relationships?source_entity_id=${chainHub}&limit=200`, G);
+      expect(res.status).toBe(200);
+      const targets = new Set((res.body.relationships as Row[]).map((r) => r.target_entity_id));
+      const unscoped = await get(`/relationships?source_entity_id=${chainHub}&limit=200`);
+      expect(
+        new Set((unscoped.body.relationships as Row[]).map((r) => r.target_entity_id)).size
+      ).toBe(Object.keys(heads).length);
+      for (const [name, head] of Object.entries(heads)) {
+        const reference = await referenceAllows(head);
+        expect(reference, `reference: ${name}`).toBe(expected[name]);
+        expect(targets.has(head), `list read: ${name}`).toBe(expected[name]);
+      }
+    });
+
+    it("total and the page describe the narrowed set", async () => {
+      mode("1");
+      const allowedCount = Object.values(expected).filter(Boolean).length;
+      const all = await get(`/relationships?source_entity_id=${chainHub}&limit=200`, G);
+      expect(all.body.total).toBe(allowedCount);
+      expect((all.body.relationships as Row[]).length).toBe(allowedCount);
+      const page = await get(`/relationships?source_entity_id=${chainHub}&limit=2&offset=1`, G);
+      expect(page.body.total).toBe(allowedCount);
+      expect((page.body.relationships as Row[]).length).toBe(Math.min(2, allowedCount - 1));
     });
   });
 

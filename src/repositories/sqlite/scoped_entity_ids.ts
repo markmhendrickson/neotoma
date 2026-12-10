@@ -8,9 +8,12 @@
  *   - the entity is merged away, its merge chain reaches an entity with no
  *     merge link within `maxDepth` hops (no cycle, no missing hop), and every
  *     entity on the chain, the id's own row included, has a type in `types`.
- * An id with no entity row, an entity of another user, or an entity whose
- * type is NULL does not qualify (fail closed). The chain rule mirrors
- * `resolveAttachmentTarget`, the resolution the entity readers use.
+ * An empty-string merge link counts as no link (a fixed point), as it does in
+ * `resolveAttachmentTarget`. An id with no entity row, an entity of another
+ * user, or an entity whose type is NULL does not qualify (fail closed). The
+ * chain rule mirrors `resolveAttachmentTarget`, the resolution the entity
+ * readers use: at most `maxDepth` entities are walked, so a terminal entity
+ * must be reached within `maxDepth - 1` merge links.
  *
  * The result is a parenthesised subquery with its bind values, in placeholder
  * order, for use as `column IN <sql>`.
@@ -24,16 +27,16 @@ export function scopedEntityIdsSubquery(
   const typeList = types.map(() => "?").join(", ");
   const sql = `(
     SELECT a.id FROM entities a
-    WHERE a.user_id = ? AND a.merged_to_entity_id IS NULL AND a.entity_type IN (${typeList})
+    WHERE a.user_id = ? AND IFNULL(a.merged_to_entity_id, '') = '' AND a.entity_type IN (${typeList})
     UNION
     SELECT walked.origin FROM (
       WITH RECURSIVE walk(origin, nxt, depth, ok) AS (
         SELECT m.id, m.merged_to_entity_id, 0,
                CASE WHEN m.entity_type IN (${typeList}) THEN 1 ELSE 0 END
         FROM entities m
-        WHERE m.user_id = ? AND m.merged_to_entity_id IS NOT NULL
+        WHERE m.user_id = ? AND IFNULL(m.merged_to_entity_id, '') <> ''
         UNION ALL
-        SELECT w.origin, n.merged_to_entity_id, w.depth + 1,
+        SELECT w.origin, NULLIF(n.merged_to_entity_id, ''), w.depth + 1,
                CASE WHEN w.ok = 1 AND n.entity_type IN (${typeList}) THEN 1 ELSE 0 END
         FROM walk w
         JOIN entities n ON n.id = w.nxt AND n.user_id = ?
