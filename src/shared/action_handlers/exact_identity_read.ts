@@ -51,7 +51,7 @@ export async function readExactIdentity(
 
   const { entity_type } = raw;
   // Typed read: refused when an admitted grant does not cover the type
-  // (opt-in NEOTOMA_ENFORCE_AGENT_RETRIEVE; a no-op when off).
+  // (opt-in NEOTOMA_ENFORCE_AGENT_RETRIEVE; only logged in audit mode, a no-op when off).
   enforceCurrentAgentRetrieveScope([entity_type]);
   const { value } = filter;
   const requested_scope = {

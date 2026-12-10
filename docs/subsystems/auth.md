@@ -175,11 +175,19 @@ Before enabling writes, call `GET /session` (or `get_session_identity` over MCP,
 
 ## Agent grants: retrieve scope
 
-An agent grant lists capabilities as `(op, entity_types)` entries. Writes have always been checked against `store`, `correct` and the other write ops. The `retrieve` op is checked on entity reads only when the setting `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1` is set. It is off by default, and any other value is off. With it off, reads behave exactly as before and run no extra check.
+An agent grant lists capabilities as `(op, entity_types)` entries. Writes have always been checked against `store`, `correct` and the other write ops. The `retrieve` op is checked on entity reads only when the setting `NEOTOMA_ENFORCE_AGENT_RETRIEVE` asks for it. It has three modes:
+
+| Value | Mode | Effect |
+|-------|------|--------|
+| unset, or any value other than `1` and `audit` | `off` | Reads behave exactly as before and run no extra check. Default. |
+| `audit` | `audit` | The same decisions as `1` are computed, but nothing is refused or narrowed: every read runs as if the setting were off, and one log line is written per decision `1` would have refused or narrowed. |
+| `1` | `enforce` | The `retrieve` list is enforced, as described below. |
+
+Only the exact values `1` and `audit` count (`AUDIT`, `true`, `yes`, `0` and an empty value are `off`). At startup the server writes one log line, `{"event":"retrieve_scope_mode","mode":"off"|"audit"|"enforce"}`, so the log shows which mode a running instance is in.
 
 Only a request signed with a key pinned to an active grant (an admitted grant) is bound by the grant's `retrieve` list. A plain bearer token, OAuth, local or unsigned caller is never limited by a grant. This is by design: a grant scopes an agent, not the account owner.
 
-With the setting on and an admitted grant:
+With the setting on (`1`) and an admitted grant:
 
 - A grant with no `retrieve` entry refuses every entity read (fail closed). A `retrieve` entry that names no types also refuses.
 - A read of one named entity (by id, by identifier, snapshot, observations, field provenance) resolves the entity's type first and refuses unless the type is listed. A `"*"` entry allows every type.
@@ -197,7 +205,7 @@ A refusal is HTTP 403 `capability_denied` with `op: "retrieve"` and the refused 
 
 Coverage is decided per operation in `src/shared/retrieve_scope_classification.ts`. Every `operationId` in `openapi.yaml`, MCP tool, and MCP resource kind has one class; an MCP tool mapped to an operation takes that operation's class. `tests/contract/retrieve_scope_coverage_guard.test.ts` fails when an operation, tool, or resource handler kind has no class. Unknown resource kinds take the full-scope gate.
 
-| Class | Behaviour with the setting on and an admitted grant | Operations |
+| Class | Behaviour with the setting on (`1`) and an admitted grant | Operations |
 |-------|------------------------------------------------------|------------|
 | `read_entity` | Per-entity check; typed query refuses; untyped query narrowed | `listEntities`, `queryEntities`, `getEntityById`, `getEntityHtml`, `getEntityObservations`, `listObservations`, `queryObservations`, `getEntitySnapshot`, `listObservationsForEntity`, `getFieldProvenance`, `retrieveEntityByIdentifier` |
 | `read_scoped` | Root entity checked; neighbours or counts narrowed to allowed types | `retrieveRelatedEntities`, `retrieveGraphNeighborhood`, MCP `get_entity_type_counts` |
@@ -220,9 +228,35 @@ Out of scope, stated plainly:
 - List-style reads are refused for a type-limited grant until per-type narrowing exists for them: `list_relationships`, `list_timeline_events`, `list_recent_changes` and `identify_entity_by_signals` (REST `listRelationships`, `listTimeline`, `getRecordActivity`, `identifyEntityBySignals`). This is a known gap: a grant limited to some types cannot list those types' relationships, events or recent changes; it needs a `"*"` entry.
 - MCP `resources/list` still advertises resource names and counts across types. This round gates `resources/read` payloads; narrowing discovery metadata is separate work.
 
+### Audit mode
+
+`NEOTOMA_ENFORCE_AGENT_RETRIEVE=audit` lets an operator see what enforcement would do before turning it on. The decision is made by the same helper, `enforceAgentRetrieveScope`, so audit and enforce cannot disagree. In audit mode that helper never throws and never returns a scope, so every refusal and every narrowing site (REST routes, the default-deny gate, MCP tools, `resources/read`) lets the read through unchanged. Nothing is refused, no response carries `narrowed_by_capability`, and totals, pagination and rows are those of a read with the setting off.
+
+Only requests with an admitted grant are audited, the same condition as enforce mode. Plain bearer, OAuth, local and unsigned callers, and signed callers whose key matches no grant, write no line.
+
+Each decision that `1` would have refused is logged as `would_refuse`; each untyped read that `1` would have limited to the grant's types is logged as `would_narrow`. A line is a JSON object logged at warn level, with exactly these fields:
+
+```json
+{"event":"retrieve_scope_audit","agent_label":"...","operation":"...","tool":null,"outcome":"would_refuse","entity_types":["contact"],"allowed_types":["task"],"allowed_count":1,"count":1,"run_id":null}
+```
+
+- `agent_label` is the admitted grant's agent label (the calling role).
+- `operation` is the REST `operationId` where known (the route pattern for an undeclared route, `unclassified_route` for a path that matches no classified route, `resources/read` for an MCP resource read), else `null`. For an MCP tool call it is the operation the tool maps to, when it has one. It is never the request path.
+- `tool` is the MCP tool name for a tool call, else `null`.
+- `outcome` is `would_refuse` or `would_narrow`.
+- `entity_types` lists the entity types the read asked for, or `["*"]` when it named none. `allowed_types` lists the grant's `retrieve` types, or `["*"]`, with the number of names in `allowed_count` (`null` for `*`). Each list is capped at 50 names, and a name is cut at 64 characters.
+- `count` is how many occurrences the line stands for: `1` for the line written at the first occurrence, and the number of repeats for the summary line written when the window ends (below).
+- `run_id` is a caller-supplied run identifier, sanitized to letters, digits, dash, underscore and dot, at most 64 characters, and `null` otherwise (spaces, control characters or anything else). No request header carries a run id today, so it is always `null`; wiring a caller-supplied header to `sanitizeRetrieveAuditRunId` in `src/services/retrieve_scope_audit.ts` is the follow-up. The closest existing self-reported headers are `x-client-name` and `x-client-version`, but both are stamped into write attribution, so a dedicated header is preferable to overloading them.
+
+A line never holds entity ids, field values, content, query text, tokens, keys or headers.
+
+Repeats are folded so a chatty agent cannot flood the log. A decision is written once per request, the first occurrence of an (agent label, operation, tool, outcome, type set, run id) key is written at once, and repeats within 60 seconds are only counted. The count is written as one more line (`count` greater than 1) when the window ends or at the key's next occurrence. At most 1000 keys are held; the oldest are evicted first (their pending count is written). The in-memory counters are readable with `getRetrieveScopeAuditCounters()` in `src/services/retrieve_scope_audit.ts`.
+
+Audit mode computes the decision, so it runs the same lookups enforce mode runs (for example, resolving an entity's type before a by-id read); it costs those reads and nothing else.
+
 ### Default deny over registered routes
 
-The REST gate is default deny. With the setting on and an admitted grant, a request is let through to its handler only when it matches a classified route that is `read_entity` or `read_scoped` (the handler runs the per-type check), `exempt` or `write`. Every other request, including one that matches no classified route, needs a `"*"` retrieve entry and is otherwise refused with the 403 `capability_denied` envelope. When a static path and a param path both match, the most restrictive class wins. Callers without a grant, and every caller with the setting off, are unaffected.
+The REST gate is default deny. With the setting on (`1`) and an admitted grant, a request is let through to its handler only when it matches a classified route that is `read_entity` or `read_scoped` (the handler runs the per-type check), `exempt` or `write`. Every other request, including one that matches no classified route, needs a `"*"` retrieve entry and is otherwise refused with the 403 `capability_denied` envelope. When a static path and a param path both match, the most restrictive class wins. Callers without a grant, and every caller with the setting off, are unaffected. In audit mode the gate refuses nothing and logs the refusal as `would_refuse`, labelled with the matched route (or `unclassified_route`).
 
 Classification covers every route the Express app registers, not only `openapi.yaml`. Routes with no `operationId` (aliases, site and UI pages, legacy paths) are classified in `UNDECLARED_ROUTE_RETRIEVE_CLASS`. `tests/contract/retrieve_scope_registered_routes.test.ts` reads the live route table and fails when a registered route has no class.
 

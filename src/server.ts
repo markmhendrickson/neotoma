@@ -96,10 +96,7 @@ import {
 } from "./services/static_bearer_identity.js";
 import type { RelationshipType } from "./services/relationships.js";
 import { UnregisteredRelationshipTypeError } from "./services/relationships.js";
-import {
-  AgentCapabilityError,
-  isAgentRetrieveEnforcementEnabled,
-} from "./services/agent_capabilities.js";
+import { AgentCapabilityError, getAgentRetrieveMode } from "./services/agent_capabilities.js";
 import {
   currentRetrieveScope,
   entityTypesById,
@@ -108,12 +105,14 @@ import {
   enforceRetrieveForEntityIds,
   enforceRetrieveForEntityTypes,
   filterEdgesToScope,
+  isRetrieveScopeBound,
   narrowTraversalToScope,
-  retrieveScopeIsTypeLimited,
+  runWithRetrieveAuditOperation,
 } from "./services/retrieve_capability.js";
 import {
   retrieveClassForResource,
   retrieveClassForTool,
+  retrieveOperationIdForTool,
 } from "./shared/retrieve_scope_classification.js";
 import { InvalidEntityTypeError } from "./services/store_admission.js";
 import {
@@ -3052,11 +3051,25 @@ export class NeotomaServer {
     name: string,
     args: unknown
   ): Promise<{ content: Array<{ type: string; text: string }> }> {
+    // In audit mode (NEOTOMA_ENFORCE_AGENT_RETRIEVE=audit) the tool name (and its
+    // REST operation id, where mapped) labels every retrieve-scope audit line
+    // written while the tool runs; otherwise a plain call.
+    return runWithRetrieveAuditOperation(
+      { tool: name, operation: retrieveOperationIdForTool(name) },
+      () => this.executeToolUnlabeled(name, args)
+    );
+  }
+
+  private async executeToolUnlabeled(
+    name: string,
+    args: unknown
+  ): Promise<{ content: Array<{ type: string; text: string }> }> {
     // Opt-in agent-grant retrieve scope: tools with no per-type check of
     // their own need a `"*"` retrieve entry (same gate as the REST routes,
-    // derived from the same classification). No-op with the setting off.
+    // derived from the same classification). In audit mode the refusal is
+    // logged and the tool runs. No-op with the setting off.
     if (
-      isAgentRetrieveEnforcementEnabled() &&
+      getAgentRetrieveMode() !== "off" &&
       retrieveClassForTool(name)?.class === "read_full_scope"
     ) {
       enforceFullRetrieveScope(name);
@@ -3417,21 +3430,24 @@ export class NeotomaServer {
 
         // Resource reads do not pass through executeTool. Unknown kinds take
         // the full-scope branch until explicitly classified.
-        // `currentRetrieveScope()` is null when no grant scope binds this request
+        // `isRetrieveScopeBound()` is false when no grant scope binds this request
         // (setting off, or a caller without an admitted grant): nothing below runs.
-        if (currentRetrieveScope()) {
+        // In audit mode the checks below log what they would refuse and let the read on.
+        if (isRetrieveScopeBound()) {
           const resourceClass = retrieveClassForResource(parsed.type)?.class;
-          if (!resourceClass || resourceClass === "read_full_scope") {
-            enforceFullRetrieveScope(`resources/read ${parsed.type}`);
-          } else if (resourceClass === "read_entity") {
-            if (parsed.entityId) {
-              await enforceRetrieveForEntityIds([parsed.entityId], this.getAuthenticatedUserId());
-            } else if (parsed.entityType || parsed.queryParams?.entity_type) {
-              enforceRetrieveForEntityTypes([
-                (parsed.entityType ?? parsed.queryParams?.entity_type)!,
-              ]);
+          await runWithRetrieveAuditOperation({ operation: "resources/read" }, async () => {
+            if (!resourceClass || resourceClass === "read_full_scope") {
+              enforceFullRetrieveScope(`resources/read ${parsed.type}`);
+            } else if (resourceClass === "read_entity") {
+              if (parsed.entityId) {
+                await enforceRetrieveForEntityIds([parsed.entityId], this.getAuthenticatedUserId());
+              } else if (parsed.entityType || parsed.queryParams?.entity_type) {
+                enforceRetrieveForEntityTypes([
+                  (parsed.entityType ?? parsed.queryParams?.entity_type)!,
+                ]);
+              }
             }
-          }
+          });
         }
 
         // Resource kinds that return entity records write a read log line
@@ -4940,9 +4956,7 @@ export class NeotomaServer {
     // snapshots are all answered as recorded by the cutoff.
     const asOf = { at: parsed.at, at_ingested: parsed.at_ingested };
     if (hasAsOfCutoff(asOf)) {
-      if (retrieveScopeIsTypeLimited()) {
-        enforceFullRetrieveScope("retrieve_related_entities with an as-of cutoff");
-      }
+      enforceFullRetrieveScope("retrieve_related_entities with an as-of cutoff");
       const result = await retrieveRelatedEntitiesAsOf(
         {
           entityId: parsed.entity_id,
@@ -5335,7 +5349,7 @@ export class NeotomaServer {
 
     // Agent-grant retrieve scope: return counts only for allowed types
     // (resolved outside the try so a refusal keeps its own envelope).
-    const scope = currentRetrieveScope();
+    const scope = currentRetrieveScope({ narrows: true });
     try {
       const stats = await getDashboardStats(userId);
       const counted = Object.entries(stats.entities_by_type ?? {}).filter(
@@ -9839,7 +9853,10 @@ export class NeotomaServer {
       const limit = queryParams?.limit || 100;
       const offset = queryParams?.offset || 0;
       const entityTypeFilter = queryParams?.entity_type;
-      const scope = currentRetrieveScope();
+      const scope = currentRetrieveScope({
+        narrows: !entityTypeFilter,
+        operation: "resources/read",
+      });
       const allowedTypes = scope?.kind === "types" ? scope.types : undefined;
 
       // Get entities with filters
