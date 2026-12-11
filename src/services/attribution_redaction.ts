@@ -1,8 +1,8 @@
 /**
  * Withhold member write-attribution from guest-token readers (#2240).
  *
- * A guest (entity-scoped access token) may read an entity's observations,
- * relationships and snapshot, which carry `provenance`. The member id in
+ * A guest (entity-scoped access token) may read an entity's current snapshot,
+ * which carries `provenance`. The member id in
  * `provenance.authenticated_actor_id` is pseudonymous, but it still says which
  * member of a team wrote which record, and that is for members of the graph,
  * not for an outside party holding a single-entity share. Guest responses are
