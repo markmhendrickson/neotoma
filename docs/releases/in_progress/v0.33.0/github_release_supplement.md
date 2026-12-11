@@ -11,8 +11,7 @@ Neotoma v0.33.0 limits guest share links to the current view of a record, lets o
 
 - **Guest share links serve the current view only.**
   - Who: anyone who calls the API with a guest link (`access_token` or Bearer), or with a signed identity that has no matching grant.
-  - Before: `GET /entities/:id/observations` and `GET /entities/:id/relationships` answered a guest when the link covered the record and the type's access mode allowed the read. With `expand_entities=true`, related records the guest could open were expanded.
-  - After: both lists answer a guest with `403 GUEST_TOKEN_SCOPE` under every access mode, whether or not the record exists. An invalid link still gets `401 GUEST_TOKEN_INVALID`. An admitted agent that also presents a guest link is judged as a guest on these lists.
+  - Now: `GET /entities/:id/observations` and `GET /entities/:id/relationships` answer a guest with `403 GUEST_TOKEN_SCOPE` under every access mode, whether or not the record exists. An invalid link still gets `401 GUEST_TOKEN_INVALID`. An admitted agent that also presents a guest link is judged as a guest on these lists.
   - Unchanged: the record and its HTML page, owner reads, admitted agents that present no guest link, and the issue, subscription and event-stream routes.
   - Migration: see Breaking changes.
 
