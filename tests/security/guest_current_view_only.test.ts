@@ -231,7 +231,7 @@ describe.each(POLICIES)("current view only for a guest link, page policy %s", (p
 describe.each(POLICIES)("issue-thread routes keep their own rules, issue policy %s", (policy) => {
   const readsAllowed = policy === "read_only" || policy === "submitter_scoped" || policy === "open";
 
-  it("status and the current view work through the submitter's link; history lists do not", async () => {
+  it("status and the current view work through the submitter's link; the entity lists need the owner", async () => {
     process.env[ISSUE_POLICY_ENV] = policy;
     try {
       const marker = `ISSUE-CURRENT-${policy}`;
