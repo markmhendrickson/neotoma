@@ -16,7 +16,7 @@
  *     transactions (SQLite has a single writer anyway).
  *   - A small pool of READER workers opens the file read-only; under WAL,
  *     readers run concurrently with the writer, so a slow read no longer
- *     delays other reads — the bottega8 symptom (one deep-offset query
+ *     delays other reads — the symptom seen when hosted (one deep-offset query
  *     freezing every concurrent request) is fixed at the root.
  *   - A read routed to a reader that turns out to write (e.g. INSERT …
  *     RETURNING via .get()) fails with SQLITE_READONLY and is retried on the

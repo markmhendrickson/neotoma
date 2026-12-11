@@ -5,8 +5,8 @@
  * Before the re-derive fix, `entities.canonical_name` was written once at
  * entity creation and never refreshed when a later observation changed the
  * field it derives from. Entities corrected before the fix landed still carry
- * their original name — e.g. a contact created as "🦄 Rani Sweis" and later
- * corrected to "Rani Sweis" still displays the emoji, because canonical_name
+ * their original name — e.g. a contact created as "🦄 Rowan Example" and later
+ * corrected to "Rowan Example" still displays the emoji, because canonical_name
  * is what entity lists and search render.
  *
  * This re-derives canonical_name from each entity's CURRENT snapshot, using

@@ -64,7 +64,7 @@ The restart-policy and health-check changes are Fly deployment configuration onl
 - Regression test in `tests/cli/backup_verify.test.ts` reproducing the original WAL/main-file race; fails with `SQLITE_CORRUPT` against the old implementation, passes against `VACUUM INTO`. Backup suite: 54/54 passing.
 - MCP port-discovery fix verified manually against a sabotaged stale port file; no dedicated automated test for the shell-script discovery path (not covered by the vitest suite).
 - 9 new/updated CLI test files for transcript ingest (`discovery_codex_sessions`, `transcript_parser_codex_content`, `transcript_parser_codex_paths`, `transcript_parser_session_entities`, `onboarding_import_session_entities`, `session_seed_schema`, plus edge-case coverage for Codex `turn_context` cwd updates, Cursor `native_session_id` prefix stripping, and parse-failure best-effort behavior). 847 CLI tests passing per the PR's final commit.
-- Restart-policy change verified on a hosted instance: no clean exits in ~40 minutes of observation versus a prior ~16-minute recurrence, and worst-case request latency dropped from 45s to ~2.3s; `fly.toml` validated against three live app configs (neotoma-sandbox, bottega8-neotoma, operator instance).
+- Restart-policy change verified on a hosted instance: no clean exits in ~40 minutes of observation versus a prior ~16-minute recurrence, and worst-case request latency dropped from 45s to ~2.3s; `fly.toml` validated against three live app configs (neotoma-sandbox, a hosted client app, operator instance).
 - `tsc --noEmit`, `prettier --check`, `npm run validate:test-catalog`: clean at HEAD of this range.
 - `npm run openapi:bc-diff` (v0.21.0..HEAD): no changes to reconcile.
 

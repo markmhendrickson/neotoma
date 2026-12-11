@@ -1,5 +1,5 @@
 /**
- * Regression test for the bottega8 event-loop freeze (concurrent-backend plan).
+ * Regression test for a hosted-instance event-loop freeze (concurrent-backend plan).
  *
  * With the synchronous SQLite driver, ANY slow query blocks the entire Node
  * event loop — health checks, the web UI, and concurrent MCP requests all
