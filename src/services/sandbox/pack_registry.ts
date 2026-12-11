@@ -96,6 +96,13 @@ export const SANDBOX_PACKS: readonly SandboxPack[] = [
     seedPolicy: "fixtures",
     manifestPath: path.join(FIXTURES_ROOT, "use_cases", "personal-agent", "manifest.json"),
   },
+  {
+    id: "lesson-client-follow-up",
+    kind: "use_case",
+    label: "Lesson: client follow-up",
+    seedPolicy: "fixtures",
+    manifestPath: path.join(FIXTURES_ROOT, "use_cases", "lesson-client-follow-up", "manifest.json"),
+  },
 ];
 
 const PACK_INDEX = new Map(SANDBOX_PACKS.map((p) => [p.id, p]));
