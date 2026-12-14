@@ -280,3 +280,112 @@ describe("store: entities.canonical_name re-derives on corrective observation", 
     expect((await readEntityRow(entityId))?.canonical_name).toBe("Rupert Barksfield");
   });
 });
+
+describe("store: date-only content disambiguates messages (#2957)", () => {
+  const server = new NeotomaServer();
+  (server as any).authenticatedUserId = TEST_USER_ID;
+
+  for (const surface of ["mcp", "http"] as const) {
+    for (const inThread of [false, true]) {
+      it(`${surface} keeps different bodies separate ${inThread ? "within a thread" : "without a thread"}`, async () => {
+        const type = `test_message_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
+        const entityIds: string[] = [];
+        const sourceIds: string[] = [];
+        try {
+          const { error } = await db.from("schema_registry").insert({
+            entity_type: type,
+            schema_version: "1.0",
+            schema_definition: {
+              fields: {
+                schema_version: { type: "string", required: true },
+                sender: { type: "string", required: true },
+                sent_at: { type: "date", required: true },
+                thread_id: { type: "string", required: false },
+                body: { type: "string", required: false, preserveCase: true },
+              },
+              canonical_name_fields: [
+                { composite: ["thread_id", "sender", "sent_at"] },
+                { composite: ["sender", "sent_at"] },
+              ],
+              date_only_identity_digest: { date_field: "sent_at", content_field: "body" },
+              content_field: "body",
+            },
+            reducer_config: { merge_policies: { body: { strategy: "last_write" } } },
+            active: true,
+            scope: "user",
+            user_id: TEST_USER_ID,
+          });
+          expect(error).toBeNull();
+
+          const store = async (body: string) => {
+            const entity = {
+              entity_type: type,
+              schema_version: "1.0",
+              sender: "Alex Example",
+              sent_at: "2026-01-15",
+              body,
+              ...(inThread ? { thread_id: "thread-2957" } : {}),
+            };
+            const key = `message-2957-${randomUUID()}`;
+            const result = surface === "mcp"
+              ? JSON.parse((await (server as any).store({
+                  user_id: TEST_USER_ID, idempotency_key: key, entities: [entity],
+                })).content[0].text)
+              : await (await import("../../src/actions.js")).storeStructuredForApi({
+                  userId: TEST_USER_ID,
+                  idempotencyKey: key,
+                  sourcePriority: 100,
+                  entities: [entity],
+                });
+            const response = result as {
+              source_id?: string;
+              entities_created?: number;
+              entities: Array<{ entity_id: string; action: string }>;
+            };
+            if (response.source_id) sourceIds.push(response.source_id);
+            for (const row of response.entities ?? []) {
+              if (!entityIds.includes(row.entity_id)) entityIds.push(row.entity_id);
+            }
+            return response;
+          };
+
+          const first = await store("first email");
+          const second = await store("second email");
+          const repeat = await store("first email");
+          const firstId = first.entities[0].entity_id;
+          const secondId = second.entities[0].entity_id;
+          expect(first.entities_created).toBe(1);
+          expect(second.entities_created).toBe(1);
+          expect(secondId).not.toBe(firstId);
+          expect(repeat.entities_created).toBe(0);
+          expect(repeat.entities[0].entity_id).toBe(firstId);
+
+          const { data: snapshots, error: snapshotError } = await db
+            .from("entity_snapshots")
+            .select("entity_id, snapshot")
+            .in("entity_id", [firstId, secondId]);
+          expect(snapshotError).toBeNull();
+          expect(snapshots).toHaveLength(2);
+          const bodies = new Map((snapshots ?? []).map((row) => [
+            row.entity_id,
+            (row.snapshot as { body?: string }).body,
+          ]));
+          expect(bodies.get(firstId)).toBe("first email");
+          expect(bodies.get(secondId)).toBe("second email");
+        } finally {
+          if (sourceIds.length) {
+            await db.from("raw_fragments").delete().in("source_id", sourceIds);
+            await db.from("observations").delete().in("source_id", sourceIds);
+            await db.from("sources").delete().in("id", sourceIds);
+          }
+          if (entityIds.length) {
+            await db.from("entity_snapshots").delete().in("entity_id", entityIds);
+            await db.from("observations").delete().in("entity_id", entityIds);
+            await db.from("entities").delete().in("id", entityIds);
+          }
+          await cleanupTestEntityType(type, TEST_USER_ID);
+        }
+      });
+    }
+  }
+});

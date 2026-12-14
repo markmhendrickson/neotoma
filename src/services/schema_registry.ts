@@ -240,6 +240,14 @@ export interface SchemaDefinition {
   canonical_name_fields?: CanonicalNameRule[];
 
   /**
+   * For a composite identity ending in `date_field`, append a SHA-256 digest
+   * of `content_field` when the date value has no time component. This is an
+   * explicit, versioned identity change; absent declarations retain their
+   * original canonical names. Empty content cannot establish this identity.
+   */
+  date_only_identity_digest?: { date_field: string; content_field: string };
+
+  /**
    * Fields that carry real event timestamps and should emit timeline events.
    * When present, only these fields drive timeline emission for this type
    * (plus the small global set of always-temporal fields like `start_date`,
@@ -1987,6 +1995,13 @@ export class SchemaRegistryService {
         preserved.canonical_name_fields = prunedRules;
       }
     }
+    if (
+      preserved.date_only_identity_digest &&
+      (removalSet.has(preserved.date_only_identity_digest.date_field) ||
+        removalSet.has(preserved.date_only_identity_digest.content_field))
+    ) {
+      delete preserved.date_only_identity_digest;
+    }
     // Explicit identity-rule change (#2018) takes precedence over the pruned
     // old rule: a caller asking to re-key the type means to replace it wholesale.
     // reducer_config is still carried over from currentSchema below, so this is
@@ -1997,6 +2012,15 @@ export class SchemaRegistryService {
       } else {
         preserved.canonical_name_fields = options.canonical_name_fields;
       }
+    }
+    if (
+      preserved.date_only_identity_digest &&
+      !preserved.canonical_name_fields?.some((rule) =>
+        typeof rule !== "string" &&
+        rule.composite.at(-1) === preserved.date_only_identity_digest?.date_field
+      )
+    ) {
+      delete preserved.date_only_identity_digest;
     }
     if (options.planning !== undefined) {
       preserved.planning = PlanningDeclarationSchema.parse(options.planning);
@@ -3147,6 +3171,24 @@ export class SchemaRegistryService {
             throw new Error(`canonical_name_fields references unknown field: ${name}`);
           }
         }
+      }
+    }
+
+    if (definition.date_only_identity_digest !== undefined) {
+      const rule = definition.date_only_identity_digest;
+      if (
+        !rule ||
+        typeof rule.date_field !== "string" ||
+        definition.fields[rule.date_field]?.type !== "date" ||
+        typeof rule.content_field !== "string" ||
+        definition.fields[rule.content_field]?.type !== "string" ||
+        !definition.canonical_name_fields?.some((entry) =>
+          typeof entry !== "string" && entry.composite.at(-1) === rule.date_field
+        )
+      ) {
+        throw new Error(
+          "date_only_identity_digest requires a date field at the end of a composite identity and a string content field"
+        );
       }
     }
 

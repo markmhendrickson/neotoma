@@ -13,8 +13,80 @@ import {
   generateEntityId,
   normalizeEntityValue,
 } from "../../src/services/entity_resolution.js";
+import { getSchemaDefinition } from "../../src/services/schema_definitions.js";
 
 describe("Entity Resolution Service", () => {
+  describe("date-only message identity (#2957)", () => {
+    const schema = getSchemaDefinition("message")!.schema_definition;
+
+    it("versions the opted-in identity rule", () => {
+      expect(getSchemaDefinition("message")!.schema_version).toBe("2.0");
+      expect(schema.date_only_identity_digest).toEqual({
+        date_field: "sent_at", content_field: "body",
+      });
+    });
+
+    for (const threadId of [undefined, "thread-2957"]) {
+      it(`separates different bodies and deduplicates repeats ${threadId ?? "without a thread"}`, () => {
+        const fields = {
+          sender: "Alex Example",
+          sent_at: "2026-01-15",
+          body: "first email",
+          ...(threadId ? { thread_id: threadId } : {}),
+        };
+        const first = deriveCanonicalNameFromFieldsWithTrace("message", fields, schema);
+        const second = deriveCanonicalNameFromFieldsWithTrace(
+          "message", { ...fields, body: "second email" }, schema
+        );
+        const repeat = deriveCanonicalNameFromFieldsWithTrace("message", { ...fields }, schema);
+
+        expect(generateEntityId("message", first.canonicalName)).not.toBe(
+          generateEntityId("message", second.canonicalName)
+        );
+        expect(generateEntityId("message", first.canonicalName)).toBe(
+          generateEntityId("message", repeat.canonicalName)
+        );
+        expect(first.identityRule).toBe(
+          threadId
+            ? "composite:thread_id+sender+sent_at"
+            : "composite:sender+sent_at"
+        );
+      });
+    }
+
+    it("keeps full-timestamp identity independent of body", () => {
+      const fields = { sender: "Alex Example", sent_at: "2026-01-15T12:30:00Z", body: "one" };
+      const first = deriveCanonicalNameFromFieldsWithTrace("message", fields, schema);
+      const second = deriveCanonicalNameFromFieldsWithTrace(
+        "message", { ...fields, body: "two" }, schema
+      );
+      expect(first.canonicalName).toBe("message:Alex Example|2026-01-15T12:30:00Z");
+      expect(second.canonicalName).toBe(first.canonicalName);
+      const later = deriveCanonicalNameFromFieldsWithTrace(
+        "message", { ...fields, sent_at: "2026-01-15T12:31:00Z" }, schema
+      );
+      expect(generateEntityId("message", later.canonicalName)).not.toBe(
+        generateEntityId("message", first.canonicalName)
+      );
+    });
+
+    it("keeps earlier registered schemas on their original identity", () => {
+      const oldSchema = { canonical_name_fields: schema.canonical_name_fields };
+      const fields = { sender: "Alex Example", sent_at: "2026-01-15", body: "one" };
+      const first = deriveCanonicalNameFromFieldsWithTrace("message", fields, oldSchema);
+      const second = deriveCanonicalNameFromFieldsWithTrace(
+        "message", { ...fields, body: "two" }, oldSchema
+      );
+      expect(second.canonicalName).toBe(first.canonicalName);
+    });
+
+    it("refuses a date-only message without body", () => {
+      expect(() => deriveCanonicalNameFromFieldsWithTrace(
+        "message", { sender: "Alex Example", sent_at: "2026-01-15" }, schema
+      )).toThrow(CanonicalNameUnresolvedError);
+    });
+  });
+
   describe("generateEntityId", () => {
     it("should generate deterministic IDs for same input", () => {
       const id1 = generateEntityId("company", "Acme Corp");
