@@ -16,7 +16,7 @@
  *    SOURCE_UNAVAILABLE error, not an empty blob or a thrown exception.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -48,6 +48,10 @@ describe("MCP store — source_storage:'reference' (agent-observable surface)", 
     }
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   afterAll(async () => {
     // Final cleanup of any remaining sources.
     if (createdSourceIds.length > 0) {
@@ -74,6 +78,74 @@ describe("MCP store — source_storage:'reference' (agent-observable surface)", 
     fs.writeFileSync(filePath, content, "utf-8");
     return filePath;
   }
+
+  it.each([
+    ["inline", { source_storage: "inline" }],
+    ["reference", { source_storage: "reference" }],
+    ["parquet", { source_storage: "inline" }],
+    ["combined", { source_storage: "inline", entities: [{ entity_type: "note", name: "example" }] }],
+    [
+      "combined reference",
+      { source_storage: "reference", entities: [{ entity_type: "note", name: "example" }] },
+    ],
+    [
+      "content and path",
+      { file_content: Buffer.from("example").toString("base64"), mime_type: "text/plain" },
+    ],
+    ["inline preview", { source_storage: "inline", commit: false }],
+    ["reference preview", { source_storage: "reference", commit: false }],
+    ["overflow", { intake: { mode: "overflow", reason: "example" } }],
+  ])("applies the same file_path check in the %s MCP store branch", async (_branch, extra) => {
+    vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "false");
+    const originalFilename = `locality-${_branch}-${Date.now()}${
+      _branch === "parquet" ? ".parquet" : ".txt"
+    }`;
+    const filePath = makeTempFile("example", originalFilename);
+
+    await expect(
+      (server as unknown as { store: (args: unknown) => Promise<unknown> }).store({
+        user_id: testUserId,
+        file_path: filePath,
+        original_filename: originalFilename,
+        idempotency_key: originalFilename,
+        ...extra,
+      })
+    ).rejects.toMatchObject({ code: "ERR_FILE_PATH_IS_SERVER_LOCAL" });
+
+    const { data: sources, error } = await db
+      .from("sources")
+      .select("id")
+      .eq("original_filename", originalFilename)
+      .eq("user_id", testUserId);
+    expect(error).toBeNull();
+    expect(sources).toHaveLength(0);
+  });
+
+  it.each(["inline", "reference"])(
+    "keeps local file_path handling in the %s preview branch",
+    async (sourceStorage) => {
+      vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "true");
+      const filePath = makeTempFile("local preview", `preview-${sourceStorage}.txt`);
+
+      const result = await (
+        server as unknown as {
+          store: (args: unknown) => Promise<{ content: Array<{ text: string }> }>;
+        }
+      ).store({
+        user_id: testUserId,
+        file_path: filePath,
+        source_storage: sourceStorage,
+        commit: false,
+        idempotency_key: `preview-${sourceStorage}-${Date.now()}`,
+      });
+
+      const payload = JSON.parse(result.content[0]!.text) as Record<string, unknown>;
+      expect(payload.commit).toBe(false);
+      expect(payload.source_id).toBeNull();
+      if (sourceStorage === "reference") expect(payload.path).toBe(filePath);
+      else expect(payload.file_size).toBe(Buffer.byteLength("local preview"));
+    }
+  );
 
   // ─── 1. reference row persists path, content_hash, size_bytes ─────────────
 

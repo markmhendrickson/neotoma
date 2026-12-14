@@ -6359,6 +6359,14 @@ export class NeotomaServer {
 
     const parsed = schema.parse(args);
 
+    if (parsed.file_path) {
+      const { isFilesystemLocalToCaller, buildFilePathServerLocalError } =
+        await import("./services/file_input_diagnostics.js");
+      if (!isFilesystemLocalToCaller()) {
+        throw buildFilePathServerLocalError(parsed.file_path);
+      }
+    }
+
     // Every structured entity names its type before any other step, so the
     // rule holds on every branch below (normal, overflow intake, commit:false,
     // conditional) and nothing is written for a refused request.
