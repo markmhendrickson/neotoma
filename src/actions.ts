@@ -9034,359 +9034,386 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
     return undefined;
   }
 
-  const resolved: ResolvedEntity[] = [];
-  const issues: ResolutionIssue[] = [];
-  // One fresh set per resolution pass when resuming (#2144): an entity an
-  // earlier payload of this request already resolved to is a collision between
-  // two payloads, not this write's own row, so a later payload landing on it is
-  // judged by the ordinary strict / collision rules.
-  const resumeClaimedEntityIds = resumeIncompleteWrite ? new Set<string>() : undefined;
+  // Resolution pass plus every pre-write refusal check. `passCommit: false`
+  // resolves without touching the entities table.
+  const runResolutionPass = async (passCommit: boolean): Promise<ResolvedEntity[]> => {
+    const resolved: ResolvedEntity[] = [];
+    const issues: ResolutionIssue[] = [];
+    // One fresh set per resolution pass when resuming (#2144): an entity an
+    // earlier payload of this request already resolved to is a collision between
+    // two payloads, not this write's own row, so a later payload landing on it is
+    // judged by the ordinary strict / collision rules.
+    const resumeClaimedEntityIds = resumeIncompleteWrite ? new Set<string>() : undefined;
+    // Without writes, a record an earlier payload of this batch would create
+    // does not exist yet, so a later payload landing on it would also read as
+    // `would_create` and pass checks the committing pass applies once the first
+    // payload has inserted the row. Keep the ids this pass would create so the
+    // resolver judges a later payload on one of them as a collision.
+    const batchPendingEntityIds = passCommit ? undefined : new Set<string>();
 
-  for (let observation_index = 0; observation_index < entities.length; observation_index++) {
-    const entityData = entities[observation_index];
-    let entity_type = entityData.entity_type as string;
-    if (!entity_type) {
-      throw new Error("entity_type is required for each entity");
-    }
-
-    // Per-entity overrides: `intent: "create_new"` is shorthand for strict on
-    // this record; `target_id` forces extend mode (bypass derivation).
-    const intent =
-      typeof (entityData as Record<string, unknown>).intent === "string"
-        ? ((entityData as Record<string, unknown>).intent as string)
-        : undefined;
-    const targetId =
-      typeof (entityData as Record<string, unknown>).target_id === "string"
-        ? ((entityData as Record<string, unknown>).target_id as string)
-        : undefined;
-    const effectiveStrict = strict || intent === "create_new";
-
-    // Schema-agnostic duplicate-type collapse (e.g. `places` -> `place`,
-    // aliased-type -> canonical). Applied before storing so the resolved
-    // entity_id hashes into the canonical type rather than a near-duplicate.
-    try {
-      const { schemaRegistry } = await import("./services/schema_registry.js");
-      const active = await schemaRegistry.loadActiveSchema(entity_type, userId);
-      if (!active) {
-        const { findEquivalentEntityType } = await import("./services/entity_type_equivalence.js");
-        const match = await findEquivalentEntityType(entity_type, { userId });
-        if (match) {
-          logger.warn(
-            `[STORE] Collapsing new entity_type "${entity_type}" -> existing ` +
-              `"${match.canonical_entity_type}" (reason: ${match.reason}).`
-          );
-          entity_type = match.canonical_entity_type;
-        }
+    for (let observation_index = 0; observation_index < entities.length; observation_index++) {
+      const entityData = entities[observation_index];
+      let entity_type = entityData.entity_type as string;
+      if (!entity_type) {
+        throw new Error("entity_type is required for each entity");
       }
-    } catch (equivErr) {
-      logger.warn(
-        `Equivalence check failed for ${entity_type}: ${
-          equivErr instanceof Error ? equivErr.message : String(equivErr)
-        }`
-      );
-    }
 
-    const {
-      entity_type: _removedType,
-      intent: _removedIntent,
-      target_id: _removedTargetId,
-      ...fields
-    } = entityData as Record<string, unknown>;
-    void _removedType;
-    void _removedIntent;
-    void _removedTargetId;
+      // Per-entity overrides: `intent: "create_new"` is shorthand for strict on
+      // this record; `target_id` forces extend mode (bypass derivation).
+      const intent =
+        typeof (entityData as Record<string, unknown>).intent === "string"
+          ? ((entityData as Record<string, unknown>).intent as string)
+          : undefined;
+      const targetId =
+        typeof (entityData as Record<string, unknown>).target_id === "string"
+          ? ((entityData as Record<string, unknown>).target_id as string)
+          : undefined;
+      const effectiveStrict = strict || intent === "create_new";
 
-    try {
-      const result = await resolveEntityWithTrace({
-        entityType: entity_type,
-        fields,
-        userId,
-        commit,
-        strict: effectiveStrict,
-        targetId,
-        // Resuming this key's own interrupted write: entity rows it created
-        // are not merge targets (#2144).
-        resumeSourceId: resumeIncompleteWrite ? existingSource?.id : undefined,
-        resumeClaimedEntityIds,
-      });
-      resumeClaimedEntityIds?.add(result.entityId);
-      resolved.push({
-        observation_index,
-        entity_type,
-        entity_id: result.entityId,
-        fields,
-        trace: {
-          canonical_name: result.trace.canonicalName,
-          resolver_path: result.trace.path,
-          identity_basis: result.trace.identityBasis,
-          identity_rule: result.trace.identityRule,
-          action: result.trace.action,
-          ...(result.trace.warnings && result.trace.warnings.length > 0
-            ? {
-                warnings: result.trace.warnings.map((w) => ({
-                  code: w.code,
-                  policy: w.policy,
-                  entity_type: w.entityType,
-                  identity_basis: w.identityBasis,
-                  identity_rule: w.identityRule,
-                })),
-              }
-            : {}),
-          ...(result.trace.duplicateCandidates && result.trace.duplicateCandidates.length > 0
-            ? {
-                duplicate_candidates: result.trace.duplicateCandidates.map((c) => ({
-                  code: c.code,
-                  entity_type: c.entityType,
-                  candidate_entity_id: c.candidateEntityId,
-                  candidate_canonical_name: c.candidateCanonicalName,
-                  ...(c.truncated
-                    ? { truncated: c.truncated, matched_count: c.matched_count }
-                    : {}),
-                })),
-              }
-            : {}),
-        },
-        intent,
-        targetId,
-      });
-    } catch (err) {
-      if (err instanceof CanonicalNameUnresolvedError) {
-        const hint = buildAttributesHint(err.seenFields);
-        issues.push({
-          observation_index,
-          entity_type,
-          code: "ERR_CANONICAL_NAME_UNRESOLVED",
-          message: err.message,
-          details: {
-            seen_fields: err.seenFields,
-            attempted_value: err.attemptedValue,
-          },
-          ...(hint ? { hint } : {}),
-        });
-      } else if (err instanceof MergeRefusedError) {
-        // R4: when the refusal comes from a schema `name_collision_policy: reject`,
-        // include a structured hint listing the caller-facing identity fields so
-        // the agent sees exactly which key(s) to supply on the next attempt. The
-        // derivation reads the schema registry — no per-type branching here.
-        let hint: { text: string; required_identity_fields?: RequiredIdentityFields } | undefined;
-        if (err.reason === "schema_policy") {
-          try {
-            const required = await deriveRequiredIdentityFields(entity_type, userId);
-            if (
-              required &&
-              (required.anyOfFields.length > 0 || required.compositeFields.length > 0)
-            ) {
-              const anyLabel =
-                required.anyOfFields.length > 0
-                  ? required.anyOfFields.map((f) => `\`${f}\``).join(" or ")
-                  : "";
-              const compositeLabel =
-                required.compositeFields.length > 0
-                  ? required.compositeFields
-                      .map((group) => `all of [${group.map((f) => `\`${f}\``).join(", ")}]`)
-                      .join(" or ")
-                  : "";
-              const combined = [anyLabel, compositeLabel].filter(Boolean).join(" or ");
-              hint = {
-                text:
-                  `Declare ${combined} on entity_type "${entity_type}" to match deterministically. ` +
-                  "See docs/foundation/entity_resolution.md.",
-                required_identity_fields: required,
-              };
-            }
-          } catch {
-            // Hint is best-effort; never block the error surface on registry IO.
+      // Schema-agnostic duplicate-type collapse (e.g. `places` -> `place`,
+      // aliased-type -> canonical). Applied before storing so the resolved
+      // entity_id hashes into the canonical type rather than a near-duplicate.
+      try {
+        const { schemaRegistry } = await import("./services/schema_registry.js");
+        const active = await schemaRegistry.loadActiveSchema(entity_type, userId);
+        if (!active) {
+          const { findEquivalentEntityType } =
+            await import("./services/entity_type_equivalence.js");
+          const match = await findEquivalentEntityType(entity_type, { userId });
+          if (match) {
+            logger.warn(
+              `[STORE] Collapsing new entity_type "${entity_type}" -> existing ` +
+                `"${match.canonical_entity_type}" (reason: ${match.reason}).`
+            );
+            entity_type = match.canonical_entity_type;
           }
         }
-        issues.push({
-          observation_index,
-          entity_type,
-          code: "ERR_MERGE_REFUSED",
-          message: err.message,
-          details: {
-            entity_id: err.entityId,
-            canonical_name: err.canonicalName,
-            resolver_path: err.resolverPath,
-            reason: err.reason,
-            ...(err.policy ? { policy: err.policy } : {}),
-          },
-          ...(hint ? { hint } : {}),
-        });
-      } else if (err instanceof EntityOwnerConflictError) {
-        // Tenant-isolation refusal: surfaced as a structured per-observation
-        // issue like its siblings above, never silently downgraded to a 500
-        // and never mixed into `resolved` as if the write had happened. This
-        // batch's aggregate wrapper (ERR_STORE_RESOLUTION_FAILED, below)
-        // answers with a flat 400 for every issue code including this one —
-        // consistent with every sibling resolution refusal on this endpoint.
-        // The single-target, non-batch entrance (`/correct`, via
-        // handleApiError) answers this same `entity_owner_conflict` code with
-        // a true top-level 409, matching the ruled REST contract there.
-        issues.push({
-          observation_index,
-          entity_type,
-          code: err.code,
-          message: err.message,
-          details: {
-            entity_id: err.entityId,
-          },
-        });
-      } else {
-        throw err;
+      } catch (equivErr) {
+        logger.warn(
+          `Equivalence check failed for ${entity_type}: ${
+            equivErr instanceof Error ? equivErr.message : String(equivErr)
+          }`
+        );
       }
-    }
-  }
 
-  function isConversationMessageEntityType(entityType: string): boolean {
-    const t = entityType.toLowerCase();
-    return t === "conversation_message" || t === "agent_message";
-  }
+      const {
+        entity_type: _removedType,
+        intent: _removedIntent,
+        target_id: _removedTargetId,
+        ...fields
+      } = entityData as Record<string, unknown>;
+      void _removedType;
+      void _removedIntent;
+      void _removedTargetId;
 
-  function senderKindFromSnapshotOrFields(snap: Record<string, unknown>): string | undefined {
-    const raw = snap.sender_kind ?? snap.role;
-    if (typeof raw === "string") return raw.toLowerCase().trim();
-    return undefined;
-  }
-
-  function turnKeyFromSnapshotOrFields(snap: Record<string, unknown>): string {
-    const tk = snap.turn_key;
-    return typeof tk === "string" ? tk.trim() : "";
-  }
-
-  function overlayConversationMessageFields(
-    base: Record<string, unknown>,
-    incoming: Record<string, unknown>
-  ): Record<string, unknown> {
-    const out: Record<string, unknown> = { ...base };
-    for (const k of ["sender_kind", "role", "content", "turn_key"] as const) {
-      if (k in incoming) {
-        out[k] = incoming[k];
-      }
-    }
-    return out;
-  }
-
-  const orderedResolved = [...resolved].sort((a, b) => a.observation_index - b.observation_index);
-  const snapshotCache = new Map<string, Record<string, unknown>>();
-  const rolledConversationMessage = new Map<string, Record<string, unknown>>();
-
-  for (const r of orderedResolved) {
-    if (!isConversationMessageEntityType(r.entity_type)) continue;
-
-    const incomingSender = senderKindFromSnapshotOrFields(r.fields);
-    const incomingTurnKey = turnKeyFromSnapshotOrFields(r.fields);
-    if (!incomingTurnKey) continue;
-
-    let priorDb = snapshotCache.get(r.entity_id);
-    if (priorDb === undefined) {
-      const { data: priorSnapRow } = await db
-        .from("entity_snapshots")
-        .select("snapshot")
-        .eq("entity_id", r.entity_id)
-        .eq("user_id", userId)
-        .maybeSingle();
-      priorDb = (priorSnapRow?.snapshot as Record<string, unknown> | null | undefined) ?? {};
-      snapshotCache.set(r.entity_id, priorDb);
-    }
-
-    const rolled =
-      rolledConversationMessage.get(r.entity_id) ??
-      (Object.keys(priorDb).length > 0 ? { ...priorDb } : {});
-
-    const priorSender = senderKindFromSnapshotOrFields(rolled);
-    const priorTurnKey = turnKeyFromSnapshotOrFields(rolled);
-
-    if (
-      incomingSender === "assistant" &&
-      priorSender === "user" &&
-      priorTurnKey === incomingTurnKey
-    ) {
-      issues.push({
-        observation_index: r.observation_index,
-        entity_type: r.entity_type,
-        code: "ERR_CONVERSATION_MESSAGE_ROLE_CONFLICT",
-        message:
-          "conversation_message would merge assistant payload into the existing user message row because `turn_key` matches the user-phase key. Use `{conversation_id}:{turn_id}:assistant` for the closing message.",
-        details: {
-          entity_id: r.entity_id,
-          turn_key: incomingTurnKey,
-          prior_sender_kind: priorSender,
-          incoming_sender_kind: incomingSender,
-        },
-        hint: 'Set turn_key to "{conversation_id}:{turn_id}:assistant" for the assistant closing store; never reuse the user-phase turn_key without that suffix.',
-      });
-    }
-
-    rolledConversationMessage.set(r.entity_id, overlayConversationMessageFields(rolled, r.fields));
-  }
-
-  if (issues.length > 0) {
-    const aggregate = new Error(
-      `Structured store refused: ${issues.length} observation(s) failed resolution.`
-    ) as Error & {
-      code: string;
-      issues: ResolutionIssue[];
-    };
-    aggregate.code = "ERR_STORE_RESOLUTION_FAILED";
-    aggregate.issues = issues;
-    throw aggregate;
-  }
-
-  // Write-time value constraint enforcement (#1756).
-  // Run before any observation writes so a "reject" policy aborts the whole
-  // batch cleanly (mirrors the ERR_STORE_RESOLUTION_FAILED aggregate pattern).
-  // Constraint violations in "warn" mode are deferred to the schemaStoreWarnings
-  // pass below where the schema is re-loaded alongside the other warnings.
-  {
-    const { schemaRegistry: cvSchemaRegistry } = await import("./services/schema_registry.js");
-    const { collectConstraintViolations, ConstraintViolationError } =
-      await import("./services/field_constraints.js");
-
-    const constraintIssues: Array<{
-      observation_index: number;
-      entity_type: string;
-      message: string;
-    }> = [];
-
-    for (const r of resolved) {
-      let cvSchemaEntry;
       try {
-        cvSchemaEntry = await cvSchemaRegistry.loadActiveSchema(r.entity_type, userId);
-      } catch {
-        // Best-effort; never block store on registry IO failure.
+        const result = await resolveEntityWithTrace({
+          entityType: entity_type,
+          fields,
+          userId,
+          commit: passCommit,
+          strict: effectiveStrict,
+          targetId,
+          // Resuming this key's own interrupted write: entity rows it created
+          // are not merge targets (#2144).
+          resumeSourceId: resumeIncompleteWrite ? existingSource?.id : undefined,
+          resumeClaimedEntityIds,
+          batchPendingEntityIds,
+        });
+        resumeClaimedEntityIds?.add(result.entityId);
+        if (result.trace.action === "would_create") batchPendingEntityIds?.add(result.entityId);
+        resolved.push({
+          observation_index,
+          entity_type,
+          entity_id: result.entityId,
+          fields,
+          trace: {
+            canonical_name: result.trace.canonicalName,
+            resolver_path: result.trace.path,
+            identity_basis: result.trace.identityBasis,
+            identity_rule: result.trace.identityRule,
+            action: result.trace.action,
+            ...(result.trace.warnings && result.trace.warnings.length > 0
+              ? {
+                  warnings: result.trace.warnings.map((w) => ({
+                    code: w.code,
+                    policy: w.policy,
+                    entity_type: w.entityType,
+                    identity_basis: w.identityBasis,
+                    identity_rule: w.identityRule,
+                  })),
+                }
+              : {}),
+            ...(result.trace.duplicateCandidates && result.trace.duplicateCandidates.length > 0
+              ? {
+                  duplicate_candidates: result.trace.duplicateCandidates.map((c) => ({
+                    code: c.code,
+                    entity_type: c.entityType,
+                    candidate_entity_id: c.candidateEntityId,
+                    candidate_canonical_name: c.candidateCanonicalName,
+                    ...(c.truncated
+                      ? { truncated: c.truncated, matched_count: c.matched_count }
+                      : {}),
+                  })),
+                }
+              : {}),
+          },
+          intent,
+          targetId,
+        });
+      } catch (err) {
+        if (err instanceof CanonicalNameUnresolvedError) {
+          const hint = buildAttributesHint(err.seenFields);
+          issues.push({
+            observation_index,
+            entity_type,
+            code: "ERR_CANONICAL_NAME_UNRESOLVED",
+            message: err.message,
+            details: {
+              seen_fields: err.seenFields,
+              attempted_value: err.attemptedValue,
+            },
+            ...(hint ? { hint } : {}),
+          });
+        } else if (err instanceof MergeRefusedError) {
+          // R4: when the refusal comes from a schema `name_collision_policy: reject`,
+          // include a structured hint listing the caller-facing identity fields so
+          // the agent sees exactly which key(s) to supply on the next attempt. The
+          // derivation reads the schema registry — no per-type branching here.
+          let hint: { text: string; required_identity_fields?: RequiredIdentityFields } | undefined;
+          if (err.reason === "schema_policy") {
+            try {
+              const required = await deriveRequiredIdentityFields(entity_type, userId);
+              if (
+                required &&
+                (required.anyOfFields.length > 0 || required.compositeFields.length > 0)
+              ) {
+                const anyLabel =
+                  required.anyOfFields.length > 0
+                    ? required.anyOfFields.map((f) => `\`${f}\``).join(" or ")
+                    : "";
+                const compositeLabel =
+                  required.compositeFields.length > 0
+                    ? required.compositeFields
+                        .map((group) => `all of [${group.map((f) => `\`${f}\``).join(", ")}]`)
+                        .join(" or ")
+                    : "";
+                const combined = [anyLabel, compositeLabel].filter(Boolean).join(" or ");
+                hint = {
+                  text:
+                    `Declare ${combined} on entity_type "${entity_type}" to match deterministically. ` +
+                    "See docs/foundation/entity_resolution.md.",
+                  required_identity_fields: required,
+                };
+              }
+            } catch {
+              // Hint is best-effort; never block the error surface on registry IO.
+            }
+          }
+          issues.push({
+            observation_index,
+            entity_type,
+            code: "ERR_MERGE_REFUSED",
+            message: err.message,
+            details: {
+              entity_id: err.entityId,
+              canonical_name: err.canonicalName,
+              resolver_path: err.resolverPath,
+              reason: err.reason,
+              ...(err.policy ? { policy: err.policy } : {}),
+            },
+            ...(hint ? { hint } : {}),
+          });
+        } else if (err instanceof EntityOwnerConflictError) {
+          // Tenant-isolation refusal: surfaced as a structured per-observation
+          // issue like its siblings above, never silently downgraded to a 500
+          // and never mixed into `resolved` as if the write had happened. This
+          // batch's aggregate wrapper (ERR_STORE_RESOLUTION_FAILED, below)
+          // answers with a flat 400 for every issue code including this one —
+          // consistent with every sibling resolution refusal on this endpoint.
+          // The single-target, non-batch entrance (`/correct`, via
+          // handleApiError) answers this same `entity_owner_conflict` code with
+          // a true top-level 409, matching the ruled REST contract there.
+          issues.push({
+            observation_index,
+            entity_type,
+            code: err.code,
+            message: err.message,
+            details: {
+              entity_id: err.entityId,
+            },
+          });
+        } else {
+          throw err;
+        }
       }
-      if (!cvSchemaEntry?.schema_definition?.fields) continue;
-      const cvPolicy = cvSchemaEntry.schema_definition.constraint_violation_policy ?? "reject";
-      const violations = collectConstraintViolations(
-        r.fields,
-        cvSchemaEntry.schema_definition.fields,
-        { entityType: r.entity_type, schemaVersion: cvSchemaEntry.schema_version }
-      );
-      if (violations.length === 0) continue;
+    }
 
-      if (cvPolicy === "reject") {
-        const cvErr = new ConstraintViolationError(violations);
-        constraintIssues.push({
+    function isConversationMessageEntityType(entityType: string): boolean {
+      const t = entityType.toLowerCase();
+      return t === "conversation_message" || t === "agent_message";
+    }
+
+    function senderKindFromSnapshotOrFields(snap: Record<string, unknown>): string | undefined {
+      const raw = snap.sender_kind ?? snap.role;
+      if (typeof raw === "string") return raw.toLowerCase().trim();
+      return undefined;
+    }
+
+    function turnKeyFromSnapshotOrFields(snap: Record<string, unknown>): string {
+      const tk = snap.turn_key;
+      return typeof tk === "string" ? tk.trim() : "";
+    }
+
+    function overlayConversationMessageFields(
+      base: Record<string, unknown>,
+      incoming: Record<string, unknown>
+    ): Record<string, unknown> {
+      const out: Record<string, unknown> = { ...base };
+      for (const k of ["sender_kind", "role", "content", "turn_key"] as const) {
+        if (k in incoming) {
+          out[k] = incoming[k];
+        }
+      }
+      return out;
+    }
+
+    const orderedResolved = [...resolved].sort((a, b) => a.observation_index - b.observation_index);
+    const snapshotCache = new Map<string, Record<string, unknown>>();
+    const rolledConversationMessage = new Map<string, Record<string, unknown>>();
+
+    for (const r of orderedResolved) {
+      if (!isConversationMessageEntityType(r.entity_type)) continue;
+
+      const incomingSender = senderKindFromSnapshotOrFields(r.fields);
+      const incomingTurnKey = turnKeyFromSnapshotOrFields(r.fields);
+      if (!incomingTurnKey) continue;
+
+      let priorDb = snapshotCache.get(r.entity_id);
+      if (priorDb === undefined) {
+        const { data: priorSnapRow } = await db
+          .from("entity_snapshots")
+          .select("snapshot")
+          .eq("entity_id", r.entity_id)
+          .eq("user_id", userId)
+          .maybeSingle();
+        priorDb = (priorSnapRow?.snapshot as Record<string, unknown> | null | undefined) ?? {};
+        snapshotCache.set(r.entity_id, priorDb);
+      }
+
+      const rolled =
+        rolledConversationMessage.get(r.entity_id) ??
+        (Object.keys(priorDb).length > 0 ? { ...priorDb } : {});
+
+      const priorSender = senderKindFromSnapshotOrFields(rolled);
+      const priorTurnKey = turnKeyFromSnapshotOrFields(rolled);
+
+      if (
+        incomingSender === "assistant" &&
+        priorSender === "user" &&
+        priorTurnKey === incomingTurnKey
+      ) {
+        issues.push({
           observation_index: r.observation_index,
           entity_type: r.entity_type,
-          message: cvErr.message,
+          code: "ERR_CONVERSATION_MESSAGE_ROLE_CONFLICT",
+          message:
+            "conversation_message would merge assistant payload into the existing user message row because `turn_key` matches the user-phase key. Use `{conversation_id}:{turn_id}:assistant` for the closing message.",
+          details: {
+            entity_id: r.entity_id,
+            turn_key: incomingTurnKey,
+            prior_sender_kind: priorSender,
+            incoming_sender_kind: incomingSender,
+          },
+          hint: 'Set turn_key to "{conversation_id}:{turn_id}:assistant" for the assistant closing store; never reuse the user-phase turn_key without that suffix.',
         });
       }
-      // "warn" mode violations are surfaced in the schemaStoreWarnings pass below.
+
+      rolledConversationMessage.set(
+        r.entity_id,
+        overlayConversationMessageFields(rolled, r.fields)
+      );
     }
 
-    if (constraintIssues.length > 0) {
-      const cvAggregate = new Error(
-        `Structured store refused: ${constraintIssues.length} observation(s) failed constraint validation.`
+    if (issues.length > 0) {
+      const aggregate = new Error(
+        `Structured store refused: ${issues.length} observation(s) failed resolution.`
       ) as Error & {
         code: string;
-        issues: Array<{ observation_index: number; entity_type: string; message: string }>;
+        issues: ResolutionIssue[];
       };
-      cvAggregate.code = "ERR_CONSTRAINT_VIOLATION";
-      cvAggregate.issues = constraintIssues;
-      throw cvAggregate;
+      aggregate.code = "ERR_STORE_RESOLUTION_FAILED";
+      aggregate.issues = issues;
+      throw aggregate;
     }
-  }
+
+    // Write-time value constraint enforcement (#1756).
+    // Run before any observation writes so a "reject" policy aborts the whole
+    // batch cleanly (mirrors the ERR_STORE_RESOLUTION_FAILED aggregate pattern).
+    // Constraint violations in "warn" mode are deferred to the schemaStoreWarnings
+    // pass below where the schema is re-loaded alongside the other warnings.
+    {
+      const { schemaRegistry: cvSchemaRegistry } = await import("./services/schema_registry.js");
+      const { collectConstraintViolations, ConstraintViolationError } =
+        await import("./services/field_constraints.js");
+
+      const constraintIssues: Array<{
+        observation_index: number;
+        entity_type: string;
+        message: string;
+      }> = [];
+
+      for (const r of resolved) {
+        let cvSchemaEntry;
+        try {
+          cvSchemaEntry = await cvSchemaRegistry.loadActiveSchema(r.entity_type, userId);
+        } catch {
+          // Best-effort; never block store on registry IO failure.
+        }
+        if (!cvSchemaEntry?.schema_definition?.fields) continue;
+        const cvPolicy = cvSchemaEntry.schema_definition.constraint_violation_policy ?? "reject";
+        const violations = collectConstraintViolations(
+          r.fields,
+          cvSchemaEntry.schema_definition.fields,
+          { entityType: r.entity_type, schemaVersion: cvSchemaEntry.schema_version }
+        );
+        if (violations.length === 0) continue;
+
+        if (cvPolicy === "reject") {
+          const cvErr = new ConstraintViolationError(violations);
+          constraintIssues.push({
+            observation_index: r.observation_index,
+            entity_type: r.entity_type,
+            message: cvErr.message,
+          });
+        }
+        // "warn" mode violations are surfaced in the schemaStoreWarnings pass below.
+      }
+
+      if (constraintIssues.length > 0) {
+        const cvAggregate = new Error(
+          `Structured store refused: ${constraintIssues.length} observation(s) failed constraint validation.`
+        ) as Error & {
+          code: string;
+          issues: Array<{ observation_index: number; entity_type: string; message: string }>;
+        };
+        cvAggregate.code = "ERR_CONSTRAINT_VIOLATION";
+        cvAggregate.issues = constraintIssues;
+        throw cvAggregate;
+      }
+    }
+
+    return resolved;
+  };
+
+  // A refused store must leave no half-created row behind: resolution with
+  // `commit: true` inserts the entity row for a new record, so a refusal raised
+  // after it (constraint violation, a failed sibling payload, a role conflict)
+  // would strand that row with no observation and no snapshot. When committing,
+  // run the resolution pass and every refusal check above once without writes
+  // first; only a batch that passes all of them is resolved again with writes.
+  if (commit) await runResolutionPass(false);
+  const resolved = await runResolutionPass(commit);
 
   const createdEntities: Array<{
     entity_id: string;
