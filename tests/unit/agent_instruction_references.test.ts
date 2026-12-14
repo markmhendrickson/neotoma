@@ -86,7 +86,7 @@ export function collectMarkdownPathReferences(markdown: string): string[] {
 export function findMissingReferences(
   refs: string[],
   allowed: Record<string, string>,
-  basenames: Set<string>,
+  basenames: Set<string>
 ): string[] {
   return refs.filter((ref) => {
     if (ref in allowed) return false;
@@ -101,7 +101,7 @@ export function findMissingReferences(
 /** Collects every string value in a parsed YAML document with its dotted key path. */
 export function collectConfigPathValues(
   node: unknown,
-  keyPath = "",
+  keyPath = ""
 ): { key: string; value: string }[] {
   if (typeof node === "string") {
     return looksLikePath(node) ? [{ key: keyPath, value: node }] : [];
@@ -111,7 +111,7 @@ export function collectConfigPathValues(
   }
   if (node && typeof node === "object") {
     return Object.entries(node as Record<string, unknown>).flatMap(([key, value]) =>
-      collectConfigPathValues(value, keyPath ? `${keyPath}.${key}` : key),
+      collectConfigPathValues(value, keyPath ? `${keyPath}.${key}` : key)
     );
   }
   return [];
@@ -122,7 +122,7 @@ describe("agent instruction file references", () => {
 
   it("AGENTS.md references only paths that exist", () => {
     const refs = collectMarkdownPathReferences(
-      readFileSync(path.join(REPO_ROOT, "AGENTS.md"), "utf8"),
+      readFileSync(path.join(REPO_ROOT, "AGENTS.md"), "utf8")
     );
     // Guard against a collector that silently finds nothing.
     expect(refs).toContain("install.md");
@@ -137,8 +137,7 @@ describe("agent instruction file references", () => {
     expect(values.map((entry) => entry.key)).toContain("agent_instructions.location");
 
     const missing = values.filter(
-      ({ key, value }) =>
-        !(key in CONFIG_RUNTIME_PATHS) && !existsSync(path.join(REPO_ROOT, value)),
+      ({ key, value }) => !(key in CONFIG_RUNTIME_PATHS) && !existsSync(path.join(REPO_ROOT, value))
     );
     expect(missing).toEqual([]);
   });
@@ -156,7 +155,7 @@ describe("agent instruction file references", () => {
         "Read `docs/foundation/agent_instructions_rules.mdc` and `install.md`.",
         "- `agent_instructions_rules.mdc` — bare name",
         "See [arch](docs/architecture/architecture.md) and `owner/repo` and `/store`.",
-      ].join("\n"),
+      ].join("\n")
     );
     expect(findMissingReferences(refs, AGENTS_MD_NON_PATHS, basenames)).toEqual([
       "agent_instructions_rules.mdc",

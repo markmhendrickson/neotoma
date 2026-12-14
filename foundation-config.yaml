@@ -361,7 +361,7 @@ tooling:
 # Agent instructions configuration
 agent_instructions:
   enabled: true
-  location: "docs/foundation/agent_instructions.md"
+  location: "AGENTS.md"  # Repository-wide agent instructions (hand-maintained; .claude/CLAUDE.md is the Claude Code counterpart)
   cursor_rules:
     enabled: true
     location: ".cursor/rules/"

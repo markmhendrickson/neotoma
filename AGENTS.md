@@ -1,19 +1,18 @@
 # Neotoma Project Instructions for Codex
 
-<!-- Generated from docs/context/index_rules.mdc and docs/foundation/agent_instructions_rules.mdc -->
-<!-- Source: scripts/setup_claude_instructions.sh -->
+<!-- Maintained by hand: no script generates this file. scripts/setup_claude_instructions.sh generates the parallel .claude/CLAUDE.md for Claude Code. -->
 
 ## Document Loading Order (MANDATORY)
 
 **Every session MUST begin by loading these documents in this order:**
 
-1. **`docs/context/index_rules.mdc`** — Primary entrypoint; complete documentation map, reading strategies, dependency graph
+1. **`docs/README.md`** — Primary entrypoint; documentation map. Reading strategy by change type: touchpoint matrix in `docs/architecture/change_guardrails_rules.mdc`. Dependency graph: `docs/doc_dependencies.yaml`
 2. **Foundation documents** from `docs/foundation/` in this order:
    - `core_identity.md` — What Neotoma is and is not (State Layer scope)
    - `philosophy.md` — Core principles and architectural invariants
    - `layered_architecture.md` — State Layer (Neotoma) and Operational Layer(s) above it
    - `product_principles.md` — Product design principles
-   - `agent_instructions_rules.mdc` — Repository-wide agent instructions and validation checklist
+   - Repository-wide agent instructions and validation checklist, held across: `docs/NEOTOMA_MANIFEST.md` (Agent Instructions section: Neotoma constraints, forbidden patterns, validation checklist), `.claude/rules/agent_constraints.md` (repository-wide constraints, forbidden patterns, validation checklist), and `.claude/rules/risk_management.md` (hold points)
 3. **Task-specific docs** as indicated by the index (e.g. subsystems, architecture, testing)
    - **For install / MCP / configuration tasks:** MUST load `install.md` (repo root) before any work involving installing Neotoma, configuring MCP entries, setting up LaunchAgents, changing data directories, or onboarding a new environment. `install.md` is the canonical CLI-driven setup sequence; never substitute shell introspection or hand-editing of config files for the CLI commands documented there.
 
@@ -21,7 +20,7 @@
 
 ## Core Constraints (Summary)
 
-Full constraints in `docs/foundation/agent_instructions_rules.mdc` and `.Codex/rules/`. Summary:
+Full constraints in `docs/NEOTOMA_MANIFEST.md`, `.claude/rules/agent_constraints.md`, and the rest of `.claude/rules/`. Summary:
 
 **MUST enforce:**
 - **State Layer boundaries**: No strategy, execution, or inference logic in Neotoma; operational concerns live in the operational layer(s) above
@@ -42,7 +41,7 @@ Full constraints in `docs/foundation/agent_instructions_rules.mdc` and `.Codex/r
 
 **Change-time guardrails** (OpenAPI-first, MCP/CLI parity, transport precedence, error envelopes, release discipline): `docs/architecture/change_guardrails_rules.mdc`. Re-read this document before any change that touches `openapi.yaml`, `src/cli/index.ts`, `src/actions.ts`, `src/tool_definitions.ts`, `docs/developer/mcp/`, or a release supplement.
 
-**Validation checklist** in `docs/foundation/agent_instructions_rules.mdc`.
+**Validation checklist** in `docs/NEOTOMA_MANIFEST.md` (Agent Instructions section) and `.claude/rules/agent_constraints.md` (Validation Checklist section).
 
 ## Verification discipline
 
@@ -58,7 +57,7 @@ Derived from repeated cross-repo failures, all of one shape: a mechanism reporte
 ## Configuration
 
 - **`foundation-config.yaml`** — Repository-specific settings (conventions, security, workflows)
-- **Environment variables** — See `docs/developer/env_check_rules.mdc`; check `.env.example` for required vars
+- **Environment variables** — See `.claude/rules/env_check.md`; check `.env.example` for required vars
 
 ## Autonomous Execution
 
@@ -93,14 +92,14 @@ See `docs/developer/cli_agent_instructions.md` `[ATTRIBUTION & AGENT IDENTITY]` 
 - **Subsystems**: `docs/subsystems/` (schema, ingestion, reducer, relationships, search, auth, etc.)
 - **Testing**: `docs/testing/testing_standard.md`, `automated_test_catalog.md`
 - **Feature Units**: `docs/feature_units/standards/` (spec, manifest, execution)
-- **Code conventions**: `docs/conventions/code_conventions.md` (TypeScript, SQL, YAML, Shell)
+- **Code conventions**: `conventions` section of `foundation-config.yaml` (TypeScript, SQL, YAML, Shell); file naming in `.claude/rules/file_naming.md`
 - **Documentation standards**: `docs/conventions/documentation_standards.md`
 - **First-run install and migration**: \`install.md\` (repo root) — agent install workflow, bootstrap from context, and migration from platform memory / conversation history / project config. See \`docs/foundation/what_to_store.md\` for what to store.
 
 ## Additional Instructions
 
-All rules in `.Codex/rules/` apply; they are modular instructions loaded automatically by context.
+All rules in `.claude/rules/` apply; they are modular instructions loaded automatically by context.
 
-Skills in `.Codex/skills/` are workflows invokable with `/skill-name` (e.g. `/release`, `/fix_feature_bug`).
+Skills in `.cursor/skills/` (adapted for Claude Code under `.claude/skills/`) are workflows invokable with `/skill-name` (e.g. `/release`, `/fix_feature_bug`).
 
-For complete documentation map, reading strategies, and dependency graph, see `docs/context/index_rules.mdc`.
+For the documentation map, see `docs/README.md`; for reading strategies by change type, see `docs/architecture/change_guardrails_rules.mdc`; for the dependency graph, see `docs/doc_dependencies.yaml`.
