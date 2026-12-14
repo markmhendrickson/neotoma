@@ -3669,6 +3669,9 @@ components:
           type: integer
         deduplicated:
           type: boolean
+        bytes_restored:
+          type: boolean
+          description: True when a replay restored missing stored bytes for an existing source.
         interpretation:
           type: object
           additionalProperties: true

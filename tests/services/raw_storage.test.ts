@@ -5,6 +5,7 @@
  */
 
 import path from "node:path";
+import { readFile, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -91,6 +92,35 @@ describe("Raw Storage Service", () => {
   });
 
   describe("storeRawContent", () => {
+    it("restores missing bytes on a same-key replay without replacing the source row", async () => {
+      const previous = process.env.NEOTOMA_TEST_REAL_STORAGE;
+      process.env.NEOTOMA_TEST_REAL_STORAGE = "1";
+      const buffer = Buffer.from("missing-source-replay", "utf-8");
+      try {
+        const first = await storeRawContent({
+          userId: testUserId,
+          fileBuffer: buffer,
+          mimeType: "text/plain",
+          idempotencyKey: "missing-source-replay",
+        });
+        testSourceIds.push(first.sourceId);
+        const storedPath = resolveLocalSourceFilePath(first.storageUrl)!;
+        await unlink(storedPath);
+
+        const replay = await storeRawContent({
+          userId: testUserId,
+          fileBuffer: buffer,
+          mimeType: "text/plain",
+          idempotencyKey: "missing-source-replay",
+        });
+        expect(replay).toMatchObject({ sourceId: first.sourceId, deduplicated: true, bytesRestored: true });
+        expect(await readFile(storedPath)).toEqual(buffer);
+      } finally {
+        if (previous === undefined) delete process.env.NEOTOMA_TEST_REAL_STORAGE;
+        else process.env.NEOTOMA_TEST_REAL_STORAGE = previous;
+      }
+    });
+
     it("should store new content and create source record", async () => {
       const buffer = Buffer.from("test invoice content", "utf-8");
       

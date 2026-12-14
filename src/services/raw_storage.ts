@@ -30,6 +30,7 @@ export interface RawStorageResult {
   storageUrl: string;
   fileSize: number;
   deduplicated: boolean;
+  bytesRestored: boolean;
   idempotencyKey?: string;
 }
 
@@ -63,13 +64,18 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
   // Compute content hash
   const contentHash = computeContentHash(fileBuffer);
   const fileSize = fileBuffer.length;
+  const isTestEnv = runtimeEnv().NODE_ENV === "test" || runtimeEnv().VITEST === "true";
+  const forceRealStorage = /^(1|true|yes|on)$/i.test(
+    (runtimeEnv().NEOTOMA_TEST_REAL_STORAGE ?? "").trim()
+  );
+  const shouldUpload = !isTestEnv || forceRealStorage;
 
   await claimRawStoreKey(userId, idempotencyKey);
 
   if (idempotencyKey) {
     const { data: existingByKey, error: existingByKeyError } = await db
       .from("sources")
-      .select("id, storage_url, content_hash, file_size, idempotency_key")
+      .select("id, storage_url, content_hash, file_size, idempotency_key, storage_mode")
       .eq("user_id", userId)
       .eq("idempotency_key", idempotencyKey)
       .maybeSingle();
@@ -91,6 +97,10 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
         storageUrl: existingByKey.storage_url,
         fileSize: existingByKey.file_size,
         deduplicated: true,
+        bytesRestored:
+          existingByKey.storage_mode === "reference"
+            ? false
+            : await restoreMissingBytes(existingByKey.storage_url),
         idempotencyKey,
       };
     }
@@ -99,7 +109,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
   // Check for existing source (deduplication)
   const { data: existing, error: checkError } = await db
     .from("sources")
-    .select("id, storage_url, idempotency_key")
+    .select("id, storage_url, idempotency_key, storage_mode")
     .eq("user_id", userId)
     .eq("content_hash", contentHash)
     .maybeSingle();
@@ -127,6 +137,10 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
       storageUrl: existing.storage_url,
       fileSize,
       deduplicated: true,
+      bytesRestored:
+        existing.storage_mode === "reference"
+          ? false
+          : await restoreMissingBytes(existing.storage_url),
       idempotencyKey,
     };
   }
@@ -146,11 +160,42 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
   // So the skip is now opt-out rather than automatic. A test that asserts on
   // stored bytes sets NEOTOMA_TEST_REAL_STORAGE=1 and gets the real path,
   // bucket and all. Non-test processes are unaffected: they always upload.
-  const isTestEnv = runtimeEnv().NODE_ENV === "test" || runtimeEnv().VITEST === "true";
-  const forceRealStorage = /^(1|true|yes|on)$/i.test(
-    (runtimeEnv().NEOTOMA_TEST_REAL_STORAGE ?? "").trim()
-  );
-  const shouldUpload = !isTestEnv || forceRealStorage;
+  async function restoreMissingBytes(storageUrl: string): Promise<boolean> {
+    if (!shouldUpload) return false;
+    const bucket = db.storage.from("sources");
+    const { data, error } = await bucket.download(storageUrl);
+    if (data && !error) return false;
+    const message = error?.message ?? "Unknown storage read error";
+    if (!/ENOENT|no such file or directory|not found|404/i.test(message)) {
+      throw new Error(`Failed to verify stored source: ${message}`);
+    }
+    const { error: uploadError } = await bucket.upload(storageUrl, fileBuffer, {
+      upsert: false,
+      contentType: mimeType,
+    });
+    if (uploadError) {
+      const alreadyExists =
+        uploadError.code === "STORAGE_FILE_EXISTS" ||
+        /already exists|file already exists/i.test(uploadError.message ?? "");
+      if (!alreadyExists) throw new Error(`Failed to restore stored source: ${uploadError.message}`);
+      const { data: restored, error: verifyError } = await bucket.download(storageUrl);
+      if (verifyError || !restored) {
+        throw new Error(`Failed to verify restored source: ${verifyError?.message ?? "Missing bytes"}`);
+      }
+      if (computeContentHash(Buffer.from(await restored.arrayBuffer())) !== contentHash) {
+        throw new Error("Restored source failed content hash verification");
+      }
+      return false;
+    }
+    const { data: restored, error: verifyError } = await bucket.download(storageUrl);
+    if (verifyError || !restored) {
+      throw new Error(`Failed to verify restored source: ${verifyError?.message ?? "Missing bytes"}`);
+    }
+    if (computeContentHash(Buffer.from(await restored.arrayBuffer())) !== contentHash) {
+      throw new Error("Restored source failed content hash verification");
+    }
+    return true;
+  }
 
   if (shouldUpload) {
     const { error: uploadError } = await db.storage
@@ -179,6 +224,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
             storageUrl: existingAfterUpload.storage_url,
             fileSize,
             deduplicated: true,
+            bytesRestored: await restoreMissingBytes(existingAfterUpload.storage_url),
           };
         }
         // File on storage but no source row (e.g. previous insert failed). Insert to claim it.
@@ -231,6 +277,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
           storageUrl: existingSource.storage_url,
           fileSize,
           deduplicated: true,
+          bytesRestored: await restoreMissingBytes(existingSource.storage_url),
         };
       }
     }
@@ -243,6 +290,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
     storageUrl: storagePath,
     fileSize,
     deduplicated: false,
+    bytesRestored: false,
     idempotencyKey,
   };
 }

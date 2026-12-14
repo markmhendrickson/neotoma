@@ -6697,6 +6697,7 @@ export class NeotomaServer {
       content_hash: storageResult.contentHash,
       file_size: storageResult.fileSize,
       deduplicated: storageResult.deduplicated,
+      bytes_restored: storageResult.bytesRestored,
     };
 
     const assetInfo = await this.ensureUnstructuredAssetEntity({

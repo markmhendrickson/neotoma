@@ -785,6 +785,7 @@ For chat persistence recipes, MCP and CLI use the same underlying store contract
   - `--idempotency-key <key>`: Idempotency key (default: content hash).
   - `--mime-type <type>`: MIME type (default: inferred from extension).
   - `--local`: Store the file in-process without starting or connecting to the API server. Uses the same `.env`, database, and storage backend as the server. Requires `neotoma init` to have been run. Encryption-off only (local dev user) for MVP. Example: `neotoma upload --local invoice.pdf`.
+  - A `--local --json` replay reports `bytes_restored: true` when it restores missing raw bytes for an existing source. Keep the returned `source_id` when reporting the repair; check `neotoma sources content <source_id>` to verify availability.
 
 ### Analyze
 
