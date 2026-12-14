@@ -862,6 +862,17 @@ describe("repeated groups led by a separator that nothing else in the group can 
     ["the group has alternation", "^(?:-[a-z]+|_[0-9]+)*$"],
     ["the variable part comes first", "^(?:[a-z]+-)*$"],
     ["the separator-led group is itself repeated", "^(?:(?:-[a-z]+)*)+$"],
+    ["two body atoms are the same literal", "^(?:-a*a*)*$"],
+    ["two body classes overlap", "^(?:-[a-z]+[a-z0-9]*)*$"],
+    ["a body shorthand overlaps a body class", "^(?:-\\d+[0-9]*)*$"],
+    ["two body atoms overlap once case is ignored", "^(?:-a+A*)*$"],
+    ["the body uses a hex escape", "^(?:-\\x2d*)*$"],
+    ["the body uses a unicode escape", "^(?:-[a-z]*\\u002d*)*$"],
+    ["the body uses an octal escape", "^(?:-[a-z]*\\055*)*$"],
+    ["a body class uses a hex escape", "^(?:-[a-z\\x2d]+)*$"],
+    ["the body uses another shorthand class", "^(?:-\\s+)*$"],
+    ["the body uses a negated class", "^(?:-[^-]+)*$"],
+    ["the group holds an anchor", "^(?:-[a-z]+$)*$"],
   ])("still refuses a group where %s", (_name, p) => refused(p));
 
   it("keeps the earlier nested shapes refused", () => {

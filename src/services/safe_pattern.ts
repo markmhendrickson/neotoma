@@ -12,8 +12,10 @@
  *     branches begin identically, or backreferences are invalid. One nested
  *     shape is accepted: a repeated group whose every iteration starts with a
  *     fixed separator that nothing else inside the group can match, such as
- *     (?:[._-][a-z0-9]+)*. The separator fixes where each iteration starts, so
- *     matching stays linear.
+ *     (?:[._-][a-z0-9]+)*. Every atom of such a group must be a plain ASCII
+ *     atom (see isSeparatorLed), and the atoms after the separator must match
+ *     pairwise disjoint characters. The separator fixes where each iteration
+ *     starts and the body splits one way only, so matching stays linear.
  *   - Evaluation runs under a wall-clock budget; exceeding it is "timeout".
  *   - Invalid, over-long and timed-out evaluations never report a match.
  */
@@ -132,9 +134,21 @@ function asciiMatches(token: string): boolean[] {
   return out;
 }
 
-const SEPARATOR_LITERAL = /^[\x20-\x7e]$/;
-const SEPARATOR_ESCAPE = /^\\[!-/:-@[-`{-~]$/;
-const SEPARATOR_CLASS = /^\[(?!\^)(?:[\x20-\x5b\x5d-\x7e]|\\[!-/:-@[-`{-~])+\]$/;
+/** A single printable ASCII character that is not regular-expression syntax. */
+const PLAIN_LITERAL = /^[\x20-\x7e]$/;
+const REGEX_SYNTAX = /[\\.^$|?*+()[\]{}]/;
+/** An escaped ASCII punctuation character, such as \. or \/. */
+const PUNCT_ESCAPE = /^\\[!-/:-@[-`{-~]$/;
+/** A non-negated class of literal ASCII characters and escaped ASCII punctuation. */
+const PUNCT_CLASS = /^\[(?!\^)(?:[\x20-\x5b\x5d-\x7e]|\\[!-/:-@[-`{-~])+\]$/;
+/** The two shorthand classes allowed in a separator-led group body. */
+const WORD_DIGIT_ESCAPE = /^\\[dw]$/;
+/** A non-negated class of literal ASCII characters, escaped ASCII punctuation, \d and \w. */
+const WORD_DIGIT_CLASS = /^\[(?!\^)(?:[\x20-\x5b\x5d-\x7e]|\\[!-/:-@[-`{-~dw])+\]$/;
+
+function isPlainLiteral(token: string): boolean {
+  return token.length === 1 && PLAIN_LITERAL.test(token) && !REGEX_SYNTAX.test(token);
+}
 
 /**
  * The ASCII characters a separator atom matches, or null when the atom cannot
@@ -144,10 +158,7 @@ const SEPARATOR_CLASS = /^\[(?!\^)(?:[\x20-\x5b\x5d-\x7e]|\\[!-/:-@[-`{-~])+\]$/
  * itself, whatever the flags.
  */
 function separatorMatches(token: string): boolean[] | null {
-  const literal =
-    (token.length === 1 && SEPARATOR_LITERAL.test(token) && !/[.^$|?*+()[\]{}]/.test(token)) ||
-    SEPARATOR_ESCAPE.test(token) ||
-    SEPARATOR_CLASS.test(token);
+  const literal = isPlainLiteral(token) || PUNCT_ESCAPE.test(token) || PUNCT_CLASS.test(token);
   if (!literal) return null;
   const set = asciiMatches(token);
   if (!set.some(Boolean)) return null;
@@ -158,10 +169,40 @@ function separatorMatches(token: string): boolean[] | null {
 }
 
 /**
+ * The ASCII characters an atom after the separator matches, or null when the
+ * atom is not allowed there. Allowed atoms are a literal ASCII character, an
+ * escaped ASCII punctuation character, \d, \w, or a non-negated class built
+ * from those. Any other atom, including any other escape, disqualifies the
+ * group: the tokenizer splits multi-character escapes, so their characters
+ * cannot be computed from the token. Every allowed atom matches only ASCII
+ * characters, or a non-ASCII character that case-folds to an ASCII one it also
+ * matches, so comparing ASCII match sets under every flag decides overlap.
+ */
+function bodyAtomMatches(token: string): boolean[] | null {
+  const allowed =
+    isPlainLiteral(token) ||
+    PUNCT_ESCAPE.test(token) ||
+    WORD_DIGIT_ESCAPE.test(token) ||
+    WORD_DIGIT_CLASS.test(token);
+  if (!allowed) return null;
+  const set = asciiMatches(token);
+  return set.some(Boolean) ? set : null;
+}
+
+function overlaps(a: boolean[], b: boolean[]): boolean {
+  for (let c = 0; c < 128; c++) {
+    if (a[c] && b[c]) return true;
+  }
+  return false;
+}
+
+/**
  * True when every iteration of the group must start with a fixed-count
- * separator that no later atom in the group can match. The separator then marks
- * each iteration boundary unambiguously, so repeating the group any number of
- * times stays linear.
+ * separator and the rest of the group splits one way only: every later atom is
+ * an allowed body atom, none can match the separator, and no two can match the
+ * same character. The separator then marks each iteration boundary and each
+ * character of an iteration belongs to exactly one atom, so repeating the group
+ * any number of times stays linear. Anything outside these shapes is refused.
  */
 function isSeparatorLed(f: Frame): boolean {
   if (!f.flat || f.branchStarts.length !== 1 || f.atoms.length < 2) return false;
@@ -169,11 +210,14 @@ function isSeparatorLed(f: Frame): boolean {
   if (first.min < 1 || first.min !== first.max) return false;
   const sep = separatorMatches(first.token);
   if (!sep) return false;
+  const body: boolean[][] = [];
   for (let k = 1; k < f.atoms.length; k++) {
-    const set = asciiMatches(f.atoms[k].token);
-    for (let c = 0; c < 128; c++) {
-      if (set[c] && sep[c]) return false;
+    const set = bodyAtomMatches(f.atoms[k].token);
+    if (!set || overlaps(set, sep)) return false;
+    for (const earlier of body) {
+      if (overlaps(set, earlier)) return false;
     }
+    body.push(set);
   }
   return true;
 }
@@ -341,6 +385,8 @@ function analyze(pattern: string): PatternValidation {
       i += 1;
       continue;
     } else if (c === "^" || c === "$") {
+      // Anchors carry no atom, so a group holding one is not a plain separator-led group.
+      top().flat = false;
       i += 1;
       continue;
     } else {
