@@ -105,17 +105,15 @@ export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv())
  * The error a remote caller gets for `file_path`.
  *
  * Names the cause (the parameter is server-local) rather than the symptom (a
- * missing file), and names both routes out: upload the bytes for anything
- * large, inline them for anything small.
+ * missing file), and names the supported route for uploading bytes.
  */
 export function buildFilePathServerLocalError(filePath: string): FileInputError {
   return new FileInputError(
     ERR_FILE_PATH_IS_SERVER_LOCAL,
     `${ERR_FILE_PATH_IS_SERVER_LOCAL}: 'file_path' is resolved on the server's filesystem, ` +
       `not the caller's. This instance is remote, so it cannot read your local path ` +
-      `(${filePath}). Upload the bytes instead: POST /sources/upload (multipart/form-data), ` +
-      `then pass the returned source_id to store() — or, for small files, inline them with ` +
-      `file_content (base64) + mime_type.`,
+      `(${filePath}). Upload the bytes instead: POST /store with ` +
+      `file_content (base64) and mime_type.`,
     { file_path: filePath }
   );
 }
