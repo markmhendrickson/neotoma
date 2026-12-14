@@ -89,7 +89,8 @@ export function unattemptedStoreRelationshipResponseFields(
     relationships.map((rel, index) => ({
       ...base(index, rel, rel.source_entity_id, rel.target_entity_id),
       code: RELATIONSHIP_NOT_CREATED,
-      reason: "File-only store does not create requested relationships; supply entities to store or use create_relationships.",
+      reason:
+        "File-only store does not create requested relationships; supply entities to store or use create_relationships.",
     }))
   );
 }
