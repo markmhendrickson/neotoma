@@ -5157,7 +5157,7 @@ export interface components {
       content_hash?: string;
       file_size?: number;
       deduplicated?: boolean;
-      /** @description True when a replay restored missing stored bytes for an existing source. */
+      /** @description True when a deduplicated inline source had missing or damaged stored bytes restored from this request. */
       bytes_restored?: boolean;
       interpretation?: {
         [key: string]: unknown;

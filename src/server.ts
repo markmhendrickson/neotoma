@@ -6671,6 +6671,7 @@ export class NeotomaServer {
         content_hash: computeContentHash(fileBuffer),
         file_size: fileBuffer.length,
         deduplicated: false,
+        bytes_restored: false,
         entities_created: 0,
         observations_created: 0,
       });

@@ -5,7 +5,8 @@
  */
 
 import path from "node:path";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -95,13 +96,14 @@ describe("Raw Storage Service", () => {
     it("restores missing bytes on a same-key replay without replacing the source row", async () => {
       const previous = process.env.NEOTOMA_TEST_REAL_STORAGE;
       process.env.NEOTOMA_TEST_REAL_STORAGE = "1";
-      const buffer = Buffer.from("missing-source-replay", "utf-8");
+      const buffer = Buffer.from(`missing-source-replay-${randomUUID()}`, "utf-8");
+      const key = `missing-source-replay-${randomUUID()}`;
       try {
         const first = await storeRawContent({
           userId: testUserId,
           fileBuffer: buffer,
           mimeType: "text/plain",
-          idempotencyKey: "missing-source-replay",
+          idempotencyKey: key,
         });
         testSourceIds.push(first.sourceId);
         const storedPath = resolveLocalSourceFilePath(first.storageUrl)!;
@@ -111,9 +113,16 @@ describe("Raw Storage Service", () => {
           userId: testUserId,
           fileBuffer: buffer,
           mimeType: "text/plain",
-          idempotencyKey: "missing-source-replay",
+          idempotencyKey: key,
         });
         expect(replay).toMatchObject({ sourceId: first.sourceId, deduplicated: true, bytesRestored: true });
+        expect(await readFile(storedPath)).toEqual(buffer);
+        const healthy = await storeRawContent({ userId: testUserId, fileBuffer: buffer, mimeType: "text/plain" });
+        expect(healthy.bytesRestored).toBe(false);
+
+        await writeFile(storedPath, buffer.subarray(0, 3));
+        const partialReplay = await storeRawContent({ userId: testUserId, fileBuffer: buffer, mimeType: "text/plain" });
+        expect(partialReplay).toMatchObject({ sourceId: first.sourceId, bytesRestored: true });
         expect(await readFile(storedPath)).toEqual(buffer);
       } finally {
         if (previous === undefined) delete process.env.NEOTOMA_TEST_REAL_STORAGE;

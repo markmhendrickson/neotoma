@@ -97,10 +97,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
         storageUrl: existingByKey.storage_url,
         fileSize: existingByKey.file_size,
         deduplicated: true,
-        bytesRestored:
-          existingByKey.storage_mode === "reference"
-            ? false
-            : await restoreMissingBytes(existingByKey.storage_url),
+        bytesRestored: await restoreMissingBytes(existingByKey),
         idempotencyKey,
       };
     }
@@ -124,7 +121,8 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
       const { error: updateError } = await db
         .from("sources")
         .update({ idempotency_key: idempotencyKey })
-        .eq("id", existing.id);
+        .eq("id", existing.id)
+        .eq("user_id", userId);
 
       if (updateError) {
         throw new Error(`Failed to set idempotency key: ${updateError.message}`);
@@ -137,10 +135,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
       storageUrl: existing.storage_url,
       fileSize,
       deduplicated: true,
-      bytesRestored:
-        existing.storage_mode === "reference"
-          ? false
-          : await restoreMissingBytes(existing.storage_url),
+      bytesRestored: await restoreMissingBytes(existing),
       idempotencyKey,
     };
   }
@@ -160,34 +155,35 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
   // So the skip is now opt-out rather than automatic. A test that asserts on
   // stored bytes sets NEOTOMA_TEST_REAL_STORAGE=1 and gets the real path,
   // bucket and all. Non-test processes are unaffected: they always upload.
-  async function restoreMissingBytes(storageUrl: string): Promise<boolean> {
-    if (!shouldUpload) return false;
-    const bucket = db.storage.from("sources");
-    const { data, error } = await bucket.download(storageUrl);
-    if (data && !error) return false;
-    const message = error?.message ?? "Unknown storage read error";
-    if (!/ENOENT|no such file or directory|not found|404/i.test(message)) {
-      throw new Error(`Failed to verify stored source: ${message}`);
+  async function restoreMissingBytes(source: {
+    storage_url: string;
+    storage_mode?: string | null;
+  }): Promise<boolean> {
+    const storagePath = `${userId}/${contentHash}`;
+    if (
+      !shouldUpload ||
+      (source.storage_mode && source.storage_mode !== "inline") ||
+      source.storage_url !== storagePath
+    ) {
+      return false;
     }
-    const { error: uploadError } = await bucket.upload(storageUrl, fileBuffer, {
-      upsert: false,
+    const bucket = db.storage.from("sources");
+    const { data, error } = await bucket.download(storagePath);
+    if (error && !/ENOENT|no such file or directory/i.test(error.message)) {
+      throw new Error(`Failed to check stored source: ${error.message}`);
+    }
+    if (!data && !error) throw new Error("Failed to check stored source: empty storage response");
+    if (data && computeContentHash(Buffer.from(await data.arrayBuffer())) === contentHash) {
+      return false;
+    }
+    const { error: uploadError } = await bucket.upload(storagePath, fileBuffer, {
+      upsert: true,
       contentType: mimeType,
     });
     if (uploadError) {
-      const alreadyExists =
-        uploadError.code === "STORAGE_FILE_EXISTS" ||
-        /already exists|file already exists/i.test(uploadError.message ?? "");
-      if (!alreadyExists) throw new Error(`Failed to restore stored source: ${uploadError.message}`);
-      const { data: restored, error: verifyError } = await bucket.download(storageUrl);
-      if (verifyError || !restored) {
-        throw new Error(`Failed to verify restored source: ${verifyError?.message ?? "Missing bytes"}`);
-      }
-      if (computeContentHash(Buffer.from(await restored.arrayBuffer())) !== contentHash) {
-        throw new Error("Restored source failed content hash verification");
-      }
-      return false;
+      throw new Error(`Failed to restore stored source: ${uploadError.message}`);
     }
-    const { data: restored, error: verifyError } = await bucket.download(storageUrl);
+    const { data: restored, error: verifyError } = await bucket.download(storagePath);
     if (verifyError || !restored) {
       throw new Error(`Failed to verify restored source: ${verifyError?.message ?? "Missing bytes"}`);
     }
@@ -213,7 +209,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
       if (isAlreadyExists) {
         const { data: existingAfterUpload, error: recheckError } = await db
           .from("sources")
-          .select("id, storage_url")
+          .select("id, storage_url, storage_mode")
           .eq("user_id", userId)
           .eq("content_hash", contentHash)
           .maybeSingle();
@@ -224,7 +220,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
             storageUrl: existingAfterUpload.storage_url,
             fileSize,
             deduplicated: true,
-            bytesRestored: await restoreMissingBytes(existingAfterUpload.storage_url),
+            bytesRestored: await restoreMissingBytes(existingAfterUpload),
           };
         }
         // File on storage but no source row (e.g. previous insert failed). Insert to claim it.
@@ -266,7 +262,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
     if (isDuplicate) {
       const { data: existingSource, error: recheckError } = await db
         .from("sources")
-        .select("id, storage_url")
+        .select("id, storage_url, storage_mode")
         .eq("user_id", userId)
         .eq("content_hash", contentHash)
         .maybeSingle();
@@ -277,7 +273,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
           storageUrl: existingSource.storage_url,
           fileSize,
           deduplicated: true,
-          bytesRestored: await restoreMissingBytes(existingSource.storage_url),
+          bytesRestored: await restoreMissingBytes(existingSource),
         };
       }
     }
