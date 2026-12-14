@@ -1316,7 +1316,12 @@ export async function resolveEntityWithTrace(
             .select("id")
             .eq("id", canonicalEntityId)
             .maybeSingle();
-          if (existingBySchemaIdentity) {
+          // In a dry run, an earlier payload of this request may be about to
+          // create that row: the committing pass will find it, so refuse now.
+          if (
+            existingBySchemaIdentity ||
+            (!commit && batchPendingEntityIds?.has(canonicalEntityId))
+          ) {
             throw new MergeRefusedError({
               entityType,
               entityId: canonicalEntityId,

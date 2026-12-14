@@ -227,6 +227,30 @@ describe("store: a refused save of a new record leaves no entity row", () => {
     await expectExactCount(1);
   });
 
+  it("a target_id record that takes the identity of a record the same batch would create is refused and no row is created", async () => {
+    entityType = "refusal_no_row_target_" + randomUUID().replace(/-/g, "").slice(0, 12);
+    await registerSchema({
+      identity_opt_out: undefined,
+      canonical_name_fields: ["external_id"],
+    });
+    await store([{ title: "seed", score: 5, external_id: `seed-${randomUUID()}` }]);
+    const [targetId] = await entityIdsOfType();
+    const externalId = `shared-${randomUUID()}`;
+
+    await expect(
+      store([
+        { title: "first", score: 1, external_id: externalId },
+        { title: "second", score: 2, external_id: externalId, target_id: targetId },
+      ])
+    ).rejects.toMatchObject({
+      code: "ERR_STORE_RESOLUTION_FAILED",
+      issues: [expect.objectContaining({ code: "ERR_MERGE_REFUSED", observation_index: 1 })],
+    });
+
+    expect(await entityIdsOfType()).toEqual([targetId]);
+    await expectExactCount(1);
+  });
+
   it("a user and an assistant message sharing a turn_key are refused and no message row is created", async () => {
     const turnKey = `conv-refusal-no-row-${randomUUID()}:1`;
     await expect(
