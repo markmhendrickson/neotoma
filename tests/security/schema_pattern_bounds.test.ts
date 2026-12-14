@@ -20,7 +20,10 @@ import {
   safePatternTest,
   validatePattern,
 } from "../../src/services/safe_pattern.js";
-import { checkFieldConstraints } from "../../src/services/field_constraints.js";
+import {
+  ConstraintViolationError,
+  checkFieldConstraints,
+} from "../../src/services/field_constraints.js";
 import { evaluateCondition } from "../../src/services/schema_derived_entity_extraction.js";
 import { checkRenderedPageConformance } from "../../src/services/rendered_page/conformance.js";
 import { SchemaRegistryService } from "../../src/services/schema_registry.js";
@@ -802,5 +805,106 @@ describe("hand-written parser agrees with the engine's grammar", () => {
     expect(v.ok).toBe(captures === 0);
     if (!v.ok) expect(v.code).toBe("shape");
     expect(validatePattern(`^${cls}$`).ok).toBe(true);
+  });
+});
+
+describe("repeated groups led by a separator that nothing else in the group can match", () => {
+  // Delimiter-separated slug patterns, as used by schemas registered before the
+  // nested-quantifier rule. Each iteration starts with a separator the rest of
+  // the group cannot match, so the iteration boundaries are fixed.
+  const SITE_PATTERNS = [
+    "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+    "^[a-z0-9]+(?:[._/-][a-z0-9]+)*$",
+  ];
+
+  const accepted = (pattern: string) => {
+    expect(() => new RegExp(pattern)).not.toThrow();
+    expect(validatePattern(pattern)).toEqual({ ok: true });
+    expect(validate(schemaWithPattern(pattern))).toBeNull();
+  };
+
+  const refused = (pattern: string) => {
+    const v = validatePattern(pattern);
+    expect(v.ok).toBe(false);
+    expect(!v.ok && v.code).toBe("shape");
+    expect(validate(schemaWithPattern(pattern))).toBeInstanceOf(SchemaPatternRefusalError);
+  };
+
+  it.each(SITE_PATTERNS)("accepts the site pattern %s", (p) => accepted(p));
+
+  it.each([
+    "(?:[._-][a-z0-9]+)*",
+    "^(?:-[a-z]+)+$",
+    "^[a-z]+(?:\\.[a-z]+)*$",
+    "^[a-z]+(?:\\/[a-z0-9]*)*$",
+    "^[a-z]+(?:-{2}[a-z]+)*$",
+    "^[a-z]+(?:_\\d+)*$",
+    "^[a-z]+(?:[-_][a-z]+[0-9]*)*$",
+    "^\\w+(?:\\.\\w+)*@\\w+$",
+    "^(?:[._-][a-z0-9]+){0,100000}$",
+  ])("accepts %s", (p) => accepted(p));
+
+  it.each([
+    ["the separator is optional", "^[a-z]+(?:-?[a-z]+)*$"],
+    ["the separator count varies", "^[a-z]+(?:-{1,2}[a-z]+)*$"],
+    ["the separator count is open-ended at the engine ceiling", "^(?:-{2147483647}[a-z]+)*$"],
+    ["the group body can match the separator", "^[a-z]+(?:-[a-z-]+)*$"],
+    ["a class in the body includes the separator", "^(?:[._][a-z._]+)*$"],
+    ["the body matches any character", "^(?:-.+)*$"],
+    ["the body matches non-word characters", "^(?:-\\W+)*$"],
+    ["the separator is a letter", "^(?:x[a-z]+)*$"],
+    ["the separator class includes letters", "^(?:[a-z-][0-9]+)*$"],
+    ["the separator is a negated class", "^(?:[^a-z][a-z]+)*$"],
+    ["the separator is a shorthand class", "^(?:\\s[a-z]+)*$"],
+    ["the separator is zero-width", "^(?:\\b[a-z]+)*$"],
+    ["the group has an inner group", "^(?:-(?:[a-z]+))*$"],
+    ["the group has alternation", "^(?:-[a-z]+|_[0-9]+)*$"],
+    ["the variable part comes first", "^(?:[a-z]+-)*$"],
+    ["the separator-led group is itself repeated", "^(?:(?:-[a-z]+)*)+$"],
+    ["two body atoms are the same literal", "^(?:-a*a*)*$"],
+    ["two body classes overlap", "^(?:-[a-z]+[a-z0-9]*)*$"],
+    ["a body shorthand overlaps a body class", "^(?:-\\d+[0-9]*)*$"],
+    ["two body atoms overlap once case is ignored", "^(?:-a+A*)*$"],
+    ["the body uses a hex escape", "^(?:-\\x2d*)*$"],
+    ["the body uses a unicode escape", "^(?:-[a-z]*\\u002d*)*$"],
+    ["the body uses an octal escape", "^(?:-[a-z]*\\055*)*$"],
+    ["a body class uses a hex escape", "^(?:-[a-z\\x2d]+)*$"],
+    ["the body uses another shorthand class", "^(?:-\\s+)*$"],
+    ["the body uses a negated class", "^(?:-[^-]+)*$"],
+    ["the group holds an anchor", "^(?:-[a-z]+$)*$"],
+  ])("still refuses a group where %s", (_name, p) => refused(p));
+
+  it("keeps the earlier nested shapes refused", () => {
+    for (const p of [NESTED, ...NESTED_VARIANTS]) refused(p);
+  });
+
+  it("matches and rejects slugs correctly with an accepted site pattern", () => {
+    const p = SITE_PATTERNS[1];
+    expect(safePatternTest(p, "site.page-name_1")).toEqual({ status: "match" });
+    expect(safePatternTest(p, "site..page")).toEqual({ status: "no_match" });
+    expect(checkFieldConstraints("slug", "site.page-name_1", { pattern: p })).toBeNull();
+    expect(checkFieldConstraints("slug", "Site", { pattern: p })?.constraint).toBe("pattern");
+  });
+
+  it("stays linear on a long failing subject", () => {
+    for (const p of SITE_PATTERNS) {
+      const subject = "a" + "-a".repeat(4_000) + "!";
+      const started = performance.now();
+      expect(safePatternTest(p, subject)).toEqual({ status: "no_match" });
+      expect(performance.now() - started).toBeLessThan(MATCH_TIMEOUT_MS);
+    }
+  });
+});
+
+describe("the error for a refused stored pattern", () => {
+  it("names the schema pattern as refused and why, never as undefined", () => {
+    const v = checkFieldConstraints("code", "aaa", { pattern: NESTED });
+    expect(v).not.toBeNull();
+    expect(v!.message).toContain("the schema's pattern constraint is refused");
+    expect(v!.message).toContain("nested variable quantifiers are not allowed");
+    const err = new ConstraintViolationError([v!]);
+    expect(err.message).not.toContain("undefined");
+    expect(err.message).toContain("pattern constraint is refused");
   });
 });

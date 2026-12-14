@@ -95,6 +95,20 @@ describe("stored schema holding a pattern the registration rules refuse", () => 
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
+  it("names the stored pattern as refused and why, never as undefined", async () => {
+    const error = await storeConditionalStructured(
+      request("with-field-message", { status: "aaa" })
+    ).then(
+      () => null,
+      (e: Error) => e
+    );
+    expect(error?.name).toBe("ConstraintViolationError");
+    expect(error?.message).toContain("pattern constraint is refused");
+    expect(error?.message).toContain("nested variable quantifiers are not allowed");
+    expect(error?.message).not.toContain("undefined");
+    expect(error?.message).not.toContain(storedPattern);
+  });
+
   it("keeps cleared-fields snapshot reads working", async () => {
     const stored = await storeConditionalStructured(request("snapshot-source"));
     const entityId = stored.operation_receipt.entity_id;
@@ -325,4 +339,101 @@ describe("store requests against stored patterns that run past the time limit", 
     },
     30_000
   );
+});
+
+describe("stored schema holding a delimiter-separated slug pattern", () => {
+  const slugOwner = "test-stored-slug-pattern";
+  // Patterns of the shape schemas registered before the nested-quantifier rule
+  // carry: each repeat starts with a separator the rest of the group cannot match.
+  const SITE_PATTERNS = [
+    "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$",
+    "^[a-z0-9]+(?:[._/-][a-z0-9]+)*$",
+  ];
+
+  // One entity type per pattern, so a cached schema for one pattern is never
+  // read while testing another.
+  const typeFor = (pattern: string) => `stored_slug_pattern_test_${SITE_PATTERNS.indexOf(pattern)}`;
+
+  async function install(pattern: string) {
+    for (const table of ["observations", "entity_snapshots", "entities", "raw_fragments", "sources"])
+      await db.from(table).delete().eq("user_id", slugOwner);
+    await db.from("schema_registry").delete().eq("user_id", slugOwner);
+    const inserted = await db.from("schema_registry").upsert(
+      {
+        id: `stored-slug-pattern-${SITE_PATTERNS.indexOf(pattern)}`,
+        entity_type: typeFor(pattern),
+        schema_version: "1.0",
+        active: true,
+        user_id: slugOwner,
+        scope: "user",
+        created_at: "2026-01-01T00:00:00.000Z",
+        schema_definition: {
+          fields: {
+            code: { type: "string" },
+            slug: { type: "string", constraints: { pattern } },
+          },
+          canonical_name_fields: ["code"],
+        },
+        reducer_config: {
+          merge_policies: {
+            code: { strategy: "highest_priority" },
+            slug: { strategy: "highest_priority" },
+          },
+        },
+      },
+      { onConflict: "id" }
+    );
+    expect(inserted.error).toBeNull();
+  }
+
+  const entities = (pattern: string, slug: string) => [
+    { entity_type: typeFor(pattern), code: "ONE", slug },
+  ];
+
+  const rest = (pattern: string, slug: string, key: string) =>
+    storeStructuredForApi({
+      userId: slugOwner,
+      entities: entities(pattern, slug),
+      sourcePriority: 100,
+      idempotencyKey: key,
+    } as Parameters<typeof storeStructuredForApi>[0]);
+
+  const mcp = (pattern: string, slug: string, key: string) =>
+    new NeotomaServer().executeToolForCli(
+      "store",
+      { entities: entities(pattern, slug), idempotency_key: key },
+      slugOwner
+    );
+
+  const conditional = (pattern: string, slug: string, key: string) =>
+    storeConditionalStructured({
+      userId: slugOwner,
+      idempotencyKey: key,
+      sourcePriority: 100,
+      entities: entities(pattern, slug),
+    });
+
+  const surfaces = [
+    ["REST", rest],
+    ["MCP", mcp],
+    ["conditional", conditional],
+  ] as const;
+
+  describe.each(SITE_PATTERNS)("%s", (pattern) => {
+    it.each(surfaces)("%s: accepts a write whose slug matches", async (name, run) => {
+      await install(pattern);
+      await expect(run(pattern, "site-page", `slug-ok-${name}-${pattern}`)).resolves.toBeTruthy();
+      const rows = await db.from("entities").select("id").eq("user_id", slugOwner);
+      expect(rows.error).toBeNull();
+      expect(rows.data?.length).toBeGreaterThan(0);
+    });
+
+    it.each(surfaces)("%s: rejects a slug that does not match", async (name, run) => {
+      await install(pattern);
+      await expect(run(pattern, "Site Page", `slug-bad-${name}-${pattern}`)).rejects.toThrow(
+        /constraint/i
+      );
+    });
+  });
 });
