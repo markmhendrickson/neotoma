@@ -185,7 +185,9 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
     }
     const { data: restored, error: verifyError } = await bucket.download(storagePath);
     if (verifyError || !restored) {
-      throw new Error(`Failed to verify restored source: ${verifyError?.message ?? "Missing bytes"}`);
+      throw new Error(
+        `Failed to verify restored source: ${verifyError?.message ?? "Missing bytes"}`
+      );
     }
     if (computeContentHash(Buffer.from(await restored.arrayBuffer())) !== contentHash) {
       throw new Error("Restored source failed content hash verification");
