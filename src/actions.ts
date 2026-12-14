@@ -9044,6 +9044,12 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
     // two payloads, not this write's own row, so a later payload landing on it is
     // judged by the ordinary strict / collision rules.
     const resumeClaimedEntityIds = resumeIncompleteWrite ? new Set<string>() : undefined;
+    // Without writes, a record an earlier payload of this batch would create
+    // does not exist yet, so a later payload landing on it would also read as
+    // `would_create` and pass checks the committing pass applies once the first
+    // payload has inserted the row. Keep the ids this pass would create so the
+    // resolver judges a later payload on one of them as a collision.
+    const batchPendingEntityIds = passCommit ? undefined : new Set<string>();
 
     for (let observation_index = 0; observation_index < entities.length; observation_index++) {
       const entityData = entities[observation_index];
@@ -9112,8 +9118,10 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
           // are not merge targets (#2144).
           resumeSourceId: resumeIncompleteWrite ? existingSource?.id : undefined,
           resumeClaimedEntityIds,
+          batchPendingEntityIds,
         });
         resumeClaimedEntityIds?.add(result.entityId);
+        if (result.trace.action === "would_create") batchPendingEntityIds?.add(result.entityId);
         resolved.push({
           observation_index,
           entity_type,

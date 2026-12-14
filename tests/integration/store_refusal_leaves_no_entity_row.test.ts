@@ -11,6 +11,11 @@
  * Red before the fix: after the refused store the type held 2 entity rows
  * (the valid seed plus the refused record's shell), and the coverage contract
  * reported `total.relation: "unknown"` with `count_population_unverified`.
+ *
+ * Two NEW records of one batch that resolve to the same entity are the second
+ * shape: the dry run saw both as `would_create`, so it passed; the committing
+ * pass inserted the first one's row and then refused the second (strict,
+ * `create_new`, `name_collision_policy: reject`), stranding that row.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -23,7 +28,7 @@ import { queryEntitiesWithCount } from "../../src/shared/action_handlers/entity_
 let userId: string;
 let entityType: string;
 
-async function registerSchema(): Promise<void> {
+async function registerSchema(extra: Record<string, unknown> = {}): Promise<void> {
   await schemaRegistry.register({
     entity_type: entityType,
     schema_version: "1.0",
@@ -34,6 +39,7 @@ async function registerSchema(): Promise<void> {
       },
       identity_opt_out: "heuristic_canonical_name",
       constraint_violation_policy: "reject",
+      ...extra,
     },
     reducer_config: {
       merge_policies: {
@@ -57,12 +63,12 @@ function store(entities: Array<Record<string, unknown>>, extra: Record<string, u
   });
 }
 
-async function entityIdsOfType(): Promise<string[]> {
+async function entityIdsOfType(type: string = entityType): Promise<string[]> {
   const { data } = await db
     .from("entities")
     .select("id")
     .eq("user_id", userId)
-    .eq("entity_type", entityType);
+    .eq("entity_type", type);
   return (data ?? []).map((e: { id: string }) => e.id);
 }
 
@@ -143,5 +149,106 @@ describe("store: a refused save of a new record leaves no entity row", () => {
 
     expect(await entityIdsOfType()).toHaveLength(2);
     await expectExactCount(2);
+  });
+
+  it('two colliding new records with intent: "create_new" are refused and no row is created', async () => {
+    const title = `colliding ${randomUUID()}`;
+    await expect(
+      store([
+        { title, score: 1 },
+        { title, score: 2, intent: "create_new" },
+      ])
+    ).rejects.toMatchObject({ code: "ERR_STORE_RESOLUTION_FAILED" });
+
+    expect(await entityIdsOfType()).toHaveLength(1);
+    await expectExactCount(1);
+  });
+
+  it("two colliding new records with strict: true are refused and no row is created", async () => {
+    const title = `colliding ${randomUUID()}`;
+    await expect(
+      store(
+        [
+          { title, score: 1 },
+          { title, score: 2 },
+        ],
+        { strict: true }
+      )
+    ).rejects.toMatchObject({ code: "ERR_STORE_RESOLUTION_FAILED" });
+
+    expect(await entityIdsOfType()).toHaveLength(1);
+    await expectExactCount(1);
+  });
+
+  it("two colliding new records of a name_collision_policy: reject type are refused and no row is created", async () => {
+    entityType = "refusal_no_row_reject_" + randomUUID().replace(/-/g, "").slice(0, 12);
+    await registerSchema({ name_collision_policy: "reject" });
+    const title = `colliding ${randomUUID()}`;
+
+    await expect(
+      store([
+        { title, score: 1 },
+        { title, score: 2 },
+      ])
+    ).rejects.toMatchObject({
+      code: "ERR_STORE_RESOLUTION_FAILED",
+      issues: [expect.objectContaining({ code: "ERR_MERGE_REFUSED", observation_index: 1 })],
+    });
+
+    expect(await entityIdsOfType()).toHaveLength(0);
+  });
+
+  it("a replay of a refused colliding batch under the same key resumes and still creates no row", async () => {
+    // The refused store leaves its keyed source marked as an unfinished write,
+    // so the same-key replay takes the resume path (#2144).
+    const title = `colliding ${randomUUID()}`;
+    const entities = [
+      { title, score: 1 },
+      { title, score: 2, intent: "create_new" },
+    ];
+    const extra = { idempotencyKey: `refusal-no-row-resume-${randomUUID()}` };
+
+    await expect(store(entities, extra)).rejects.toMatchObject({
+      code: "ERR_STORE_RESOLUTION_FAILED",
+    });
+    expect(await entityIdsOfType()).toHaveLength(1);
+
+    await expect(store(entities, extra)).rejects.toMatchObject({
+      code: "ERR_STORE_RESOLUTION_FAILED",
+    });
+    expect(await entityIdsOfType()).toHaveLength(1);
+    await expectExactCount(1);
+  });
+
+  it("a user and an assistant message sharing a turn_key are refused and no message row is created", async () => {
+    const turnKey = `conv-refusal-no-row-${randomUUID()}:1`;
+    await expect(
+      storeStructuredForApi({
+        userId,
+        entities: [
+          {
+            entity_type: "conversation_message",
+            role: "user",
+            sender_kind: "user",
+            content: "user line",
+            turn_key: turnKey,
+          },
+          {
+            entity_type: "conversation_message",
+            role: "assistant",
+            sender_kind: "assistant",
+            content: "assistant line",
+            turn_key: turnKey,
+          },
+        ],
+        sourcePriority: 100,
+        idempotencyKey: `refusal-no-row-role-${randomUUID()}`,
+      })
+    ).rejects.toMatchObject({
+      code: "ERR_STORE_RESOLUTION_FAILED",
+      issues: [expect.objectContaining({ code: "ERR_CONVERSATION_MESSAGE_ROLE_CONFLICT" })],
+    });
+
+    expect(await entityIdsOfType("conversation_message")).toHaveLength(0);
   });
 });

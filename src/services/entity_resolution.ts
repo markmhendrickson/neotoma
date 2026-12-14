@@ -876,6 +876,18 @@ export interface ResolveEntityOptions {
    * Internal: not part of any public schema.
    */
   resumeClaimedEntityIds?: Set<string>;
+  /**
+   * Entity ids an earlier payload of THIS request's dry run (`commit: false`)
+   * resolved to `would_create`. The committing pass creates that row before a
+   * later payload resolves, so a later payload landing on one of these ids is
+   * judged exactly as if the row existed: the strict, `create_new` and
+   * `name_collision_policy` reject/warn handling apply. Without this the dry
+   * run passes a batch the committing pass then refuses after inserting the
+   * first payload's row. Only read when `commit` is false. The caller creates
+   * one fresh Set per pass and adds every `would_create` entity id to it.
+   * Internal: not part of any public schema.
+   */
+  batchPendingEntityIds?: Set<string>;
 }
 
 export interface ResolveEntityResult {
@@ -1114,6 +1126,109 @@ async function resumeOwnsExistingEntity(
   return !(await entityHasObservationFromOtherSource(existing.id, sourceId));
 }
 
+interface IdentityRefusalInput {
+  path: ResolverPathStep[];
+  strict?: boolean;
+  schema?: ResolveEntityOptions["schema"];
+}
+
+function identityMatchKind(path: ResolverPathStep[]): {
+  schemaDeterministic: boolean;
+  naturalKeyMatch: boolean;
+} {
+  // Strict mode refuses to merge into an existing entity unless the
+  // resolution came from a schema-declared canonical_name_fields rule OR a
+  // deterministic "natural key" match:
+  //   - schema:canonical_name_fields:* — explicit schema-driven identity
+  //   - name_key:canonical_name — caller supplied an explicit canonical_name
+  //   - name_key:email — email is globally unique per entity
+  //   - id_key:* — stable internal/external IDs (message_id, turn_key, etc.)
+  //
+  // Heuristic fallbacks (name_key:name, name_key:title, heuristic:*) are
+  // not deterministically unique and are refused in strict mode so callers
+  // must either supply target_id or declare canonical_name_fields on the
+  // schema to make the identity rule explicit.
+  const schemaDeterministic = path.some((step) => step.startsWith("schema:canonical_name_fields"));
+  const naturalKeyMatch =
+    !schemaDeterministic &&
+    path.some(
+      (step) =>
+        step === "name_key:canonical_name" ||
+        step === "name_key:email" ||
+        step.startsWith("id_key:")
+    );
+  return { schemaDeterministic, naturalKeyMatch };
+}
+
+function isIdentityRefusalPossible({ path, strict, schema }: IdentityRefusalInput): boolean {
+  const { schemaDeterministic, naturalKeyMatch } = identityMatchKind(path);
+  const collisionPolicy =
+    (schema as SchemaDefinition | null | undefined)?.name_collision_policy ?? "merge";
+  return (
+    !schemaDeterministic &&
+    ((strict && !naturalKeyMatch) || collisionPolicy === "reject" || collisionPolicy === "warn")
+  );
+}
+
+/**
+ * Identity refusals for a payload that lands on a row that exists (or, in a
+ * dry run, that an earlier payload of the same request would create). Throws
+ * {@link MergeRefusedError} for a strict / `create_new` heuristic merge and for
+ * a schema `name_collision_policy: "reject"`; returns the `warn` policy's
+ * non-fatal warnings (and records the policy step on `path`) otherwise.
+ */
+function applyIdentityRefusals(
+  input: IdentityRefusalInput & {
+    entityType: string;
+    entityId: string;
+    canonicalName: string;
+    identityBasis: string;
+    identityRule: string;
+  }
+): ResolverWarning[] {
+  const { entityType, entityId, canonicalName, identityBasis, identityRule, path, strict, schema } =
+    input;
+  const { schemaDeterministic, naturalKeyMatch } = identityMatchKind(path);
+  if (strict && !schemaDeterministic && !naturalKeyMatch) {
+    throw new MergeRefusedError({
+      entityType,
+      entityId,
+      canonicalName,
+      resolverPath: path,
+    });
+  }
+
+  // R2: honor the schema-declared name_collision_policy. `reject` refuses
+  // heuristic merges without needing per-call `strict`. `warn` lets the
+  // merge proceed but attaches a non-fatal warning to the trace. `merge`
+  // (default) preserves legacy behavior.
+  const warnings: ResolverWarning[] = [];
+  if (!schemaDeterministic) {
+    const collisionPolicy =
+      (schema as SchemaDefinition | null | undefined)?.name_collision_policy ?? "merge";
+    if (collisionPolicy === "reject") {
+      throw new MergeRefusedError({
+        entityType,
+        entityId,
+        canonicalName,
+        resolverPath: path,
+        policy: "reject",
+      });
+    }
+    if (collisionPolicy === "warn") {
+      warnings.push({
+        code: "HEURISTIC_MERGE",
+        policy: "warn",
+        entityType,
+        identityBasis,
+        identityRule,
+      });
+      path.push(`policy:name_collision_policy:warn`);
+    }
+  }
+  return warnings;
+}
+
 /**
  * Resolve entity (get or create) and return a rich trace describing which
  * rule produced the canonical_name and whether the entity was created or
@@ -1139,6 +1254,7 @@ export async function resolveEntityWithTrace(
     strict,
     resumeSourceId,
     resumeClaimedEntityIds,
+    batchPendingEntityIds,
   } = options;
 
   let schema = options.schema;
@@ -1269,81 +1385,30 @@ export async function resolveEntityWithTrace(
       writerUserId: userId,
     });
 
-    // Strict mode refuses to merge into an existing entity unless the
-    // resolution came from a schema-declared canonical_name_fields rule OR a
-    // deterministic "natural key" match:
-    //   - schema:canonical_name_fields:* — explicit schema-driven identity
-    //   - name_key:canonical_name — caller supplied an explicit canonical_name
-    //   - name_key:email — email is globally unique per entity
-    //   - id_key:* — stable internal/external IDs (message_id, turn_key, etc.)
-    //
-    // Heuristic fallbacks (name_key:name, name_key:title, heuristic:*) are
-    // not deterministically unique and are refused in strict mode so callers
-    // must either supply target_id or declare canonical_name_fields on the
-    // schema to make the identity rule explicit.
-    const schemaDeterministic = path.some((step) =>
-      step.startsWith("schema:canonical_name_fields")
-    );
-    const naturalKeyMatch =
-      !schemaDeterministic &&
-      path.some(
-        (step) =>
-          step === "name_key:canonical_name" ||
-          step === "name_key:email" ||
-          step.startsWith("id_key:")
-      );
-    const collisionPolicy =
-      (schema as SchemaDefinition | null | undefined)?.name_collision_policy ?? "merge";
     // Resuming this write's own interrupted attempt (#2144): the row found
     // here was created by that attempt, so it is not a merge into a
     // pre-existing entity and the identity refusals below do not apply to it.
     // Only looked up when a refusal would otherwise fire.
-    const refusalPossible =
-      !schemaDeterministic &&
-      ((strict && !naturalKeyMatch) || collisionPolicy === "reject" || collisionPolicy === "warn");
     const resumingOwnEntity =
-      refusalPossible &&
+      isIdentityRefusalPossible({ path, strict, schema }) &&
       resumeSourceId !== undefined &&
       !resumeClaimedEntityIds?.has(entityId) &&
       (await resumeOwnsExistingEntity(
         existing as { id: string; created_at?: string | null; merged_to_entity_id?: string | null },
         resumeSourceId
       ));
-    if (strict && !schemaDeterministic && !naturalKeyMatch && !resumingOwnEntity) {
-      throw new MergeRefusedError({
-        entityType,
-        entityId,
-        canonicalName,
-        resolverPath: path,
-      });
-    }
-
-    // R2: honor the schema-declared name_collision_policy. `reject` refuses
-    // heuristic merges without needing per-call `strict`. `warn` lets the
-    // merge proceed but attaches a non-fatal warning to the trace. `merge`
-    // (default) preserves legacy behavior.
-    const warnings: ResolverWarning[] = [];
-    if (!schemaDeterministic && !resumingOwnEntity) {
-      if (collisionPolicy === "reject") {
-        throw new MergeRefusedError({
+    const warnings = resumingOwnEntity
+      ? []
+      : applyIdentityRefusals({
           entityType,
           entityId,
           canonicalName,
-          resolverPath: path,
-          policy: "reject",
-        });
-      }
-      if (collisionPolicy === "warn") {
-        warnings.push({
-          code: "HEURISTIC_MERGE",
-          policy: "warn",
-          entityType,
           identityBasis,
           identityRule,
+          path,
+          strict,
+          schema,
         });
-        path.push(`policy:name_collision_policy:warn`);
-      }
-    }
 
     if (commit) {
       // Adopt an unowned row (null or the legacy default-test UUID) on the
@@ -1382,6 +1447,36 @@ export async function resolveEntityWithTrace(
         identityBasis,
         identityRule,
         action: commit ? "matched_existing" : "would_match_existing",
+        ...(warnings.length > 0 ? { warnings } : {}),
+      },
+    };
+  }
+
+  // Dry run only: an earlier payload of this request would create this row, so
+  // the committing pass will find it existing when this payload resolves.
+  // Judge this payload as that pass will, so a batch the committing pass would
+  // refuse is refused here, before any row is written. The row is this
+  // writer's own, so the ownership guard has nothing to check.
+  if (!commit && batchPendingEntityIds?.has(entityId)) {
+    const warnings = applyIdentityRefusals({
+      entityType,
+      entityId,
+      canonicalName,
+      identityBasis,
+      identityRule,
+      path,
+      strict,
+      schema,
+    });
+    return {
+      entityId,
+      trace: {
+        entityType,
+        canonicalName,
+        path: [...path, "existing_row:pending_in_batch"],
+        identityBasis,
+        identityRule,
+        action: "would_match_existing",
         ...(warnings.length > 0 ? { warnings } : {}),
       },
     };
