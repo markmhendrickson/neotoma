@@ -9,7 +9,11 @@
  *   - A pattern longer than MAX_PATTERN_LENGTH is invalid.
  *   - A subject longer than the subject cap is not evaluated and does not match.
  *   - Patterns with nested variable quantifiers, quantified alternations whose
- *     branches begin identically, or backreferences are invalid.
+ *     branches begin identically, or backreferences are invalid. One nested
+ *     shape is accepted: a repeated group whose every iteration starts with a
+ *     fixed separator that nothing else inside the group can match, such as
+ *     (?:[._-][a-z0-9]+)*. The separator fixes where each iteration starts, so
+ *     matching stays linear.
  *   - Evaluation runs under a wall-clock budget; exceeding it is "timeout".
  *   - Invalid, over-long and timed-out evaluations never report a match.
  */
@@ -77,15 +81,101 @@ export interface Quant {
   end: number; // index just past the quantifier (including lazy marker)
 }
 
+interface Atom {
+  token: string;
+  min: number;
+  max: number;
+}
+
 interface Frame {
   hasVariable: boolean;
   branchStarts: string[];
   currentStart: string | null;
   currentEmpty: boolean;
+  /** Atoms of the group in order; meaningful only while `flat` holds. */
+  atoms: Atom[];
+  /** True while the group has one branch and no inner groups. */
+  flat: boolean;
 }
 
 function newFrame(): Frame {
-  return { hasVariable: false, branchStarts: [], currentStart: null, currentEmpty: true };
+  return {
+    hasVariable: false,
+    branchStarts: [],
+    currentStart: null,
+    currentEmpty: true,
+    atoms: [],
+    flat: true,
+  };
+}
+
+/** Every flag combination that changes which single ASCII character an atom matches. */
+const PROBE_FLAGS = ["", "i", "s", "u", "is", "iu", "su", "isu"];
+
+/**
+ * The ASCII characters a single atom can match under any accepted flags, as a
+ * 128-entry table. Zero-width atoms (such as \b) match none.
+ */
+function asciiMatches(token: string): boolean[] {
+  const out = new Array<boolean>(128).fill(false);
+  for (const flags of PROBE_FLAGS) {
+    let re: RegExp;
+    try {
+      re = new RegExp(`^(?:${token})$`, flags);
+    } catch {
+      continue;
+    }
+    for (let c = 0; c < 128; c++) {
+      if (!out[c] && re.test(String.fromCharCode(c))) out[c] = true;
+    }
+  }
+  return out;
+}
+
+const SEPARATOR_LITERAL = /^[\x20-\x7e]$/;
+const SEPARATOR_ESCAPE = /^\\[!-/:-@[-`{-~]$/;
+const SEPARATOR_CLASS = /^\[(?!\^)(?:[\x20-\x5b\x5d-\x7e]|\\[!-/:-@[-`{-~])+\]$/;
+
+/**
+ * The ASCII characters a separator atom matches, or null when the atom cannot
+ * serve as a separator. A separator is a literal ASCII character, an escaped
+ * ASCII punctuation character, or a non-negated class built from those, and it
+ * matches no letter. Such an atom matches only ASCII characters, each only
+ * itself, whatever the flags.
+ */
+function separatorMatches(token: string): boolean[] | null {
+  const literal =
+    (token.length === 1 && SEPARATOR_LITERAL.test(token) && !/[.^$|?*+()[\]{}]/.test(token)) ||
+    SEPARATOR_ESCAPE.test(token) ||
+    SEPARATOR_CLASS.test(token);
+  if (!literal) return null;
+  const set = asciiMatches(token);
+  if (!set.some(Boolean)) return null;
+  for (let c = 0; c < 128; c++) {
+    if (set[c] && /[A-Za-z]/.test(String.fromCharCode(c))) return null;
+  }
+  return set;
+}
+
+/**
+ * True when every iteration of the group must start with a fixed-count
+ * separator that no later atom in the group can match. The separator then marks
+ * each iteration boundary unambiguously, so repeating the group any number of
+ * times stays linear.
+ */
+function isSeparatorLed(f: Frame): boolean {
+  if (!f.flat || f.branchStarts.length !== 1 || f.atoms.length < 2) return false;
+  const first = f.atoms[0];
+  if (first.min < 1 || first.min !== first.max) return false;
+  const sep = separatorMatches(first.token);
+  if (!sep) return false;
+  for (let k = 1; k < f.atoms.length; k++) {
+    const set = asciiMatches(f.atoms[k].token);
+    for (let c = 0; c < 128; c++) {
+      if (set[c] && sep[c]) return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -220,6 +310,7 @@ function analyze(pattern: string): PatternValidation {
       atomEnd = j + 1;
     } else if (c === "(") {
       if (stack.length >= MAX_GROUP_DEPTH) return shape("groups nested too deeply", REMEDY.depth);
+      top().flat = false;
       stack.push(newFrame());
       i += 1;
       // Skip group prefix such as (?:  (?=  (?!  (?<=  (?<!  (?<name>
@@ -246,6 +337,7 @@ function analyze(pattern: string): PatternValidation {
       f.branchStarts.push(f.currentEmpty ? "" : (f.currentStart as string));
       f.currentStart = null;
       f.currentEmpty = true;
+      f.flat = false;
       i += 1;
       continue;
     } else if (c === "^" || c === "$") {
@@ -273,7 +365,8 @@ function analyze(pattern: string): PatternValidation {
       if (
         q !== null &&
         closedFrame.hasVariable &&
-        (q.max === Infinity || q.max > MAX_OUTER_REPEAT_WITH_VARIABLE_INNER)
+        (q.max === Infinity || q.max > MAX_OUTER_REPEAT_WITH_VARIABLE_INNER) &&
+        !isSeparatorLed(closedFrame)
       ) {
         return shape("nested variable quantifiers are not allowed", REMEDY.nested);
       }
@@ -281,6 +374,7 @@ function analyze(pattern: string): PatternValidation {
       if (variable || closedFrame.hasVariable) top().hasVariable = true;
     } else {
       noteAtom(atomToken as string);
+      top().atoms.push({ token: atomToken as string, min: q ? q.min : 1, max: q ? q.max : 1 });
       if (variable) top().hasVariable = true;
     }
 
