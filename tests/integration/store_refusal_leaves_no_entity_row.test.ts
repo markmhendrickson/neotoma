@@ -32,6 +32,7 @@ async function registerSchema(): Promise<void> {
         title: { type: "string", required: false },
         score: { type: "number", required: false, constraints: { min: 0, max: 10 } },
       },
+      identity_opt_out: "heuristic_canonical_name",
       constraint_violation_policy: "reject",
     },
     reducer_config: {

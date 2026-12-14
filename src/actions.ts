@@ -9071,7 +9071,8 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
         const { schemaRegistry } = await import("./services/schema_registry.js");
         const active = await schemaRegistry.loadActiveSchema(entity_type, userId);
         if (!active) {
-          const { findEquivalentEntityType } = await import("./services/entity_type_equivalence.js");
+          const { findEquivalentEntityType } =
+            await import("./services/entity_type_equivalence.js");
           const match = await findEquivalentEntityType(entity_type, { userId });
           if (match) {
             logger.warn(
@@ -9320,7 +9321,10 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
         });
       }
 
-      rolledConversationMessage.set(r.entity_id, overlayConversationMessageFields(rolled, r.fields));
+      rolledConversationMessage.set(
+        r.entity_id,
+        overlayConversationMessageFields(rolled, r.fields)
+      );
     }
 
     if (issues.length > 0) {
