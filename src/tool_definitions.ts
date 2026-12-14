@@ -504,7 +504,7 @@ export function buildToolDefinitions(
           file_path: {
             type: "string",
             description:
-              "A path on the SERVER's filesystem, not yours. The file is read by the Neotoma instance, so this only works when your client runs on the same machine as the instance — the axis is co-located vs remote, not desktop vs web. Against a hosted or otherwise remote instance it cannot see your disk and is rejected with ERR_FILE_PATH_IS_SERVER_LOCAL. To send a file from a remote client: upload the bytes (POST /sources/upload, multipart/form-data) and pass the returned source_id, or inline small files with file_content (base64) + mime_type. MIME type is auto-detected from the content or extension when not provided.",
+              "A path on the SERVER's filesystem, not yours. The file is read by the Neotoma instance, so this only works when your client runs on the same machine as the instance — the axis is co-located vs remote, not desktop vs web. Against a hosted or otherwise remote instance it cannot see your disk and is rejected with ERR_FILE_PATH_IS_SERVER_LOCAL. For a remote MCP caller, call the MCP `store` tool with file_content (base64) and mime_type. The HTTP equivalent is POST /store. The HTTP server caps the JSON request body at 10 MB; base64 content counts against it. MIME type is auto-detected from the content or extension when not provided with file_path.",
           },
           mime_type: {
             type: "string",
