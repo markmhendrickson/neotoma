@@ -30,6 +30,7 @@ export interface RawStorageResult {
   storageUrl: string;
   fileSize: number;
   deduplicated: boolean;
+  bytesRestored: boolean;
   idempotencyKey?: string;
 }
 
@@ -63,13 +64,55 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
   // Compute content hash
   const contentHash = computeContentHash(fileBuffer);
   const fileSize = fileBuffer.length;
+  const isTestEnv = runtimeEnv().NODE_ENV === "test" || runtimeEnv().VITEST === "true";
+  const forceRealStorage = /^(1|true|yes|on)$/i.test(
+    (runtimeEnv().NEOTOMA_TEST_REAL_STORAGE ?? "").trim()
+  );
+  const shouldUpload = !isTestEnv || forceRealStorage;
+
+  // A source row can survive a missing or truncated local object. Only the
+  // caller's own inline, content-addressed object may be repaired.
+  async function restoreMissingBytes(source: {
+    storage_url: string;
+    storage_mode?: string | null;
+  }): Promise<boolean> {
+    const storagePath = `${userId}/${contentHash}`;
+    if (
+      !shouldUpload ||
+      (source.storage_mode && source.storage_mode !== "inline") ||
+      source.storage_url !== storagePath
+    ) {
+      return false;
+    }
+
+    const bucket = db.storage.from("sources");
+    const { data, error } = await bucket.download(storagePath);
+    if (error && !/ENOENT|no such file or directory/i.test(error.message)) {
+      throw new Error(`Failed to check stored content: ${error.message}`);
+    }
+    if (!data && !error) throw new Error("Failed to check stored content: empty storage response");
+    if (data && (await data.arrayBuffer()).byteLength === fileSize) return false;
+
+    const { error: uploadError } = await bucket.upload(storagePath, fileBuffer, {
+      upsert: true,
+      contentType: mimeType,
+    });
+    if (uploadError) throw new Error(`Failed to restore stored content: ${uploadError.message}`);
+    const { data: restored, error: verifyError } = await bucket.download(storagePath);
+    if (verifyError || !restored || (await restored.arrayBuffer()).byteLength !== fileSize) {
+      throw new Error(
+        `Failed to verify restored content: ${verifyError?.message ?? "size mismatch"}`
+      );
+    }
+    return true;
+  }
 
   await claimRawStoreKey(userId, idempotencyKey);
 
   if (idempotencyKey) {
     const { data: existingByKey, error: existingByKeyError } = await db
       .from("sources")
-      .select("id, storage_url, content_hash, file_size, idempotency_key")
+      .select("id, storage_url, storage_mode, content_hash, file_size, idempotency_key")
       .eq("user_id", userId)
       .eq("idempotency_key", idempotencyKey)
       .maybeSingle();
@@ -85,12 +128,14 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
         );
       }
 
+      const bytesRestored = await restoreMissingBytes(existingByKey);
       return {
         sourceId: existingByKey.id,
         contentHash,
         storageUrl: existingByKey.storage_url,
         fileSize: existingByKey.file_size,
         deduplicated: true,
+        bytesRestored,
         idempotencyKey,
       };
     }
@@ -99,7 +144,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
   // Check for existing source (deduplication)
   const { data: existing, error: checkError } = await db
     .from("sources")
-    .select("id, storage_url, idempotency_key")
+    .select("id, storage_url, storage_mode, idempotency_key")
     .eq("user_id", userId)
     .eq("content_hash", contentHash)
     .maybeSingle();
@@ -114,19 +159,22 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
       const { error: updateError } = await db
         .from("sources")
         .update({ idempotency_key: idempotencyKey })
-        .eq("id", existing.id);
+        .eq("id", existing.id)
+        .eq("user_id", userId);
 
       if (updateError) {
         throw new Error(`Failed to set idempotency key: ${updateError.message}`);
       }
     }
 
+    const bytesRestored = await restoreMissingBytes(existing);
     return {
       sourceId: existing.id,
       contentHash,
       storageUrl: existing.storage_url,
       fileSize,
       deduplicated: true,
+      bytesRestored,
       idempotencyKey,
     };
   }
@@ -146,12 +194,6 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
   // So the skip is now opt-out rather than automatic. A test that asserts on
   // stored bytes sets NEOTOMA_TEST_REAL_STORAGE=1 and gets the real path,
   // bucket and all. Non-test processes are unaffected: they always upload.
-  const isTestEnv = runtimeEnv().NODE_ENV === "test" || runtimeEnv().VITEST === "true";
-  const forceRealStorage = /^(1|true|yes|on)$/i.test(
-    (runtimeEnv().NEOTOMA_TEST_REAL_STORAGE ?? "").trim()
-  );
-  const shouldUpload = !isTestEnv || forceRealStorage;
-
   if (shouldUpload) {
     const { error: uploadError } = await db.storage
       .from(bucketName)
@@ -168,17 +210,19 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
       if (isAlreadyExists) {
         const { data: existingAfterUpload, error: recheckError } = await db
           .from("sources")
-          .select("id, storage_url")
+          .select("id, storage_url, storage_mode")
           .eq("user_id", userId)
           .eq("content_hash", contentHash)
           .maybeSingle();
         if (!recheckError && existingAfterUpload) {
+          const bytesRestored = await restoreMissingBytes(existingAfterUpload);
           return {
             sourceId: existingAfterUpload.id,
             contentHash,
             storageUrl: existingAfterUpload.storage_url,
             fileSize,
             deduplicated: true,
+            bytesRestored,
           };
         }
         // File on storage but no source row (e.g. previous insert failed). Insert to claim it.
@@ -220,17 +264,19 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
     if (isDuplicate) {
       const { data: existingSource, error: recheckError } = await db
         .from("sources")
-        .select("id, storage_url")
+        .select("id, storage_url, storage_mode")
         .eq("user_id", userId)
         .eq("content_hash", contentHash)
         .maybeSingle();
       if (!recheckError && existingSource) {
+        const bytesRestored = await restoreMissingBytes(existingSource);
         return {
           sourceId: existingSource.id,
           contentHash,
           storageUrl: existingSource.storage_url,
           fileSize,
           deduplicated: true,
+          bytesRestored,
         };
       }
     }
@@ -243,6 +289,7 @@ export async function storeRawContent(options: RawStorageOptions): Promise<RawSt
     storageUrl: storagePath,
     fileSize,
     deduplicated: false,
+    bytesRestored: false,
     idempotencyKey,
   };
 }

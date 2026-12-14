@@ -3638,6 +3638,9 @@ components:
           type: integer
         deduplicated:
           type: boolean
+        bytes_restored:
+          type: boolean
+          description: True when a deduplicated inline source had missing or wrong-size stored bytes restored from this request.
         interpretation:
           type: object
           additionalProperties: true

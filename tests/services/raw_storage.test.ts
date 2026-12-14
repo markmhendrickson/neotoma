@@ -5,6 +5,8 @@
  */
 
 import path from "node:path";
+import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -91,6 +93,58 @@ describe("Raw Storage Service", () => {
   });
 
   describe("storeRawContent", () => {
+    it("repairs missing and wrong-size inline bytes without replacing a healthy object or crossing users", async () => {
+      const previous = process.env.NEOTOMA_TEST_REAL_STORAGE;
+      process.env.NEOTOMA_TEST_REAL_STORAGE = "1";
+      const owner = randomUUID();
+      const other = randomUUID();
+      const bytes = Buffer.from(`restore-${randomUUID()}`);
+      const sourceIds: string[] = [];
+      const paths: string[] = [];
+      try {
+        const first = await storeRawContent({ userId: owner, fileBuffer: bytes, mimeType: "text/plain", idempotencyKey: `restore-${randomUUID()}` });
+        sourceIds.push(first.sourceId);
+        const storedPath = resolveLocalSourceFilePath(first.storageUrl)!;
+        paths.push(storedPath);
+        fs.rmSync(storedPath);
+
+        const foreign = await storeRawContent({ userId: other, fileBuffer: bytes, mimeType: "text/plain" });
+        sourceIds.push(foreign.sourceId);
+        paths.push(resolveLocalSourceFilePath(foreign.storageUrl)!);
+        expect(foreign.sourceId).not.toBe(first.sourceId);
+        expect(foreign.storageUrl).not.toBe(first.storageUrl);
+        expect(fs.existsSync(storedPath)).toBe(false);
+
+        const restoredByKey = await storeRawContent({ userId: owner, fileBuffer: bytes, mimeType: "text/plain", idempotencyKey: first.idempotencyKey });
+        expect(restoredByKey.sourceId).toBe(first.sourceId);
+        expect(restoredByKey.bytesRestored).toBe(true);
+        expect(fs.readFileSync(storedPath)).toEqual(bytes);
+
+        const healthyMtime = fs.statSync(storedPath).mtimeMs;
+        const healthy = await storeRawContent({ userId: owner, fileBuffer: bytes, mimeType: "text/plain" });
+        expect(healthy.bytesRestored).toBe(false);
+        expect(healthy.sourceId).toBe(first.sourceId);
+        expect(fs.statSync(storedPath).mtimeMs).toBe(healthyMtime);
+
+        fs.writeFileSync(storedPath, bytes.subarray(0, 3));
+        const restoredByHash = await storeRawContent({ userId: owner, fileBuffer: bytes, mimeType: "text/plain" });
+        expect(restoredByHash.bytesRestored).toBe(true);
+        expect(restoredByHash.sourceId).toBe(first.sourceId);
+        expect(fs.readFileSync(storedPath)).toEqual(bytes);
+        const { count } = await db.from("sources").select("id", { count: "exact", head: true }).eq("user_id", owner).eq("content_hash", first.contentHash);
+        expect(count).toBe(1);
+
+        fs.rmSync(storedPath);
+        fs.mkdirSync(storedPath);
+        await expect(storeRawContent({ userId: owner, fileBuffer: bytes, mimeType: "text/plain" })).rejects.toThrow("Failed to check stored content");
+      } finally {
+        await db.from("sources").delete().in("id", sourceIds);
+        for (const file of paths) fs.rmSync(file, { recursive: true, force: true });
+        if (previous === undefined) delete process.env.NEOTOMA_TEST_REAL_STORAGE;
+        else process.env.NEOTOMA_TEST_REAL_STORAGE = previous;
+      }
+    });
+
     it("should store new content and create source record", async () => {
       const buffer = Buffer.from("test invoice content", "utf-8");
       

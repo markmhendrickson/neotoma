@@ -5111,6 +5111,8 @@ export interface components {
       content_hash?: string;
       file_size?: number;
       deduplicated?: boolean;
+      /** @description True when a deduplicated inline source had missing or wrong-size stored bytes restored from this request. */
+      bytes_restored?: boolean;
       interpretation?: {
         [key: string]: unknown;
       };

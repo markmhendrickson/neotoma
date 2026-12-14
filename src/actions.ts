@@ -10234,6 +10234,7 @@ export async function storeUnstructuredForApi(params: {
       content_hash: computeContentHash(resolvedFileBuffer!),
       file_size: resolvedFileBuffer!.length,
       deduplicated: false,
+      bytes_restored: false,
       entities_created: 0,
       observations_created: 0,
     };
@@ -10290,6 +10291,7 @@ export async function storeUnstructuredForApi(params: {
     content_hash: storageResult.contentHash,
     file_size: storageResult.fileSize,
     deduplicated: storageResult.deduplicated,
+    bytes_restored: storageResult.bytesRestored,
     entities_created: 0,
     observations_created: 0,
   };

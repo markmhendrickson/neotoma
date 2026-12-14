@@ -226,6 +226,7 @@ describe("OpenAPI tool schemas", () => {
       "mime_type",
       "entities_created",
       "observations_created",
+      "bytes_restored",
     ])("declares %s", (field) => {
       expect(properties[field], `StoreUnstructuredResponse.${field} is undeclared`).toBeTruthy();
     });
