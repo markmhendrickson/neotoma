@@ -16,7 +16,7 @@
  *    SOURCE_UNAVAILABLE error, not an empty blob or a thrown exception.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -48,6 +48,8 @@ describe("MCP store — source_storage:'reference' (agent-observable surface)", 
     }
   });
 
+  afterEach(() => vi.unstubAllEnvs());
+
   afterAll(async () => {
     // Final cleanup of any remaining sources.
     if (createdSourceIds.length > 0) {
@@ -74,6 +76,71 @@ describe("MCP store — source_storage:'reference' (agent-observable surface)", 
     fs.writeFileSync(filePath, content, "utf-8");
     return filePath;
   }
+
+  it.each([
+    ["inline", { source_storage: "inline" }],
+    ["reference", { source_storage: "reference" }],
+    ["parquet", { source_storage: "inline" }],
+    ["combined", { source_storage: "inline", entities: [{ entity_type: "note", name: "example" }] }],
+    ["preview", { source_storage: "inline", commit: false }],
+    ["overflow", { intake: { mode: "overflow", reason: "example" } }],
+  ])("keeps file_path handling consistent in the %s MCP store branch", async (branch, extra) => {
+    vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "false");
+    const filename = `locality-${branch}${branch === "parquet" ? ".parquet" : ".txt"}`;
+    const filePath = makeTempFile("example", filename);
+    await expect(
+      (server as unknown as { store: (args: unknown) => Promise<unknown> }).store({
+        user_id: testUserId,
+        file_path: filePath,
+        original_filename: filename,
+        idempotency_key: `locality-${branch}`,
+        ...extra,
+      })
+    ).rejects.toMatchObject({
+      code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
+      hint: expect.stringContaining("source_id"),
+    });
+    const { data: sources, error } = await db
+      .from("sources")
+      .select("id")
+      .eq("original_filename", filename)
+      .eq("user_id", testUserId);
+    expect(error).toBeNull();
+    expect(sources).toHaveLength(0);
+  });
+
+  it("keeps the file_path code and migration hint in the MCP reply", async () => {
+    vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "false");
+    type Handler = (request: unknown, extra: unknown) => Promise<unknown>;
+    const handlers = (
+      server as unknown as { mcpServer: { server: { _requestHandlers: Map<string, Handler> } } }
+    ).mcpServer.server._requestHandlers;
+    const handler = handlers.get("tools/call");
+    expect(handler).toBeDefined();
+    await expect(
+      handler!(
+        {
+          method: "tools/call",
+          params: {
+            name: "store",
+            arguments: {
+              user_id: testUserId,
+              file_path: "/synthetic/example.txt",
+              idempotency_key: "locality-reply",
+              intake: { mode: "overflow", reason: "example" },
+            },
+          },
+        },
+        { requestId: "locality-reply" }
+      )
+    ).rejects.toMatchObject({
+      code: -32602,
+      data: {
+        code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
+        hint: expect.stringContaining("source_id"),
+      },
+    });
+  });
 
   // ─── 1. reference row persists path, content_hash, size_bytes ─────────────
 

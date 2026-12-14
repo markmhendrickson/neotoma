@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createServer } from "node:http";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/actions.js";
 import { db } from "../../src/db.js";
 
@@ -20,6 +20,7 @@ const API_PORT = 18122;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
 
 describe("POST /store — source_storage:'reference' (#1826 REST path)", () => {
+  afterEach(() => vi.unstubAllEnvs());
   let httpServer: ReturnType<typeof createServer>;
   const createdSourceIds: string[] = [];
   const tempDirs: string[] = [];
@@ -55,6 +56,25 @@ describe("POST /store — source_storage:'reference' (#1826 REST path)", () => {
     fs.writeFileSync(filePath, content, "utf-8");
     return filePath;
   }
+
+  it("keeps file_path handling consistent for a remote overflow input", async () => {
+    vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "false");
+    const response = await fetch(`${API_BASE}/store`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_id: TEST_USER_ID,
+        file_path: "/synthetic/example.txt",
+        idempotency_key: "locality-rest-overflow",
+        intake: { mode: "overflow", reason: "example" },
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error_code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
+      details: { hint: expect.stringContaining("source_id") },
+    });
+  });
 
   it("file-only store writes storage_mode=reference on the sources row", async () => {
     const filePath = makeTempFile(`http-ref-${Date.now()}`);
