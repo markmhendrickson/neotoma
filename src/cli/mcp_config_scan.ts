@@ -125,15 +125,30 @@ function getUserLevelCodexConfigPath(): string | null {
 async function syncCodexUserConfig(
   repoRoot: string,
   sessionPorts?: SessionPorts,
-  transport: McpTransportChoice = "b"
+  transport: McpTransportChoice = "b",
+  targetPath: string | null = getUserLevelCodexConfigPath()
 ): Promise<void> {
-  const userPath = getUserLevelCodexConfigPath();
+  const userPath = targetPath;
   if (!userPath) return;
 
   const launchTarget = resolveMcpLaunchTarget(repoRoot);
   const entries = neotomaServerEntriesForTransport(repoRoot, sessionPorts, transport);
+  let content = "";
+  try {
+    content = await fs.readFile(userPath, "utf-8");
+  } catch (err: unknown) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      await fs.mkdir(path.dirname(userPath), { recursive: true });
+    } else {
+      throw err;
+    }
+  }
+  const marker = "# --- Neotoma MCP servers (do not edit by hand) ---";
+  const markerEnd = "# --- end Neotoma MCP servers ---";
+  const present = detectNeotomaServersFromCodexToml(content);
   const blocks: string[] = [];
   for (const [id, config] of Object.entries(entries)) {
+    if (!content.includes(marker) && (id === "neotoma" ? present.hasProd : present.hasDev)) continue;
     const lines = [`[mcp_servers.${id}]`];
     if ("url" in config && typeof config.url === "string") {
       lines.push(`url = ${escapeTomlString(config.url)}`);
@@ -153,20 +168,7 @@ async function syncCodexUserConfig(
     blocks.push(lines.join("\n"));
   }
 
-  const marker = "# --- Neotoma MCP servers (do not edit by hand) ---";
-  const markerEnd = "# --- end Neotoma MCP servers ---";
   const newBlock = marker + "\n" + blocks.join("\n\n") + "\n" + markerEnd + "\n";
-
-  let content = "";
-  try {
-    content = await fs.readFile(userPath, "utf-8");
-  } catch (err: unknown) {
-    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
-      await fs.mkdir(path.dirname(userPath), { recursive: true });
-    } else {
-      throw err;
-    }
-  }
 
   let out = content;
   if (out.includes(marker)) {
@@ -1106,10 +1108,15 @@ export type ConfigStatus = {
   issues?: McpConfigIssue[];
 };
 
-export type McpHookHarness = "cursor" | "claude-code" | "codex";
+export type McpHookHarness = "cursor" | "claude-code" | "codex" | "claude-desktop";
 
 /** Canonical list of `McpHookHarness` values, for runtime validation of untyped input. */
-const MCP_HOOK_HARNESSES: readonly McpHookHarness[] = ["cursor", "claude-code", "codex"];
+const MCP_HOOK_HARNESSES: readonly McpHookHarness[] = [
+  "cursor",
+  "claude-code",
+  "codex",
+  "claude-desktop",
+];
 
 /**
  * Runtime type guard for `McpHookHarness`. `offerInstall`'s `options.harness` is typed as
@@ -2007,6 +2014,104 @@ export async function offerInstall(
   // global install it is the user's project root, resolved from cwd.
   const projectScopeRoot = repoRoot ?? (await getProjectRoot(cwd));
 
+  // Explicit setup targets must not be redirected to a different client's config
+  // merely because that client's file happens to be the only one already present.
+  if (options?.harness === "codex" || options?.harness === "claude-desktop") {
+    const scope = options.autoInstallScope ?? "project";
+    const targets =
+      options.harness === "codex"
+        ? [
+            ...(scope !== "user" ? [path.join(projectScopeRoot, ".codex", "config.toml")] : []),
+            ...(scope !== "project" ? [getUserLevelCodexConfigPath()] : []),
+          ]
+        : [getUserLevelConfigPaths().find((entry) => entry.env === "Claude Desktop")?.path];
+    const updatedPaths: string[] = [];
+    const written: McpWrittenEntry[] = [];
+    for (const target of targets) {
+      if (!target) throw new Error(`No ${options.harness} MCP config path for this platform.`);
+      if (options.harness === "codex") {
+        const existing = await fs.readFile(target, "utf8").catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return "";
+          throw error;
+        });
+        const status = detectNeotomaServersFromCodexToml(existing);
+        const hasManagedBlock = existing.includes(
+          "# --- Neotoma MCP servers (do not edit by hand) ---"
+        );
+        if (status.hasDev && status.hasProd && !options.rewriteExistingNeotoma) continue;
+        if (
+          options.rewriteExistingNeotoma &&
+          !hasManagedBlock &&
+          (status.hasDev || status.hasProd)
+        ) {
+          throw new Error(`Cannot rewrite unmarked Codex MCP entries: ${target}`);
+        }
+        await syncCodexUserConfig(installRoot, sessionPorts, selectedTransport, target);
+        updatedPaths.push(target);
+        written.push(
+          ...Object.keys(neotomaServerEntriesForTransport(installRoot, sessionPorts, selectedTransport))
+            .filter(
+              (server_key) =>
+                hasManagedBlock || options.rewriteExistingNeotoma ||
+                (server_key === "neotoma" ? !status.hasProd : !status.hasDev)
+            )
+            .map((server_key) => ({ server_key, transport: selectedTransport }))
+        );
+      } else {
+        const raw = await fs.readFile(target, "utf8").catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return "{}";
+          throw error;
+        });
+        let parsed: McpConfig;
+        try {
+          parsed = JSON.parse(raw) as McpConfig;
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+        } catch {
+          throw new Error(`Cannot update malformed Claude Desktop MCP config: ${target}`);
+        }
+        if (
+          parsed.mcpServers !== undefined &&
+          (!parsed.mcpServers ||
+            typeof parsed.mcpServers !== "object" ||
+            Array.isArray(parsed.mcpServers))
+        ) {
+          throw new Error(`Cannot update malformed Claude Desktop MCP config: ${target}`);
+        }
+        parsed.mcpServers ??= {};
+        const migrated = applyClaudeDesktopServerIdMigration(parsed.mcpServers);
+        const entries = neotomaServerEntriesForTransport(
+          installRoot,
+          sessionPorts,
+          selectedTransport
+        );
+        for (const env of ["dev", "prod"] as const) {
+          const id = neotomaServerIdForConfig(target, env);
+          const existing = parsed.mcpServers[id];
+          if (existing && !options.rewriteExistingNeotoma) continue;
+          if (existing && isDeliberateNonDevMcpEntry(existing)) {
+            if (!(await confirmOverwriteDeliberateEntry(target, id, existing))) continue;
+            await backupMcpConfigEntry(target, id, existing);
+          }
+          parsed.mcpServers[id] = entries[env === "dev" ? "neotoma-dev" : "neotoma"];
+          written.push({ server_key: id, transport: selectedTransport });
+        }
+        if (!migrated && written.length === 0) continue;
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, JSON.stringify(parsed, null, 2) + "\n");
+        updatedPaths.push(target);
+      }
+    }
+    return {
+      installed: updatedPaths.length > 0,
+      message: updatedPaths.length
+        ? `Updated ${updatedPaths.join(", ")}.`
+        : "Neotoma servers are already configured.",
+      scope,
+      updatedPaths,
+      written,
+    };
+  }
+
   const getMissingConfigs = (env: "dev" | "prod" | null): ConfigStatus[] =>
     env
       ? configs.filter((c) => (env === "dev" ? !c.hasDev : !c.hasProd))
@@ -2135,7 +2240,7 @@ export async function offerInstall(
     if (choice === null) {
       return { installed: false, message: "Installation cancelled." };
     }
-    if (!options?.mcpTransport && process.stdin.isTTY) {
+    if (!options?.mcpTransport && !options?.assumeYes && process.stdin.isTTY) {
       selectedTransport = await promptMcpTransport();
     }
     await ensureAAuthKeysForSignedTransport(selectedTransport, silent);
@@ -2221,7 +2326,7 @@ export async function offerInstall(
     return { installed: false, message: "Installation cancelled." };
   }
   const scope = installChoiceToScope(installChoice);
-  if (!options?.mcpTransport && process.stdin.isTTY) {
+  if (!options?.mcpTransport && !options?.assumeYes && process.stdin.isTTY) {
     selectedTransport = await promptMcpTransport();
   }
   await ensureAAuthKeysForSignedTransport(selectedTransport, silent);

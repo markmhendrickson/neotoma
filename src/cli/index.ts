@@ -10508,6 +10508,33 @@ program
   )
   .action(async (opts) => {
     const outputMode = resolveOutputMode();
+    const setupTools = ["claude-code", "cursor", "codex", "openclaw", "claude-desktop"] as const;
+    let setupTool: string | undefined = opts.tool;
+    if (!setupTool && !opts.yes && process.stdin.isTTY) {
+      const { runDoctor } = await import("./doctor.js");
+      const hint = (await runDoctor({ cwd: process.cwd() })).current_tool_hint;
+      const defaultTool =
+        hint && setupTools.includes(hint as (typeof setupTools)[number]) ? hint : "cursor";
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      const answer = await new Promise<string>((resolve, reject) => {
+        rl.on("close", () => reject(new Error("Assistant selection cancelled.")));
+        rl.question(
+          `Which assistant should Neotoma configure? (${setupTools.join("/")}) [${defaultTool}]: `,
+          (value) => {
+            resolve(value.trim().toLowerCase());
+            rl.close();
+          }
+        );
+      });
+      setupTool = answer || defaultTool;
+      if (!setupTools.includes(setupTool as (typeof setupTools)[number])) {
+        throw new Error(`Invalid assistant. Use ${setupTools.join(", ")}.`);
+      }
+    }
+    if (!setupTool) {
+      const { runDoctor } = await import("./doctor.js");
+      setupTool = (await runDoctor({ cwd: process.cwd() })).current_tool_hint ?? "cursor";
+    }
     const mcpTransport = normalizeInitMcpTransport(opts.mcpTransport);
     if (opts.mcpTransport && !mcpTransport) {
       throw new Error("Invalid --mcp-transport. Use a, b, c, d, or e.");
@@ -10526,16 +10553,16 @@ program
     const { createDefaultSetupRunners } = await import("./setup_runners.js");
     const { toHookHarness } = await import("./hooks_detect.js");
     const cwd = process.cwd();
-    // Narrow the target tool to an MCP-config-capable harness so a project-scoped
-    // Claude Code install writes a project-root .mcp.json (vs. the Cursor default),
-    // which is what unblocks global npm installs of `setup --tool claude-code`.
-    const hookHarness = toHookHarness(opts.tool);
+    // Keep the selected assistant through the MCP step so its own config is written.
+    const hookHarness = toHookHarness(setupTool);
     const mcpHarness =
       hookHarness === "claude-code" || hookHarness === "cursor" || hookHarness === "codex"
         ? hookHarness
-        : undefined;
+        : setupTool === "claude-desktop"
+          ? "claude-desktop"
+          : undefined;
     const report = await runSetup({
-      tool: opts.tool ?? null,
+      tool: setupTool,
       dryRun: Boolean(opts.dryRun),
       yes: Boolean(opts.yes),
       skipPermissions: Boolean(opts.skipPermissions),
