@@ -1,6 +1,6 @@
 /**
  * Per-entity reads under the opt-in agent-grant retrieve scope
- * (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`).
+ * (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, or `audit` to log without enforcing).
  *
  * A read of a named entity (by id, by identifier, snapshot, observations,
  * field provenance) resolves the entity's type and refuses with the shared
@@ -8,31 +8,72 @@
  * cover it. The decision itself is {@link enforceAgentRetrieveScope}, the
  * same helper the entity query uses, so REST and MCP cannot drift.
  *
+ * In audit mode every function here computes the same decision but refuses
+ * and narrows nothing: a decision enforce mode would have refused or narrowed
+ * is logged once (retrieve_scope_audit.ts) and the read runs unchanged.
+ *
  * With the setting off, or for a request without an admitted grant, these
  * functions return before running any statement.
  */
 
 import { db } from "../db.js";
-import { resolveAttachmentTarget } from "./attachment_resolution.js";
 import {
-  AgentCapabilityError,
-  contextFromAgentIdentity,
+  MAX_ATTACHMENT_RESOLUTION_DEPTH,
+  resolveAttachmentTarget,
+} from "./attachment_resolution.js";
+import {
+  bindRetrieveContext,
   enforceAgentRetrieveScope,
-  isAgentRetrieveEnforcementEnabled,
+  getAgentRetrieveMode,
   type AgentCapabilityContext,
   type AgentRetrieveScope,
+  type RetrieveScopeCallOptions,
 } from "./agent_capabilities.js";
-import { getCurrentAgentIdentity } from "./request_context.js";
+import {
+  reportRetrieveScopeAuditError,
+  runInRetrieveAuditOperation,
+  type RetrieveAuditLabel,
+} from "./retrieve_scope_audit.js";
 
 /**
- * The capability context when the retrieve scope binds this request, else
- * `null`. Throws when the grant has no `retrieve` entry (fail closed).
+ * The capability context when the retrieve scope binds this request (enforce
+ * or audit mode, admitted grant), else `null`. In enforce mode throws when the
+ * grant has no `retrieve` entry (fail closed); audit mode never throws here.
  */
 function boundRetrieveContext(): AgentCapabilityContext | null {
-  if (!isAgentRetrieveEnforcementEnabled()) return null;
-  const ctx = contextFromAgentIdentity(getCurrentAgentIdentity());
-  if (enforceAgentRetrieveScope(ctx, []) === null) return null;
-  return ctx;
+  return bindRetrieveContext();
+}
+
+/**
+ * Run `fn` so audit lines written inside it carry `label` (a fixed operation id
+ * or tool name, never a raw path) and a given decision is written once per
+ * call. A plain call to `fn` unless the mode is `audit`.
+ */
+export function runWithRetrieveAuditOperation<T>(label: RetrieveAuditLabel, fn: () => T): T {
+  return getAgentRetrieveMode() === "audit" ? runInRetrieveAuditOperation(label, fn) : fn();
+}
+
+/** True when a grant scope binds this request (enforce or audit mode). */
+export function isRetrieveScopeBound(): boolean {
+  return boundRetrieveContext() !== null;
+}
+
+/**
+ * Decision for a read the retrieve scope exempts from any per-type check
+ * (for example a registry or widget resource). Enforce mode refuses a grant
+ * with no usable `retrieve` entry when the request is bound
+ * ({@link bindRetrieveContext}); this makes audit mode log that same refusal as
+ * `would_refuse` (once per request), and changes nothing in enforce mode: a
+ * grant with a `retrieve` entry is never refused here. Returns `true` only in
+ * audit mode when that refusal was logged, so a caller that goes on to check a
+ * named entity can pass it as `refusalLogged` and keep to one line.
+ */
+export function enforceRetrieveBinding(): boolean {
+  const ctx = boundRetrieveContext();
+  if (!ctx) return false;
+  const outcome = { wouldRefuse: false };
+  enforceAgentRetrieveScope(ctx, [], { outcome });
+  return outcome.wouldRefuse;
 }
 
 /** Refuse unless the grant covers every listed entity type. */
@@ -57,17 +98,48 @@ export function enforceRetrieveForEntityTypes(entityTypes: string[]): void {
  * type (`*`). So is a chain whose last entity still carries a merge link: the
  * resolver stops there when a hop lookup fails, and the reader would follow
  * the link to an entity this check never saw (fail closed).
+ *
+ * Resolves to `true` only in audit mode, when the decision was `would_refuse`
+ * (so a caller can skip a `would_narrow` that enforce mode would never reach);
+ * `false` otherwise. A failed lookup in audit mode drops the line and resolves
+ * to `false`; in enforce mode it rejects (fail closed).
  */
 export async function enforceRetrieveForEntityIds(
   entityIds: Array<string | null | undefined>,
-  userId: string
-): Promise<void> {
+  userId: string,
+  options?: { refusalLogged?: boolean }
+): Promise<boolean> {
   const ctx = boundRetrieveContext();
-  if (!ctx) return;
+  if (!ctx) return false;
   const ids = Array.from(
     new Set(entityIds.filter((id): id is string => typeof id === "string" && id.length > 0))
   );
-  if (ids.length === 0) return;
+  if (ids.length === 0) {
+    // Nothing to resolve; a grant with no retrieve entry is still a refusal.
+    const outcome = { wouldRefuse: false };
+    enforceAgentRetrieveScope(ctx, [], { outcome, refusalLogged: options?.refusalLogged });
+    return outcome.wouldRefuse;
+  }
+  if (getAgentRetrieveMode() === "audit") {
+    // The lookups below exist only to compute what enforce mode would do. An
+    // error in them must not fail a read the setting would not touch: drop the
+    // line and let the read proceed as if the setting were off.
+    try {
+      return await checkEntityIdsAgainstScope(ctx, ids, userId, options?.refusalLogged);
+    } catch {
+      reportRetrieveScopeAuditError("lookup_failed");
+      return false;
+    }
+  }
+  return checkEntityIdsAgainstScope(ctx, ids, userId, options?.refusalLogged);
+}
+
+async function checkEntityIdsAgainstScope(
+  ctx: AgentCapabilityContext,
+  ids: string[],
+  userId: string,
+  refusalLogged?: boolean
+): Promise<boolean> {
   const chainIds = new Set<string>(ids);
   const resolvedIds = new Map<string, string>();
   let unresolvedChainFrom: string | null = null;
@@ -104,18 +176,24 @@ export async function enforceRetrieveForEntityIds(
   const types = rows
     .map((row) => row.entity_type)
     .filter((t): t is string => typeof t === "string" && t.length > 0);
-  const scope = enforceAgentRetrieveScope(ctx, types);
-  if (unresolvedChainFrom !== null && scope !== null && scope.kind !== "all") {
-    throw new AgentCapabilityError({
-      op: "retrieve",
-      entityType: types[0] ?? "*",
-      agentLabel: ctx.agentLabel,
-      hint:
-        `The merge chain of entity ${unresolvedChainFrom} could not be resolved to its ` +
-        `surviving entity, so its type cannot be checked against the "retrieve" ` +
-        `capability of agent "${ctx.agentLabel}".`,
-    });
-  }
+  // A chain that could not be resolved needs a grant that covers every type.
+  // The entity id appears in the refusal text only; audit lines never carry it.
+  const outcome = { wouldRefuse: false };
+  enforceAgentRetrieveScope(ctx, types, {
+    outcome,
+    refusalLogged,
+    requireAll:
+      unresolvedChainFrom === null
+        ? undefined
+        : {
+            entityType: types[0] ?? "*",
+            hint: () =>
+              `The merge chain of entity ${unresolvedChainFrom} could not be resolved to its ` +
+              `surviving entity, so its type cannot be checked against the "retrieve" ` +
+              `capability of agent "${ctx.agentLabel}".`,
+          },
+  });
+  return outcome.wouldRefuse;
 }
 
 /**
@@ -123,33 +201,39 @@ export async function enforceRetrieveForEntityIds(
  * Callers with an untyped list read inject `types` as the type filter before
  * the query runs (never filter fetched rows, which would make `total`
  * disagree with the rows).
+ *
+ * Always `null` in audit mode, so a caller never narrows there. A caller that
+ * would narrow passes `narrows: true` (when its read is untyped), which makes
+ * audit mode log `would_narrow` for a type-limited grant. `operation` labels
+ * the audit line when the ambient label is not enough.
  */
-export function currentRetrieveScope(): AgentRetrieveScope | null {
+export function currentRetrieveScope(
+  options?: Pick<RetrieveScopeCallOptions, "narrows" | "operation" | "refusalLogged">
+): AgentRetrieveScope | null {
   const ctx = boundRetrieveContext();
   if (!ctx) return null;
-  return enforceAgentRetrieveScope(ctx, []);
+  return enforceAgentRetrieveScope(ctx, [], options);
 }
 
 /**
  * Gate for reads with no per-type check of their own (`read_full_scope` in
  * src/shared/retrieve_scope_classification.ts). A bound grant needs a `"*"`
  * retrieve entry; a type-limited grant is refused, and a grant with no
- * `retrieve` entry is refused by {@link currentRetrieveScope}. Runs no
- * statement.
+ * `retrieve` entry is refused by {@link bindRetrieveContext}. Runs no
+ * statement. In audit mode nothing is refused: the refusal is logged as
+ * `would_refuse`, labelled by the ambient audit scope.
  */
 export function enforceFullRetrieveScope(operation: string): void {
   const ctx = boundRetrieveContext();
   if (!ctx) return;
-  const scope = enforceAgentRetrieveScope(ctx, []);
-  if (scope === null || scope.kind === "all") return;
-  throw new AgentCapabilityError({
-    op: "retrieve",
-    entityType: "*",
-    agentLabel: ctx.agentLabel,
-    hint:
-      `"${operation}" returns data across entity types and has no per-type check, so it ` +
-      `needs a "retrieve" capability for every type: { op: "retrieve", entity_types: ["*"] }. ` +
-      `Agent "${ctx.agentLabel}" may retrieve only [${scope.types.map((t) => `"${t}"`).join(", ")}].`,
+  enforceAgentRetrieveScope(ctx, [], {
+    requireAll: {
+      entityType: "*",
+      hint: (allowed) =>
+        `"${operation}" returns data across entity types and has no per-type check, so it ` +
+        `needs a "retrieve" capability for every type: { op: "retrieve", entity_types: ["*"] }. ` +
+        `Agent "${ctx.agentLabel}" may retrieve only [${allowed.map((t) => `"${t}"`).join(", ")}].`,
+    },
   });
 }
 
@@ -189,6 +273,159 @@ export async function entityTypesById(ids: string[], userId: string): Promise<Ma
   return out;
 }
 
+type TypesScope = AgentRetrieveScope & { kind: "types" };
+
+/** A query builder that can keep rows by the type of the entity a column names. */
+type ScopedEntityQuery<Q> = {
+  inScopedEntityIds(column: string, userId: string, types: string[], maxDepth: number): Q;
+};
+
+/**
+ * The type-limited scope a list read narrows to, or `null` when it does not
+ * narrow (no bound grant, a `"*"` grant, or audit mode, which logs
+ * `would_narrow` instead). Call once per read and pass the result to
+ * {@link narrowQueryToScope} for each query of that read (rows and count), so
+ * audit writes one line. `operation` labels the audit line where no ambient
+ * label exists (MCP resource reads). `refusalLogged` says the request's refusal
+ * was already checked (and logged in audit mode) by the caller, so a grant with
+ * no retrieve entry is not logged twice; `skipAuditLog` skips the audit step
+ * (audit mode only) for a read enforce mode would have refused.
+ */
+export function narrowingScopeForList(
+  operation?: string,
+  options?: { refusalLogged?: boolean; skipAuditLog?: boolean }
+): TypesScope | null {
+  // Audit mode only: enforce refuses before it narrows, so a read already found
+  // refusable (`skipAuditLog`) has no `would_narrow` to log.
+  if (options?.skipAuditLog && getAgentRetrieveMode() === "audit") return null;
+  const scope = currentRetrieveScope({
+    narrows: true,
+    operation,
+    refusalLogged: options?.refusalLogged,
+  });
+  return scope?.kind === "types" ? scope : null;
+}
+
+/**
+ * Narrow a query so every listed column names an entity of an allowed type
+ * (merge chains followed, an id that resolves to nothing excluded, a NULL
+ * column excluded: fail closed). The filter is part of the query, so totals
+ * and pages describe the narrowed rows. With `scope` null the query is returned
+ * unchanged.
+ */
+export function narrowQueryToScope<Q extends ScopedEntityQuery<Q>>(
+  query: Q,
+  scope: TypesScope | null,
+  columns: string[],
+  userId: string
+): Q {
+  if (!scope) return query;
+  let narrowed = query;
+  for (const column of columns) {
+    narrowed = narrowed.inScopedEntityIds(
+      column,
+      userId,
+      scope.types,
+      MAX_ATTACHMENT_RESOLUTION_DEPTH
+    );
+  }
+  return narrowed;
+}
+
+/**
+ * The subset of `ids` the scope allows, by the same rule as
+ * {@link narrowQueryToScope}. For rows already held in memory (an as-of replay)
+ * that are filtered before `total` and paging are computed.
+ */
+export async function entityIdsAllowedByScope(
+  ids: Array<string | null | undefined>,
+  scope: TypesScope,
+  userId: string
+): Promise<Set<string>> {
+  const unique = Array.from(
+    new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0))
+  );
+  const allowed = new Set<string>();
+  for (let i = 0; i < unique.length; i += 500) {
+    const query = db
+      .from("entities")
+      .select("id")
+      .eq("user_id", userId)
+      .in("id", unique.slice(i, i + 500));
+    const { data, error } = await narrowQueryToScope(query, scope, ["id"], userId);
+    if (error) throw error;
+    for (const row of (data ?? []) as Array<{ id: string }>) allowed.add(row.id);
+  }
+  return allowed;
+}
+
+/** Keep the relationship rows whose two endpoints the scope allows. */
+export async function filterRelationshipRowsToScope<E extends Edge>(
+  rows: E[],
+  scope: TypesScope | null,
+  userId: string
+): Promise<E[]> {
+  if (!scope) return rows;
+  const allowed = await entityIdsAllowedByScope(
+    rows.flatMap((row) => [row.source_entity_id, row.target_entity_id]),
+    scope,
+    userId
+  );
+  return rows.filter(
+    (row) => allowed.has(row.source_entity_id) && allowed.has(row.target_entity_id)
+  );
+}
+
+/**
+ * Read of one named event (timeline event): the event's entity is checked as
+ * a named entity is, merge chain included. An event with no entity, or whose
+ * entity does not resolve, has no type to check and needs a `"*"` retrieve
+ * entry (fail closed). `operation` names the read in the refusal text.
+ */
+export async function enforceRetrieveForEventEntity(
+  entityId: string | null | undefined,
+  userId: string,
+  operation: string,
+  options?: { refusalLogged?: boolean }
+): Promise<void> {
+  if (!boundRetrieveContext()) return;
+  if (!entityId) {
+    if (!options?.refusalLogged) enforceFullRetrieveScope(operation);
+    return;
+  }
+  const wouldRefuse =
+    (await enforceRetrieveForEntityIds([entityId], userId, options)) ||
+    Boolean(options?.refusalLogged);
+  if (getAgentRetrieveMode() === "audit") {
+    // Audit mode never fails a read: a lookup made only to decide what enforce
+    // would do is skipped when the entity check already refused, and an error
+    // in it drops the line (the read proceeds as if the setting were off).
+    if (wouldRefuse) return;
+    try {
+      await refuseIfEventEntityMissing(entityId, userId, operation);
+    } catch {
+      reportRetrieveScopeAuditError("lookup_failed");
+    }
+    return;
+  }
+  await refuseIfEventEntityMissing(entityId, userId, operation);
+}
+
+async function refuseIfEventEntityMissing(
+  entityId: string,
+  userId: string,
+  operation: string
+): Promise<void> {
+  const { data, error } = await db
+    .from("entities")
+    .select("id")
+    .eq("id", entityId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) enforceFullRetrieveScope(operation);
+}
+
 /**
  * Narrow a list of source ids to the retrieve scope. Under a type-limited grant a
  * source qualifies only when every observation behind it belongs to an entity of an
@@ -200,7 +437,7 @@ export async function filterSourceIdsToScope(
   sourceIds: string[],
   userId: string
 ): Promise<string[]> {
-  const scope = currentRetrieveScope();
+  const scope = currentRetrieveScope({ narrows: sourceIds.length > 0 });
   if (!scope || scope.kind !== "types" || sourceIds.length === 0) return sourceIds;
   const { data, error } = await db
     .from("observations")
@@ -239,7 +476,7 @@ export async function narrowTraversalToScope<E extends Edge>(
   edges: E[],
   userId: string
 ): Promise<{ edges: E[]; entityIds: Set<string> } | null> {
-  const scope = currentRetrieveScope();
+  const scope = currentRetrieveScope({ narrows: true });
   if (scope === null || scope.kind === "all") return null;
   const ids = edges.flatMap((e) => [e.source_entity_id, e.target_entity_id]);
   const types = await entityTypesById([rootId, ...ids], userId);
@@ -279,7 +516,7 @@ export async function filterEdgesToScope<E extends Edge>(
   edges: E[],
   userId: string
 ): Promise<E[] | null> {
-  const scope = currentRetrieveScope();
+  const scope = currentRetrieveScope({ narrows: true });
   if (scope === null || scope.kind === "all") return null;
   const types = await entityTypesById(
     edges.flatMap((e) => [e.source_entity_id, e.target_entity_id]),
@@ -292,8 +529,12 @@ export async function filterEdgesToScope<E extends Edge>(
   return edges.filter((e) => allowed(e.source_entity_id) && allowed(e.target_entity_id));
 }
 
-/** True when a type-limited scope binds this request. */
+/**
+ * True when a type-limited scope binds this request (always false in audit
+ * mode, which logs `would_narrow` instead). For callers that use it to decide
+ * whether to narrow.
+ */
 export function retrieveScopeIsTypeLimited(): boolean {
-  const scope = currentRetrieveScope();
+  const scope = currentRetrieveScope({ narrows: true });
   return scope !== null && scope.kind === "types";
 }

@@ -19,11 +19,11 @@ From most restrictive to most open:
 A guest token (the `access_token` query parameter or `Authorization: Bearer`, minted for example by `publish_rendered_page`) is checked in one place on every guest-readable route, alongside the mode above:
 
 - On `GET /entities/:id` and `GET /entities/:id/html`, a valid token that names the requested entity grants read access to that entity whatever its type's mode, including `closed`. A merged entity is not served through a token, and a deleted entity answers `404`.
-- On the other guest-readable routes (`/entities/:id/observations`, `/entities/:id/relationships`, the issue, subscription and event-stream routes), a caller that holds only a token must present one that covers the requested item (it names the item, or, for an issue, it is the submitter's token), and the type's mode must also allow the operation.
+- A guest link serves the current view of its record: `GET /entities/:id` and `GET /entities/:id/html`. The per-entity lists, `GET /entities/:id/observations` and `GET /entities/:id/relationships` (with or without `expand_entities`), are for the owner and for an admitted agent. A guest principal (a token as `access_token` or Bearer, or a signed identity with no matching grant) is refused there under every mode with `403 GUEST_TOKEN_SCOPE`, whether or not the entity exists or the link names it. An invalid token still returns `401 GUEST_TOKEN_INVALID`.
+- On the issue, subscription and event-stream routes, a caller that holds only a token must present one that covers the requested item (it names the item, or, for an issue, it is the submitter's token), and the type's mode must also allow the operation.
 - Writes follow the mode; a token never takes precedence over it on a write route.
-- `GET /entities/:id/relationships?expand_entities=true` expands a related entity for a non-owner caller only when that caller could read it through `GET /entities/:id`.
 - A token that is unknown, malformed, expired, revoked or deleted, or presented as `access_token` on a route that does not accept tokens, returns `401 GUEST_TOKEN_INVALID`. A valid token for an item it does not cover returns `403 GUEST_TOKEN_SCOPE`. Lifetime and renewal are described in [`docs/rendered_page.md`](../rendered_page.md).
-- An AAuth agent admitted through a matching `agent_grant` that presents no guest token reads `GET /entities/:id` and its `/observations`, `/relationships` and `/html` sub-routes as its grant owner, so the mode does not apply to it there.
+- An AAuth agent admitted through a matching `agent_grant` that presents no guest token reads `GET /entities/:id` and its `/observations`, `/relationships` and `/html` sub-routes as its grant owner, so the mode does not apply to it there. If it also presents a guest token, it is judged as a guest and the lists are refused.
 
 ## Configuration
 

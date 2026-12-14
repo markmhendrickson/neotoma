@@ -30,6 +30,11 @@ jobs:
       - name: Check Docker build context exclusions (#2608)
         run: python3 -m unittest discover -s tests/scripts -p test_docker_context.py -v
 
+      # Claude Code plugin hooks: invoked_at on tool_invocation and visible
+      # failed writes. Pure stdlib with an in-process fake client; no server.
+      - name: Test Claude Code plugin hooks (invoked_at, failed-write visibility)
+        run: python3 -m unittest discover -s tests/scripts -p test_claude_code_plugin_hook_visibility.py -v
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -243,6 +248,11 @@ jobs:
       # asserts is covered by the merged-entity cases in the file below.
       - name: Run entity-query read-latency regressions (#2266)
         run: npx vitest run --no-file-parallelism tests/integration/entity_query_deleted_count.test.ts
+
+      # Refused structured stores: a refusal must leave no entity row. Same gap
+      # as above, these live under tests/integration, which test:unit excludes.
+      - name: Run refused-store regressions
+        run: npx vitest run --no-file-parallelism tests/integration/store_refusal_leaves_no_entity_row.test.ts tests/integration/store_conversation_message_role_conflict.test.ts
 
       # #2792 current-state reads vs observation-history length. The benchmark
       # seeds equal entity counts with 1 vs 500 observations per entity and

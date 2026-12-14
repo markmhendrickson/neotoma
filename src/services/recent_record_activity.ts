@@ -1,4 +1,6 @@
 import { getDb } from "../repositories/db/connection.js";
+import { scopedEntityIdsSubquery } from "../repositories/sqlite/scoped_entity_ids.js";
+import { MAX_ATTACHMENT_RESOLUTION_DEPTH } from "./attachment_resolution.js";
 import { deriveAgentKeyFromProvenance } from "./agent_key.js";
 
 /** Fallback so max() never compares empty strings (ISO strings sort lexicographically). */
@@ -285,15 +287,37 @@ const RECORD_ACTIVITY_UNION_INNER = `
   WHERE te.source_id IN (SELECT id FROM sources WHERE user_id = ?)
 `;
 
-function buildRecordActivityListSql(recordTypes?: RecordActivityType[]): string {
-  const typeClause =
-    recordTypes && recordTypes.length > 0
-      ? `WHERE ra.record_type IN (${recordTypes.map(() => "?").join(",")})`
-      : "";
+/**
+ * Outer filter for a type-limited retrieve scope. A row qualifies when it
+ * names an entity (entity, observation and timeline rows) whose type the scope
+ * allows, or, for a relationship row, when both endpoints qualify. A row that
+ * names no entity (a source or an interpretation) is excluded (fail closed).
+ * The entity rule is the one the list reads use (merge chains followed).
+ */
+function scopeFilter(userId: string, types: string[]): { clause: string; values: unknown[] } {
+  const sub = scopedEntityIdsSubquery(userId, types, MAX_ATTACHMENT_RESOLUTION_DEPTH);
+  return {
+    clause: `((ra.record_type IN ('entity', 'observation', 'timeline_event') AND ra.entity_id IN ${sub.sql})
+      OR (ra.record_type = 'relationship' AND ra.source_entity_id IN ${sub.sql}
+          AND ra.target_entity_id IN ${sub.sql}))`,
+    values: [...sub.values, ...sub.values, ...sub.values],
+  };
+}
+
+function buildRecordActivityListSql(
+  recordTypes?: RecordActivityType[],
+  scope?: { clause: string }
+): string {
+  const conditions: string[] = [];
+  if (recordTypes && recordTypes.length > 0) {
+    conditions.push(`ra.record_type IN (${recordTypes.map(() => "?").join(",")})`);
+  }
+  if (scope) conditions.push(scope.clause);
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
   return `SELECT * FROM (
 ${RECORD_ACTIVITY_UNION_INNER}
 ) AS ra
-${typeClause}
+${where}
 ORDER BY ra.activity_at DESC
 LIMIT ? OFFSET ?`;
 }
@@ -466,6 +490,11 @@ export interface ListRecentRecordActivityOptions {
    * Inspector is not a high-volume surface.
    */
   agentKey?: string;
+  /**
+   * The types a type-limited retrieve scope allows. Rows are narrowed in the
+   * query, before paging and before `has_more` is decided. Omit for no narrowing.
+   */
+  retrieveScopeTypes?: string[];
 }
 
 export async function listRecentRecordActivity(
@@ -482,15 +511,19 @@ export async function listRecentRecordActivity(
   const safeOffset = Math.max(options.offset, 0);
   const fetchLimit = safeLimit + 1;
   const recordTypes = normalizeRecordTypes(options.recordTypes);
+  const scope = options.retrieveScopeTypes
+    ? scopeFilter(userId, options.retrieveScopeTypes)
+    : undefined;
 
   if (options.agentKey) {
     // Agent-scoped view. We have to pull a large window and filter in JS
     // because the agent key is derived from several JSON fields. Cap the
     // window so a noisy writer does not hang the request.
-    const stmt = db.prepare(buildRecordActivityListSql(recordTypes));
+    const stmt = db.prepare(buildRecordActivityListSql(recordTypes, scope));
     const windowSize = 2000;
     const binds: Array<string | number> = [userId, userId, userId, userId, userId, userId];
     if (recordTypes?.length) binds.push(...recordTypes);
+    if (scope) binds.push(...(scope.values as Array<string | number>));
     binds.push(windowSize, 0);
     const rows = (await stmt.all(...binds)) as SqlRow[];
     const matching: SqlRow[] = [];
@@ -511,9 +544,10 @@ export async function listRecentRecordActivity(
   }
 
   // Anonymous `?` only: better-sqlite3 mis-counts array binds for `?1`/`?2` (see WiseLibs/better-sqlite3#576).
-  const stmt = db.prepare(buildRecordActivityListSql(recordTypes));
+  const stmt = db.prepare(buildRecordActivityListSql(recordTypes, scope));
   const binds: Array<string | number> = [userId, userId, userId, userId, userId, userId];
   if (recordTypes?.length) binds.push(...recordTypes);
+  if (scope) binds.push(...(scope.values as Array<string | number>));
   binds.push(fetchLimit, safeOffset);
   const rows = (await stmt.all(...binds)) as SqlRow[];
   const hasMore = rows.length > safeLimit;

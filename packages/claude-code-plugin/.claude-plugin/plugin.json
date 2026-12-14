@@ -1,6 +1,6 @@
 {
   "name": "neotoma",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Harness-specific lifecycle hooks + portable Neotoma access. MCP/CLI work in any agent environment; this artifact is the Claude Code plugin (Python hooks under ${CLAUDE_PLUGIN_ROOT}). The same package also ships a Cursor hook map (.cursor/hooks.json → cursor-hooks) with the same goals but different lifecycle names (e.g. PreCompact is Claude Code–only here). Retrieval injection, tool-call logging, compaction markers where supported, stop-turn persistence safety net — complements MCP (hooks are not MCP tools).",
   "author": {
     "name": "Mark Hendrickson",

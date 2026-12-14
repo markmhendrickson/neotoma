@@ -17,7 +17,6 @@ vi.mock("../../src/services/request_context.js", async (importOriginal) => {
 
 import { app } from "../../src/actions.js";
 import { db } from "../../src/db.js";
-import { softDeleteEntity } from "../../src/services/deletion.js";
 import { mergeEntities } from "../../src/services/entity_merge.js";
 import {
   generateGuestAccessToken,
@@ -160,86 +159,37 @@ describe.each(["closed", "submit_only", "submitter_scoped"] as const)(
   }
 );
 
-type ExpansionBody = {
-  outgoing: Array<Record<string, unknown>>;
-  related_entities?: Record<string, Record<string, unknown>>;
-};
-
-function isExpanded(body: ExpansionBody, id: string): boolean {
-  const entry = body.related_entities?.[id];
-  expect(entry, `entry for ${id}`).toBeDefined();
-  return entry!.entity_type !== null || entry!.canonical_name !== null;
-}
-
-/** Every related entity is expanded exactly when the caller's own GET of it is 200. */
-async function expectExpansionMatchesDetailReads(
-  body: ExpansionBody,
-  token?: string
-): Promise<void> {
-  for (const id of Object.keys(body.related_entities ?? {})) {
-    const detail = await get(`/entities/${id}`, token);
-    expect(isExpanded(body, id), `${id} detail=${detail.status}`).toBe(detail.status === 200);
-  }
-}
-
 describe.each(["closed", "read_only", "submit_only", "submitter_scoped", "open"] as const)(
-  "signed identity reading related-entity expansion under policy %s",
+  "signed identity reading the relationship list under policy %s",
   (policy) => {
-    const pageReadable = policy === "read_only" || policy === "open";
-    const routeOpen = pageReadable || policy === "submitter_scoped";
+    for (const withToken of [true, false]) {
+      it(`${withToken ? "with" : "without"} a guest token: the list is refused and links reveal nothing`, async () => {
+        process.env[POLICY_ENV] = policy;
+        process.env[CONTACT_POLICY_ENV] = "open";
+        const a = await createEntity("rendered_page", `SIGL-A-${policy}`);
+        const b = await createEntity("rendered_page", `SIGL-B-${policy}`);
+        const c = await createEntity("contact", `SIGL-C-${policy}`);
+        await link(a, b);
+        await link(a, c);
+        let token: string | undefined;
+        if (withToken) {
+          token = await generateGuestAccessToken({ entityIds: [a], userId: OWNER });
+          tokenEntityIds.push(`guest_token_${hashGuestAccessToken(token).slice(0, 16)}`);
+        }
 
-    it("with a guest token: expansion is limited to related entities the caller can read", async () => {
-      process.env[POLICY_ENV] = policy;
-      process.env[CONTACT_POLICY_ENV] = "closed";
-      const a = await createEntity("rendered_page", `SIGT-A-${policy}`);
-      const b = await createEntity("rendered_page", `SIGT-B-${policy}`);
-      const c = await createEntity("contact", `SIGT-C-${policy}`);
-      await link(a, b);
-      await link(a, c);
-      const token = await generateGuestAccessToken({ entityIds: [a], userId: OWNER });
-      tokenEntityIds.push(`guest_token_${hashGuestAccessToken(token).slice(0, 16)}`);
-
-      const res = await get(`/entities/${a}/relationships?expand_entities=true`, token);
-      expect(res.body).not.toContain(`SIGT-C-${policy}`);
-      if (!routeOpen) {
-        expect(res.status, policy).toBe(403);
-        expect(res.body).not.toContain(`SIGT-B-${policy}`);
-        return;
-      }
-      expect(res.status, policy).toBe(200);
-      const body = JSON.parse(res.body) as ExpansionBody;
-      // The contact type is closed to this caller: never expanded.
-      expect(isExpanded(body, c)).toBe(false);
-      // The other page follows the page policy for this identity.
-      expect(isExpanded(body, b)).toBe(pageReadable);
-      if (!pageReadable) expect(res.body).not.toContain(`SIGT-B-${policy}`);
-      await expectExpansionMatchesDetailReads(body, token);
-    });
-
-    it("without a token: expansion is limited by the identity's own policy per related entity", async () => {
-      process.env[POLICY_ENV] = policy;
-      process.env[CONTACT_POLICY_ENV] = "closed";
-      const a = await createEntity("rendered_page", `SIGN-A-${policy}`);
-      const b = await createEntity("rendered_page", `SIGN-B-${policy}`);
-      const c = await createEntity("contact", `SIGN-C-${policy}`);
-      await link(a, b);
-      await link(a, c);
-
-      const res = await get(`/entities/${a}/relationships?expand_entities=true`);
-      expect(res.body).not.toContain(`SIGN-C-${policy}`);
-      // With no token, A itself is readable only where the page policy allows.
-      if (!pageReadable) {
-        expect(res.status, policy).toBe(403);
-        expect(res.body).not.toContain(`SIGN-B-${policy}`);
-        return;
-      }
-      expect(res.status, policy).toBe(200);
-      const body = JSON.parse(res.body) as ExpansionBody;
-      expect(isExpanded(body, c)).toBe(false);
-      expect(isExpanded(body, b)).toBe(pageReadable);
-      if (!pageReadable) expect(res.body).not.toContain(`SIGN-B-${policy}`);
-      await expectExpansionMatchesDetailReads(body);
-    });
+        for (const path of [
+          `/entities/${a}/relationships`,
+          `/entities/${a}/relationships?expand_entities=true`,
+        ]) {
+          const res = await get(path, token);
+          expect(res.status, `${policy} ${path}`).toBe(403);
+          expect(res.body).not.toContain(`SIGL-B-${policy}`);
+          expect(res.body).not.toContain(`SIGL-C-${policy}`);
+          expect(res.body).not.toContain(b);
+          expect(res.body).not.toContain(c);
+        }
+      });
+    }
   }
 );
 
@@ -308,28 +258,20 @@ describe.each(["closed", "read_only", "submit_only", "submitter_scoped", "open"]
       token?: string
     ): Promise<void> {
       const marker = `${tag}-T-${policy}`;
-      for (const path of [
-        `/entities/${ids.r}`,
-        `/entities/${ids.r}/html`,
-        `/entities/${ids.r}/observations`,
-        `/entities/${ids.r}/relationships`,
-        `/entities/${ids.r}/relationships?expand_entities=true`,
-      ]) {
+      // The current view answers an absent merged entity; the lists are refused.
+      for (const [path, status] of [
+        [`/entities/${ids.r}`, pageReadable ? 404 : 403],
+        [`/entities/${ids.r}/html`, pageReadable ? 404 : 403],
+        [`/entities/${ids.r}/observations`, 403],
+        [`/entities/${ids.r}/relationships`, 403],
+        [`/entities/${ids.r}/relationships?expand_entities=true`, 403],
+        [`/entities/${ids.a}/relationships?expand_entities=true`, 403],
+      ] as const) {
         const res = await get(path, token);
         expect(res.body, path).not.toContain(marker);
         expect(res.body, path).not.toContain(`${tag}-R-${policy}`);
-        expect(res.status, `${policy} ${path}`).toBe(pageReadable ? 404 : 403);
+        expect(res.status, `${policy} ${path}`).toBe(status);
       }
-      const rel = await get(`/entities/${ids.a}/relationships?expand_entities=true`, token);
-      expect(rel.body).not.toContain(marker);
-      if (!pageReadable) {
-        expect(rel.status).toBe(403);
-        return;
-      }
-      expect(rel.status).toBe(200);
-      const body = JSON.parse(rel.body) as ExpansionBody;
-      expect(isExpanded(body, ids.r)).toBe(false);
-      await expectExpansionMatchesDetailReads(body, token);
     }
 
     describe.each(MERGE_FIXTURES)("$name", (fixture) => {
@@ -349,29 +291,6 @@ describe.each(["closed", "read_only", "submit_only", "submitter_scoped", "open"]
         const ids = await mergedFixture(fixture, tag, token);
         await expectNoTargetContent(ids, tag, token);
       });
-    });
-
-    it("with a token: a covered related entity that was deleted is not expanded", async () => {
-      process.env[POLICY_ENV] = policy;
-      process.env[CONTACT_POLICY_ENV] = "closed";
-      const a = await createEntity("rendered_page", `DTK-A-${policy}`);
-      const d = await createEntity("rendered_page", `DTK-D-${policy}`);
-      await link(a, d);
-      const token = await generateGuestAccessToken({ entityIds: [a, d], userId: OWNER });
-      tokenEntityIds.push(`guest_token_${hashGuestAccessToken(token).slice(0, 16)}`);
-      const deleted = await softDeleteEntity(d, "rendered_page", OWNER);
-      expect(deleted.success, JSON.stringify(deleted)).toBe(true);
-
-      const res = await get(`/entities/${a}/relationships?expand_entities=true`, token);
-      expect(res.body).not.toContain(`DTK-D-${policy}`);
-      if (policy === "closed" || policy === "submit_only") {
-        expect(res.status).toBe(403);
-        return;
-      }
-      expect(res.status).toBe(200);
-      const body = JSON.parse(res.body) as ExpansionBody;
-      expect(isExpanded(body, d)).toBe(false);
-      await expectExpansionMatchesDetailReads(body, token);
     });
   }
 );

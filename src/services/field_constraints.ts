@@ -122,7 +122,8 @@ export function checkFieldConstraints(
         field: fieldName,
         constraint: "pattern",
         message:
-          `Field "${fieldName}" has a pattern constraint that cannot be evaluated safely; the value was not accepted. ` +
+          `Field "${fieldName}": the schema's pattern constraint is refused and cannot be evaluated safely ` +
+          `(${res.status === "timeout" ? "evaluation time limit exceeded" : res.reason}); the value was not accepted. ` +
           `Rewrite the pattern in the schema and register the updated schema.`,
         value: undefined,
       };
@@ -225,7 +226,13 @@ export class ConstraintViolationError extends Error {
 
   constructor(violations: ConstraintViolation[]) {
     const summary = violations
-      .map((v) => `"${v.field}" (${v.constraint}: ${JSON.stringify(v.value)})`)
+      // A violation without a value (for example a refused schema pattern) is
+      // described by its message, never as "undefined".
+      .map((v) =>
+        v.value === undefined
+          ? `"${v.field}" (${v.constraint}: ${v.message})`
+          : `"${v.field}" (${v.constraint}: ${JSON.stringify(v.value)})`
+      )
       .join(", ");
     super(`Constraint violation(s) on field(s): ${summary}`);
     this.name = "ConstraintViolationError";

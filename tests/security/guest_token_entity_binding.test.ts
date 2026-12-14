@@ -29,14 +29,6 @@ import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { recomputeSnapshot } from "../../src/services/snapshot_computation.js";
 
 const POLICIES = ["closed", "read_only", "submit_only", "submitter_scoped", "open"] as const;
-type Policy = (typeof POLICIES)[number];
-
-/** Policies under which a guest may read an entity's observations / relationships. */
-const ENTITY_READ_POLICIES: ReadonlySet<Policy> = new Set([
-  "read_only",
-  "submitter_scoped",
-  "open",
-]);
 
 const OWNER = LOCAL_DEV_USER_ID;
 const POLICY_ENV = "NEOTOMA_ACCESS_POLICY_RENDERED_PAGE";
@@ -258,13 +250,14 @@ describe.each(POLICIES)("guest token entity binding under policy %s", (policy) =
     expectScopeBody(unknown.body);
   });
 
-  it("guest token reads on its own entity follow the type policy for non-share routes", async () => {
+  it("guest token on its own entity does not open the observation and relationship lists", async () => {
     setPolicy();
     const a = await createPage("Page A2", "A2");
     const token = await mint(a);
     for (const route of ["observations", "relationships"]) {
       const res = await get(`/entities/${a}/${route}`, token);
-      expect(res.status, `${policy} ${route}`).toBe(ENTITY_READ_POLICIES.has(policy) ? 200 : 403);
+      expect(res.status, `${policy} ${route}`).toBe(403);
+      expectScopeBody(res.body);
     }
   });
 

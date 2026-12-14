@@ -606,7 +606,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List observations for entity */
+    /**
+     * List observations for entity
+     * @description For the owner and for an admitted agent. A guest link (`access_token` query parameter or `Authorization: Bearer`) or a signed identity with no matching grant is refused with `403` and code `GUEST_TOKEN_SCOPE` under every guest access mode; a guest link serves the current view of its record through `GET /entities/{id}` and `GET /entities/{id}/html`.
+     */
     get: operations["getEntityObservations"];
     put?: never;
     post?: never;
@@ -623,7 +626,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List relationships for entity */
+    /**
+     * List relationships for entity
+     * @description For the owner and for an admitted agent. A guest link (`access_token` query parameter or `Authorization: Bearer`) or a signed identity with no matching grant is refused with `403` and code `GUEST_TOKEN_SCOPE` under every guest access mode; a guest link serves the current view of its record through `GET /entities/{id}` and `GET /entities/{id}/html`.
+     */
     get: operations["getEntityRelationships"];
     put?: never;
     post?: never;
@@ -6755,7 +6761,7 @@ export interface operations {
   getEntityRelationships: {
     parameters: {
       query?: {
-        /** @description When `true`, the response includes `related_entities` keyed by entity_id and decorates each relationship row with convenience top-level fields (`source_entity_name`, `target_entity_name`, `source_entity_type`, `target_entity_type`, and their labels). Relationship rows always keep their ids and relationship type. For any caller other than the owner, a related entity is expanded only when that caller could read it through `GET /entities/{id}` (the same access decision, including deletion and merges). Any other related entity keeps a `related_entities` entry whose `canonical_name` and `entity_type` are null and that has no snapshot, and its convenience fields on each row are null. A null `canonical_name` and `entity_type` therefore means the entity is not available to this caller, or has no snapshot yet. A merged entity is never expanded for such a caller. For such a caller at most 50 related entities are evaluated per request, in ascending entity_id order; any beyond that bound keep unexpanded entries. Relationship properties (`snapshot` on each row) are edge data and must never hold entity content. */
+        /** @description When `true`, the response includes `related_entities` keyed by entity_id and decorates each relationship row with convenience top-level fields (`source_entity_name`, `target_entity_name`, `source_entity_type`, `target_entity_type`, and their labels). Relationship rows always keep their ids and relationship type. A related entity with no snapshot yet is returned with a null `canonical_name` and `entity_type`. Relationship properties (`snapshot` on each row) are edge data and must never hold entity content. */
         expand_entities?: boolean;
       };
       header?: never;
@@ -6776,6 +6782,14 @@ export interface operations {
             outgoing?: components["schemas"]["RelationshipSnapshot"][];
             incoming?: components["schemas"]["RelationshipSnapshot"][];
             relationships?: components["schemas"]["RelationshipSnapshot"][];
+            /**
+             * @description Present (`true`) only when this relationship list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     Edges whose other endpoint is of a type outside the grant were dropped.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
             /** @description Keyed by entity_id; present when `expand_entities=true` and related entities were found. */
             related_entities?: {
               [key: string]: {
@@ -7219,6 +7233,14 @@ export interface operations {
             has_more?: boolean;
             limit?: number;
             offset?: number;
+            /**
+             * @description Present (`true`) only when this list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     Rows whose entity, or either edge endpoint, is of a type outside the grant, and rows that name no entity, were dropped.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
           };
         };
       };
@@ -7664,6 +7686,14 @@ export interface operations {
         content: {
           "application/json": {
             relationships?: components["schemas"]["RelationshipSnapshot"][];
+            /**
+             * @description Present (`true`) only when this list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     An edge qualifies only when both endpoints are of allowed types.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
           };
         };
       };
@@ -7741,6 +7771,14 @@ export interface operations {
         content: {
           "application/json": {
             events?: components["schemas"]["TimelineEvent"][];
+            /**
+             * @description Present (`true`) only when this list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     An event qualifies only when its entity is of an allowed type.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
           };
         };
       };
@@ -8495,6 +8533,14 @@ export interface operations {
               at?: string | null;
               at_ingested?: string | null;
             };
+            /**
+             * @description Present (`true`) only when this list was narrowed to the entity types the
+             *     caller's admitted agent grant may `retrieve`.
+             *     An edge qualifies only when both endpoints are of allowed types.
+             *     Set only with `NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, never in `audit` mode.
+             *     Totals and pagination describe the narrowed result. Omitted otherwise.
+             */
+            narrowed_by_capability?: boolean;
           };
         };
       };

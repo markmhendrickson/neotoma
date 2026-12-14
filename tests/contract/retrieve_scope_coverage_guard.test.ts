@@ -20,6 +20,7 @@ import {
   OPERATION_RETRIEVE_CLASS,
   findUnclassified,
   fullScopeOperationForRequest,
+  retrieveGateTargetForRequest,
   retrieveClassForTool,
   retrieveClassForResource,
 } from "../../src/shared/retrieve_scope_classification.js";
@@ -49,14 +50,18 @@ describe("retrieve scope coverage guard", () => {
 
   it("classifies every resources/read handler kind and leaves unknown kinds for the default gate", () => {
     const server = readFileSync(path.join(process.cwd(), "src/server.ts"), "utf8");
-    const handler = server.split("setRequestHandler(ReadResourceRequestSchema")[1]?.split("private async retrieveFileUrl")[0];
+    const handler = server
+      .split("setRequestHandler(ReadResourceRequestSchema")[1]
+      ?.split("private async retrieveFileUrl")[0];
     expect(handler).toBeDefined();
     const kinds = Array.from(handler!.matchAll(/case "([a-z_]+)":/g), (match) => match[1]);
     expect(kinds.length).toBeGreaterThan(10);
     expect(kinds.filter((kind) => !retrieveClassForResource(kind))).toEqual([]);
-    expect(Object.keys(MCP_RESOURCE_RETRIEVE_CLASS).filter((kind) => !kinds.includes(kind))).toEqual([]);
+    expect(
+      Object.keys(MCP_RESOURCE_RETRIEVE_CLASS).filter((kind) => !kinds.includes(kind))
+    ).toEqual([]);
     expect(retrieveClassForResource("future_resource_kind")).toBeUndefined();
-    expect(handler).toContain('enforceFullRetrieveScope(`resources/read ${parsed.type}`)');
+    expect(handler).toContain("enforceFullRetrieveScope(`resources/read ${parsed.type}`)");
   });
 
   it("fails on a deliberately unclassified operation and tool", () => {
@@ -102,13 +107,55 @@ describe("retrieve scope coverage guard", () => {
   });
 
   it("matches gate routes case-insensitively and with a trailing slash", () => {
-    expect(fullScopeOperationForRequest("GET", "/relationships")).toBe("listRelationships");
-    expect(fullScopeOperationForRequest("GET", "/Relationships/")).toBe("listRelationships");
-    expect(fullScopeOperationForRequest("get", "/RECORD_ACTIVITY")).toBe("getRecordActivity");
+    expect(fullScopeOperationForRequest("GET", "/sources")).toBe("listSources");
+    expect(fullScopeOperationForRequest("GET", "/Sources/")).toBe("listSources");
+    expect(fullScopeOperationForRequest("get", "/AGENTS/GRANTS")).toBe("listAgentGrants");
     expect(fullScopeOperationForRequest("GET", "/relationships/abc")).toBe("getRelationshipById");
     expect(fullScopeOperationForRequest("HEAD", "/sources")).toBe("listSources");
     expect(fullScopeOperationForRequest("GET", "/entities")).toBeNull();
     expect(fullScopeOperationForRequest("POST", "/relationships")).toBeNull();
     expect(fullScopeOperationForRequest("GET", "/relationshipsx")).toBeNull();
+  });
+
+  it("the relationship, timeline and recent-change lists narrow instead of needing a * grant", () => {
+    for (const operationId of [
+      "listRelationships",
+      "listRelationshipsForEntity",
+      "getEntityRelationships",
+      "listTimeline",
+      "getRecordActivity",
+    ]) {
+      expect(OPERATION_RETRIEVE_CLASS[operationId]?.class, operationId).toBe("read_scoped");
+    }
+    expect(OPERATION_RETRIEVE_CLASS.getTimelineById?.class).toBe("read_entity");
+    for (const [method, path] of [
+      ["GET", "/relationships"],
+      ["GET", "/Relationships/"],
+      ["GET", "/entities/ent_x/relationships"],
+      ["POST", "/list_relationships"],
+      ["GET", "/timeline"],
+      ["GET", "/timeline/evt_x"],
+      ["GET", "/RECORD_ACTIVITY"],
+    ] as const) {
+      expect(fullScopeOperationForRequest(method, path), `${method} ${path}`).toBeNull();
+      expect(retrieveGateTargetForRequest(method, path), `${method} ${path}`).toBeNull();
+    }
+    // The reads that keep no per-type check stay refused.
+    expect(retrieveGateTargetForRequest("GET", "/relationships/abc")).toBe("getRelationshipById");
+    expect(retrieveGateTargetForRequest("POST", "/relationships/snapshot")).toBe(
+      "getRelationshipSnapshot"
+    );
+    for (const tool of ["list_relationships", "list_timeline_events", "list_recent_changes"]) {
+      expect(retrieveClassForTool(tool)?.class, tool).toBe("read_scoped");
+    }
+    for (const kind of [
+      "entity_relationships",
+      "timeline_year",
+      "timeline_month",
+      "relationship_collection",
+      "relationship_collection_all",
+    ]) {
+      expect(retrieveClassForResource(kind)?.class, kind).toBe("read_scoped");
+    }
   });
 });

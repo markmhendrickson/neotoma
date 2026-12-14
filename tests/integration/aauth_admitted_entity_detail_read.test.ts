@@ -262,11 +262,40 @@ describe.each(["remote", "loopback"] as const)(
       const marker = `AR-UNGRANTED-${caller}-${randomUUID().slice(0, 8)}`;
       const id = await createTranscription(GRANT_OWNER, marker);
 
-      for (const path of [`/entities/${id}`, `/entities/${id}/observations`]) {
-        const res = await get(caller, path, { signed: "ungranted" });
-        expect(res.status, `${path} ${res.body}`).toBe(403);
-        expect(res.body).toContain("guest");
+      const detail = await get(caller, `/entities/${id}`, { signed: "ungranted" });
+      expect(detail.status, detail.body).toBe(403);
+      expect(detail.body).toContain("guest");
+      expect(detail.body).not.toContain(marker);
+      for (const route of ["observations", "relationships"]) {
+        const res = await get(caller, `/entities/${id}/${route}`, { signed: "ungranted" });
+        expect(res.status, `${route} ${res.body}`).toBe(403);
         expect(res.body).not.toContain(marker);
+      }
+    });
+
+    it("a signed agent with no matching grant does not read the lists even when the type is open", async () => {
+      const marker = `AR-OPEN-${caller}-${randomUUID().slice(0, 8)}`;
+      const other = await createTranscription(GRANT_OWNER, `${marker}-OTHER`);
+      const id = await createTranscription(GRANT_OWNER, marker);
+      await link(GRANT_OWNER, id, other);
+      process.env[POLICY_ENV] = "open";
+      try {
+        // The current view follows the type's mode; the lists do not.
+        const detail = await get(caller, `/entities/${id}`, { signed: "ungranted" });
+        expect(detail.status, detail.body).toBe(200);
+        for (const route of ["observations", "relationships"]) {
+          const res = await get(caller, `/entities/${id}/${route}`, { signed: "ungranted" });
+          expect(res.status, `${route} ${res.body}`).toBe(403);
+          expect(res.body).not.toContain(marker);
+          expect(res.body).not.toContain(other);
+        }
+        // The admitted agent still reads them as the grant owner.
+        for (const route of ["observations", "relationships"]) {
+          const res = await get(caller, `/entities/${id}/${route}`, { signed: "granted" });
+          expect(res.status, `${route} ${res.body}`).toBe(200);
+        }
+      } finally {
+        process.env[POLICY_ENV] = "closed";
       }
     });
 

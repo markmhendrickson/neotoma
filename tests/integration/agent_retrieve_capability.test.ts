@@ -958,9 +958,8 @@ describe("agent grant retrieve capability on entity reads", () => {
         // Contract-mapped reads and the registered aliases that openapi.yaml
         // does not declare; every one must refuse a one-type grant.
         const routes: Array<["GET" | "POST", string, Record<string, unknown>?]> = [
-          ["GET", "/relationships"],
           ["GET", "/sources"],
-          ["GET", "/record_activity"],
+          ["GET", "/relationships/rel_synthetic"],
           ["POST", "/api/issues/status", { entity_id: "ent_synthetic" }],
           ["GET", "/sources/src_synthetic/content"],
           ["GET", "/turns"],

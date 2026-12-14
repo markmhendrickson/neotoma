@@ -1244,7 +1244,7 @@ type QueryEntitiesWithCountResult = {
   /**
    * Present (`true`) only when an untyped query was narrowed to the entity
    * types an admitted agent grant may `retrieve`
-   * (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`). Omitted otherwise.
+   * (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`; never set in `audit` mode). Omitted otherwise.
    */
   narrowed_by_capability?: true;
 };
@@ -1260,7 +1260,11 @@ export async function queryEntitiesWithCount(
   params: QueryEntitiesParams
 ): Promise<QueryEntitiesWithCountResult> {
   const requestedTypes = normalizeEntityTypeFilter(params.entityType, params.entityTypes);
-  const scope = enforceCurrentAgentRetrieveScope(requestedTypes);
+  // In audit mode the scope is always null (the query runs unnarrowed) and an
+  // untyped query under a type-limited grant is logged as `would_narrow`.
+  const scope = enforceCurrentAgentRetrieveScope(requestedTypes, {
+    narrows: requestedTypes.length === 0,
+  });
   if (scope && scope.kind === "types" && requestedTypes.length === 0) {
     const narrowed = await queryEntitiesWithCountUnscoped({
       ...params,

@@ -12,6 +12,7 @@ import { beginSchemaRegistryWrite } from "../db/schema_registry_cache.js";
 import { config } from "../../config.js";
 import { encryptColumn, decryptColumn, isEncryptedColumn } from "../../crypto/column_encryption.js";
 import { deriveKeys, deriveKeysFromMnemonic, hexToKey } from "../../crypto/key_derivation.js";
+import { scopedEntityIdsSubquery } from "./scoped_entity_ids.js";
 
 type QueryResult<T> = {
   data: T | null;
@@ -810,6 +811,20 @@ class LocalQueryBuilder {
     }
     const placeholders = values.map(() => "?").join(", ");
     this.filters.push(`${col} IN (${placeholders})`);
+    this.filterValues.push(...values);
+    return this;
+  }
+
+  /**
+   * Keep rows whose `column` holds the id of an entity whose type the retrieve
+   * scope allows (merge chains followed, fail closed: see
+   * {@link scopedEntityIdsSubquery}). A NULL column never qualifies. Evaluated in
+   * the database, so counts and pages describe the narrowed set.
+   */
+  inScopedEntityIds(column: string, userId: string, types: string[], maxDepth: number): this {
+    const col = normalizeColumnName(this.table, column);
+    const { sql, values } = scopedEntityIdsSubquery(userId, types, maxDepth);
+    this.filters.push(`${col} IN ${sql}`);
     this.filterValues.push(...values);
     return this;
   }

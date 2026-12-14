@@ -68,7 +68,7 @@ import { assertNoShadowedRoutes } from "./services/route_shadowing.js";
 import { StorePolicyDeniedError, StorePolicyUnavailableError } from "./services/instance_policy.js";
 import {
   AgentCapabilityError,
-  isAgentRetrieveEnforcementEnabled,
+  getAgentRetrieveMode,
   contextFromAgentIdentity,
   enforceAgentCapability,
 } from "./services/agent_capabilities.js";
@@ -298,14 +298,24 @@ import { queryEntitiesWithCount } from "./shared/action_handlers/entity_handlers
 import {
   currentRetrieveScope,
   enforceFullRetrieveScope,
+  enforceRetrieveBinding,
   enforceRetrieveForEntityIds,
   enforceRetrieveForEntityTypes,
+  enforceRetrieveForEventEntity,
   filterEdgesToScope,
+  filterRelationshipRowsToScope,
+  narrowQueryToScope,
   narrowTraversalToScope,
+  narrowingScopeForList,
   retrieveScopeIsTypeLimited,
+  runWithRetrieveAuditOperation,
   filterSourceIdsToScope,
 } from "./services/retrieve_capability.js";
-import { retrieveGateTargetForRequest } from "./shared/retrieve_scope_classification.js";
+import { retrieveAuditRunIdFromHeaders } from "./services/retrieve_scope_audit.js";
+import {
+  retrieveGateTargetForRequest,
+  retrieveRouteAuditLabel,
+} from "./shared/retrieve_scope_classification.js";
 import {
   EXACT_IDENTITY_REQUEST_MESSAGE,
   exactIdentityRequested,
@@ -1644,9 +1654,15 @@ function unmapIPv4(ip: string): string {
 function readLogRequestFields(req: express.Request): {
   requestId: string | null;
   authMethod: string | null;
+  retrieveAuditRunId: string | null;
 } {
   const r = req as express.Request & { requestId?: string; authMethod?: string };
-  return { requestId: r.requestId ?? null, authMethod: r.authMethod ?? null };
+  return {
+    requestId: r.requestId ?? null,
+    authMethod: r.authMethod ?? null,
+    // Run label for the retrieve-scope audit line only (never stored or an auth input).
+    retrieveAuditRunId: retrieveAuditRunIdFromHeaders(req.headers),
+  };
 }
 
 /**
@@ -2363,21 +2379,30 @@ app.use(aauthAdmission());
 // route, aliases included) needs a `"*"` retrieve entry on an admitted grant.
 // Callers without a grant are unaffected. With the setting off this returns
 // before reading the request context. Logs nothing.
+//
+// With NEOTOMA_ENFORCE_AGENT_RETRIEVE=audit the same decision is computed but
+// nothing is refused: a refusal enforce mode would have made is logged once
+// (src/services/retrieve_scope_audit.ts) and the request proceeds. The route's
+// operation id labels every audit line written while the request runs.
 app.use((req, res, next) => {
-  if (!isAgentRetrieveEnforcementEnabled()) return next();
+  const mode = getAgentRetrieveMode();
+  if (mode === "off") return next();
   const operationId = retrieveGateTargetForRequest(req.method, req.path);
-  if (!operationId) return next();
-  try {
-    enforceFullRetrieveScope(operationId);
-  } catch (error) {
-    if (error instanceof AgentCapabilityError) {
-      return res
-        .status(403)
-        .json(buildErrorEnvelope(error.code, error.message, error.toErrorEnvelope()));
+  const operation = mode === "audit" ? retrieveRouteAuditLabel(req.method, req.path) : null;
+  return runWithRetrieveAuditOperation({ operation }, () => {
+    if (!operationId) return next();
+    try {
+      enforceFullRetrieveScope(operationId);
+    } catch (error) {
+      if (error instanceof AgentCapabilityError) {
+        return res
+          .status(403)
+          .json(buildErrorEnvelope(error.code, error.message, error.toErrorEnvelope()));
+      }
+      return next(error);
     }
-    return next(error);
-  }
-  return next();
+    return next();
+  });
 });
 
 // MCP StreamableHTTP endpoint (GET, POST, DELETE)
@@ -4435,8 +4460,11 @@ export function routeAcceptsGuestPrincipal(req: Pick<express.Request, "method" |
 }
 
 /**
- * GET /entities/:id and its /observations, /relationships and /html reads: the
- * guest-capable routes that read one entity.
+ * GET /entities/:id and its /observations, /relationships and /html reads. A
+ * guest principal is stamped on all of them so the answer is uniform; the
+ * handlers of /observations and /relationships then refuse it
+ * (`refuseGuestEntityListRead`), and an admitted agent with no guest token
+ * reads all of them as its grant owner (`maybeStampAdmittedEntityReader`).
  */
 function routeIsEntityDetailRead(req: Pick<express.Request, "method" | "path">): boolean {
   if (req.method !== "GET") return false;
@@ -4979,102 +5007,6 @@ async function resolveGuestShareLinkEntityAccess(
   return { kind: "found", ...access, viaToken: false };
 }
 
-/**
- * Whether an entity is currently deleted, decided the same way as the entity
- * detail and HTML routes (see `getEntityWithProvenance`).
- */
-async function entityIsHiddenNow(entity: {
-  id: string;
-  user_id: string;
-  entity_type: string;
-}): Promise<boolean> {
-  const { isEntityHiddenNow } = await import("./services/current_state_reads.js");
-  const hidden = await isEntityHiddenNow(entity);
-  if (hidden !== undefined) return hidden;
-  const { isEntityDeleted } = await import("./services/deletion.js");
-  return isEntityDeleted(entity.id, entity.user_id);
-}
-
-type GuestEntityReadAccess =
-  | { kind: "not_found" }
-  | { kind: "found"; userId: string; entityType: string };
-
-/** Whether the owner's entity row records a merge into another entity. */
-async function entityIsMergedAway(entityId: string, userId: string): Promise<boolean> {
-  const { data, error } = await db
-    .from("entities")
-    .select("id, merged_to_entity_id")
-    .eq("id", entityId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  return Boolean((data as { merged_to_entity_id?: string | null } | null)?.merged_to_entity_id);
-}
-
-/**
- * Guest READ access for GET /entities/:id/observations and
- * GET /entities/:id/relationships. Access is decided by the policy-governed
- * resolver; a deleted or merged entity then answers `not_found`, as the entity
- * detail and HTML routes do. When the caller's token covers the entity,
- * deletion is reported before the type policy, matching the share-link routes;
- * a merge is reported before the type policy when the token names the entity,
- * exactly as `decideGuestEntityDetailRead` does. Otherwise both are reported
- * only after access is granted, so an entity the caller may not read never
- * answers differently for being deleted or merged. A merge redirect is never
- * followed: the decision is about the requested entity only.
- */
-async function resolveGuestEntityReadAccess(
-  principal: GuestPrincipal,
-  entityId: string
-): Promise<GuestEntityReadAccess> {
-  await assertValidGuestAccessToken(principal);
-  const token = principal.guestId.accessToken;
-  if (token) {
-    const { data: entity } = await db
-      .from("entities")
-      .select("id, entity_type, user_id, merged_to_entity_id")
-      .eq("id", entityId)
-      .maybeSingle();
-    const row = entity as {
-      id: string;
-      entity_type: string;
-      user_id: string;
-      merged_to_entity_id?: string | null;
-    } | null;
-    if (row) {
-      const check = await checkGuestTokenForEntity(
-        token,
-        entityId,
-        row,
-        await principalGuestGrant(principal)
-      );
-      if (check.state === "granted" && check.reason === "named" && row.merged_to_entity_id) {
-        return { kind: "not_found" };
-      }
-      if (check.state === "granted" && (await entityIsHiddenNow(row))) {
-        return { kind: "not_found" };
-      }
-    }
-  }
-  const access = await resolveGuestPolicyGovernedEntityAccess(principal, entityId);
-  if (await entityIsMergedAway(entityId, access.userId)) {
-    return { kind: "not_found" };
-  }
-  if (
-    await entityIsHiddenNow({
-      id: entityId,
-      user_id: access.userId,
-      entity_type: access.entityType,
-    })
-  ) {
-    return { kind: "not_found" };
-  }
-  return { kind: "found", ...access };
-}
-
-/** Upper bound on related entities evaluated for one guest expansion request. */
-export const GUEST_EXPANSION_MAX_RELATED_ENTITIES = 50;
-
 type GuestEntityDetailRead =
   | { kind: "readable"; entity: EntityWithProvenance }
   | { kind: "not_found" }
@@ -5082,8 +5014,7 @@ type GuestEntityDetailRead =
 
 /**
  * The single read decision for one entity and one guest caller, used by
- * GET /entities/:id, GET /entities/:id/html and related-entity expansion, so
- * they cannot differ. Access is resolved by `resolveGuestShareLinkEntityAccess`
+ * GET /entities/:id and GET /entities/:id/html, so they cannot differ. Access is resolved by `resolveGuestShareLinkEntityAccess`
  * (a token that names the entity, otherwise the type policy with the
  * submitter-scoped rules); a deleted or merged entity is `not_found` for every
  * caller. Whatever it returns as `readable` has `entity_id` equal to the
@@ -5130,42 +5061,19 @@ async function decideGuestEntityDetailRead(
 }
 
 /**
- * The related entities a guest caller may see expanded: exactly those for which
- * `decideGuestEntityDetailRead` answers `readable` with that same entity, owned
- * by the owner whose graph is being read. Applies to every guest caller (token
- * only, token with a signed identity, signed identity only). Every other
- * related entity keeps its relationship row but is not expanded.
+ * A guest link serves the current view of a record: `GET /entities/:id` and
+ * `GET /entities/:id/html`. The per-entity observation list and relationship
+ * list are for the owner and for an admitted agent that presents no guest
+ * token, so a guest principal (token as `access_token` or Bearer, or a signed
+ * identity with no matching grant) is answered here under every access mode.
  *
- * At most `GUEST_EXPANSION_MAX_RELATED_ENTITIES` related entities are evaluated
- * per request, in ascending id order; any beyond that bound are not expanded.
+ * A presented token is validated first, so an unknown, expired or revoked token
+ * answers 401 as on every other guest route. Every other guest then gets the
+ * same 403 whether or not the entity exists or the token names it.
  */
-async function relatedEntitiesReadableByGuest(
-  principal: GuestPrincipal,
-  ownerId: string,
-  relatedIds: string[]
-): Promise<Set<string>> {
-  const readable = new Set<string>();
-  if (relatedIds.length === 0) return readable;
-  // Only entities that exist in the owner's graph are considered.
-  const { data: rows, error } = await db
-    .from("entities")
-    .select("id, user_id")
-    .in("id", relatedIds);
-  if (error) throw error;
-  // Filter by owner here: with user_id in the WHERE clause the planner picks
-  // the user_id index and reads every entity of a single-user instance.
-  const candidates = ((rows ?? []) as Array<{ id: string; user_id: string }>)
-    .filter((row) => row.user_id === ownerId)
-    .map((row) => row.id)
-    .sort()
-    .slice(0, GUEST_EXPANSION_MAX_RELATED_ENTITIES);
-  for (const id of candidates) {
-    const decision = await decideGuestEntityDetailRead(principal, id);
-    if (decision.kind === "readable" && decision.entity.entity_id === id) {
-      readable.add(id);
-    }
-  }
-  return readable;
+async function refuseGuestEntityListRead(principal: GuestPrincipal): Promise<never> {
+  await assertValidGuestAccessToken(principal);
+  throw new GuestTokenScopeError();
 }
 
 // Inspector SPA shell — early content-negotiation handler. Registered BEFORE
@@ -6447,28 +6355,20 @@ app.get("/entities/:id/observations", async (req, res) => {
   try {
     const entityId = req.params.id;
     const principal = await resolveRoutePrincipal(req, ["user", "guest"]);
-    let userId: string;
+    // A guest link serves the current view only (GET /entities/:id and /html).
+    if (principal.kind === "guest") await refuseGuestEntityListRead(principal);
+    const userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
+    const { data: entity, error: entityError } = await db
+      .from("entities")
+      .select("id")
+      .eq("id", entityId)
+      .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
+      .single();
 
-    if (principal.kind === "guest") {
-      const access = await resolveGuestEntityReadAccess(principal, entityId);
-      if (access.kind === "not_found") {
-        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
-      }
-      userId = access.userId;
-    } else {
-      userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
-      const { data: entity, error: entityError } = await db
-        .from("entities")
-        .select("id")
-        .eq("id", entityId)
-        .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
-        .single();
-
-      if (entityError || !entity) {
-        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
-      }
-      await enforceRetrieveForEntityIds([entityId], userId);
+    if (entityError || !entity) {
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
+    await enforceRetrieveForEntityIds([entityId], userId);
 
     const limit = parseInt(req.query.limit as string) || 100;
     const offset = parseInt(req.query.offset as string) || 0;
@@ -6511,43 +6411,59 @@ app.get("/entities/:id/relationships", async (req, res) => {
   try {
     const entityId = req.params.id;
     const principal = await resolveRoutePrincipal(req, ["user", "guest"]);
-    let userId: string;
+    // A guest link serves the current view only (GET /entities/:id and /html).
+    if (principal.kind === "guest") await refuseGuestEntityListRead(principal);
+    const userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
+    // A grant with no retrieve entry is refused whether or not the entity
+    // exists (enforce: 403; audit: one would_refuse line), before any lookup.
+    const bindingRefusalLogged = enforceRetrieveBinding();
+    const { data: entity, error: entityError } = await db
+      .from("entities")
+      .select("id")
+      .eq("id", entityId)
+      .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
+      .single();
 
-    if (principal.kind === "guest") {
-      const access = await resolveGuestEntityReadAccess(principal, entityId);
-      if (access.kind === "not_found") {
-        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
-      }
-      userId = access.userId;
-    } else {
-      userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
-      const { data: entity, error: entityError } = await db
-        .from("entities")
-        .select("id")
-        .eq("id", entityId)
-        .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
-        .single();
-
-      if (entityError || !entity) {
-        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
-      }
+    if (entityError || !entity) {
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
 
+    // Opt-in agent-grant retrieve scope: the named entity must be covered,
+    // and edges whose other endpoint is of a type the grant may not read are
+    // dropped by the query itself.
+    const rootWouldBeRefused =
+      (await enforceRetrieveForEntityIds([entityId], userId, {
+        refusalLogged: bindingRefusalLogged,
+      })) || bindingRefusalLogged;
+    // Audit mode: a read enforce would refuse has no `would_narrow` to log.
+    const retrieveScope = narrowingScopeForList(undefined, { skipAuditLog: rootWouldBeRefused });
+    const relationshipColumns = ["source_entity_id", "target_entity_id"];
+
     // Get relationships where this entity is the source - filter by user_id
-    const { data: outgoing, error: outgoingError } = await db
-      .from("relationship_snapshots")
-      .select("*")
-      .eq("source_entity_id", entityId)
-      .eq("user_id", userId); // SECURITY: Only return relationships for authenticated user
+    const { data: outgoing, error: outgoingError } = await narrowQueryToScope(
+      db
+        .from("relationship_snapshots")
+        .select("*")
+        .eq("source_entity_id", entityId)
+        .eq("user_id", userId), // SECURITY: Only return relationships for authenticated user
+      retrieveScope,
+      relationshipColumns,
+      userId
+    );
 
     if (outgoingError) throw outgoingError;
 
     // Get relationships where this entity is the target - filter by user_id
-    const { data: incoming, error: incomingError } = await db
-      .from("relationship_snapshots")
-      .select("*")
-      .eq("target_entity_id", entityId)
-      .eq("user_id", userId); // SECURITY: Only return relationships for authenticated user
+    const { data: incoming, error: incomingError } = await narrowQueryToScope(
+      db
+        .from("relationship_snapshots")
+        .select("*")
+        .eq("target_entity_id", entityId)
+        .eq("user_id", userId), // SECURITY: Only return relationships for authenticated user
+      retrieveScope,
+      relationshipColumns,
+      userId
+    );
 
     if (incomingError) throw incomingError;
 
@@ -6574,32 +6490,14 @@ app.get("/entities/:id/relationships", async (req, res) => {
       }
       if (relatedIds.size > 0) {
         const idsArr = Array.from(relatedIds);
-        // A guest caller sees expanded content only for related entities it
-        // could read through GET /entities/:id. The others keep their
-        // relationship rows and an entry with no name, type or snapshot.
-        let expandIds = idsArr;
-        if (principal.kind === "guest") {
-          const readable = await relatedEntitiesReadableByGuest(principal, userId, idsArr);
-          expandIds = idsArr.filter((id) => readable.has(id));
-        }
-        const [snapshotsResult, entitiesResult] =
-          expandIds.length > 0
-            ? await Promise.all([
-                db
-                  .from("entity_snapshots")
-                  .select("*")
-                  .in("entity_id", expandIds)
-                  .eq("user_id", userId),
-                db
-                  .from("entities")
-                  .select("id, canonical_name, entity_type")
-                  .in("id", expandIds)
-                  .eq("user_id", userId),
-              ])
-            : [
-                { data: [] as any[], error: null },
-                { data: [] as any[], error: null },
-              ];
+        const [snapshotsResult, entitiesResult] = await Promise.all([
+          db.from("entity_snapshots").select("*").in("entity_id", idsArr).eq("user_id", userId),
+          db
+            .from("entities")
+            .select("id, canonical_name, entity_type")
+            .in("id", idsArr)
+            .eq("user_id", userId),
+        ]);
 
         // Merge snapshot + entity rows so callers always get canonical_name
         // and entity_type even when the snapshot row is missing.
@@ -6690,6 +6588,7 @@ app.get("/entities/:id/relationships", async (req, res) => {
       outgoing: decoratedOutgoing,
       incoming: decoratedIncoming,
       relationships: [...decoratedOutgoing, ...decoratedIncoming],
+      ...(retrieveScope ? { narrowed_by_capability: true } : {}),
     };
     if (relatedEntities) {
       responseBody.related_entities = relatedEntities;
@@ -7041,6 +6940,16 @@ app.get("/relationships", async (req, res) => {
       query = query.eq("target_entity_id", targetEntityId);
     }
 
+    // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
+    // allowed type, applied before the count and the page.
+    const retrieveScope = narrowingScopeForList();
+    query = narrowQueryToScope(
+      query,
+      retrieveScope,
+      ["source_entity_id", "target_entity_id"],
+      userId
+    );
+
     // Stable pagination: tiebreak on the `relationship_key` primary key so rows
     // sharing a `last_observation_at` value (batch upserts) keep a fixed order
     // across paginated calls (docs/architecture/determinism.md). Same defect
@@ -7109,6 +7018,7 @@ app.get("/relationships", async (req, res) => {
       total: count || 0,
       limit,
       offset,
+      ...(retrieveScope ? { narrowed_by_capability: true } : {}),
     });
   } catch (error) {
     return handleApiError(
@@ -7285,6 +7195,8 @@ app.get("/timeline", async (req, res) => {
       .trim()
       .toLowerCase();
 
+    // Opt-in agent-grant retrieve scope: only events whose entity has an
+    // allowed type, applied before the count and the page.
     const timeline = await listTimelineEventsForUser(userId, {
       startDate,
       endDate,
@@ -7293,11 +7205,15 @@ app.get("/timeline", async (req, res) => {
       limit,
       offset,
       orderBy: rawOrderBy,
+      retrieveScope: narrowingScopeForList(),
     });
     return res.json(timeline);
   } catch (error) {
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
+    }
+    if (error instanceof AgentCapabilityError) {
+      return handleApiError(req, res, error, "Failed to get timeline");
     }
     logError("APIError:timeline", req, error);
     const message = error instanceof Error ? error.message : "Failed to get timeline";
@@ -7314,16 +7230,26 @@ app.get("/timeline/:id", async (req, res) => {
   try {
     const eventId = decodeURIComponent(req.params.id);
     const userId = await getAuthenticatedUserId(req, req.query.user_id as string | undefined);
+    // A grant with no retrieve entry is refused whether or not the event exists
+    // (enforce: 403; audit: one would_refuse line), before any lookup.
+    const bindingRefusalLogged = enforceRetrieveBinding();
 
     const event = await getTimelineEventForUser(userId, eventId);
     if (!event) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Timeline event not found");
     }
+    // Opt-in agent-grant retrieve scope: the event's entity must be covered.
+    await enforceRetrieveForEventEntity(event.entity_id, userId, "getTimelineById", {
+      refusalLogged: bindingRefusalLogged,
+    });
 
     return res.json({ event });
   } catch (error) {
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
+    }
+    if (error instanceof AgentCapabilityError) {
+      return handleApiError(req, res, error, "Failed to get timeline event");
     }
     logError("APIError:timeline_detail", req, error);
     const message = error instanceof Error ? error.message : "Failed to get timeline event";
@@ -7341,12 +7267,16 @@ app.get("/record_activity", async (req, res) => {
     const limit = parseInt(String(req.query.limit ?? "50"), 10) || 50;
     const offset = parseInt(String(req.query.offset ?? "0"), 10) || 0;
     const recordTypes = parseRecordActivityTypesQuery(req.query.record_types);
+    // Opt-in agent-grant retrieve scope: only rows whose entity (or, for an
+    // edge, both endpoints) has an allowed type, applied before paging.
+    const retrieveScope = narrowingScopeForList();
     const result = await listRecentRecordActivity(userId, {
       limit,
       offset,
       ...(recordTypes?.length ? { recordTypes } : {}),
+      ...(retrieveScope ? { retrieveScopeTypes: retrieveScope.types } : {}),
     });
-    return res.json(result);
+    return res.json(retrieveScope ? { ...result, narrowed_by_capability: true } : result);
   } catch (error) {
     return handleApiError(
       req,
@@ -8495,7 +8425,7 @@ app.get("/observations", async (req, res) => {
     // Opt-in agent-grant retrieve scope: a named entity must be covered;
     // otherwise the grant's types become the filter before the query runs.
     if (entityId) await enforceRetrieveForEntityIds([entityId], userId);
-    const retrieveScope = currentRetrieveScope();
+    const retrieveScope = currentRetrieveScope({ narrows: !entityId });
     const narrowedByCapability = retrieveScope?.kind === "types" && !entityId;
     if (retrieveScope?.kind === "types") {
       query = query.in("entity_type", retrieveScope.types);
@@ -9128,359 +9058,386 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
     return undefined;
   }
 
-  const resolved: ResolvedEntity[] = [];
-  const issues: ResolutionIssue[] = [];
-  // One fresh set per resolution pass when resuming (#2144): an entity an
-  // earlier payload of this request already resolved to is a collision between
-  // two payloads, not this write's own row, so a later payload landing on it is
-  // judged by the ordinary strict / collision rules.
-  const resumeClaimedEntityIds = resumeIncompleteWrite ? new Set<string>() : undefined;
+  // Resolution pass plus every pre-write refusal check. `passCommit: false`
+  // resolves without touching the entities table.
+  const runResolutionPass = async (passCommit: boolean): Promise<ResolvedEntity[]> => {
+    const resolved: ResolvedEntity[] = [];
+    const issues: ResolutionIssue[] = [];
+    // One fresh set per resolution pass when resuming (#2144): an entity an
+    // earlier payload of this request already resolved to is a collision between
+    // two payloads, not this write's own row, so a later payload landing on it is
+    // judged by the ordinary strict / collision rules.
+    const resumeClaimedEntityIds = resumeIncompleteWrite ? new Set<string>() : undefined;
+    // Without writes, a record an earlier payload of this batch would create
+    // does not exist yet, so a later payload landing on it would also read as
+    // `would_create` and pass checks the committing pass applies once the first
+    // payload has inserted the row. Keep the ids this pass would create so the
+    // resolver judges a later payload on one of them as a collision.
+    const batchPendingEntityIds = passCommit ? undefined : new Set<string>();
 
-  for (let observation_index = 0; observation_index < entities.length; observation_index++) {
-    const entityData = entities[observation_index];
-    let entity_type = entityData.entity_type as string;
-    if (!entity_type) {
-      throw new Error("entity_type is required for each entity");
-    }
-
-    // Per-entity overrides: `intent: "create_new"` is shorthand for strict on
-    // this record; `target_id` forces extend mode (bypass derivation).
-    const intent =
-      typeof (entityData as Record<string, unknown>).intent === "string"
-        ? ((entityData as Record<string, unknown>).intent as string)
-        : undefined;
-    const targetId =
-      typeof (entityData as Record<string, unknown>).target_id === "string"
-        ? ((entityData as Record<string, unknown>).target_id as string)
-        : undefined;
-    const effectiveStrict = strict || intent === "create_new";
-
-    // Schema-agnostic duplicate-type collapse (e.g. `places` -> `place`,
-    // aliased-type -> canonical). Applied before storing so the resolved
-    // entity_id hashes into the canonical type rather than a near-duplicate.
-    try {
-      const { schemaRegistry } = await import("./services/schema_registry.js");
-      const active = await schemaRegistry.loadActiveSchema(entity_type, userId);
-      if (!active) {
-        const { findEquivalentEntityType } = await import("./services/entity_type_equivalence.js");
-        const match = await findEquivalentEntityType(entity_type, { userId });
-        if (match) {
-          logger.warn(
-            `[STORE] Collapsing new entity_type "${entity_type}" -> existing ` +
-              `"${match.canonical_entity_type}" (reason: ${match.reason}).`
-          );
-          entity_type = match.canonical_entity_type;
-        }
+    for (let observation_index = 0; observation_index < entities.length; observation_index++) {
+      const entityData = entities[observation_index];
+      let entity_type = entityData.entity_type as string;
+      if (!entity_type) {
+        throw new Error("entity_type is required for each entity");
       }
-    } catch (equivErr) {
-      logger.warn(
-        `Equivalence check failed for ${entity_type}: ${
-          equivErr instanceof Error ? equivErr.message : String(equivErr)
-        }`
-      );
-    }
 
-    const {
-      entity_type: _removedType,
-      intent: _removedIntent,
-      target_id: _removedTargetId,
-      ...fields
-    } = entityData as Record<string, unknown>;
-    void _removedType;
-    void _removedIntent;
-    void _removedTargetId;
+      // Per-entity overrides: `intent: "create_new"` is shorthand for strict on
+      // this record; `target_id` forces extend mode (bypass derivation).
+      const intent =
+        typeof (entityData as Record<string, unknown>).intent === "string"
+          ? ((entityData as Record<string, unknown>).intent as string)
+          : undefined;
+      const targetId =
+        typeof (entityData as Record<string, unknown>).target_id === "string"
+          ? ((entityData as Record<string, unknown>).target_id as string)
+          : undefined;
+      const effectiveStrict = strict || intent === "create_new";
 
-    try {
-      const result = await resolveEntityWithTrace({
-        entityType: entity_type,
-        fields,
-        userId,
-        commit,
-        strict: effectiveStrict,
-        targetId,
-        // Resuming this key's own interrupted write: entity rows it created
-        // are not merge targets (#2144).
-        resumeSourceId: resumeIncompleteWrite ? existingSource?.id : undefined,
-        resumeClaimedEntityIds,
-      });
-      resumeClaimedEntityIds?.add(result.entityId);
-      resolved.push({
-        observation_index,
-        entity_type,
-        entity_id: result.entityId,
-        fields,
-        trace: {
-          canonical_name: result.trace.canonicalName,
-          resolver_path: result.trace.path,
-          identity_basis: result.trace.identityBasis,
-          identity_rule: result.trace.identityRule,
-          action: result.trace.action,
-          ...(result.trace.warnings && result.trace.warnings.length > 0
-            ? {
-                warnings: result.trace.warnings.map((w) => ({
-                  code: w.code,
-                  policy: w.policy,
-                  entity_type: w.entityType,
-                  identity_basis: w.identityBasis,
-                  identity_rule: w.identityRule,
-                })),
-              }
-            : {}),
-          ...(result.trace.duplicateCandidates && result.trace.duplicateCandidates.length > 0
-            ? {
-                duplicate_candidates: result.trace.duplicateCandidates.map((c) => ({
-                  code: c.code,
-                  entity_type: c.entityType,
-                  candidate_entity_id: c.candidateEntityId,
-                  candidate_canonical_name: c.candidateCanonicalName,
-                  ...(c.truncated
-                    ? { truncated: c.truncated, matched_count: c.matched_count }
-                    : {}),
-                })),
-              }
-            : {}),
-        },
-        intent,
-        targetId,
-      });
-    } catch (err) {
-      if (err instanceof CanonicalNameUnresolvedError) {
-        const hint = buildAttributesHint(err.seenFields);
-        issues.push({
-          observation_index,
-          entity_type,
-          code: "ERR_CANONICAL_NAME_UNRESOLVED",
-          message: err.message,
-          details: {
-            seen_fields: err.seenFields,
-            attempted_value: err.attemptedValue,
-          },
-          ...(hint ? { hint } : {}),
-        });
-      } else if (err instanceof MergeRefusedError) {
-        // R4: when the refusal comes from a schema `name_collision_policy: reject`,
-        // include a structured hint listing the caller-facing identity fields so
-        // the agent sees exactly which key(s) to supply on the next attempt. The
-        // derivation reads the schema registry — no per-type branching here.
-        let hint: { text: string; required_identity_fields?: RequiredIdentityFields } | undefined;
-        if (err.reason === "schema_policy") {
-          try {
-            const required = await deriveRequiredIdentityFields(entity_type, userId);
-            if (
-              required &&
-              (required.anyOfFields.length > 0 || required.compositeFields.length > 0)
-            ) {
-              const anyLabel =
-                required.anyOfFields.length > 0
-                  ? required.anyOfFields.map((f) => `\`${f}\``).join(" or ")
-                  : "";
-              const compositeLabel =
-                required.compositeFields.length > 0
-                  ? required.compositeFields
-                      .map((group) => `all of [${group.map((f) => `\`${f}\``).join(", ")}]`)
-                      .join(" or ")
-                  : "";
-              const combined = [anyLabel, compositeLabel].filter(Boolean).join(" or ");
-              hint = {
-                text:
-                  `Declare ${combined} on entity_type "${entity_type}" to match deterministically. ` +
-                  "See docs/foundation/entity_resolution.md.",
-                required_identity_fields: required,
-              };
-            }
-          } catch {
-            // Hint is best-effort; never block the error surface on registry IO.
+      // Schema-agnostic duplicate-type collapse (e.g. `places` -> `place`,
+      // aliased-type -> canonical). Applied before storing so the resolved
+      // entity_id hashes into the canonical type rather than a near-duplicate.
+      try {
+        const { schemaRegistry } = await import("./services/schema_registry.js");
+        const active = await schemaRegistry.loadActiveSchema(entity_type, userId);
+        if (!active) {
+          const { findEquivalentEntityType } =
+            await import("./services/entity_type_equivalence.js");
+          const match = await findEquivalentEntityType(entity_type, { userId });
+          if (match) {
+            logger.warn(
+              `[STORE] Collapsing new entity_type "${entity_type}" -> existing ` +
+                `"${match.canonical_entity_type}" (reason: ${match.reason}).`
+            );
+            entity_type = match.canonical_entity_type;
           }
         }
-        issues.push({
-          observation_index,
-          entity_type,
-          code: "ERR_MERGE_REFUSED",
-          message: err.message,
-          details: {
-            entity_id: err.entityId,
-            canonical_name: err.canonicalName,
-            resolver_path: err.resolverPath,
-            reason: err.reason,
-            ...(err.policy ? { policy: err.policy } : {}),
-          },
-          ...(hint ? { hint } : {}),
-        });
-      } else if (err instanceof EntityOwnerConflictError) {
-        // Tenant-isolation refusal: surfaced as a structured per-observation
-        // issue like its siblings above, never silently downgraded to a 500
-        // and never mixed into `resolved` as if the write had happened. This
-        // batch's aggregate wrapper (ERR_STORE_RESOLUTION_FAILED, below)
-        // answers with a flat 400 for every issue code including this one —
-        // consistent with every sibling resolution refusal on this endpoint.
-        // The single-target, non-batch entrance (`/correct`, via
-        // handleApiError) answers this same `entity_owner_conflict` code with
-        // a true top-level 409, matching the ruled REST contract there.
-        issues.push({
-          observation_index,
-          entity_type,
-          code: err.code,
-          message: err.message,
-          details: {
-            entity_id: err.entityId,
-          },
-        });
-      } else {
-        throw err;
+      } catch (equivErr) {
+        logger.warn(
+          `Equivalence check failed for ${entity_type}: ${
+            equivErr instanceof Error ? equivErr.message : String(equivErr)
+          }`
+        );
       }
-    }
-  }
 
-  function isConversationMessageEntityType(entityType: string): boolean {
-    const t = entityType.toLowerCase();
-    return t === "conversation_message" || t === "agent_message";
-  }
+      const {
+        entity_type: _removedType,
+        intent: _removedIntent,
+        target_id: _removedTargetId,
+        ...fields
+      } = entityData as Record<string, unknown>;
+      void _removedType;
+      void _removedIntent;
+      void _removedTargetId;
 
-  function senderKindFromSnapshotOrFields(snap: Record<string, unknown>): string | undefined {
-    const raw = snap.sender_kind ?? snap.role;
-    if (typeof raw === "string") return raw.toLowerCase().trim();
-    return undefined;
-  }
-
-  function turnKeyFromSnapshotOrFields(snap: Record<string, unknown>): string {
-    const tk = snap.turn_key;
-    return typeof tk === "string" ? tk.trim() : "";
-  }
-
-  function overlayConversationMessageFields(
-    base: Record<string, unknown>,
-    incoming: Record<string, unknown>
-  ): Record<string, unknown> {
-    const out: Record<string, unknown> = { ...base };
-    for (const k of ["sender_kind", "role", "content", "turn_key"] as const) {
-      if (k in incoming) {
-        out[k] = incoming[k];
-      }
-    }
-    return out;
-  }
-
-  const orderedResolved = [...resolved].sort((a, b) => a.observation_index - b.observation_index);
-  const snapshotCache = new Map<string, Record<string, unknown>>();
-  const rolledConversationMessage = new Map<string, Record<string, unknown>>();
-
-  for (const r of orderedResolved) {
-    if (!isConversationMessageEntityType(r.entity_type)) continue;
-
-    const incomingSender = senderKindFromSnapshotOrFields(r.fields);
-    const incomingTurnKey = turnKeyFromSnapshotOrFields(r.fields);
-    if (!incomingTurnKey) continue;
-
-    let priorDb = snapshotCache.get(r.entity_id);
-    if (priorDb === undefined) {
-      const { data: priorSnapRow } = await db
-        .from("entity_snapshots")
-        .select("snapshot")
-        .eq("entity_id", r.entity_id)
-        .eq("user_id", userId)
-        .maybeSingle();
-      priorDb = (priorSnapRow?.snapshot as Record<string, unknown> | null | undefined) ?? {};
-      snapshotCache.set(r.entity_id, priorDb);
-    }
-
-    const rolled =
-      rolledConversationMessage.get(r.entity_id) ??
-      (Object.keys(priorDb).length > 0 ? { ...priorDb } : {});
-
-    const priorSender = senderKindFromSnapshotOrFields(rolled);
-    const priorTurnKey = turnKeyFromSnapshotOrFields(rolled);
-
-    if (
-      incomingSender === "assistant" &&
-      priorSender === "user" &&
-      priorTurnKey === incomingTurnKey
-    ) {
-      issues.push({
-        observation_index: r.observation_index,
-        entity_type: r.entity_type,
-        code: "ERR_CONVERSATION_MESSAGE_ROLE_CONFLICT",
-        message:
-          "conversation_message would merge assistant payload into the existing user message row because `turn_key` matches the user-phase key. Use `{conversation_id}:{turn_id}:assistant` for the closing message.",
-        details: {
-          entity_id: r.entity_id,
-          turn_key: incomingTurnKey,
-          prior_sender_kind: priorSender,
-          incoming_sender_kind: incomingSender,
-        },
-        hint: 'Set turn_key to "{conversation_id}:{turn_id}:assistant" for the assistant closing store; never reuse the user-phase turn_key without that suffix.',
-      });
-    }
-
-    rolledConversationMessage.set(r.entity_id, overlayConversationMessageFields(rolled, r.fields));
-  }
-
-  if (issues.length > 0) {
-    const aggregate = new Error(
-      `Structured store refused: ${issues.length} observation(s) failed resolution.`
-    ) as Error & {
-      code: string;
-      issues: ResolutionIssue[];
-    };
-    aggregate.code = "ERR_STORE_RESOLUTION_FAILED";
-    aggregate.issues = issues;
-    throw aggregate;
-  }
-
-  // Write-time value constraint enforcement (#1756).
-  // Run before any observation writes so a "reject" policy aborts the whole
-  // batch cleanly (mirrors the ERR_STORE_RESOLUTION_FAILED aggregate pattern).
-  // Constraint violations in "warn" mode are deferred to the schemaStoreWarnings
-  // pass below where the schema is re-loaded alongside the other warnings.
-  {
-    const { schemaRegistry: cvSchemaRegistry } = await import("./services/schema_registry.js");
-    const { collectConstraintViolations, ConstraintViolationError } =
-      await import("./services/field_constraints.js");
-
-    const constraintIssues: Array<{
-      observation_index: number;
-      entity_type: string;
-      message: string;
-    }> = [];
-
-    for (const r of resolved) {
-      let cvSchemaEntry;
       try {
-        cvSchemaEntry = await cvSchemaRegistry.loadActiveSchema(r.entity_type, userId);
-      } catch {
-        // Best-effort; never block store on registry IO failure.
+        const result = await resolveEntityWithTrace({
+          entityType: entity_type,
+          fields,
+          userId,
+          commit: passCommit,
+          strict: effectiveStrict,
+          targetId,
+          // Resuming this key's own interrupted write: entity rows it created
+          // are not merge targets (#2144).
+          resumeSourceId: resumeIncompleteWrite ? existingSource?.id : undefined,
+          resumeClaimedEntityIds,
+          batchPendingEntityIds,
+        });
+        resumeClaimedEntityIds?.add(result.entityId);
+        if (result.trace.action === "would_create") batchPendingEntityIds?.add(result.entityId);
+        resolved.push({
+          observation_index,
+          entity_type,
+          entity_id: result.entityId,
+          fields,
+          trace: {
+            canonical_name: result.trace.canonicalName,
+            resolver_path: result.trace.path,
+            identity_basis: result.trace.identityBasis,
+            identity_rule: result.trace.identityRule,
+            action: result.trace.action,
+            ...(result.trace.warnings && result.trace.warnings.length > 0
+              ? {
+                  warnings: result.trace.warnings.map((w) => ({
+                    code: w.code,
+                    policy: w.policy,
+                    entity_type: w.entityType,
+                    identity_basis: w.identityBasis,
+                    identity_rule: w.identityRule,
+                  })),
+                }
+              : {}),
+            ...(result.trace.duplicateCandidates && result.trace.duplicateCandidates.length > 0
+              ? {
+                  duplicate_candidates: result.trace.duplicateCandidates.map((c) => ({
+                    code: c.code,
+                    entity_type: c.entityType,
+                    candidate_entity_id: c.candidateEntityId,
+                    candidate_canonical_name: c.candidateCanonicalName,
+                    ...(c.truncated
+                      ? { truncated: c.truncated, matched_count: c.matched_count }
+                      : {}),
+                  })),
+                }
+              : {}),
+          },
+          intent,
+          targetId,
+        });
+      } catch (err) {
+        if (err instanceof CanonicalNameUnresolvedError) {
+          const hint = buildAttributesHint(err.seenFields);
+          issues.push({
+            observation_index,
+            entity_type,
+            code: "ERR_CANONICAL_NAME_UNRESOLVED",
+            message: err.message,
+            details: {
+              seen_fields: err.seenFields,
+              attempted_value: err.attemptedValue,
+            },
+            ...(hint ? { hint } : {}),
+          });
+        } else if (err instanceof MergeRefusedError) {
+          // R4: when the refusal comes from a schema `name_collision_policy: reject`,
+          // include a structured hint listing the caller-facing identity fields so
+          // the agent sees exactly which key(s) to supply on the next attempt. The
+          // derivation reads the schema registry — no per-type branching here.
+          let hint: { text: string; required_identity_fields?: RequiredIdentityFields } | undefined;
+          if (err.reason === "schema_policy") {
+            try {
+              const required = await deriveRequiredIdentityFields(entity_type, userId);
+              if (
+                required &&
+                (required.anyOfFields.length > 0 || required.compositeFields.length > 0)
+              ) {
+                const anyLabel =
+                  required.anyOfFields.length > 0
+                    ? required.anyOfFields.map((f) => `\`${f}\``).join(" or ")
+                    : "";
+                const compositeLabel =
+                  required.compositeFields.length > 0
+                    ? required.compositeFields
+                        .map((group) => `all of [${group.map((f) => `\`${f}\``).join(", ")}]`)
+                        .join(" or ")
+                    : "";
+                const combined = [anyLabel, compositeLabel].filter(Boolean).join(" or ");
+                hint = {
+                  text:
+                    `Declare ${combined} on entity_type "${entity_type}" to match deterministically. ` +
+                    "See docs/foundation/entity_resolution.md.",
+                  required_identity_fields: required,
+                };
+              }
+            } catch {
+              // Hint is best-effort; never block the error surface on registry IO.
+            }
+          }
+          issues.push({
+            observation_index,
+            entity_type,
+            code: "ERR_MERGE_REFUSED",
+            message: err.message,
+            details: {
+              entity_id: err.entityId,
+              canonical_name: err.canonicalName,
+              resolver_path: err.resolverPath,
+              reason: err.reason,
+              ...(err.policy ? { policy: err.policy } : {}),
+            },
+            ...(hint ? { hint } : {}),
+          });
+        } else if (err instanceof EntityOwnerConflictError) {
+          // Tenant-isolation refusal: surfaced as a structured per-observation
+          // issue like its siblings above, never silently downgraded to a 500
+          // and never mixed into `resolved` as if the write had happened. This
+          // batch's aggregate wrapper (ERR_STORE_RESOLUTION_FAILED, below)
+          // answers with a flat 400 for every issue code including this one —
+          // consistent with every sibling resolution refusal on this endpoint.
+          // The single-target, non-batch entrance (`/correct`, via
+          // handleApiError) answers this same `entity_owner_conflict` code with
+          // a true top-level 409, matching the ruled REST contract there.
+          issues.push({
+            observation_index,
+            entity_type,
+            code: err.code,
+            message: err.message,
+            details: {
+              entity_id: err.entityId,
+            },
+          });
+        } else {
+          throw err;
+        }
       }
-      if (!cvSchemaEntry?.schema_definition?.fields) continue;
-      const cvPolicy = cvSchemaEntry.schema_definition.constraint_violation_policy ?? "reject";
-      const violations = collectConstraintViolations(
-        r.fields,
-        cvSchemaEntry.schema_definition.fields,
-        { entityType: r.entity_type, schemaVersion: cvSchemaEntry.schema_version }
-      );
-      if (violations.length === 0) continue;
+    }
 
-      if (cvPolicy === "reject") {
-        const cvErr = new ConstraintViolationError(violations);
-        constraintIssues.push({
+    function isConversationMessageEntityType(entityType: string): boolean {
+      const t = entityType.toLowerCase();
+      return t === "conversation_message" || t === "agent_message";
+    }
+
+    function senderKindFromSnapshotOrFields(snap: Record<string, unknown>): string | undefined {
+      const raw = snap.sender_kind ?? snap.role;
+      if (typeof raw === "string") return raw.toLowerCase().trim();
+      return undefined;
+    }
+
+    function turnKeyFromSnapshotOrFields(snap: Record<string, unknown>): string {
+      const tk = snap.turn_key;
+      return typeof tk === "string" ? tk.trim() : "";
+    }
+
+    function overlayConversationMessageFields(
+      base: Record<string, unknown>,
+      incoming: Record<string, unknown>
+    ): Record<string, unknown> {
+      const out: Record<string, unknown> = { ...base };
+      for (const k of ["sender_kind", "role", "content", "turn_key"] as const) {
+        if (k in incoming) {
+          out[k] = incoming[k];
+        }
+      }
+      return out;
+    }
+
+    const orderedResolved = [...resolved].sort((a, b) => a.observation_index - b.observation_index);
+    const snapshotCache = new Map<string, Record<string, unknown>>();
+    const rolledConversationMessage = new Map<string, Record<string, unknown>>();
+
+    for (const r of orderedResolved) {
+      if (!isConversationMessageEntityType(r.entity_type)) continue;
+
+      const incomingSender = senderKindFromSnapshotOrFields(r.fields);
+      const incomingTurnKey = turnKeyFromSnapshotOrFields(r.fields);
+      if (!incomingTurnKey) continue;
+
+      let priorDb = snapshotCache.get(r.entity_id);
+      if (priorDb === undefined) {
+        const { data: priorSnapRow } = await db
+          .from("entity_snapshots")
+          .select("snapshot")
+          .eq("entity_id", r.entity_id)
+          .eq("user_id", userId)
+          .maybeSingle();
+        priorDb = (priorSnapRow?.snapshot as Record<string, unknown> | null | undefined) ?? {};
+        snapshotCache.set(r.entity_id, priorDb);
+      }
+
+      const rolled =
+        rolledConversationMessage.get(r.entity_id) ??
+        (Object.keys(priorDb).length > 0 ? { ...priorDb } : {});
+
+      const priorSender = senderKindFromSnapshotOrFields(rolled);
+      const priorTurnKey = turnKeyFromSnapshotOrFields(rolled);
+
+      if (
+        incomingSender === "assistant" &&
+        priorSender === "user" &&
+        priorTurnKey === incomingTurnKey
+      ) {
+        issues.push({
           observation_index: r.observation_index,
           entity_type: r.entity_type,
-          message: cvErr.message,
+          code: "ERR_CONVERSATION_MESSAGE_ROLE_CONFLICT",
+          message:
+            "conversation_message would merge assistant payload into the existing user message row because `turn_key` matches the user-phase key. Use `{conversation_id}:{turn_id}:assistant` for the closing message.",
+          details: {
+            entity_id: r.entity_id,
+            turn_key: incomingTurnKey,
+            prior_sender_kind: priorSender,
+            incoming_sender_kind: incomingSender,
+          },
+          hint: 'Set turn_key to "{conversation_id}:{turn_id}:assistant" for the assistant closing store; never reuse the user-phase turn_key without that suffix.',
         });
       }
-      // "warn" mode violations are surfaced in the schemaStoreWarnings pass below.
+
+      rolledConversationMessage.set(
+        r.entity_id,
+        overlayConversationMessageFields(rolled, r.fields)
+      );
     }
 
-    if (constraintIssues.length > 0) {
-      const cvAggregate = new Error(
-        `Structured store refused: ${constraintIssues.length} observation(s) failed constraint validation.`
+    if (issues.length > 0) {
+      const aggregate = new Error(
+        `Structured store refused: ${issues.length} observation(s) failed resolution.`
       ) as Error & {
         code: string;
-        issues: Array<{ observation_index: number; entity_type: string; message: string }>;
+        issues: ResolutionIssue[];
       };
-      cvAggregate.code = "ERR_CONSTRAINT_VIOLATION";
-      cvAggregate.issues = constraintIssues;
-      throw cvAggregate;
+      aggregate.code = "ERR_STORE_RESOLUTION_FAILED";
+      aggregate.issues = issues;
+      throw aggregate;
     }
-  }
+
+    // Write-time value constraint enforcement (#1756).
+    // Run before any observation writes so a "reject" policy aborts the whole
+    // batch cleanly (mirrors the ERR_STORE_RESOLUTION_FAILED aggregate pattern).
+    // Constraint violations in "warn" mode are deferred to the schemaStoreWarnings
+    // pass below where the schema is re-loaded alongside the other warnings.
+    {
+      const { schemaRegistry: cvSchemaRegistry } = await import("./services/schema_registry.js");
+      const { collectConstraintViolations, ConstraintViolationError } =
+        await import("./services/field_constraints.js");
+
+      const constraintIssues: Array<{
+        observation_index: number;
+        entity_type: string;
+        message: string;
+      }> = [];
+
+      for (const r of resolved) {
+        let cvSchemaEntry;
+        try {
+          cvSchemaEntry = await cvSchemaRegistry.loadActiveSchema(r.entity_type, userId);
+        } catch {
+          // Best-effort; never block store on registry IO failure.
+        }
+        if (!cvSchemaEntry?.schema_definition?.fields) continue;
+        const cvPolicy = cvSchemaEntry.schema_definition.constraint_violation_policy ?? "reject";
+        const violations = collectConstraintViolations(
+          r.fields,
+          cvSchemaEntry.schema_definition.fields,
+          { entityType: r.entity_type, schemaVersion: cvSchemaEntry.schema_version }
+        );
+        if (violations.length === 0) continue;
+
+        if (cvPolicy === "reject") {
+          const cvErr = new ConstraintViolationError(violations);
+          constraintIssues.push({
+            observation_index: r.observation_index,
+            entity_type: r.entity_type,
+            message: cvErr.message,
+          });
+        }
+        // "warn" mode violations are surfaced in the schemaStoreWarnings pass below.
+      }
+
+      if (constraintIssues.length > 0) {
+        const cvAggregate = new Error(
+          `Structured store refused: ${constraintIssues.length} observation(s) failed constraint validation.`
+        ) as Error & {
+          code: string;
+          issues: Array<{ observation_index: number; entity_type: string; message: string }>;
+        };
+        cvAggregate.code = "ERR_CONSTRAINT_VIOLATION";
+        cvAggregate.issues = constraintIssues;
+        throw cvAggregate;
+      }
+    }
+
+    return resolved;
+  };
+
+  // A refused store must leave no half-created row behind: resolution with
+  // `commit: true` inserts the entity row for a new record, so a refusal raised
+  // after it (constraint violation, a failed sibling payload, a role conflict)
+  // would strand that row with no observation and no snapshot. When committing,
+  // run the resolution pass and every refusal check above once without writes
+  // first; only a batch that passes all of them is resolved again with writes.
+  if (commit) await runResolutionPass(false);
+  const resolved = await runResolutionPass(commit);
 
   const createdEntities: Array<{
     entity_id: string;
@@ -11206,7 +11163,7 @@ app.post("/observations/query", async (req, res) => {
     // the query runs, so `total` matches the rows.
     if (entity_type) enforceRetrieveForEntityTypes([entity_type]);
     if (entity_id) await enforceRetrieveForEntityIds([entity_id], userId);
-    const retrieveScope = currentRetrieveScope();
+    const retrieveScope = currentRetrieveScope({ narrows: !entity_type && !entity_id });
     const narrowedByCapability = retrieveScope?.kind === "types" && !entity_type && !entity_id;
     if (retrieveScope?.kind === "types") {
       query = query.in("entity_type", retrieveScope.types);
@@ -11743,11 +11700,16 @@ app.post("/list_relationships", async (req, res) => {
     // endpoint-tenant-isolation.md for context.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
 
+    // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
+    // allowed type, applied before the count and the page.
+    const retrieveScope = narrowingScopeForList();
+    const narrowedByCapability = retrieveScope ? { narrowed_by_capability: true } : {};
+
     // Record-wide as-of read (#2700): same `at` / `at_ingested` write-clock
     // cutoffs as the single-entity snapshot. Replays relationship observations
     // instead of reading the materialized (current) snapshot rows.
     if (hasAsOfCutoff({ at, at_ingested })) {
-      const all = await listRelationshipsAsOf(
+      const replayed = await listRelationshipsAsOf(
         {
           userId,
           entityId: entity_id,
@@ -11759,6 +11721,8 @@ app.post("/list_relationships", async (req, res) => {
         },
         { at, at_ingested }
       );
+      // The replay is held in memory, so it is narrowed before `total` and the page.
+      const all = await filterRelationshipRowsToScope(replayed, retrieveScope, userId);
       const page = all.slice(offset, offset + limit);
       return res.json({
         relationships: page,
@@ -11767,6 +11731,7 @@ app.post("/list_relationships", async (req, res) => {
         limit,
         offset,
         as_of: asOfEcho({ at, at_ingested }),
+        ...narrowedByCapability,
       });
     }
 
@@ -11831,6 +11796,13 @@ app.post("/list_relationships", async (req, res) => {
       .order("last_observation_at", { ascending: false })
       .order("relationship_key", { ascending: true });
 
+    query = narrowQueryToScope(
+      query,
+      retrieveScope,
+      ["source_entity_id", "target_entity_id"],
+      userId
+    );
+
     // Both paths paginate at the DB now that liveness is a column (#1570): the
     // `is_live` predicate above already excludes soft-deleted edges on the
     // default path, so the exact count and the page slice both reflect the
@@ -11867,6 +11839,7 @@ app.post("/list_relationships", async (req, res) => {
       total_count: total,
       limit,
       offset,
+      ...narrowedByCapability,
     });
   } catch (error) {
     return handleApiError(
@@ -12000,9 +11973,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
     // snapshots are all answered as recorded by the cutoff.
     if (hasAsOfCutoff({ at, at_ingested })) {
-      if (retrieveScopeIsTypeLimited()) {
-        enforceFullRetrieveScope("retrieve_related_entities with an as-of cutoff");
-      }
+      enforceFullRetrieveScope("retrieve_related_entities with an as-of cutoff");
       const result = await retrieveRelatedEntitiesAsOf(
         {
           entityId: entity_id,
@@ -12171,7 +12142,10 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
     // node returns observations of any type, so it needs a "*" grant.
     if (node_type === "entity") await enforceRetrieveForEntityIds([node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
-    const narrowEdges = node_type === "entity" && retrieveScopeIsTypeLimited();
+    // Consult the scope (which logs `would_narrow` in audit mode) only when the
+    // edge branch will run, so a read that returns no edges logs nothing.
+    const narrowEdges =
+      node_type === "entity" && include_relationships && retrieveScopeIsTypeLimited();
 
     if (node_type === "entity") {
       // Get entity
@@ -12319,6 +12293,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
 
           if (!srcError) {
             result.sources = sources || [];
+            // Reached only when sources were read and filtered above.
             if (retrieveScopeIsTypeLimited()) result.narrowed_by_capability = true;
           }
         }
@@ -15082,8 +15057,9 @@ export async function startHTTPServer() {
   // entities. If the legacy NEOTOMA_AGENT_CAPABILITIES_* env vars are
   // still set, fail fast with a structured pointer to the migration
   // command. See docs/subsystems/agent_attribution_integration.md.
-  const { assertNoLegacyCapabilityEnv, LegacyAgentCapabilityEnvError } =
+  const { assertNoLegacyCapabilityEnv, LegacyAgentCapabilityEnvError, announceAgentRetrieveMode } =
     await import("./services/agent_capabilities.js");
+  announceAgentRetrieveMode();
   try {
     assertNoLegacyCapabilityEnv();
   } catch (err) {

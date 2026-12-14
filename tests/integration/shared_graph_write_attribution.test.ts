@@ -25,7 +25,8 @@
  *   - the recorded id is not derivable from the email: it is not the email
  *     hash, and re-minting after the mapping row is deleted yields a new id;
  *   - guests never see it: a guest-token read of an attributed entity returns
- *     no `authenticated_actor_id`, while a member's read of the same entity does;
+ *     no `authenticated_actor_id` (and the observation list is refused), while a
+ *     member's read of the same entity does;
  *   - fail closed: a static-token write, a local no-auth write, and a write
  *     under a connection row that predates identity recording carry NO
  *     `authenticated_actor_id` — never the graph owner's, never a member's.
@@ -474,24 +475,23 @@ describe("#2240 shared-graph write attribution", () => {
       expect(memberRead.status).toBe(200);
       expect(await memberRead.text()).toContain(actorA);
 
-      for (const path of [
-        `/entities/${write.entityId}/observations`,
-        `/entities/${write.entityId}`,
-      ]) {
-        const guestRead = await fetch(
-          `${apiBase}${path}?access_token=${encodeURIComponent(guestToken)}`
-        );
-        const text = await guestRead.text();
-        expect(guestRead.status, `${path}: ${text}`).toBe(200);
-        expect(text, path).not.toContain(ACTOR_KEY);
-        expect(text, path).not.toContain(actorA);
-      }
-      // The guest still gets the observations themselves.
+      // The current view is served and carries no member id.
+      const guestRead = await fetch(
+        `${apiBase}/entities/${write.entityId}?access_token=${encodeURIComponent(guestToken)}`
+      );
+      const text = await guestRead.text();
+      expect(guestRead.status, text).toBe(200);
+      expect(text).not.toContain(ACTOR_KEY);
+      expect(text).not.toContain(actorA);
+
+      // The observation list is for members: a link is refused there.
       const guestObs = await fetch(
         `${apiBase}/entities/${write.entityId}/observations?access_token=${encodeURIComponent(guestToken)}`
       );
-      const body = (await guestObs.json()) as { observations?: unknown[] };
-      expect(body.observations?.length ?? 0).toBeGreaterThan(0);
+      const obsText = await guestObs.text();
+      expect(guestObs.status, obsText).toBe(403);
+      expect(obsText).not.toContain(ACTOR_KEY);
+      expect(obsText).not.toContain(actorA);
     } finally {
       const tokenEntityId = `guest_token_${hashGuestAccessToken(guestToken).slice(0, 16)}`;
       await db.from("observations").delete().eq("entity_id", tokenEntityId);

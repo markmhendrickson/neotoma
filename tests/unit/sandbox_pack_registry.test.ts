@@ -55,6 +55,31 @@ describe("sandbox pack registry", () => {
     }
   });
 
+  it("lesson-client-follow-up pack has the agreed label, 12 records and three todo follow-up tasks", () => {
+    const pack = getSandboxPack("lesson-client-follow-up");
+    expect(pack).toBeDefined();
+    expect(pack!.kind).toBe("use_case");
+    expect(pack!.label).toBe("Lesson: client follow-up");
+    expect(pack!.seedPolicy).toBe("fixtures");
+    const manifest = JSON.parse(fs.readFileSync(pack!.manifestPath!, "utf8"));
+    const entities = manifest.entity_batches.flatMap((b: { entities: unknown[] }) => b.entities) as Array<
+      Record<string, unknown>
+    >;
+    expect(entities).toHaveLength(12);
+    const tasks = entities.filter((e) => e.entity_type === "task");
+    expect(tasks.map((t) => [t.title, t.status, t.due_date])).toEqual([
+      ["Follow up with Acme Retail", "todo", "2026-12-15"],
+      ["Follow up with Globex", "todo", "2026-12-16"],
+      ["Follow up with Initech", "todo", "2026-12-17"],
+    ]);
+    // Every relationship endpoint must name a declared _ref.
+    const refs = new Set(entities.map((e) => e._ref));
+    for (const r of manifest.relationships) {
+      expect(refs.has(r.source_ref)).toBe(true);
+      expect(refs.has(r.target_ref)).toBe(true);
+    }
+  });
+
   it("uses use_case kind, not vertical", () => {
     const kinds = new Set(SANDBOX_PACKS.map((p) => p.kind));
     expect(kinds.has("use_case" as never) || !SANDBOX_PACKS.some((p) => p.kind === "use_case")).toBe(true);

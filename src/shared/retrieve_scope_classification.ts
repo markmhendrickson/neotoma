@@ -1,8 +1,8 @@
 /**
  * Classification of every REST operation (openapi.yaml `operationId`) and
  * every MCP tool for the opt-in agent-grant retrieve scope
- * (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`). See docs/subsystems/auth.md
- * "Agent grants: retrieve scope".
+ * (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`, or `audit` to log without enforcing).
+ * See docs/subsystems/auth.md "Agent grants: retrieve scope".
  *
  * Classes:
  *   - `write`: a mutation, governed by the write capabilities, not `retrieve`.
@@ -10,7 +10,9 @@
  *     (round 1: entity query, detail, snapshot, observations, provenance,
  *     identifier lookup).
  *   - `read_scoped`: a read with its own root check and narrowing (round 2:
- *     related entities, graph neighbourhood, entity type counts).
+ *     related entities, graph neighbourhood, entity type counts; round 3: the
+ *     relationship, timeline and recent-change lists, narrowed in the query
+ *     before counting and paging).
  *   - `read_full_scope`: a read that returns entity-derived data with no
  *     per-type check of its own. A grant bound by the retrieve scope may use
  *     it only with a `"*"` retrieve entry; a type-limited grant is refused
@@ -99,18 +101,20 @@ export const OPERATION_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   getFieldProvenance: R1("one named entity"),
   retrieveEntityByIdentifier: R1("identifier search: every matched type checked"),
   // Round 2 scoped reads
-  getEntityRelationships: FULL("paged relationship list; per-type narrowing not yet added"),
-  listRelationshipsForEntity: FULL("paged relationship list; per-type narrowing not yet added"),
+  getEntityRelationships: R2("root entity checked; edges to other types narrowed"),
+  listRelationshipsForEntity: R2("edges narrowed to those with both endpoints of allowed types"),
   retrieveRelatedEntities: R2("root entity checked; neighbours narrowed"),
   retrieveGraphNeighborhood: R2("root entity checked; neighbours narrowed"),
-  listTimeline: FULL("paged event list; per-type narrowing not yet added"),
+  listTimeline: R2("events narrowed to those whose entity has an allowed type"),
+  listRelationships: R2("edges narrowed to those with both endpoints of allowed types"),
+  getRecordActivity: R2("rows narrowed to those whose entity or endpoints have allowed types"),
+  getTimelineById: R1("one named event: its entity is checked"),
   // Reads with no per-type check: a type-limited grant is refused
   getFileUrl: FULL("file of a source that may back any entity type"),
   listPotentialDuplicates: FULL("candidate entity pairs across types"),
   listSources: FULL("sources may back any entity type"),
   getSourceById: FULL("source may back any entity type"),
   getSourceRelationships: FULL("entities derived from a source"),
-  getRecordActivity: FULL("recent changes across entity types"),
   getComplianceScorecard: FULL("per-agent write activity across entity types"),
   getAgentRecords: FULL("per-agent record activity rows with entity ids and types"),
   listAgentGrants: FULL("agent_grant records"),
@@ -118,10 +122,8 @@ export const OPERATION_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   getRecentConversations: FULL("conversation records and their messages"),
   getRecentConversation: FULL("conversation record and its messages"),
   getConversationTurnIndex: FULL("conversation message records"),
-  listRelationships: FULL("relationships across all entities"),
   getRelationshipById: FULL("relationship between entities of any type"),
   getRelationshipSnapshot: FULL("relationship between entities of any type"),
-  getTimelineById: FULL("timeline event of any entity"),
   listInterpretations: FULL("interpretation records across entity types"),
   getStats: FULL("dashboard statistics across entity types"),
   getUsage: FULL("usage statistics across entity types"),
@@ -196,13 +198,13 @@ export const MCP_RESOURCE_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   entity_collection: R1("typed entity collection checked before reading"),
   entity: R1("named entity and merge chain checked before reading"),
   entity_observations: R1("named entity and merge chain checked before reading"),
-  entity_relationships: FULL("relationship collection may contain other entity types"),
-  timeline_year: FULL("timeline includes events across entity types"),
-  timeline_month: FULL("timeline includes events across entity types"),
+  entity_relationships: R2("named entity checked; edges to other types narrowed"),
+  timeline_year: R2("events narrowed to those whose entity has an allowed type"),
+  timeline_month: R2("events narrowed to those whose entity has an allowed type"),
   source: FULL("source may back several entity types"),
   source_collection: FULL("sources may back several entity types"),
-  relationship_collection_all: FULL("relationships span entity types"),
-  relationship_collection: FULL("relationships span entity types"),
+  relationship_collection_all: R2("edges narrowed to those with both endpoints of allowed types"),
+  relationship_collection: R2("edges narrowed to those with both endpoints of allowed types"),
   entity_types: EX("schema metadata only"),
   ui_timeline_widget: EX("static widget markup"),
   ui_turn_summary_widget: EX("static widget markup"),
@@ -217,6 +219,11 @@ export function retrieveClassForTool(toolName: string): RetrieveScopeEntry | und
   const operationId = MCP_TOOL_TO_OPERATION_ID[toolName];
   if (operationId) return OPERATION_RETRIEVE_CLASS[operationId];
   return MCP_ONLY_TOOL_RETRIEVE_CLASS[toolName];
+}
+
+/** The REST operation id an MCP tool maps to, or `null` when it has none. */
+export function retrieveOperationIdForTool(toolName: string): string | null {
+  return MCP_TOOL_TO_OPERATION_ID[toolName] ?? null;
 }
 
 /** The class of an operation by id. */
@@ -406,6 +413,22 @@ export function retrieveGateTargetForRequest(method: string, path: string): stri
   if (matches.length === 0) return `${effective} ${path}`;
   const full = matches.find((r) => r.entry.class === "read_full_scope");
   return full ? full.id : null;
+}
+
+/**
+ * A fixed, log-safe label for a REST request: the id of the classified route
+ * it matches (an operation id, or the route pattern for an undeclared route),
+ * preferring a `read_full_scope` match, else `unclassified_route`. Never the
+ * raw path, which can carry entity ids.
+ */
+export function retrieveRouteAuditLabel(method: string, path: string): string {
+  const upper = method.toUpperCase();
+  const effective = upper === "HEAD" ? "GET" : upper;
+  const matches = GATE_ROUTES.filter(
+    (r) => (r.methods.includes(effective) || r.methods.includes("*")) && r.re.test(path)
+  );
+  if (matches.length === 0) return "unclassified_route";
+  return (matches.find((r) => r.entry.class === "read_full_scope") ?? matches[0]).id;
 }
 
 /**
