@@ -48,6 +48,37 @@ describe("isRedirectUriAllowedForTunnel", () => {
   });
 
   describe("denied redirect URIs", () => {
+    it("refuses other paths and hosts around Custom GPT callbacks", () => {
+      expect(isRedirectUriAllowedForTunnel("https://chatgpt.com/aip/g-123/oauth/callback")).toBe(
+        true
+      );
+      expect(
+        isRedirectUriAllowedForTunnel("https://chat.openai.com/aip/g-123/oauth/callback")
+      ).toBe(true);
+      expect(isRedirectUriAllowedForTunnel("https://chatgpt.com/other/path")).toBe(false);
+      expect(isRedirectUriAllowedForTunnel("https://chat.openai.com/other/path")).toBe(false);
+      expect(
+        isRedirectUriAllowedForTunnel("https://other.example.com/aip/g-123/oauth/callback")
+      ).toBe(false);
+    });
+
+    it("accepts documented ChatGPT MCP callback paths only on their host", () => {
+      expect(isRedirectUriAllowedForTunnel("https://chatgpt.com/connector/oauth/callback-id")).toBe(
+        true
+      );
+      expect(
+        isRedirectUriAllowedForTunnel("https://chatgpt.com/connector_platform_oauth_redirect")
+      ).toBe(true);
+      expect(
+        isRedirectUriAllowedForTunnel("https://chatgpt.com/connector/oauth/callback-id/extra")
+      ).toBe(false);
+      expect(
+        isRedirectUriAllowedForTunnel("https://other.example.com/connector/oauth/callback-id")
+      ).toBe(false);
+      expect(
+        isRedirectUriAllowedForTunnel("https://chatgpt.com:8443/connector/oauth/callback-id")
+      ).toBe(false);
+    });
     it("rejects https://evil.com", () => {
       expect(isRedirectUriAllowedForTunnel("https://evil.com/steal-code")).toBe(false);
     });
