@@ -27,6 +27,7 @@ import {
   getTokenExpiresAt,
   setApiUrl,
   setAuthSession,
+  signOutKeySession,
 } from "./client";
 
 /**
@@ -83,6 +84,42 @@ describe("Inspector OAuth token refresh (#2005)", () => {
       expect(getAuthToken()).toBeNull();
       expect(getRefreshToken()).toBeNull();
       expect(getTokenExpiresAt()).toBeNull();
+    });
+  });
+
+  describe("key-session sign out", () => {
+    it("posts with credentials and clears local tokens after a successful response", async () => {
+      setAuthSession({ access_token: "acc-1", refresh_token: "ref-1", expires_in: 3600 });
+      const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      await signOutKeySession();
+
+      expect(fetchMock).toHaveBeenCalledWith(`${API_BASE}/mcp/oauth/sign-out`, {
+        method: "POST",
+        credentials: "include",
+      });
+      expect(getAuthToken()).toBeNull();
+      expect(getRefreshToken()).toBeNull();
+      expect(getTokenExpiresAt()).toBeNull();
+    });
+
+    it("retains local tokens when the server rejects sign out", async () => {
+      setAuthSession({ access_token: "acc-1", refresh_token: "ref-1", expires_in: 3600 });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("error", { status: 503 })));
+
+      await expect(signOutKeySession()).rejects.toThrow("Sign out failed (HTTP 503).");
+      expect(getAuthToken()).toBe("acc-1");
+      expect(getRefreshToken()).toBe("ref-1");
+    });
+
+    it("retains local tokens when the request fails", async () => {
+      setAuthSession({ access_token: "acc-1", refresh_token: "ref-1", expires_in: 3600 });
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("network error")));
+
+      await expect(signOutKeySession()).rejects.toThrow("network error");
+      expect(getAuthToken()).toBe("acc-1");
+      expect(getRefreshToken()).toBe("ref-1");
     });
   });
 

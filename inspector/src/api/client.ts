@@ -207,6 +207,18 @@ export function clearAuthToken() {
   localStorage.removeItem(LEGACY_AUTH_TOKEN_KEY);
 }
 
+/** End the browser's key-session before dropping the Inspector's OAuth tokens. */
+export async function signOutKeySession(): Promise<void> {
+  const res = await fetch(`${requireApiBase()}/mcp/oauth/sign-out`, {
+    method: "POST",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(`Sign out failed (HTTP ${res.status}).`);
+  }
+  clearAuthToken();
+}
+
 /**
  * Server-side auth failures are reported with mechanism-specific wording
  * ("Missing Bearer token", "Authorization header required", ...) because the
