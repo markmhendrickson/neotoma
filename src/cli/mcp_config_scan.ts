@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { InitAbortError } from "./init_abort.js";
 import { blackBox } from "./format.js";
+import type { HookHarnessId } from "./hooks_detect.js";
 
 /** Known MCP config file names to scan for (project-local). */
 const CONFIG_FILENAMES = ["mcp.json", "mcp_config.json", "claude_desktop_config.json"] as const;
@@ -1109,6 +1110,7 @@ export type ConfigStatus = {
 };
 
 export type McpHookHarness = "cursor" | "claude-code" | "codex" | "claude-desktop";
+type McpConfigHookHarness = Extract<McpHookHarness, HookHarnessId>;
 
 /** Canonical list of `McpHookHarness` values, for runtime validation of untyped input. */
 const MCP_HOOK_HARNESSES: readonly McpHookHarness[] = [
@@ -1131,8 +1133,8 @@ export function isMcpHookHarness(value: unknown): value is McpHookHarness {
 }
 
 /** Infer hook-capable harnesses from MCP config paths that already contain a Neotoma server. */
-export function inferHookHarnessesFromMcpConfigs(configs: ConfigStatus[]): McpHookHarness[] {
-  const harnesses = new Set<McpHookHarness>();
+export function inferHookHarnessesFromMcpConfigs(configs: ConfigStatus[]): McpConfigHookHarness[] {
+  const harnesses = new Set<McpConfigHookHarness>();
   for (const config of configs) {
     if (!config.hasDev && !config.hasProd) continue;
     const normalized = path.normalize(config.path);
