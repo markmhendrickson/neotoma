@@ -11,7 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createServer } from "node:http";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/actions.js";
 import { db } from "../../src/db.js";
 
@@ -55,6 +55,30 @@ describe("POST /store — source_storage:'reference' (#1826 REST path)", () => {
     fs.writeFileSync(filePath, content, "utf-8");
     return filePath;
   }
+
+  it("keeps file_path handling consistent for a remote file-only store", async () => {
+    vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "false");
+    try {
+      const resp = await fetch(`${API_BASE}/store`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: TEST_USER_ID,
+          file_path: "/synthetic/report.txt",
+          idempotency_key: "file-path-consistency-http",
+        }),
+      });
+      expect(resp.status).toBe(400);
+      const body = (await resp.json()) as {
+        error_code: string;
+        details?: { hint?: string };
+      };
+      expect(body.error_code).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+      expect(body.details?.hint).toContain("file_content");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("file-only store writes storage_mode=reference on the sources row", async () => {
     const filePath = makeTempFile(`http-ref-${Date.now()}`);

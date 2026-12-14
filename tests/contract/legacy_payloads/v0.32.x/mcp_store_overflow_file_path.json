@@ -1,0 +1,5 @@
+{
+  "user_id": "00000000-0000-0000-0000-000000000001",
+  "file_path": "/synthetic/legacy.txt",
+  "intake": { "mode": "overflow", "reason": "legacy" }
+}

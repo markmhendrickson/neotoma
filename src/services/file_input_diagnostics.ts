@@ -1,4 +1,6 @@
 import { runtimeEnv } from "../config_embedded.js";
+import { isProductionEnvironment } from "../shared/environment.js";
+
 // File-input diagnostics for `store()` / `parse_file()` (#2325)
 //
 // `file_path` is resolved on the *server's* filesystem, never the caller's.
@@ -67,12 +69,10 @@ export class FileInputError extends Error {
  *      wants the honest error locally sets `false`.
  *   2. Otherwise: local when the process is *not* serving as a deployed
  *      instance. `NEOTOMA_BASE_URL` pointing at a non-loopback host, or
- *      `NODE_ENV=production`, both mean callers reach this server over a
- *      network and their `file_path` is meaningless here.
+ *      production as determined by `isProductionEnvironment`, both mean
+ *      callers reach this server over a network.
  *
- * When in doubt this returns `true` (assume local). A false "remote" verdict
- * would reject a `file_path` that would have worked, which is worse than
- * continuing to attempt a read that then fails on its own merits.
+ * With no configured signal, the default is local.
  */
 export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv()): boolean {
   const explicit = env.NEOTOMA_FILESYSTEM_LOCAL;
@@ -96,7 +96,7 @@ export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv())
     }
   }
 
-  if (env.NODE_ENV === "production") return false;
+  if (isProductionEnvironment(env)) return false;
 
   return true;
 }
@@ -104,19 +104,15 @@ export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv())
 /**
  * The error a remote caller gets for `file_path`.
  *
- * Names the cause (the parameter is server-local) rather than the symptom (a
- * missing file), and names both routes out: upload the bytes for anything
- * large, inline them for anything small.
+ * Names the server-local parameter and the supported byte input.
  */
 export function buildFilePathServerLocalError(filePath: string): FileInputError {
   return new FileInputError(
     ERR_FILE_PATH_IS_SERVER_LOCAL,
     `${ERR_FILE_PATH_IS_SERVER_LOCAL}: 'file_path' is resolved on the server's filesystem, ` +
       `not the caller's. This instance is remote, so it cannot read your local path ` +
-      `(${filePath}). Upload the bytes instead: POST /sources/upload (multipart/form-data), ` +
-      `then pass the returned source_id to store() — or, for small files, inline them with ` +
-      `file_content (base64) + mime_type.`,
-    { file_path: filePath }
+      `(${filePath}). Pass the bytes with file_content (base64) + mime_type.`,
+    { file_path: filePath, hint: "Pass the bytes with file_content (base64) + mime_type." }
   );
 }
 

@@ -6381,6 +6381,14 @@ export class NeotomaServer {
     const { assertConditionalStoreRequest } = await import("./services/store_condition_request.js");
     assertConditionalStoreRequest(parsed);
 
+    if (parsed.file_path) {
+      const { isFilesystemLocalToCaller, buildFilePathServerLocalError } =
+        await import("./services/file_input_diagnostics.js");
+      if (!isFilesystemLocalToCaller()) {
+        throw buildFilePathServerLocalError(parsed.file_path);
+      }
+    }
+
     // Overflow intake: bypass graph insertion and write to NEOTOMA_OVERFLOW_SINK (#1604)
     if (parsed.intake?.mode === "overflow") {
       if (parsed.commit === false) {

@@ -16,7 +16,7 @@
  *    SOURCE_UNAVAILABLE error, not an empty blob or a thrown exception.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -74,6 +74,47 @@ describe("MCP store — source_storage:'reference' (agent-observable surface)", 
     fs.writeFileSync(filePath, content, "utf-8");
     return filePath;
   }
+
+  it("keeps file_path handling consistent for a legacy overflow payload", async () => {
+    vi.stubEnv("NEOTOMA_ENV", "production");
+    vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "");
+    vi.stubEnv("NEOTOMA_BASE_URL", "");
+    try {
+      await expect(
+        (server as unknown as { store: (args: unknown) => Promise<unknown> }).store(
+          JSON.parse(
+            fs.readFileSync(
+              path.resolve("tests/contract/legacy_payloads/v0.32.x/mcp_store_overflow_file_path.json"),
+              "utf8"
+            )
+          )
+        )
+      ).rejects.toMatchObject({
+        code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
+        details: { hint: expect.stringContaining("file_content") },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps file_path handling consistent for a remote file-only store", async () => {
+    vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "false");
+    try {
+      await expect(
+        (server as unknown as { store: (args: unknown) => Promise<unknown> }).store({
+          user_id: testUserId,
+          file_path: "/synthetic/report.txt",
+          idempotency_key: "file-path-consistency-mcp",
+        })
+      ).rejects.toMatchObject({
+        code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
+        details: { hint: expect.stringContaining("file_content") },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   // ─── 1. reference row persists path, content_hash, size_bytes ─────────────
 

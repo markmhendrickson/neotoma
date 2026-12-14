@@ -42,7 +42,7 @@ OAuth credentials are managed by Codex. Do not put an access token in the URL or
 
 ## File storage across the connection
 
-For `store`, a `file_path` names a path on the Neotoma server. A path on the Codex machine is not available to a remote instance and is rejected with `ERR_FILE_PATH_IS_SERVER_LOCAL`. Send bytes as `file_content` (base64) with `mime_type`, as shown in the [MCP overview](mcp_overview.md#store-a-file-over-remote-http-mcp), or use the REST multipart upload route for a larger file.
+For `store`, a `file_path` names a path on the Neotoma server. A path on the Codex machine is not available to a remote instance and is rejected with `ERR_FILE_PATH_IS_SERVER_LOCAL`. Send bytes as `file_content` (base64) with `mime_type`, as shown in the [MCP overview](mcp_overview.md#store-a-file-over-remote-http-mcp).
 
 ## Testing requirements
 

@@ -63,4 +63,5 @@ Review: `docs/releases/in_progress/v0.33.0/security_review.md`. The deployed pro
 
 ## Breaking changes
 
+- **file_path handling is consistent across store intake modes.** On a remote instance, an overflow intake carrying `file_path` returns `ERR_FILE_PATH_IS_SERVER_LOCAL` with a hint to pass bytes using `file_content` and `mime_type`. See `tests/contract/legacy_payloads/CHANGES.md`.
 - **Guest links can no longer list observations or relationships.** `GET /entities/:id/observations` and `GET /entities/:id/relationships` return `403 GUEST_TOKEN_SCOPE` to a guest. The message suggests asking the sender for another link, but no guest link opens these lists. Read the record with `GET /entities/:id` or `GET /entities/:id/html`. An integration that needs the lists must use the owner's credentials or an admitted agent grant.
