@@ -213,6 +213,19 @@ describe("real plan-mode /store responses conform to the OpenAPI response schema
     expectConforms(res.json, "StoreStructuredResponse");
   });
 
+  it("structured relationship plan reports an unconfirmed outcome", async () => {
+    const res = await callHttp(offline.base, "/store", {
+      idempotency_key: `plan-contract-relationships-${randomUUID()}`,
+      entities: [{ entity_type: "plan_mode_test_note", title: `plan contract ${randomUUID()}` }],
+      relationships: [{ relationship_type: "REFERS_TO", source_index: 0, target_index: 0 }],
+      commit: false,
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.relationships_refused).toEqual([]);
+    expect(res.json.complete).toBe(false);
+    expectConforms(res.json, "StoreStructuredResponse");
+  });
+
   it("combined entities + file (commit:false) conforms to StoreResponse", async () => {
     const res = await callHttp(offline.base, "/store", {
       idempotency_key: `plan-contract-combined-${randomUUID()}`,

@@ -4634,8 +4634,8 @@ export interface components {
     StoreResponse: {
       /**
        * @description Present when a combined request carried `relationships`; false if
-       *     any requested relationship was refused or an older idempotency
-       *     replay has no recorded outcome.
+       *     any requested relationship was refused, the request was a plan
+       *     (`commit: false`), or an older idempotency replay has no recorded outcome.
        */
       complete?: boolean;
       /**
@@ -4768,8 +4768,9 @@ export interface components {
     StoreStructuredResponse: {
       /**
        * @description Present when the request carried `relationships`. False if any
-       *     requested relationship was refused or an older idempotency replay
-       *     has no recorded relationship outcome; true when all were written.
+       *     requested relationship was refused, the request was a plan
+       *     (`commit: false`), or an older idempotency replay has no recorded outcome;
+       *     true when all were written.
        *     `success` continues to report the store operation's existing status.
        */
       complete?: boolean;
@@ -4914,8 +4915,7 @@ export interface components {
        *     empty array when all requested relationships were written. On an
        *     older idempotency replay without a recorded outcome, the array is
        *     empty and `complete` is false; the outcome must be verified by a
-       *     graph read. An endpoint that
-       *     does not exist and one owned by another user are both reported as
+       *     graph read. An endpoint that does not exist and one owned by another user are both reported as
        *     `RELATIONSHIP_ENDPOINT_NOT_FOUND` with the same reason.
        */
       relationships_refused?: components["schemas"]["RelationshipRefusal"][];
@@ -5124,6 +5124,16 @@ export interface components {
       commit?: boolean;
     };
     StoreUnstructuredResponse: {
+      /**
+       * @description Present when a file-only store carried `relationships`; false when
+       *     an edge could not be attempted because no structured entities were supplied.
+       */
+      complete?: boolean;
+      /**
+       * @description Requested edges a file-only store could not attempt. Present when
+       *     the request carried `relationships`, including an empty array.
+       */
+      relationships_refused?: components["schemas"]["RelationshipRefusal"][];
       /**
        * @description Id of the persisted source row. `null` when the request ran in
        *     plan/dry-run mode (`commit: false`): nothing was persisted, so

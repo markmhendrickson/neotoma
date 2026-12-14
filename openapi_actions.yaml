@@ -710,6 +710,13 @@ components:
     StoreUnstructuredResponse:
       type: object
       properties:
+        complete:
+          type: boolean
+        relationships_refused:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
         source_id:
           type: string
         content_hash:

@@ -45,9 +45,7 @@ export function storeRelationshipResponseFields(
   relationships: readonly StoreRelationshipRequest[] | undefined,
   refused: readonly StoreRelationshipRefused[],
   outcomeKnown = true
-):
-  | { relationships_refused: StoreRelationshipRefused[]; complete: boolean }
-  | Record<string, never> {
+): Record<string, unknown> {
   if (relationships === undefined) return {};
   return { relationships_refused: [...refused], complete: outcomeKnown && refused.length === 0 };
 }
@@ -79,6 +77,21 @@ function base(
     ...(typeof rel.source_index === "number" ? { source_index: rel.source_index } : {}),
     ...(typeof rel.target_index === "number" ? { target_index: rel.target_index } : {}),
   };
+}
+
+/** A file-only store cannot resolve the relationship leg against structured entities. */
+export function unattemptedStoreRelationshipResponseFields(
+  relationships: readonly StoreRelationshipRequest[] | undefined
+): Record<string, unknown> {
+  if (relationships === undefined) return {};
+  return storeRelationshipResponseFields(
+    relationships,
+    relationships.map((rel, index) => ({
+      ...base(index, rel, rel.source_entity_id, rel.target_entity_id),
+      code: RELATIONSHIP_NOT_CREATED,
+      reason: "File-only store does not create requested relationships; supply entities to store or use create_relationships.",
+    }))
+  );
 }
 
 /** A relationship whose source or target reference did not resolve to an id. */

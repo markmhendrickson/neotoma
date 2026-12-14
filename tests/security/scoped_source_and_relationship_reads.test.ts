@@ -760,6 +760,20 @@ describe("scoped source, file-URL and relationship reads", () => {
       expect(response.structured.complete).toBe(false);
     });
 
+    it("reports relationships a file-only MCP store could not attempt", async () => {
+      actAs(bob.userId);
+      const response = parse(await (server as any).store({
+        idempotency_key: `${PREFIX}_file_only_${randomUUID()}`,
+        file_content: Buffer.from("synthetic attachment").toString("base64"),
+        mime_type: "text/plain",
+        relationships: [{ relationship_type: "REFERS_TO", source_entity_id: bobEnt, target_entity_id: aliceEnt }],
+      }));
+      expect(response.relationships_refused).toMatchObject([
+        { relationship_index: 0, code: "RELATIONSHIP_NOT_CREATED" },
+      ]);
+      expect(response.complete).toBe(false);
+    });
+
     it("interpretation store with a refused relationship still stores the entity and the other relationships", async () => {
       actAs(bob.userId);
       const response = parse(
@@ -1064,6 +1078,20 @@ describe("scoped source, file-URL and relationship reads", () => {
         expect(json.complete).toBe(false);
         expect(json.structured.relationships_refused).toEqual(json.relationships_refused);
         expect(json.structured.complete).toBe(false);
+      });
+
+      it("POST /store reports relationships a file-only call could not attempt", async () => {
+        const { status, json } = await post("/store", {
+          idempotency_key: `${PREFIX}_http_file_only_${randomUUID()}`,
+          file_content: Buffer.from("synthetic attachment").toString("base64"),
+          mime_type: "text/plain",
+          relationships: [{ relationship_type: "REFERS_TO", source_entity_id: httpDevEnt, target_entity_id: httpAliceEnt }],
+        });
+        expect(status).toBe(200);
+        expect(json.relationships_refused).toMatchObject([
+          { relationship_index: 0, code: "RELATIONSHIP_NOT_CREATED" },
+        ]);
+        expect(json.complete).toBe(false);
       });
 
       it("POST /interpretations/create reports created and refused relationships, same shape as store", async () => {

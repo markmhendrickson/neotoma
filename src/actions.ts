@@ -55,6 +55,7 @@ import {
   invalidEntityIdRelationshipRefusal,
   relationshipRefusalFromError,
   storeRelationshipResponseFields,
+  unattemptedStoreRelationshipResponseFields,
   unresolvedRelationshipRefusal,
   type StoreRelationshipCreated,
   type StoreRelationshipRefused,
@@ -10184,7 +10185,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       hasInterpretation: Boolean(interpretation),
       hasIdempotencyKey: Boolean(idempotencyKey),
     }),
-    ...storeRelationshipResponseFields(relationships, relationshipsRefused),
+    ...storeRelationshipResponseFields(relationships, relationshipsRefused, commit),
     ...(aggregatedWarnings.length > 0 ? { warnings: aggregatedWarnings } : {}),
     ...(schemaStoreWarnings.length > 0 ? { store_warnings: schemaStoreWarnings } : {}),
     ...(unknownFieldNames.length > 0
@@ -10568,7 +10569,10 @@ async function handleStorePost(
     if (structuredResult) {
       return res.json(structuredResult);
     }
-    return res.status(200).json(unstructuredResult);
+    return res.status(200).json({
+      ...unstructuredResult,
+      ...unattemptedStoreRelationshipResponseFields(parsed.data.relationships),
+    });
   } catch (error) {
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);

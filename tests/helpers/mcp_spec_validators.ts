@@ -105,6 +105,8 @@ export function validateStoreStructuredResponse(response: any): asserts response
  * Validate store response for unstructured data (MCP_SPEC.md section 3.1)
  */
 export interface StoreUnstructuredResponse {
+  complete?: boolean;
+  relationships_refused?: Array<Record<string, unknown>>;
   source_id: string;
   content_hash: string;
   file_size?: number;
@@ -118,6 +120,11 @@ export interface StoreUnstructuredResponse {
 
 export function validateStoreUnstructuredResponse(response: any): asserts response is StoreUnstructuredResponse {
   expect(response).toBeDefined();
+  if (response.complete !== undefined) {
+    expect(typeof response.complete).toBe("boolean");
+    expect(Array.isArray(response.relationships_refused)).toBe(true);
+    if (response.complete) expect(response.relationships_refused).toEqual([]);
+  }
   expect(response.source_id).toBeDefined();
   expect(typeof response.source_id).toBe("string");
   

@@ -28,6 +28,7 @@
  * immutability of observations or of the stored bytes.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import { db } from "../db.js";
 import { logger } from "../utils/logger.js";
 import type { StoreRelationshipRefused } from "./store_relationships.js";
@@ -155,8 +156,7 @@ export async function markStoreWriteComplete(
   }
   if (
     relationshipRefusals !== undefined &&
-    JSON.stringify(readStoreRelationshipRefusals(after?.provenance)) !==
-      JSON.stringify(relationshipRefusals)
+    !isDeepStrictEqual(readStoreRelationshipRefusals(after?.provenance), relationshipRefusals)
   ) {
     throw new Error(`Store relationship outcome did not persist for source ${sourceId}`);
   }

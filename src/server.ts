@@ -138,6 +138,7 @@ import { OwnedEntityNotFoundError, SOURCES_STORAGE_BUCKET } from "./services/sco
 import {
   relationshipRefusalFromError,
   storeRelationshipResponseFields,
+  unattemptedStoreRelationshipResponseFields,
   unresolvedRelationshipRefusal,
   type StoreRelationshipCreated,
   type StoreRelationshipRefused,
@@ -6388,6 +6389,7 @@ export class NeotomaServer {
         return this.buildTextResponse({
           commit: false,
           overflowed: false,
+          ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
         });
       }
       // Agent grants: overflow intake is a store into the sink, judged on the
@@ -6400,7 +6402,10 @@ export class NeotomaServer {
       );
       const { writeToOverflowSink } = await import("./services/overflow_sink.js");
       const result = writeToOverflowSink(args, parsed.intake.reason);
-      return this.buildTextResponse(result);
+      return this.buildTextResponse({
+        ...result,
+        ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
+      });
     }
 
     const userId = this.getAuthenticatedUserId(parsed.user_id);
@@ -6553,7 +6558,7 @@ export class NeotomaServer {
           parsed.source_priority,
           idempotencyKey,
           parsed.original_filename,
-          undefined,
+          parsed.relationships,
           {
             commit: parsed.commit !== false,
             observationSource: parsed.observation_source,
@@ -6587,6 +6592,7 @@ export class NeotomaServer {
           storage_mode: "reference",
           path: parsed.file_path,
           mime_type: resolvedMimeType,
+          ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
         });
       }
       {
@@ -6658,7 +6664,10 @@ export class NeotomaServer {
         ];
       }
 
-      return this.buildTextResponse(refResponse);
+      return this.buildTextResponse({
+        ...refResponse,
+        ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
+      });
     }
     // --- End by-reference storage path ---
 
@@ -6680,6 +6689,7 @@ export class NeotomaServer {
         deduplicated: false,
         entities_created: 0,
         observations_created: 0,
+        ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
       });
     }
 
@@ -6756,7 +6766,10 @@ export class NeotomaServer {
     result.related_entities = entities;
     result.related_relationships = relatedData.relationships;
 
-    return this.buildTextResponse(result);
+    return this.buildTextResponse({
+      ...result,
+      ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
+    });
   }
 
   // Helper method to get entity IDs from a source_id
@@ -7254,7 +7267,7 @@ export class NeotomaServer {
         unknown_fields: [],
         related_entities: [],
         related_relationships: [],
-        ...storeRelationshipResponseFields(relationships, []),
+        ...storeRelationshipResponseFields(relationships, [], false),
       });
     }
 
