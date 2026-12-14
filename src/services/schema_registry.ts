@@ -2015,9 +2015,10 @@ export class SchemaRegistryService {
     }
     if (
       preserved.date_only_identity_digest &&
-      !preserved.canonical_name_fields?.some((rule) =>
-        typeof rule !== "string" &&
-        rule.composite.at(-1) === preserved.date_only_identity_digest?.date_field
+      !preserved.canonical_name_fields?.some(
+        (rule) =>
+          typeof rule !== "string" &&
+          rule.composite.at(-1) === preserved.date_only_identity_digest?.date_field
       )
     ) {
       delete preserved.date_only_identity_digest;
@@ -3182,8 +3183,8 @@ export class SchemaRegistryService {
         definition.fields[rule.date_field]?.type !== "date" ||
         typeof rule.content_field !== "string" ||
         definition.fields[rule.content_field]?.type !== "string" ||
-        !definition.canonical_name_fields?.some((entry) =>
-          typeof entry !== "string" && entry.composite.at(-1) === rule.date_field
+        !definition.canonical_name_fields?.some(
+          (entry) => typeof entry !== "string" && entry.composite.at(-1) === rule.date_field
         )
       ) {
         throw new Error(

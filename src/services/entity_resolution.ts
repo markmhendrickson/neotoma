@@ -462,8 +462,10 @@ function tryComposite(
 function deriveCanonicalNameFromSchemaRules(
   entityType: string,
   fields: Record<string, unknown>,
-  schema?: Pick<SchemaDefinition, "canonical_name_fields"> &
-    Partial<Pick<SchemaDefinition, "date_only_identity_digest">> | null
+  schema?:
+    | (Pick<SchemaDefinition, "canonical_name_fields"> &
+        Partial<Pick<SchemaDefinition, "date_only_identity_digest">>)
+    | null
 ): CanonicalNameDerivation | null {
   const rules = schema?.canonical_name_fields;
   if (!rules || rules.length === 0) return null;
@@ -531,8 +533,10 @@ function deriveCanonicalNameFromSchemaRules(
 export function deriveCanonicalNameFromFieldsWithTrace(
   entityType: string,
   fields: Record<string, unknown>,
-  schema?: Pick<SchemaDefinition, "canonical_name_fields" | "canonical_name_strict"> &
-    Partial<Pick<SchemaDefinition, "date_only_identity_digest">> | null
+  schema?:
+    | (Pick<SchemaDefinition, "canonical_name_fields" | "canonical_name_strict"> &
+        Partial<Pick<SchemaDefinition, "date_only_identity_digest">>)
+    | null
 ): CanonicalNameDerivation {
   const schemaDerivation = deriveCanonicalNameFromSchemaRules(entityType, fields, schema);
   if (schemaDerivation) return schemaDerivation;
