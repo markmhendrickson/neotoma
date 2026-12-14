@@ -12,10 +12,11 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 
 import yaml from "js-yaml";
 import { describe, expect, it } from "vitest";
+
+import { gitSync } from "../helpers/git_env";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
@@ -53,7 +54,7 @@ function looksLikePath(token: string): boolean {
 }
 
 function trackedBasenames(): Set<string> {
-  const files = execFileSync("git", ["ls-files"], { cwd: REPO_ROOT, encoding: "utf8" })
+  const files = gitSync(["ls-files"], { cwd: REPO_ROOT })
     .split("\n")
     .filter(Boolean);
   return new Set(files.map((file) => path.basename(file)));
