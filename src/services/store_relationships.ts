@@ -40,6 +40,15 @@ export interface StoreRelationshipRefused {
   hint?: string;
 }
 
+/** A relationship leg reports its outcome even when every requested edge lands. */
+export function storeRelationshipResponseFields(
+  relationships: readonly StoreRelationshipRequest[] | undefined,
+  refused: readonly StoreRelationshipRefused[]
+): { relationships_refused: StoreRelationshipRefused[]; complete: boolean } | Record<string, never> {
+  if (relationships === undefined) return {};
+  return { relationships_refused: [...refused], complete: refused.length === 0 };
+}
+
 export const RELATIONSHIP_ENDPOINT_NOT_FOUND = "RELATIONSHIP_ENDPOINT_NOT_FOUND";
 export const RELATIONSHIP_REFERENCE_UNRESOLVED = "RELATIONSHIP_REFERENCE_UNRESOLVED";
 export const RELATIONSHIP_INVALID_ENTITY_ID = "RELATIONSHIP_INVALID_ENTITY_ID";

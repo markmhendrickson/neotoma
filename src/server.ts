@@ -137,6 +137,7 @@ import {
 import { OwnedEntityNotFoundError, SOURCES_STORAGE_BUCKET } from "./services/scoped_reads.js";
 import {
   relationshipRefusalFromError,
+  storeRelationshipResponseFields,
   unresolvedRelationshipRefusal,
   type StoreRelationshipCreated,
   type StoreRelationshipRefused,
@@ -6533,6 +6534,12 @@ export class NeotomaServer {
       return this.buildTextResponse({
         structured: structuredResponsePayload,
         unstructured: unstructuredPayload,
+        ...(parsed.relationships !== undefined
+          ? {
+              relationships_refused: structuredResponsePayload?.relationships_refused,
+              complete: structuredResponsePayload?.complete,
+            }
+          : {}),
       });
     }
 
@@ -7247,6 +7254,7 @@ export class NeotomaServer {
         unknown_fields: [],
         related_entities: [],
         related_relationships: [],
+        ...storeRelationshipResponseFields(relationships, []),
       });
     }
 
@@ -7472,6 +7480,12 @@ export class NeotomaServer {
           unknown_fields: replayUnknownFieldNames,
           related_entities: relatedData.entities,
           related_relationships: relatedData.relationships,
+          ...storeRelationshipResponseFields(
+            relationships,
+            (await import("./services/store_write_state.js")).readStoreRelationshipRefusals(
+              existingSource.provenance
+            ) ?? []
+          ),
         });
       }
     }
@@ -7621,7 +7635,11 @@ export class NeotomaServer {
       // a replay of this key knows the write finished (#2144).
       const { confirmStoreWriteComplete, storeWriteCompletionResponseFields } =
         await import("./services/store_write_state.js");
-      const storeWriteCompletion = await confirmStoreWriteComplete(storageResult.sourceId, userId);
+      const storeWriteCompletion = await confirmStoreWriteComplete(
+        storageResult.sourceId,
+        userId,
+        relationships === undefined ? undefined : interpretationRelationshipsRefused
+      );
 
       return this.buildTextResponse({
         source_id: storageResult.sourceId,
@@ -7640,13 +7658,11 @@ export class NeotomaServer {
           : {}),
         ...(result.hint ? { hint: result.hint } : {}),
         relationships_created: interpretationRelationshipsCreated,
+        ...storeRelationshipResponseFields(relationships, interpretationRelationshipsRefused),
         ...storeWriteCompletionResponseFields(storeWriteCompletion, {
           hasInterpretation: true,
           hasIdempotencyKey: Boolean(idempotencyKey),
         }),
-        ...(interpretationRelationshipsRefused.length > 0
-          ? { relationships_refused: interpretationRelationshipsRefused }
-          : {}),
       });
     }
 
@@ -8871,7 +8887,11 @@ export class NeotomaServer {
     // a replay of this key knows the write finished (#2144).
     const { confirmStoreWriteComplete, storeWriteCompletionResponseFields } =
       await import("./services/store_write_state.js");
-    const storeWriteCompletion = await confirmStoreWriteComplete(storageResult.sourceId, userId);
+    const storeWriteCompletion = await confirmStoreWriteComplete(
+      storageResult.sourceId,
+      userId,
+      relationships === undefined ? undefined : relationshipsRefused
+    );
 
     return this.buildTextResponse({
       source_id: storageResult.sourceId,
@@ -8911,11 +8931,11 @@ export class NeotomaServer {
       related_entities: relatedData.entities,
       related_relationships: relatedData.relationships,
       relationships_created: relationshipsCreated,
+      ...storeRelationshipResponseFields(relationships, relationshipsRefused),
       ...storeWriteCompletionResponseFields(storeWriteCompletion, {
         hasInterpretation: false,
         hasIdempotencyKey: Boolean(idempotencyKey),
       }),
-      ...(relationshipsRefused.length > 0 ? { relationships_refused: relationshipsRefused } : {}),
       ...(schemaStoreWarnings.length > 0 ? { store_warnings: schemaStoreWarnings } : {}),
     });
   }

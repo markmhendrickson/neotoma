@@ -30,6 +30,7 @@
 
 import { db } from "../db.js";
 import { logger } from "../utils/logger.js";
+import type { StoreRelationshipRefused } from "./store_relationships.js";
 import {
   currentDbAbortSignal,
   detachDbAbortSignal,
@@ -51,6 +52,17 @@ export function readStoreWriteState(provenance: unknown): StoreWriteState | unde
   if (!marker || typeof marker !== "object") return undefined;
   const state = (marker as { state?: unknown }).state;
   return state === "in_progress" || state === "complete" ? state : undefined;
+}
+
+/** Refusals retained with the existing completion marker for exact-key replays. */
+export function readStoreRelationshipRefusals(
+  provenance: unknown
+): StoreRelationshipRefused[] | undefined {
+  if (!provenance || typeof provenance !== "object") return undefined;
+  const marker = (provenance as Record<string, unknown>)[STORE_WRITE_PROVENANCE_KEY];
+  if (!marker || typeof marker !== "object") return undefined;
+  const refusals = (marker as { relationships_refused?: unknown }).relationships_refused;
+  return Array.isArray(refusals) ? (refusals as StoreRelationshipRefused[]) : undefined;
 }
 
 /**
@@ -88,7 +100,11 @@ export function legacyWriteLooksIncomplete(params: {
  * is stored. A same-key replay finishes the marker idempotently (observation
  * ids are deterministic), except for a store that carries an interpretation.
  */
-export async function markStoreWriteComplete(sourceId: string, userId: string): Promise<void> {
+export async function markStoreWriteComplete(
+  sourceId: string,
+  userId: string,
+  relationshipRefusals?: readonly StoreRelationshipRefused[]
+): Promise<void> {
   const { data: row, error: readError } = await db
     .from("sources")
     .select("provenance")
@@ -115,6 +131,9 @@ export async function markStoreWriteComplete(sourceId: string, userId: string): 
         [STORE_WRITE_PROVENANCE_KEY]: {
           state: "complete",
           completed_at: new Date().toISOString(),
+          ...(relationshipRefusals !== undefined
+            ? { relationships_refused: relationshipRefusals }
+            : {}),
         },
       },
     })
@@ -133,6 +152,13 @@ export async function markStoreWriteComplete(sourceId: string, userId: string): 
     .maybeSingle();
   if (readStoreWriteState(after?.provenance) !== "complete") {
     throw new Error(`Store write completion marker did not persist for source ${sourceId}`);
+  }
+  if (
+    relationshipRefusals !== undefined &&
+    JSON.stringify(readStoreRelationshipRefusals(after?.provenance)) !==
+      JSON.stringify(relationshipRefusals)
+  ) {
+    throw new Error(`Store relationship outcome did not persist for source ${sourceId}`);
   }
 }
 
@@ -157,10 +183,11 @@ export type StoreWriteCompletion = { state: "complete" } | { state: "unconfirmed
  */
 export async function confirmStoreWriteComplete(
   sourceId: string,
-  userId: string
+  userId: string,
+  relationshipRefusals?: readonly StoreRelationshipRefused[]
 ): Promise<StoreWriteCompletion> {
   try {
-    await markStoreWriteComplete(sourceId, userId);
+    await markStoreWriteComplete(sourceId, userId, relationshipRefusals);
     return { state: "complete" };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

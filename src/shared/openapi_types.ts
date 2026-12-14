@@ -4632,6 +4632,16 @@ export interface components {
       source_peer_id?: string;
     };
     StoreResponse: {
+      /**
+       * @description Present when a combined request carried `relationships`; false if
+       *     any requested relationship was refused.
+       */
+      complete?: boolean;
+      /**
+       * @description Refusals from the structured leg of a combined store, including
+       *     an empty array when all requested relationships were written.
+       */
+      relationships_refused?: components["schemas"]["RelationshipRefusal"][];
       structured?: components["schemas"]["StoreStructuredResponse"];
       unstructured?: components["schemas"]["StoreUnstructuredResponse"];
     };
@@ -4755,6 +4765,12 @@ export interface components {
       private_storage_residue_possible?: boolean;
     };
     StoreStructuredResponse: {
+      /**
+       * @description Present when the request carried `relationships`. False if any
+       *     requested relationship was refused; true when all were written.
+       *     `success` continues to report the store operation's existing status.
+       */
+      complete?: boolean;
       operation_receipt?: components["schemas"]["ConditionalStoreReceipt"];
       /**
        * @description Current snapshot availability, separate from the retained original receipt.
@@ -4892,7 +4908,8 @@ export interface components {
       /**
        * @description Relationships from the request's `relationships` array that were
        *     not written. The entities in the call are still stored. Present
-       *     only when at least one relationship was refused. An endpoint that
+       *     whenever the store request carried `relationships`, including an
+       *     empty array when all requested relationships were written. An endpoint that
        *     does not exist and one owned by another user are both reported as
        *     `RELATIONSHIP_ENDPOINT_NOT_FOUND` with the same reason.
        */

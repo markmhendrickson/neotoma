@@ -681,10 +681,12 @@ describe("scoped source, file-URL and relationship reads", () => {
     it("reports created and refused relationships, with the same refusal for another user's entity and a missing one", async () => {
       actAs(bob.userId);
       const missingId = entId();
+      const idempotencyKey = `${PREFIX}_store_${randomUUID()}`;
+      const title = `note ${randomUUID()}`;
       const response = parse(
         await (server as any).store({
-          idempotency_key: `${PREFIX}_store_${randomUUID()}`,
-          entities: [{ entity_type: noteType, title: `note ${randomUUID()}` }],
+          idempotency_key: idempotencyKey,
+          entities: [{ entity_type: noteType, title }],
           relationships: [
             { relationship_type: "REFERS_TO", source_index: 0, target_entity_id: bobEnt },
             { relationship_type: "REFERS_TO", source_index: 0, target_entity_id: aliceEnt },
@@ -702,6 +704,7 @@ describe("scoped source, file-URL and relationship reads", () => {
         },
       ]);
       const refused = response.relationships_refused;
+      expect(response.complete).toBe(false);
       expect(refused.map((r: any) => r.relationship_index)).toEqual([1, 2]);
       const [foreign, missing] = refused;
       expect(foreign.code).toBe("RELATIONSHIP_ENDPOINT_NOT_FOUND");
@@ -710,6 +713,36 @@ describe("scoped source, file-URL and relationship reads", () => {
       const { relationship_index: _mi, target_entity_id: _mt, ...missingRest } = missing;
       expect(foreignRest).toEqual(missingRest);
       expect(JSON.stringify(response)).not.toContain("alice-only-value");
+
+      const replay = parse(await (server as any).store({
+        idempotency_key: idempotencyKey,
+        entities: [{ entity_type: noteType, title }],
+        relationships: [
+          { relationship_type: "REFERS_TO", source_index: 0, target_entity_id: bobEnt },
+          { relationship_type: "REFERS_TO", source_index: 0, target_entity_id: aliceEnt },
+          { relationship_type: "REFERS_TO", source_index: 0, target_entity_id: missingId },
+        ],
+      }));
+      expect(replay.relationships_refused).toEqual(refused);
+      expect(replay.complete).toBe(false);
+    });
+
+    it("reports complete relationship writes and leaves a relationship-free response unchanged", async () => {
+      actAs(bob.userId);
+      const withEdges = parse(await (server as any).store({
+        idempotency_key: `${PREFIX}_all_edges_${randomUUID()}`,
+        entities: [{ entity_type: noteType, title: `all edges ${randomUUID()}` }],
+        relationships: [{ relationship_type: "REFERS_TO", source_index: 0, target_entity_id: bobEnt }],
+      }));
+      expect(withEdges.relationships_refused).toEqual([]);
+      expect(withEdges.complete).toBe(true);
+
+      const withoutEdges = parse(await (server as any).store({
+        idempotency_key: `${PREFIX}_no_edges_${randomUUID()}`,
+        entities: [{ entity_type: noteType, title: `no edges ${randomUUID()}` }],
+      }));
+      expect(withoutEdges).not.toHaveProperty("relationships_refused");
+      expect(withoutEdges).not.toHaveProperty("complete");
     });
 
     it("interpretation store with a refused relationship still stores the entity and the other relationships", async () => {
@@ -974,10 +1007,32 @@ describe("scoped source, file-URL and relationship reads", () => {
           },
         ]);
         const refused = json.relationships_refused;
+        expect(json.complete).toBe(false);
         expect(refused.map((r: any) => r.relationship_index)).toEqual([1, 2]);
         expect(refused[0].code).toBe("RELATIONSHIP_ENDPOINT_NOT_FOUND");
         expect(refused[1].code).toBe("RELATIONSHIP_ENDPOINT_NOT_FOUND");
         expect(JSON.stringify(json)).not.toContain("alice-only-value");
+      });
+
+      it("POST /store reports an empty refusal list when every edge lands", async () => {
+        const { status, json } = await post("/store", {
+          idempotency_key: `${PREFIX}_http_all_edges_${randomUUID()}`,
+          entities: [{ entity_type: noteType, title: `http all edges ${randomUUID()}` }],
+          relationships: [{ relationship_type: "REFERS_TO", source_index: 0, target_entity_id: httpDevEnt }],
+        });
+        expect(status).toBe(200);
+        createdNoteIds.push(json.entities[0].entity_id);
+        expect(json.relationships_refused).toEqual([]);
+        expect(json.complete).toBe(true);
+
+        const noEdges = await post("/store", {
+          idempotency_key: `${PREFIX}_http_no_edges_${randomUUID()}`,
+          entities: [{ entity_type: noteType, title: `http no edges ${randomUUID()}` }],
+        });
+        expect(noEdges.status).toBe(200);
+        createdNoteIds.push(noEdges.json.entities[0].entity_id);
+        expect(noEdges.json).not.toHaveProperty("relationships_refused");
+        expect(noEdges.json).not.toHaveProperty("complete");
       });
 
       it("POST /interpretations/create reports created and refused relationships, same shape as store", async () => {

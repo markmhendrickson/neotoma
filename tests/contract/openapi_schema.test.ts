@@ -331,12 +331,18 @@ describe("OpenAPI tool schemas", () => {
         schemas?: Record<
           string,
           {
-            properties?: Record<string, { items?: Record<string, unknown> }>;
+            properties?: Record<string, { type?: string; items?: Record<string, unknown> }>;
           }
         >;
       };
     };
     const schemas = rawSpec.components?.schemas ?? {};
+
+    it("StoreStructuredResponse declares the relationship completion flag", () => {
+      const props = schemas.StoreStructuredResponse?.properties;
+      expect(props?.complete).toMatchObject({ type: "boolean" });
+      expect(props?.relationships_refused?.type).toBe("array");
+    });
 
     it.each(["StoreStructuredResponse", "CreateInterpretationResponse"])(
       "%s declares relationships_created and relationships_refused",

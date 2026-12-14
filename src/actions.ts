@@ -54,6 +54,7 @@ import { OwnedEntityNotFoundError, SOURCES_STORAGE_BUCKET } from "./services/sco
 import {
   invalidEntityIdRelationshipRefusal,
   relationshipRefusalFromError,
+  storeRelationshipResponseFields,
   unresolvedRelationshipRefusal,
   type StoreRelationshipCreated,
   type StoreRelationshipRefused,
@@ -8868,6 +8869,12 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       entities_created: 0,
       observations_created: existingEntities.length,
       entities: existingEntities,
+      ...storeRelationshipResponseFields(
+        relationships,
+        (await import("./services/store_write_state.js")).readStoreRelationshipRefusals(
+          existingSource.provenance
+        ) ?? []
+      ),
     };
   }
 
@@ -9730,7 +9737,11 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
   let storeWriteCompletion: StoreWriteCompletion = { state: "complete" };
   if (commit && storageResult) {
     const { confirmStoreWriteComplete } = await import("./services/store_write_state.js");
-    storeWriteCompletion = await confirmStoreWriteComplete(storageResult.sourceId, userId);
+    storeWriteCompletion = await confirmStoreWriteComplete(
+      storageResult.sourceId,
+      userId,
+      relationships === undefined ? undefined : relationshipsRefused
+    );
   }
 
   // R3: aggregate non-fatal resolver warnings across the batch so callers
@@ -10170,7 +10181,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       hasInterpretation: Boolean(interpretation),
       hasIdempotencyKey: Boolean(idempotencyKey),
     }),
-    ...(relationshipsRefused.length > 0 ? { relationships_refused: relationshipsRefused } : {}),
+    ...storeRelationshipResponseFields(relationships, relationshipsRefused),
     ...(aggregatedWarnings.length > 0 ? { warnings: aggregatedWarnings } : {}),
     ...(schemaStoreWarnings.length > 0 ? { store_warnings: schemaStoreWarnings } : {}),
     ...(unknownFieldNames.length > 0
@@ -10543,6 +10554,12 @@ async function handleStorePost(
       return res.json({
         structured: structuredResult,
         unstructured: unstructuredResult,
+        ...(parsed.data.relationships !== undefined
+          ? {
+              relationships_refused: structuredResult.relationships_refused,
+              complete: structuredResult.complete,
+            }
+          : {}),
       });
     }
     if (structuredResult) {
