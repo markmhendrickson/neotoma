@@ -317,6 +317,15 @@ export function entityIdTenantSalt(userId?: string | null): string | undefined {
   return enabled ? userId : undefined;
 }
 
+/** Recognize a URL in either a field value or its schema-prefixed identity. */
+function isUrlIdentityValue(entityType: string, raw: string): boolean {
+  const value = raw.trim();
+  const fieldValue = value.startsWith(`${entityType}:`)
+    ? value.slice(entityType.length + 1)
+    : value;
+  return /^https?:\/\//i.test(fieldValue);
+}
+
 /**
  * Normalize entity value for consistent resolution (entity ID hashing).
  *
@@ -353,7 +362,10 @@ export function normalizeEntityValue(entityType: string, raw: string): string {
       .trim();
   }
 
-  if (entityType === "person" || entityType === "contact") {
+  if (
+    (entityType === "person" || entityType === "contact") &&
+    !isUrlIdentityValue(entityType, raw)
+  ) {
     normalized = normalized.replace(/\b(mr|mrs|ms|dr|prof|sir|jr|sr|ii|iii|iv)\.?\b/gi, "").trim();
   }
 
@@ -390,7 +402,10 @@ export function formatCanonicalNameForStorage(entityType: string, raw: string): 
       .trim();
   }
 
-  if (entityType === "person" || entityType === "contact") {
+  if (
+    (entityType === "person" || entityType === "contact") &&
+    !isUrlIdentityValue(entityType, raw)
+  ) {
     s = s.replace(/\b(mr|mrs|ms|dr|prof|sir|jr|sr|ii|iii|iv)\.?\b/gi, "").trim();
   }
 
@@ -464,10 +479,12 @@ function deriveCanonicalNameFromSchemaRules(
     if (typeof rule === "string") {
       const v = fields[rule];
       if (v == null || String(v).trim() === "") continue;
-      const canonical = formatCanonicalNameForStorage(
-        entityType,
-        `${entityType}:${String(v).trim()}`
-      );
+      const fieldValue = String(v).trim();
+      // Check the schema value before adding the type prefix: URL path tokens
+      // such as /Dr/ are locators, not person honorifics.
+      const canonical = isUrlIdentityValue(entityType, fieldValue)
+        ? `${entityType}:${fieldValue}`
+        : formatCanonicalNameForStorage(entityType, `${entityType}:${fieldValue}`);
       return {
         canonicalName: canonical,
         path: [`schema:canonical_name_fields:${rule}`],

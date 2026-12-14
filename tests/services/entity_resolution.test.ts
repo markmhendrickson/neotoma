@@ -106,6 +106,15 @@ describe("Entity Resolution Service", () => {
   });
 
   describe("normalizeEntityValue", () => {
+    it("keeps title-like tokens in URL contact identities", () => {
+      for (const entityType of ["person", "contact"]) {
+        const dr = `${entityType}:https://example.test/Dr/profile`;
+        const mr = `${entityType}:https://example.test/Mr/profile`;
+        expect(normalizeEntityValue(entityType, dr)).toBe(dr.toLowerCase());
+        expect(formatCanonicalNameForStorage(entityType, dr)).toBe(dr);
+        expect(generateEntityId(entityType, dr)).not.toBe(generateEntityId(entityType, mr));
+      }
+    });
     describe("Company normalization", () => {
       it("should remove Inc suffix", () => {
         expect(normalizeEntityValue("company", "Acme Inc")).toBe("acme");

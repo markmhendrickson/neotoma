@@ -12,6 +12,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { NeotomaServer } from "../../src/server.js";
+import { db } from "../../src/db.js";
 import { cleanupEntityType } from "../helpers/cleanup_helpers.js";
 
 const TEST_USER_ID = "00000000-0000-0000-0000-000000000099";
@@ -47,7 +48,42 @@ describe("store response: prefix_duplicate_candidates", () => {
 
   afterAll(async () => {
     await cleanupEntityType("contact", TEST_USER_ID);
+    await cleanupEntityType("person", TEST_USER_ID);
   });
+
+  it.each(["person", "contact"])(
+    "keeps title-like URL tokens in stored %s names and distinct ids",
+    async (entityType) => {
+      const storeAs = server as unknown as {
+        store: (params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>;
+      };
+      const urls = ["https://example.test/Dr/profile", "https://example.test/Mr/profile"];
+      const ids: string[] = [];
+
+      for (const [index, url] of urls.entries()) {
+        const result = await storeAs.store({
+          user_id: TEST_USER_ID,
+          idempotency_key: `url-name-${entityType}-${index}`,
+          commit: true,
+          entities: [{ entity_type: entityType, name: url, schema_version: "1.0" }],
+        });
+        const response = JSON.parse(result.content[0].text) as StoreResponse;
+        expect(response.error).toBeUndefined();
+        expect(response.entities).toHaveLength(1);
+        const entityId = response.entities![0].entity_id!;
+        ids.push(entityId);
+        const { data: stored, error } = await db
+          .from("entities")
+          .select("canonical_name")
+          .eq("id", entityId)
+          .single();
+        expect(error).toBeNull();
+        expect(stored?.canonical_name).toBe(`${entityType}:${url}`);
+      }
+
+      expect(ids[0]).not.toBe(ids[1]);
+    }
+  );
 
   it("surfaces prefix_duplicate_candidates when a single-token name prefixes an existing multi-token contact", async () => {
     const storeAs = server as unknown as {
