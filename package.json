@@ -34,6 +34,7 @@
     "build:inspector:watch-target:prod": "npm run build:inspector:prod-target",
     "prebuild:ui": "tsx scripts/repo_info.ts && tsx scripts/mdx_site_route_inventory.ts && tsx scripts/mdx_site_docs_audit.ts && tsx scripts/mdx_site_translation_audit.ts && tsx scripts/validate_mdx_site_pages.ts",
     "build:ui": "vite build --config vite.config.ts",
+    "check:site-published-version": "tsx scripts/check_site_published_version.ts",
     "prewatch:ui": "tsx scripts/repo_info.ts && tsx scripts/mdx_site_route_inventory.ts && tsx scripts/mdx_site_docs_audit.ts && tsx scripts/mdx_site_translation_audit.ts && tsx scripts/validate_mdx_site_pages.ts",
     "start:mcp": "node dist/index.js",
     "start:mcp:dev-shim": "node dist/mcp_dev_shim.js",
