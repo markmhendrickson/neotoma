@@ -35,6 +35,7 @@ async function registerSchema(extra: Record<string, unknown> = {}): Promise<void
     schema_definition: {
       fields: {
         title: { type: "string", required: false },
+        external_id: { type: "string", required: false },
         score: { type: "number", required: false, constraints: { min: 0, max: 10 } },
       },
       identity_opt_out: "heuristic_canonical_name",
@@ -182,7 +183,13 @@ describe("store: a refused save of a new record leaves no entity row", () => {
 
   it("two colliding new records of a name_collision_policy: reject type are refused and no row is created", async () => {
     entityType = "refusal_no_row_reject_" + randomUUID().replace(/-/g, "").slice(0, 12);
-    await registerSchema({ name_collision_policy: "reject" });
+    // A reject policy needs declared identity fields. The payloads omit the one
+    // declared here, so identity falls back to the title heuristic the policy refuses.
+    await registerSchema({
+      name_collision_policy: "reject",
+      identity_opt_out: undefined,
+      canonical_name_fields: ["external_id"],
+    });
     const title = `colliding ${randomUUID()}`;
 
     await expect(

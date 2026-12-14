@@ -249,6 +249,11 @@ jobs:
       - name: Run entity-query read-latency regressions (#2266)
         run: npx vitest run --no-file-parallelism tests/integration/entity_query_deleted_count.test.ts
 
+      # Refused structured stores: a refusal must leave no entity row. Same gap
+      # as above, these live under tests/integration, which test:unit excludes.
+      - name: Run refused-store regressions
+        run: npx vitest run --no-file-parallelism tests/integration/store_refusal_leaves_no_entity_row.test.ts tests/integration/store_conversation_message_role_conflict.test.ts
+
       # #2792 current-state reads vs observation-history length. The benchmark
       # seeds equal entity counts with 1 vs 500 observations per entity and
       # fails if list, count certification or snapshot reads of the long type

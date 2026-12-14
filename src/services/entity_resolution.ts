@@ -1182,7 +1182,7 @@ function applyIdentityRefusals(
     entityType: string;
     entityId: string;
     canonicalName: string;
-    identityBasis: string;
+    identityBasis: IdentityBasis;
     identityRule: string;
   }
 ): ResolverWarning[] {
