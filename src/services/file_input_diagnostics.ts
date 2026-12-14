@@ -119,7 +119,7 @@ export function buildFilePathServerLocalError(filePath: string): FileInputError 
       `then pass the returned source_id to store() — or, for small files, inline them with ` +
       `file_content (base64) + mime_type.`,
     { file_path: filePath },
-    "Upload the file with POST /sources/upload and pass its source_id to store, or send file_content (base64) with mime_type."
+    "Send the file as file_content (base64) with mime_type, using the MCP store tool or POST /store."
   );
 }
 
