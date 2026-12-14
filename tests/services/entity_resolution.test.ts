@@ -280,6 +280,20 @@ describe("Entity Resolution Service", () => {
   });
 
   describe("formatCanonicalNameForStorage", () => {
+    it("keeps URL-shaped person and contact locators distinct through storage and hashing", () => {
+      const withTitle = "  HTTPS://Profiles.Example/Mr/Jane-Doe  ";
+      const withOtherTitle = "https://profiles.example/dr/jane-doe";
+      const expected = "https://profiles.example/mr/jane-doe";
+
+      for (const entityType of ["person", "contact"]) {
+        expect(normalizeEntityValue(entityType, withTitle)).toBe(expected);
+        expect(formatCanonicalNameForStorage(entityType, withTitle)).toBe(expected);
+        expect(generateEntityId(entityType, withTitle)).not.toBe(
+          generateEntityId(entityType, withOtherTitle),
+        );
+      }
+    });
+
     it("preserves email shape for contact identifiers (no hyphen stripping)", () => {
       expect(normalizeEntityValue("contact", "shared-user@example.com")).toBe(
         "shared-user@example.com",

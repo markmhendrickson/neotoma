@@ -327,6 +327,11 @@ export function entityIdTenantSalt(userId?: string | null): string | undefined {
 export function normalizeEntityValue(entityType: string, raw: string): string {
   let normalized = raw.trim().toLowerCase();
 
+  // Profile URLs are identity keys: title-like path segments must stay intact.
+  if ((entityType === "person" || entityType === "contact") && /^https?:\/\//.test(normalized)) {
+    return normalized;
+  }
+
   // Email addresses: keep local-part and domain intact for hashing and identifier
   // search (hyphens and dots in the local part must not become spaces).
   if (/\S+@\S+/.test(normalized)) {
@@ -376,6 +381,10 @@ export function normalizeEntityValue(entityType: string, raw: string): string {
 export function formatCanonicalNameForStorage(entityType: string, raw: string): string {
   let s = raw.trim();
   const probe = s.toLowerCase();
+
+  if ((entityType === "person" || entityType === "contact") && /^https?:\/\//.test(probe)) {
+    return probe;
+  }
   const isIdDerived = probe.startsWith("id:") || /^\w+:/.test(probe);
 
   if (/\S+@\S+/.test(probe)) {
