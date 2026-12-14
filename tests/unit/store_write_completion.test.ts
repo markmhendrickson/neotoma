@@ -24,14 +24,16 @@ describe("store relationship replay outcome", () => {
     const recorded = readStoreRelationshipRefusals({
       store_write: { state: "complete", relationships_refused: [refusal] },
     });
-    expect(storeRelationshipResponseFields(relationships, recorded ?? [], recorded !== undefined))
-      .toEqual({ relationships_refused: [refusal], complete: false });
+    expect(
+      storeRelationshipResponseFields(relationships, recorded ?? [], recorded !== undefined)
+    ).toEqual({ relationships_refused: [refusal], complete: false });
   });
 
   it("fails closed when an older completion marker has no outcome", () => {
     const recorded = readStoreRelationshipRefusals({ store_write: { state: "complete" } });
-    expect(storeRelationshipResponseFields(relationships, recorded ?? [], recorded !== undefined))
-      .toEqual({ relationships_refused: [], complete: false });
+    expect(
+      storeRelationshipResponseFields(relationships, recorded ?? [], recorded !== undefined)
+    ).toEqual({ relationships_refused: [], complete: false });
   });
 });
 
