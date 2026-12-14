@@ -710,10 +710,14 @@ export interface StoreRelationship {
 }
 
 export interface StoreResponse {
+  complete?: boolean;
+  relationships_refused?: Array<Record<string, unknown>>;
   source_id?: string;
   entities?: Array<{ entity_id: string; entity_type: string; observation_id?: string }>;
   structured?: {
     success: boolean;
+    complete?: boolean;
+    relationships_refused?: Array<Record<string, unknown>>;
     entities: Array<{ entity_id: string; entity_type: string; observation_id: string }>;
   };
   unstructured?: {

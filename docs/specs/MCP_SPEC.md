@@ -350,6 +350,8 @@ When both structured and unstructured inputs are present, the response includes 
 {
   structured: StoreStructuredResponse;
   unstructured: StoreUnstructuredResponse;
+  complete?: boolean;                // Present when relationships were supplied
+  relationships_refused?: RelationshipRefusal[]; // [] when all supplied edges landed
 }
 ```
 
@@ -714,6 +716,8 @@ See [`docs/subsystems/peer_sync.md`](../subsystems/peer_sync.md) for `source_pee
 {
   structured?: StoreStructuredResponse;
   unstructured?: StoreUnstructuredResponse;
+  complete?: boolean;                // False for refused edges or unknown legacy replay outcome
+  relationships_refused?: RelationshipRefusal[]; // Present when relationships were supplied
 }
 ```
 

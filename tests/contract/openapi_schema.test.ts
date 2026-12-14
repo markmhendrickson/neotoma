@@ -342,6 +342,9 @@ describe("OpenAPI tool schemas", () => {
       const props = schemas.StoreStructuredResponse?.properties;
       expect(props?.complete).toMatchObject({ type: "boolean" });
       expect(props?.relationships_refused?.type).toBe("array");
+      const combined = schemas.StoreResponse?.properties;
+      expect(combined?.complete).toMatchObject({ type: "boolean" });
+      expect(combined?.relationships_refused?.type).toBe("array");
     });
 
     it.each(["StoreStructuredResponse", "CreateInterpretationResponse"])(

@@ -43,10 +43,13 @@ export interface StoreRelationshipRefused {
 /** A relationship leg reports its outcome even when every requested edge lands. */
 export function storeRelationshipResponseFields(
   relationships: readonly StoreRelationshipRequest[] | undefined,
-  refused: readonly StoreRelationshipRefused[]
-): { relationships_refused: StoreRelationshipRefused[]; complete: boolean } | Record<string, never> {
+  refused: readonly StoreRelationshipRefused[],
+  outcomeKnown = true
+):
+  | { relationships_refused: StoreRelationshipRefused[]; complete: boolean }
+  | Record<string, never> {
   if (relationships === undefined) return {};
-  return { relationships_refused: [...refused], complete: refused.length === 0 };
+  return { relationships_refused: [...refused], complete: outcomeKnown && refused.length === 0 };
 }
 
 export const RELATIONSHIP_ENDPOINT_NOT_FOUND = "RELATIONSHIP_ENDPOINT_NOT_FOUND";

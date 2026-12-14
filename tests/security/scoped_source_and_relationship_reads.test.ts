@@ -745,6 +745,21 @@ describe("scoped source, file-URL and relationship reads", () => {
       expect(withoutEdges).not.toHaveProperty("complete");
     });
 
+    it("reports relationship completion at the top level of a combined MCP store", async () => {
+      actAs(bob.userId);
+      const response = parse(await (server as any).store({
+        idempotency_key: `${PREFIX}_combined_${randomUUID()}`,
+        file_content: Buffer.from("synthetic attachment").toString("base64"),
+        mime_type: "text/plain",
+        entities: [{ entity_type: noteType, title: `combined ${randomUUID()}` }],
+        relationships: [{ relationship_type: "REFERS_TO", source_index: 0, target_entity_id: aliceEnt }],
+      }));
+      expect(response.relationships_refused).toHaveLength(1);
+      expect(response.complete).toBe(false);
+      expect(response.structured.relationships_refused).toEqual(response.relationships_refused);
+      expect(response.structured.complete).toBe(false);
+    });
+
     it("interpretation store with a refused relationship still stores the entity and the other relationships", async () => {
       actAs(bob.userId);
       const response = parse(
@@ -1033,6 +1048,22 @@ describe("scoped source, file-URL and relationship reads", () => {
         createdNoteIds.push(noEdges.json.entities[0].entity_id);
         expect(noEdges.json).not.toHaveProperty("relationships_refused");
         expect(noEdges.json).not.toHaveProperty("complete");
+      });
+
+      it("POST /store reports relationship completion at the top level of a combined response", async () => {
+        const { status, json } = await post("/store", {
+          idempotency_key: `${PREFIX}_http_combined_${randomUUID()}`,
+          file_content: Buffer.from("synthetic attachment").toString("base64"),
+          mime_type: "text/plain",
+          entities: [{ entity_type: noteType, title: `http combined ${randomUUID()}` }],
+          relationships: [{ relationship_type: "REFERS_TO", source_index: 0, target_entity_id: httpAliceEnt }],
+        });
+        expect(status).toBe(200);
+        createdNoteIds.push(json.structured.entities[0].entity_id);
+        expect(json.relationships_refused).toHaveLength(1);
+        expect(json.complete).toBe(false);
+        expect(json.structured.relationships_refused).toEqual(json.relationships_refused);
+        expect(json.structured.complete).toBe(false);
       });
 
       it("POST /interpretations/create reports created and refused relationships, same shape as store", async () => {

@@ -8857,6 +8857,10 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       deduplicated: true,
     }));
 
+    const recordedRefusals = (
+      await import("./services/store_write_state.js")
+    ).readStoreRelationshipRefusals(existingSource.provenance);
+
     // Idempotency replay: the source row already exists for
     // (user_id, idempotency_key) with identical content. No new observations
     // or entities were written. Callers distinguish this from a zero-commit
@@ -8871,9 +8875,8 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       entities: existingEntities,
       ...storeRelationshipResponseFields(
         relationships,
-        (await import("./services/store_write_state.js")).readStoreRelationshipRefusals(
-          existingSource.provenance
-        ) ?? []
+        recordedRefusals ?? [],
+        recordedRefusals !== undefined
       ),
     };
   }

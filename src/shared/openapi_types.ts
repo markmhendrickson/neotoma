@@ -4634,7 +4634,8 @@ export interface components {
     StoreResponse: {
       /**
        * @description Present when a combined request carried `relationships`; false if
-       *     any requested relationship was refused.
+       *     any requested relationship was refused or an older idempotency
+       *     replay has no recorded outcome.
        */
       complete?: boolean;
       /**
@@ -4767,7 +4768,8 @@ export interface components {
     StoreStructuredResponse: {
       /**
        * @description Present when the request carried `relationships`. False if any
-       *     requested relationship was refused; true when all were written.
+       *     requested relationship was refused or an older idempotency replay
+       *     has no recorded relationship outcome; true when all were written.
        *     `success` continues to report the store operation's existing status.
        */
       complete?: boolean;
@@ -4909,7 +4911,10 @@ export interface components {
        * @description Relationships from the request's `relationships` array that were
        *     not written. The entities in the call are still stored. Present
        *     whenever the store request carried `relationships`, including an
-       *     empty array when all requested relationships were written. An endpoint that
+       *     empty array when all requested relationships were written. On an
+       *     older idempotency replay without a recorded outcome, the array is
+       *     empty and `complete` is false; the outcome must be verified by a
+       *     graph read. An endpoint that
        *     does not exist and one owned by another user are both reported as
        *     `RELATIONSHIP_ENDPOINT_NOT_FOUND` with the same reason.
        */

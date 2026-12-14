@@ -7464,6 +7464,9 @@ export class NeotomaServer {
           }
         }
 
+        const recordedRefusals = (
+          await import("./services/store_write_state.js")
+        ).readStoreRelationshipRefusals(existingSource.provenance);
         return this.buildTextResponse({
           source_id: existingSource.id,
           entities:
@@ -7482,9 +7485,8 @@ export class NeotomaServer {
           related_relationships: relatedData.relationships,
           ...storeRelationshipResponseFields(
             relationships,
-            (await import("./services/store_write_state.js")).readStoreRelationshipRefusals(
-              existingSource.provenance
-            ) ?? []
+            recordedRefusals ?? [],
+            recordedRefusals !== undefined
           ),
         });
       }
