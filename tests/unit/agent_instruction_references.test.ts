@@ -132,6 +132,25 @@ describe("agent instruction file references", () => {
     expect(findMissingReferences(refs, AGENTS_MD_NON_PATHS, basenames)).toEqual([]);
   });
 
+  it(".claude/CLAUDE.md references only paths that exist", () => {
+    const refs = collectMarkdownPathReferences(
+      readFileSync(path.join(REPO_ROOT, ".claude/CLAUDE.md"), "utf8")
+    );
+    expect(refs).toContain("install.md");
+    expect(refs).toContain("docs/README.md");
+
+    expect(findMissingReferences(refs, AGENTS_MD_NON_PATHS, basenames)).toEqual([]);
+  });
+
+  it("docs/NEOTOMA_MANIFEST.md, which AGENTS.md names as mandatory, references only paths that exist", () => {
+    const refs = collectMarkdownPathReferences(
+      readFileSync(path.join(REPO_ROOT, "docs/NEOTOMA_MANIFEST.md"), "utf8")
+    );
+    expect(refs).toContain("docs/foundation/core_identity.md");
+
+    expect(findMissingReferences(refs, {}, basenames)).toEqual([]);
+  });
+
   it("foundation-config.yaml references only paths that exist", () => {
     const config = yaml.load(readFileSync(path.join(REPO_ROOT, "foundation-config.yaml"), "utf8"));
     const values = collectConfigPathValues(config);
