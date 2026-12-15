@@ -36,8 +36,7 @@ implemented in `src/reducers/observation_reducer.ts`.
 
 - Tie-breaker: `id ASC` (stable secondary sort when timestamps collide).
 - Exception: a **correction** (`correct()` and its siblings) outranks every ordinary write,
-  however recent, until a later correction replaces it, while its observation remains
-  stored and associated with the entity. Among corrections the latest wins by
+  however recent, until a later correction replaces it. Among corrections the latest wins by
   `observed_at`, then `created_at`, then `id`. See [reducer.md §3.6](reducer.md).
 - Implementation: `lastWriteWins()` in `src/reducers/observation_reducer.ts`.
 
