@@ -41,7 +41,7 @@ export const PAPER_SCENE_ALTS: Record<PaperSceneKind, string> = {
   reducer:
     "Field rules select the amount from the retained invoice observation and the revised due date from the retained email observation; the earlier date remains visible",
   snapshot:
-    "A current record presents two rule-selected fields while earlier observations remain behind it",
+    "A current record presents two rule-selected fields with supporting observations shown behind it",
   invoiceExample:
     "An invoice and later email feed separate retained observations; the current record keeps the amount from the invoice and due date from the email",
   sharedInstance: "Three distinct connected tool slips lead to one shared Neotoma filing box",

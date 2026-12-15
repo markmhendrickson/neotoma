@@ -15,7 +15,7 @@ export const PAPER_SCENE_ALTS_ES: Partial<Record<PaperSceneKind, string>> = {
   observation: "La factura original y un correo posterior aportan cada uno una observación conservada; el correo revela la nueva fecha.",
   entity: "El mismo número de factura, proveedor y fecha de emisión corresponden a una clave de entidad estable; dos filas ajenas a la clave muestran el vencimiento inicial y el revisado.",
   reducer: "Las reglas seleccionan el importe de la observación de la factura y el vencimiento revisado de la observación del correo; la fecha anterior permanece visible.",
-  snapshot: "Un registro actual muestra dos campos elegidos por reglas mientras las observaciones anteriores permanecen detrás.",
+  snapshot: "Un registro actual muestra dos campos elegidos por reglas con las observaciones de apoyo detrás.",
   invoiceExample: "La factura y el correo posterior aportan observaciones distintas; el registro actual conserva el importe de la factura y el vencimiento del correo.",
   localService: "Una tarjeta de herramienta de IA llega a una instancia local configurada que contiene varios registros.",
   visionDomain: "Titularidad por dominio prevista: una llave de autoridad llega a un archivo delimitado mientras otro dominio permanece separado.",
