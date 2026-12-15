@@ -1,8 +1,9 @@
 import { SOCIAL_CARD, socialCardForLocale } from "./social_card";
 import repoInfo from "./repo_info.json";
+import publishedPackageVersion from "./published_package_version.json";
 
-/** Public package version. Moved in the v0.27.0 release commit so the install command does not lag a security release; read back from npm after publish. */
-export const REPO_VERSION = "0.27.0";
+/** Public npm version pinned in the release commit and verified before the Pages build. */
+export const REPO_VERSION: string = publishedPackageVersion.version;
 /** Source candidate version; not a published package claim. */
 export const SOURCE_VERSION: string = repoInfo.version;
 /** Published GitHub releases count (updated by scripts/repo_info.ts). */
