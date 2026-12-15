@@ -149,7 +149,8 @@ async function syncCodexUserConfig(
   const present = detectNeotomaServersFromCodexToml(content);
   const blocks: string[] = [];
   for (const [id, config] of Object.entries(entries)) {
-    if (!content.includes(marker) && (id === "neotoma" ? present.hasProd : present.hasDev)) continue;
+    if (!content.includes(marker) && (id === "neotoma" ? present.hasProd : present.hasDev))
+      continue;
     const lines = [`[mcp_servers.${id}]`];
     if ("url" in config && typeof config.url === "string") {
       lines.push(`url = ${escapeTomlString(config.url)}`);
