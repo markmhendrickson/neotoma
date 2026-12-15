@@ -71,11 +71,14 @@ export class FileInputError extends Error {
  *      machine we would otherwise judge remote sets `true`; an operator who
  *      wants the honest error locally sets `false`.
  *   2. An HTTP call whose connection did not arrive on this machine is remote.
- *   3. Otherwise: local unless the WebSocket bridge or dev proxy binds beyond
- *      loopback, a non-loopback `NEOTOMA_BASE_URL` is set, or the production
- *      environment says callers reach this server over a network.
+ *   3. Otherwise: local unless a non-loopback `NEOTOMA_BASE_URL` is set or the
+ *      production environment says callers reach this server over a network.
+ *   4. A call with no connection verdict (stdio, CLI) is also judged by where the
+ *      WebSocket bridge or dev proxy is bound: beyond loopback means remote. A
+ *      call whose connection arrived on this machine is not judged by those
+ *      settings, since they describe other listeners.
  *
- * A call with no connection (stdio, CLI) is judged by 3 alone.
+ * A call with no connection (stdio, CLI) is judged by 3 and 4.
  */
 export function isFilesystemLocalToCaller(
   env: NodeJS.ProcessEnv = runtimeEnv(),
@@ -92,10 +95,13 @@ export function isFilesystemLocalToCaller(
   // does not arrive on this machine cannot name a path on it.
   if (verdict === false) return false;
 
-  // The WebSocket bridge passes its environment to the MCP process it starts.
-  if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_WS_HOST", env))) return false;
-  // The dev proxy forwards to the loopback listener from its own bind host.
-  if (!isLoopbackHost(resolveBindHostFromEnv("PROXY_HOST", env))) return false;
+  // With no connection to judge, the bridge and proxy settings are the evidence.
+  if (verdict === undefined || verdict === null) {
+    // The WebSocket bridge passes its environment to the MCP process it starts.
+    if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_WS_HOST", env))) return false;
+    // The dev proxy forwards to the loopback listener from its own bind host.
+    if (!isLoopbackHost(resolveBindHostFromEnv("PROXY_HOST", env))) return false;
+  }
 
   const baseUrl = env.NEOTOMA_BASE_URL?.trim();
   if (baseUrl) {

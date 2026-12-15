@@ -79,6 +79,15 @@ describe("isFilesystemLocalToCaller with a connection verdict", () => {
     expect(isFilesystemLocalToCaller({}, true)).toBe(true);
   });
 
+  it("judges bridge and proxy bind settings only when there is no connection verdict", () => {
+    const wide = { NEOTOMA_WS_HOST: "0.0.0.0" };
+    const proxyWide = { PROXY_HOST: "0.0.0.0" };
+    expect(isFilesystemLocalToCaller(wide, true)).toBe(true);
+    expect(isFilesystemLocalToCaller(proxyWide, true)).toBe(true);
+    expect(isFilesystemLocalToCaller(wide, undefined)).toBe(false);
+    expect(isFilesystemLocalToCaller(proxyWide, null)).toBe(false);
+  });
+
   it("lets an explicit operator setting decide", () => {
     expect(isFilesystemLocalToCaller({ NEOTOMA_FILESYSTEM_LOCAL: "true" }, false)).toBe(true);
     expect(isFilesystemLocalToCaller({ NEOTOMA_FILESYSTEM_LOCAL: "false" }, true)).toBe(false);

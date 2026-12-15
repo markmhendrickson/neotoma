@@ -2919,6 +2919,12 @@ export interface components {
       error_code?: string;
       message?: string;
       details?: {
+        /**
+         * @description Optional one-line instruction for the way out of the error, such as
+         *     the field to send instead. Present on `ERR_FILE_PATH_IS_SERVER_LOCAL`.
+         */
+        hint?: string;
+      } & {
         [key: string]: unknown;
       };
       trace_id?: string;
