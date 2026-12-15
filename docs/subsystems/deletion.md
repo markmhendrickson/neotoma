@@ -6,7 +6,7 @@ _(Subsystem documentation: soft deletion and proposed hard erasure)_
 
 ## Purpose
 
-Current public entity and relationship deletion adds observations that hide data from default reads. It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
+Current public entity and relationship deletion adds observations that hide data from snapshot and entity-list reads; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
 
 The proposed two-tier approach is:
 
@@ -55,7 +55,7 @@ This is software and owned synthetic migration preparation. Runtime migration, c
 
 - Adds a deletion observation without removing stored facts.
 - Uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
-- Hides deleted entities and relationships from default reads.
+- Hides a deleted entity from snapshot and entity-list reads. Not every read applies the deletion yet: `list_observations` still returns a deleted entity's observations, `retrieve_related_entities` can still return related records, and the Inspector has been reported to show them too ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
 
 **Proposed tier 2: Hard Deletion (not operational)**
 
@@ -376,7 +376,7 @@ async queryEntities(
 - Data must be "erased" (removed from active processing)
 - Data must be "irretrievable" (cannot be recovered)
 
-**Current implementation:** Soft deletion hides entities or relationships from default reads, while stored observations remain. It is not permanent erasure and does not by itself satisfy an erasure request. The hard-delete and deadline functions are incomplete and unavailable through the public surfaces; no GDPR compliance or completed erasure follows from invoking soft deletion.
+**Current implementation:** Soft deletion hides entities from snapshot and entity-list reads but not yet from every read ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)), and stored observations remain. It is not permanent erasure and does not by itself satisfy an erasure request. The hard-delete and deadline functions are incomplete and unavailable through the public surfaces; no GDPR compliance or completed erasure follows from invoking soft deletion.
 
 **Proposed implementation:** Add a supported, verifiable hard-erasure workflow with request tracking and retention handling. Until then, handle erasure obligations outside this software path.
 

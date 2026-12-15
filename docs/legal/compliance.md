@@ -62,9 +62,9 @@ This document does NOT cover:
 6. Document original record as superseded (add `superseded_by` field if needed)
 7. Notify user of correction method
 **Right to Erasure (Article 17):**
-**Current software status:** Entity and relationship soft deletion is available. It hides data from default reads by adding a deletion observation; the underlying observations and sources remain. The GDPR hard-delete service is not callable through the current public API, MCP, or CLI and cannot process requests on the current SQLite schema, which has no `deletion_requests` table. Cryptographic erasure and physical deletion are not a working user-data erasure path. Do not confirm an erasure request as completed on the basis of soft deletion. The hard-delete implementation is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
+**Current software status:** Entity and relationship soft deletion is available. It adds a deletion observation; the underlying observations and sources remain. Snapshot and entity-list reads hide it, but not every read applies the deletion yet: `list_observations` still returns a deleted entity's observations, `retrieve_related_entities` can still return related records, and the Inspector has been reported to show them too ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). The GDPR hard-delete service is not callable through the current public API, MCP, or CLI and cannot process requests on the current SQLite schema, which has no `deletion_requests` table. Cryptographic erasure and physical deletion are not a working user-data erasure path. Do not confirm an erasure request as completed on the basis of soft deletion. The hard-delete implementation is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
 
-**Procedure:** Verify the requester and record the request and its applicable obligations outside the unavailable GDPR workflow. If an entity or relationship must be hidden from active reads, use the public soft-delete action and verify the resulting visibility. Escalate requests requiring permanent erasure to the operator; this release has no supported hard-delete procedure to run or completion result to verify.
+**Procedure:** Verify the requester and record the request and its applicable obligations outside the unavailable GDPR workflow. If an entity or relationship must be hidden from active reads, use the public soft-delete action, and do not treat the item as hidden from reads that do not yet apply the deletion ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). Escalate requests requiring permanent erasure to the operator; this release has no supported hard-delete procedure to run or completion result to verify.
 **Right to Data Portability (Article 20):**
 **Procedure:**
 1. User requests data export via support ticket
@@ -670,7 +670,7 @@ Current software provides soft deletion. A two-tier deletion approach is propose
 
 **Tier 1: Soft Deletion (Immutable)**
 - Adds a deletion observation without removing the stored facts.
-- Hides the deleted entity or relationship from default reads. Entity visibility uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
+- Hides a deleted entity from snapshot and entity-list reads; some other reads still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). Entity visibility uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
 
 **Proposed tier 2: Hard Deletion**
 - Cryptographic erasure and physical deletion are not available as a supported request path. Soft deletion does not erase stored data.
@@ -679,11 +679,11 @@ Current software provides soft deletion. A two-tier deletion approach is propose
 
 1. Verify the requester's identity and determine the applicable obligation.
 2. Record and track the request outside Neotoma's unavailable `deletion_requests` workflow.
-3. If appropriate, soft-delete the identified entity or relationship and read it back to verify that default reads hide it.
+3. If appropriate, soft-delete the identified entity or relationship and read it back to verify that snapshot and entity-list reads hide it. That check does not show it is hidden from every read ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
 4. Do not represent that action as permanent erasure. Escalate any required hard erasure and communicate its actual status to the requester.
 
 **Deletion Verification:**
-- Verify that the soft-delete action succeeded and that default reads hide the item.
+- Verify that the soft-delete action succeeded and that snapshot and entity-list reads hide the item; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
 - Treat hard erasure, backup deletion, and request completion as unverified unless independently performed and checked outside this software path.
 
 **GDPR Timeline Compliance:**
