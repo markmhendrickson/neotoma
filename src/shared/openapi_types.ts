@@ -6974,7 +6974,7 @@ export interface operations {
       };
       /**
        * @description Invalid predicate, idempotency mismatch, or the predicate matched
-       *     zero / all observations.
+       *     zero / all observations currently associated with the source entity.
        */
       400: {
         headers: {
@@ -8257,7 +8257,7 @@ export interface operations {
            * @default false
            */
           include_cleared_fields?: boolean;
-          /** @description Observation-time cutoff (ISO 8601). Computes the snapshot from currently stored observations whose `observed_at` ≤ this timestamp. Public `store` and `correct` stamp `observed_at` with the server clock at write time; callers cannot set it. For ordinary writes `at` therefore selects observations currently stored and associated with this entity at cutoff T; it does not answer "what was true in the world at T". A fact stored after T is excluded even when it describes an earlier moment. Domain date fields on an entity (for example `measured_at` or `date`) are ordinary fields, not a reducer time axis; native valid-time queries are not supported. */
+          /** @description Observation-time cutoff (ISO 8601). Computes the snapshot from currently stored observations whose `observed_at` ≤ this timestamp. Public `store` and `correct` stamp `observed_at` with the server clock at write time; callers cannot set it. For ordinary writes `at` therefore selects observations currently stored and associated with this entity at cutoff T; it filters on when observations were recorded, not on dates inside them. A fact stored after T is excluded even when it describes an earlier moment. Domain date fields on an entity (for example `measured_at` or `date`) are ordinary fields, not a reducer time axis; native valid-time queries are not supported. */
           at?: string;
           /** @description Ingestion-time cutoff (ISO 8601). Computes the snapshot from currently stored observations whose `created_at` (row-insertion time) ≤ this timestamp. Public `store` and `correct` assign both timestamps during the write, but they are not guaranteed to be identical: assertion stamping and row insertion can occur at different moments. This cutoff excludes any row inserted after T, even if its `observed_at` is earlier. Neither cutoff filters domain date fields. When both `at` and `at_ingested` are supplied, both bounds are applied (AND logic): an observation must satisfy `observed_at ≤ at` AND `created_at ≤ at_ingested`. */
           at_ingested?: string;

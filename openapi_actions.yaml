@@ -1155,7 +1155,7 @@ paths:
                     and `correct` stamp `observed_at` with the server clock at write
                     time; callers cannot set it. For ordinary writes `at` therefore
                     selects observations currently stored and associated with this
-                    entity at cutoff T; it does not answer "what was true in the world at T".
+                    entity at cutoff T; it filters on when observations were recorded, not on dates inside them.
                     A fact stored after T is excluded even when it
                     describes an earlier moment. Domain date fields on an entity
                     (for example `measured_at` or `date`) are ordinary fields, not a
