@@ -392,8 +392,8 @@ contract. Originating ADR: `ent_4b41bb83a4faf4428a73bfc8` (Neotoma task entity) 
 
 ### 3.6 Corrections Win Until a Later Correction Replaces Them
 
-**Rule.** A correction is authoritative on its field until a later correction for the same
-field replaces it. No other write displaces it, however recent its `observed_at` and
+**Rule.** While its observation remains stored and associated with the entity, a correction is authoritative on its
+field until a later correction for the same field replaces it. No other write displaces it, however recent its `observed_at` and
 whatever its `source_priority` or `observation_source`, and whatever merge rule the field
 declares. This holds on a `last_write` field (including every field of an auto-discovered
 schema, where `last_write` is the default) exactly as on `highest_priority`,
@@ -406,8 +406,8 @@ A deliberate authoritative override, if one is ever needed, is a feature of its 
 (#2666, a child of the authority work in #2081), not a side effect of `source_priority`
 ordering.
 
-**`correct` is now a stronger capability.** A correction can no longer be displaced by any
-later non-correction write, at any priority. That is the point, and it also means a field
+**`correct` is now a stronger capability.** While its observation remains stored and associated with the entity, a
+correction can no longer be displaced by any later non-correction write, at any priority. That is the point, and it also means a field
 that has been corrected changes only through a later `correct`: importers and sync
 pipelines that `store` into it are not projected, and the store response does not say so
 (a `store_warnings` signal for a held field belongs with the contested-fields work, #951).

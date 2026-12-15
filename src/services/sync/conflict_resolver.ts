@@ -438,6 +438,6 @@ export async function resolveSyncConflict(params: {
     ...withheldReport,
     message:
       `prefer_remote: applied ${applied.length} differing field(s) from the remote snapshot as corrections: ${applied.join(", ")}. ` +
-      `They now hold against later writes from this peer or any importer until corrected again.${withheldNote}`,
+      `While they remain stored and associated with the entity, they hold against later writes from this peer or any importer until corrected again.${withheldNote}`,
   };
 }
