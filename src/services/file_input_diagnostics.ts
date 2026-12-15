@@ -1,4 +1,6 @@
 import { runtimeEnv } from "../config_embedded.js";
+import { isLoopbackHost, resolveBindHostFromEnv } from "../shared/bind_host.js";
+import { isProductionEnvironment } from "../shared/environment.js";
 // File-input diagnostics for `store()` / `parse_file()` (#2325)
 //
 // `file_path` is resolved on the *server's* filesystem, never the caller's.
@@ -43,12 +45,14 @@ export const ERR_FILE_CONTENT_NOT_BASE64 = "ERR_FILE_CONTENT_NOT_BASE64";
 export class FileInputError extends Error {
   public readonly code: string;
   public readonly details: Record<string, unknown>;
+  public readonly hint: string | undefined;
 
-  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
+  constructor(code: string, message: string, details: Record<string, unknown> = {}, hint?: string) {
     super(message);
     this.name = "FileInputError";
     this.code = code;
     this.details = details;
+    this.hint = hint;
   }
 }
 
@@ -65,20 +69,24 @@ export class FileInputError extends Error {
  *      direction. An operator running the server co-located with an agent on a
  *      machine we would otherwise judge remote sets `true`; an operator who
  *      wants the honest error locally sets `false`.
- *   2. Otherwise: local when the process is *not* serving as a deployed
- *      instance. `NEOTOMA_BASE_URL` pointing at a non-loopback host, or
- *      `NODE_ENV=production`, both mean callers reach this server over a
- *      network and their `file_path` is meaningless here.
+ *   2. Otherwise: local when the HTTP listener binds to loopback and neither
+ *      a non-loopback `NEOTOMA_BASE_URL` nor the production environment says
+ *      callers reach this server over a network.
  *
- * When in doubt this returns `true` (assume local). A false "remote" verdict
- * would reject a `file_path` that would have worked, which is worse than
- * continuing to attempt a read that then fails on its own merits.
+ * An unset listener host resolves to the shared loopback default, including
+ * when this process serves MCP over stdio.
  */
 export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv()): boolean {
   const explicit = env.NEOTOMA_FILESYSTEM_LOCAL;
-  if (explicit !== undefined && explicit !== "") {
-    return !/^(0|false|no|off)$/i.test(explicit.trim());
+  if (explicit?.trim()) {
+    return /^(true|1|yes|on)$/i.test(explicit.trim());
   }
+
+  if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_HTTP_HOST", env))) return false;
+  // The WebSocket bridge passes its environment to the MCP process it starts.
+  if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_WS_HOST", env))) return false;
+  // The dev proxy forwards to the loopback listener from its own bind host.
+  if (!isLoopbackHost(resolveBindHostFromEnv("PROXY_HOST", env))) return false;
 
   const baseUrl = env.NEOTOMA_BASE_URL?.trim();
   if (baseUrl) {
@@ -96,7 +104,7 @@ export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv())
     }
   }
 
-  if (env.NODE_ENV === "production") return false;
+  if (isProductionEnvironment(env)) return false;
 
   return true;
 }
@@ -116,7 +124,8 @@ export function buildFilePathServerLocalError(filePath: string): FileInputError 
       `(${filePath}). Upload the bytes instead: POST /sources/upload (multipart/form-data), ` +
       `then pass the returned source_id to store() — or, for small files, inline them with ` +
       `file_content (base64) + mime_type.`,
-    { file_path: filePath }
+    { file_path: filePath },
+    'Send the file as file_content (base64) with mime_type and source_storage "inline", using the MCP store tool or POST /store.'
   );
 }
 
