@@ -217,7 +217,7 @@ describe("one-page interface examples", () => {
       "$3,200 USD, due October 29, 2026"
     );
     expect(within(chat).getByText(/Acme's INV-2041 is/)).toHaveTextContent(
-      "Observation history retains the original October 22"
+      "A correction is added as a new observation; it doesn't overwrite the earlier one."
     );
     expect(within(panel).getAllByRole("button")).toHaveLength(1);
     expect(within(panel).getByRole("button", { name: "Replay" })).toBeVisible();

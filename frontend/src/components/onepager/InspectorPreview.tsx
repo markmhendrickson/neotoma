@@ -60,18 +60,18 @@ export function InspectorPreview() {
               </div>
             </dl>
           </section>
-          <section className="plan-inspector-card" aria-label={es ? "Historial de observaciones" : "Observation history"}>
-            <h4>{es ? "Historial de observaciones" : "Observation history"}</h4>
+          <section className="plan-inspector-card" aria-label={es ? "Observaciones de ejemplo" : "Example observations"}>
+            <h4>{es ? "Observaciones de ejemplo" : "Example observations"}</h4>
             <ol className="plan-inspector-history">
               <li>
                 <strong>{es ? "Correo posterior" : "Later email"}</strong>
                 <span>date_due: {es ? "29 de octubre de 2026" : "October 29th, 2026"}</span>
-                <small>{es ? "Correo facilitado · observación conservada" : "Supplied email · retained observation"}</small>
+                <small>{es ? "Correo facilitado" : "Supplied email"}</small>
               </li>
               <li>
                 <strong>{es ? "PDF de la factura" : "Invoice PDF"}</strong>
                 <span>date_due: {es ? "22 de octubre de 2026" : "October 22nd, 2026"} · amount_due: {es ? "3.200" : "3,200"} USD</span>
-                <small>{es ? "PDF facilitado · observación conservada" : "Supplied PDF · retained observation"}</small>
+                <small>{es ? "PDF facilitado" : "Supplied PDF"}</small>
               </li>
             </ol>
           </section>

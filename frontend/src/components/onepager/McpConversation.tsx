@@ -24,7 +24,7 @@ const turns: readonly Turn[] = [
   },
   {
     kind: "agent",
-    text: "I’ll look up that invoice email through your configured Gmail MCP, then save the retrieved email as a source in Neotoma and check its current value and history.",
+    text: "I’ll look up that invoice email through your configured Gmail MCP, then save the retrieved email as a source in Neotoma and check its current value.",
   },
   {
     kind: "tool",
@@ -36,12 +36,12 @@ const turns: readonly Turn[] = [
     kind: "tool",
     label: "Neotoma MCP · save email evidence and read back",
     result:
-      "Snapshot and field provenance select October 29 · original October 22 retained in observation history · amount remains $3,200 USD",
+      "Snapshot and field provenance select October 29 · amount remains $3,200 USD",
   },
   { kind: "user", text: "What's due now, and what supports that date?" },
   {
     kind: "agent",
-    text: "Acme's INV-2041 is $3,200 USD, due October 29, 2026. The current due date traces to the email retrieved through Gmail MCP. Observation history retains the original October 22 date, and the amount still traces to the invoice you supplied.",
+    text: "Acme's INV-2041 is $3,200 USD, due October 29, 2026. The current due date traces to the email retrieved through Gmail MCP. A correction is added as a new observation; it doesn't overwrite the earlier one. The amount still traces to the invoice you supplied.",
   },
 ];
 
@@ -50,11 +50,11 @@ const turnsEs: readonly Turn[] = [
   { kind: "agent", text: "Guardaré la factura facilitada como fuente junto con sus campos y luego leeré el registro para comprobar importe y vencimiento." },
   { kind: "tool", label: "Neotoma MCP · guardar y volver a leer", result: "INV-2041 guardada y recuperada · 3.200 USD · vence el 22 de octubre de 2026" },
   { kind: "user", text: "Usa mi MCP de Gmail conectado para buscar y leer el último correo sobre INV-2041. Comprueba si cambió el vencimiento y actualiza el registro." },
-  { kind: "agent", text: "Buscaré el correo mediante tu MCP de Gmail configurado; después guardaré el correo recuperado como fuente en Neotoma y comprobaré el valor actual y su historial." },
+  { kind: "agent", text: "Buscaré el correo mediante tu MCP de Gmail configurado; después guardaré el correo recuperado como fuente en Neotoma y comprobaré el valor actual." },
   { kind: "tool", label: "Gmail MCP · buscar y leer correo", result: "Último correo de INV-2041 recuperado · vencimiento cambiado al 29 de octubre de 2026 · importe sin cambios" },
-  { kind: "tool", label: "Neotoma MCP · guardar prueba y volver a leer", result: "La instantánea y la procedencia del campo seleccionan el 29 de octubre · el 22 de octubre original permanece en el historial de observaciones · el importe sigue en 3.200 USD" },
+  { kind: "tool", label: "Neotoma MCP · guardar prueba y volver a leer", result: "La instantánea y la procedencia del campo seleccionan el 29 de octubre · el importe sigue en 3.200 USD" },
   { kind: "user", text: "¿Cuándo vence ahora y qué respalda esa fecha?" },
-  { kind: "agent", text: "La factura INV-2041 de Acme es de 3.200 USD y vence el 29 de octubre de 2026. El vencimiento actual proviene del correo recuperado mediante Gmail MCP. El historial conserva la fecha original del 22 de octubre y el importe sigue respaldado por la factura que facilitaste." },
+  { kind: "agent", text: "La factura INV-2041 de Acme es de 3.200 USD y vence el 29 de octubre de 2026. El vencimiento actual proviene del correo recuperado mediante Gmail MCP. Una corrección se añade como una nueva observación; no sobrescribe la anterior. El importe sigue respaldado por la factura que facilitaste." },
 ];
 
 function ChatMessage({
