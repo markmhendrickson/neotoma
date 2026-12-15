@@ -59,30 +59,36 @@ export class FileInputError extends Error {
 /**
  * Whether this instance's filesystem is the same one the caller sees.
  *
- * Deliberately a configuration question, not an inference from the request.
- * Inferring from `req.ip` is wrong behind a proxy — every request arrives from
- * the loopback or the proxy's address, so a hosted instance would conclude it
- * was local and keep emitting the misleading error.
+ * A call over HTTP is judged from the connection that carried it (see
+ * `requestArrivedOnThisMachine`): both ends of the socket must be loopback and no
+ * proxy may have marked it as forwarded. The listener's configured address is not
+ * consulted, because an entry point can be bound without it.
  *
  * Resolution order:
  *   1. `NEOTOMA_FILESYSTEM_LOCAL` — explicit operator override, either
  *      direction. An operator running the server co-located with an agent on a
  *      machine we would otherwise judge remote sets `true`; an operator who
  *      wants the honest error locally sets `false`.
- *   2. Otherwise: local when the HTTP listener binds to loopback and neither
- *      a non-loopback `NEOTOMA_BASE_URL` nor the production environment says
- *      callers reach this server over a network.
+ *   2. An HTTP call whose connection did not arrive on this machine is remote.
+ *   3. Otherwise: local unless the WebSocket bridge or dev proxy binds beyond
+ *      loopback, a non-loopback `NEOTOMA_BASE_URL` is set, or the production
+ *      environment says callers reach this server over a network.
  *
- * An unset listener host resolves to the shared loopback default, including
- * when this process serves MCP over stdio.
+ * A call with no connection (stdio, CLI) is judged by 3 alone.
  */
-export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv()): boolean {
+export function isFilesystemLocalToCaller(
+  env: NodeJS.ProcessEnv = runtimeEnv(),
+  callerOnThisMachine?: boolean | null
+): boolean {
   const explicit = env.NEOTOMA_FILESYSTEM_LOCAL;
   if (explicit?.trim()) {
     return /^(true|1|yes|on)$/i.test(explicit.trim());
   }
 
-  if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_HTTP_HOST", env))) return false;
+  // An HTTP call carries its own evidence of where it came from; a call that
+  // does not arrive on this machine cannot name a path on it.
+  if (callerOnThisMachine === false) return false;
+
   // The WebSocket bridge passes its environment to the MCP process it starts.
   if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_WS_HOST", env))) return false;
   // The dev proxy forwards to the loopback listener from its own bind host.

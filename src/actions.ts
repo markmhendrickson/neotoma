@@ -354,6 +354,7 @@ import {
 } from "./services/record_as_of.js";
 import { isProductionEnvironment } from "./shared/environment.js";
 import { isLoopbackHost, resolveBindHostFromEnv } from "./shared/bind_host.js";
+import { requestArrivedOnThisMachine } from "./services/request_locality.js";
 import {
   jsonAccessLog,
   resolveAccessLogFormat,
@@ -2697,6 +2698,7 @@ app.all("/mcp", async (req, res) => {
           attributionDecision: getAttributionDecisionFromRequest(req),
           aauthAdmission: aauthAdmissionForRequest,
           mcpConnectionId: connectionIdHeader ?? null,
+          callerOnThisMachine: requestArrivedOnThisMachine(req),
           ...readLogRequestFields(req),
         },
         () => statelessServer.handleStatelessRequest(body, { headers: req.headers })
@@ -2885,6 +2887,7 @@ app.all("/mcp", async (req, res) => {
         // the request's X-Connection-Id header.
         mcpConnectionId: connectionIdHeader ?? null,
         mcpLookupTiming,
+        callerOnThisMachine: requestArrivedOnThisMachine(req),
         ...readLogRequestFields(req),
       },
       () => transport!.handleRequest(req, res, req.body)
@@ -10382,7 +10385,10 @@ async function handleStorePost(
 
   try {
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
-    if (parsed.data.file_path && !isFilesystemLocalToCaller()) {
+    if (
+      parsed.data.file_path &&
+      !isFilesystemLocalToCaller(runtimeEnv(), requestArrivedOnThisMachine(req))
+    ) {
       const error = buildFilePathServerLocalError(parsed.data.file_path);
       return sendError(res, 400, error.code, error.message, {
         ...error.details,
@@ -10447,7 +10453,7 @@ async function handleStorePost(
         // instance it cannot mean the caller's disk, and the old failure here
         // was a bare Node ENOENT — worse than MCP's, which at least named the
         // path. Both transports now fail identically (#2325).
-        if (!isFilesystemLocalToCaller()) {
+        if (!isFilesystemLocalToCaller(runtimeEnv(), requestArrivedOnThisMachine(req))) {
           const serverLocal = buildFilePathServerLocalError(parsed.data.file_path as string);
           sendError(res, 400, serverLocal.code, serverLocal.message, {
             ...serverLocal.details,

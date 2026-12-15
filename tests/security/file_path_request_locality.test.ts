@@ -1,0 +1,232 @@
+import express from "express";
+import { randomUUID } from "node:crypto";
+import { createServer, request as httpRequest, type Server } from "node:http";
+import os from "node:os";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { app } from "../../src/actions.js";
+import { NeotomaServer } from "../../src/server.js";
+import { runWithRequestContext } from "../../src/services/request_context.js";
+import { requestArrivedOnThisMachine } from "../../src/services/request_locality.js";
+import { isFilesystemLocalToCaller } from "../../src/services/file_input_diagnostics.js";
+
+function fakeRequest(options: {
+  local?: string;
+  remote?: string;
+  headers?: Record<string, string>;
+}) {
+  return {
+    socket: { localAddress: options.local, remoteAddress: options.remote },
+    headers: options.headers ?? {},
+  } as unknown as Parameters<typeof requestArrivedOnThisMachine>[0];
+}
+
+describe("requestArrivedOnThisMachine", () => {
+  it("accepts a loopback connection with no forwarding headers", () => {
+    expect(
+      requestArrivedOnThisMachine(fakeRequest({ local: "127.0.0.1", remote: "127.0.0.1" }))
+    ).toBe(true);
+    expect(requestArrivedOnThisMachine(fakeRequest({ local: "::1", remote: "::1" }))).toBe(true);
+    expect(
+      requestArrivedOnThisMachine(
+        fakeRequest({ local: "::ffff:127.0.0.1", remote: "::ffff:127.0.0.1" })
+      )
+    ).toBe(true);
+  });
+
+  it("refuses a connection that arrived on another address of this machine", () => {
+    expect(
+      requestArrivedOnThisMachine(fakeRequest({ local: "192.0.2.10", remote: "127.0.0.1" }))
+    ).toBe(false);
+    expect(
+      requestArrivedOnThisMachine(fakeRequest({ local: "127.0.0.1", remote: "192.0.2.77" }))
+    ).toBe(false);
+  });
+
+  it("refuses a request a proxy or tunnel marked as forwarded", () => {
+    for (const header of ["x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded", "via"]) {
+      expect(
+        requestArrivedOnThisMachine(
+          fakeRequest({
+            local: "127.0.0.1",
+            remote: "127.0.0.1",
+            headers: { [header]: "203.0.113.9" },
+          })
+        ),
+        header
+      ).toBe(false);
+    }
+  });
+
+  it("refuses when either address is missing", () => {
+    expect(requestArrivedOnThisMachine(fakeRequest({ remote: "127.0.0.1" }))).toBe(false);
+    expect(requestArrivedOnThisMachine(fakeRequest({ local: "127.0.0.1" }))).toBe(false);
+    expect(requestArrivedOnThisMachine({ headers: {} } as never)).toBe(false);
+  });
+});
+
+describe("isFilesystemLocalToCaller with a connection verdict", () => {
+  it("is not local when the connection says the caller is elsewhere", () => {
+    expect(isFilesystemLocalToCaller({}, false)).toBe(false);
+  });
+
+  it("keeps deciding from the environment when there is no connection", () => {
+    expect(isFilesystemLocalToCaller({}, undefined)).toBe(true);
+    expect(isFilesystemLocalToCaller({}, null)).toBe(true);
+    expect(isFilesystemLocalToCaller({}, true)).toBe(true);
+  });
+
+  it("lets an explicit operator setting decide", () => {
+    expect(isFilesystemLocalToCaller({ NEOTOMA_FILESYSTEM_LOCAL: "true" }, false)).toBe(true);
+    expect(isFilesystemLocalToCaller({ NEOTOMA_FILESYSTEM_LOCAL: "false" }, true)).toBe(false);
+  });
+});
+
+function lanAddress(): string | undefined {
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === "IPv4" && !entry.internal) return entry.address;
+    }
+  }
+  return undefined;
+}
+
+function postStore(
+  host: string,
+  port: number,
+  body: unknown,
+  headers: Record<string, string> = {}
+) {
+  return new Promise<{ status: number; body: any }>((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const req = httpRequest(
+      {
+        host,
+        port,
+        path: "/store",
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload),
+          ...headers,
+        },
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (chunk) => (text += chunk));
+        res.on("end", () => {
+          let parsed: unknown = text;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            // keep the raw text
+          }
+          resolve({ status: res.statusCode ?? 0, body: parsed });
+        });
+      }
+    );
+    req.on("error", reject);
+    req.end(payload);
+  });
+}
+
+function errorCode(body: any): string | undefined {
+  return body?.error?.code ?? body?.error_code ?? body?.code;
+}
+
+/**
+ * The app's real `POST /store` handler, remounted behind a shim that stamps a
+ * principal the way the auth middleware does, on a listener opened with plain
+ * `createServer` (no `tryListen`), so only the request itself can say where the
+ * caller is.
+ */
+function buildStoreHarness(): express.Express {
+  const layer = (app as unknown as { _router: { stack: any[] } })._router.stack.find(
+    (l: any) => l.route?.path === "/store" && l.route?.methods?.post
+  );
+  if (!layer) throw new Error("could not locate the POST /store route layer");
+  const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+  const harness = express();
+  harness.use(express.json());
+  const userId = randomUUID();
+  harness.post("/store", (req, res, next) => {
+    (req as any).authenticatedUserId = userId;
+    (req as any).principal = { kind: "user", userId };
+    return handler(req, res, next);
+  });
+  return harness;
+}
+
+describe("REST store with file_path on a listener set up without tryListen", () => {
+  let server: Server;
+  let port = 0;
+  let folder = "";
+  let file = "";
+  const lan = lanAddress();
+
+  beforeAll(async () => {
+    folder = await mkdtemp(path.join(os.tmpdir(), "neotoma-locality-"));
+    file = path.join(folder, "note.txt");
+    await writeFile(file, "hello");
+    server = createServer(buildStoreHarness());
+    await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test port");
+    port = address.port;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  it("refuses a forwarded request even though the socket is loopback", async () => {
+    const { body } = await postStore(
+      "127.0.0.1",
+      port,
+      { file_path: file },
+      { "x-forwarded-for": "203.0.113.9" }
+    );
+    expect(errorCode(body)).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+  });
+
+  it("does not refuse a plain loopback request on that ground", async () => {
+    const { body } = await postStore("127.0.0.1", port, { file_path: file });
+    expect(errorCode(body)).not.toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+  });
+
+  it.skipIf(!lan)(
+    "refuses a request that arrives on a non-loopback address of this machine",
+    async () => {
+      const { body } = await postStore(lan!, port, { file_path: file });
+      expect(errorCode(body)).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+    }
+  );
+});
+
+describe("MCP store with file_path", () => {
+  it("is refused when the HTTP connection says the caller is elsewhere", async () => {
+    const server = new NeotomaServer();
+    await expect(
+      runWithRequestContext({ agentIdentity: null, callerOnThisMachine: false }, () =>
+        (server as any).store({
+          user_id: randomUUID(),
+          file_path: "/tmp/not-read.txt",
+          idempotency_key: "locality-refused",
+        })
+      )
+    ).rejects.toMatchObject({ code: "ERR_FILE_PATH_IS_SERVER_LOCAL" });
+  });
+
+  it("reaches the file read when there is no connection verdict", async () => {
+    const server = new NeotomaServer();
+    await expect(
+      (server as any).store({
+        user_id: randomUUID(),
+        file_path: "/tmp/neotoma-locality-missing-file.txt",
+        idempotency_key: "locality-reads",
+      })
+    ).rejects.not.toMatchObject({ code: "ERR_FILE_PATH_IS_SERVER_LOCAL" });
+  });
+});

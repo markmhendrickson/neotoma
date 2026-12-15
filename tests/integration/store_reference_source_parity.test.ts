@@ -122,7 +122,7 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
   }
 
   for (const scenario of REFERENCE_PARITY_MATRIX) {
-    it(`${scenario.surface} ${scenario.shape} file_path follows the HTTP listener`, async () => {
+    it(`${scenario.surface} ${scenario.shape} file_path follows where the call came from`, async () => {
       const previousHost = process.env.NEOTOMA_HTTP_HOST;
       const previousLocal = process.env.NEOTOMA_FILESYSTEM_LOCAL;
       const previousBaseUrl = process.env.NEOTOMA_BASE_URL;
@@ -155,10 +155,12 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
       };
 
       try {
-        process.env.NEOTOMA_BASE_URL = "http://localhost:3000";
+        // A public base URL says callers reach this server over a network. Which
+        // connection a request came in on is covered in
+        // tests/security/file_path_request_locality.test.ts.
+        process.env.NEOTOMA_BASE_URL = "https://neotoma.example.com";
         process.env.NEOTOMA_ENV = "test";
         process.env.NODE_ENV = "test";
-        process.env.NEOTOMA_HTTP_HOST = "0.0.0.0";
         delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
         const refusedKey = `listener-refused-${scenario.surface}-${scenario.shape}-${Date.now()}`;
         if (scenario.surface === "mcp") {
@@ -187,11 +189,11 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
         expect(refusedSourcesError).toBeNull();
         expect(refusedSources ?? []).toHaveLength(0);
 
-        for (const [label, host, explicit] of [
-          ["loopback", "127.0.0.1", undefined],
-          ["explicit", "0.0.0.0", "true"],
+        for (const [label, baseUrl, explicit] of [
+          ["loopback", "http://localhost:3000", undefined],
+          ["explicit", "https://neotoma.example.com", "true"],
         ] as const) {
-          process.env.NEOTOMA_HTTP_HOST = host;
+          process.env.NEOTOMA_BASE_URL = baseUrl;
           if (explicit === undefined) delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
           else process.env.NEOTOMA_FILESYSTEM_LOCAL = explicit;
           const idempotencyKey = `listener-${label}-${scenario.surface}-${scenario.shape}-${Date.now()}`;
