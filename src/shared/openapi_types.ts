@@ -4678,6 +4678,19 @@ export interface components {
       source_peer_id?: string;
     };
     StoreResponse: {
+      /**
+       * @description Present when a combined request carried `relationships`; false if
+       *     any requested relationship was refused, the request was a plan
+       *     (`commit: false`), or the reply replays an existing result. On replay,
+       *     no edges were attempted in this call; verify the graph.
+       */
+      complete?: boolean;
+      /**
+       * @description Refusals from the structured leg of a combined store, including
+       *     an empty array when all requested relationships were written or a
+       *     replay did not attempt them; check `complete` and verify the graph.
+       */
+      relationships_refused?: components["schemas"]["RelationshipRefusal"][];
       structured?: components["schemas"]["StoreStructuredResponse"];
       unstructured?: components["schemas"]["StoreUnstructuredResponse"];
     };
@@ -4801,6 +4814,15 @@ export interface components {
       private_storage_residue_possible?: boolean;
     };
     StoreStructuredResponse: {
+      /**
+       * @description Present when the request carried `relationships`. False if any
+       *     requested relationship was refused, the request was a plan
+       *     (`commit: false`), or the reply replays an existing result;
+       *     true when all were written. On replay, no edges were attempted in
+       *     this call; verify the graph.
+       *     `success` continues to report the store operation's existing status.
+       */
+      complete?: boolean;
       operation_receipt?: components["schemas"]["ConditionalStoreReceipt"];
       /**
        * @description Current snapshot availability, separate from the retained original receipt.
@@ -4938,8 +4960,11 @@ export interface components {
       /**
        * @description Relationships from the request's `relationships` array that were
        *     not written. The entities in the call are still stored. Present
-       *     only when at least one relationship was refused. An endpoint that
-       *     does not exist and one owned by another user are both reported as
+       *     whenever the store request carried `relationships`, including an
+       *     empty array when all requested relationships were written. On an
+       *     idempotency replay, the array is empty and `complete` is false:
+       *     no edges were attempted in this call, so verify the graph. An endpoint
+       *     that does not exist and one owned by another user are both reported as
        *     `RELATIONSHIP_ENDPOINT_NOT_FOUND` with the same reason.
        */
       relationships_refused?: components["schemas"]["RelationshipRefusal"][];
@@ -5148,6 +5173,16 @@ export interface components {
       commit?: boolean;
     };
     StoreUnstructuredResponse: {
+      /**
+       * @description Present when a file-only store carried `relationships`; false when
+       *     an edge could not be attempted because no structured entities were supplied.
+       */
+      complete?: boolean;
+      /**
+       * @description Requested edges a file-only store could not attempt. Present when
+       *     the request carried `relationships`, including an empty array.
+       */
+      relationships_refused?: components["schemas"]["RelationshipRefusal"][];
       /**
        * @description Id of the persisted source row. `null` when the request ran in
        *     plan/dry-run mode (`commit: false`): nothing was persisted, so

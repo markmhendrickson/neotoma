@@ -16,6 +16,27 @@ import {
 
 describe("Entity Resolution Service", () => {
   describe("generateEntityId", () => {
+    it("keeps title-like path segments in URL names of people and contacts", () => {
+      for (const entityType of ["person", "contact"]) {
+        const prefixes = [
+          "",
+          `${entityType}:`,
+          `${entityType.toUpperCase()}: `,
+          `${entityType}:${entityType}:`,
+        ];
+        for (const prefix of prefixes) {
+          const ids = ["Dr", "Mr", "Ms"].map((token) =>
+            generateEntityId(entityType, `${prefix}https://example.test/${token}/profile`)
+          );
+          expect(new Set(ids).size).toBe(3);
+          expect(
+            formatCanonicalNameForStorage(entityType, `${prefix}https://example.test/Dr/profile`)
+          ).toContain("https://example.test/Dr/profile");
+        }
+        expect(formatCanonicalNameForStorage(entityType, "Dr. Ada Example")).toBe("Ada Example");
+      }
+    });
+
     it("should generate deterministic IDs for same input", () => {
       const id1 = generateEntityId("company", "Acme Corp");
       const id2 = generateEntityId("company", "Acme Corp");

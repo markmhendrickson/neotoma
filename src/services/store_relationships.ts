@@ -40,6 +40,16 @@ export interface StoreRelationshipRefused {
   hint?: string;
 }
 
+/** A relationship leg reports its outcome even when every requested edge lands. */
+export function storeRelationshipResponseFields(
+  relationships: readonly StoreRelationshipRequest[] | undefined,
+  refused: readonly StoreRelationshipRefused[],
+  outcomeKnown = true
+): Record<string, unknown> {
+  if (relationships === undefined) return {};
+  return { relationships_refused: [...refused], complete: outcomeKnown && refused.length === 0 };
+}
+
 export const RELATIONSHIP_ENDPOINT_NOT_FOUND = "RELATIONSHIP_ENDPOINT_NOT_FOUND";
 export const RELATIONSHIP_REFERENCE_UNRESOLVED = "RELATIONSHIP_REFERENCE_UNRESOLVED";
 export const RELATIONSHIP_INVALID_ENTITY_ID = "RELATIONSHIP_INVALID_ENTITY_ID";
@@ -67,6 +77,23 @@ function base(
     ...(typeof rel.source_index === "number" ? { source_index: rel.source_index } : {}),
     ...(typeof rel.target_index === "number" ? { target_index: rel.target_index } : {}),
   };
+}
+
+/** A file-only store cannot resolve the relationship leg against structured entities. */
+export function unattemptedStoreRelationshipResponseFields(
+  relationships: readonly StoreRelationshipRequest[] | undefined
+): Record<string, unknown> {
+  if (relationships === undefined) return {};
+  return storeRelationshipResponseFields(
+    relationships,
+    relationships.map((rel, index) => ({
+      ...base(index, rel, rel.source_entity_id, rel.target_entity_id),
+      code: RELATIONSHIP_NOT_CREATED,
+      reason:
+        "File-only store does not create requested relationships; supply entities to store or use create_relationships.",
+    })),
+    false
+  );
 }
 
 /** A relationship whose source or target reference did not resolve to an id. */

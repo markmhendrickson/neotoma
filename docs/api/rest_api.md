@@ -158,7 +158,8 @@ When the request does not come from the same machine (for example through a tunn
 - A `cursor:`, `vscode:`, or `app:` URL
 - `http` or `https` on `localhost`, `127.0.0.1`, or `[::1]`
 - `https` on this instance's own host (from `X-Forwarded-Host`, or `Host`)
-- `https` on `chatgpt.com` or `chat.openai.com`
+- `https://chatgpt.com/aip/g-<id>/oauth/callback` or `https://chat.openai.com/aip/g-<id>/oauth/callback` for Custom GPT actions
+- `https://chatgpt.com/connector/oauth/<callback_id>` or `https://chatgpt.com/connector_platform_oauth_redirect` for ChatGPT MCP clients
 - `https://claude.ai` (or `www.claude.ai`) with the path `/api/mcp/auth_callback` or `/api/mcp/oauth/callback`
 - An exact URL listed in `NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS`. Matching ignores the query, fragment, and a trailing slash; plain `http` is accepted only for loopback hosts, and an entry with a user name or password never matches. A malformed entry stops the server at startup.
 

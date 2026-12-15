@@ -137,6 +137,8 @@ import {
 import { OwnedEntityNotFoundError, SOURCES_STORAGE_BUCKET } from "./services/scoped_reads.js";
 import {
   relationshipRefusalFromError,
+  storeRelationshipResponseFields,
+  unattemptedStoreRelationshipResponseFields,
   unresolvedRelationshipRefusal,
   type StoreRelationshipCreated,
   type StoreRelationshipRefused,
@@ -6404,6 +6406,7 @@ export class NeotomaServer {
         return this.buildTextResponse({
           commit: false,
           overflowed: false,
+          ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
         });
       }
       // Agent grants: overflow intake is a store into the sink, judged on the
@@ -6416,7 +6419,10 @@ export class NeotomaServer {
       );
       const { writeToOverflowSink } = await import("./services/overflow_sink.js");
       const result = writeToOverflowSink(args, parsed.intake.reason);
-      return this.buildTextResponse(result);
+      return this.buildTextResponse({
+        ...result,
+        ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
+      });
     }
 
     const userId = this.getAuthenticatedUserId(parsed.user_id);
@@ -6550,6 +6556,12 @@ export class NeotomaServer {
       return this.buildTextResponse({
         structured: structuredResponsePayload,
         unstructured: unstructuredPayload,
+        ...(parsed.relationships !== undefined
+          ? {
+              relationships_refused: structuredResponsePayload?.relationships_refused,
+              complete: structuredResponsePayload?.complete,
+            }
+          : {}),
       });
     }
 
@@ -6563,7 +6575,7 @@ export class NeotomaServer {
           parsed.source_priority,
           idempotencyKey,
           parsed.original_filename,
-          undefined,
+          parsed.relationships,
           {
             commit: parsed.commit !== false,
             observationSource: parsed.observation_source,
@@ -6597,6 +6609,7 @@ export class NeotomaServer {
           storage_mode: "reference",
           path: parsed.file_path,
           mime_type: resolvedMimeType,
+          ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
         });
       }
       {
@@ -6668,7 +6681,10 @@ export class NeotomaServer {
         ];
       }
 
-      return this.buildTextResponse(refResponse);
+      return this.buildTextResponse({
+        ...refResponse,
+        ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
+      });
     }
     // --- End by-reference storage path ---
 
@@ -6691,6 +6707,7 @@ export class NeotomaServer {
         bytes_restored: false,
         entities_created: 0,
         observations_created: 0,
+        ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
       });
     }
 
@@ -6768,7 +6785,10 @@ export class NeotomaServer {
     result.related_entities = entities;
     result.related_relationships = relatedData.relationships;
 
-    return this.buildTextResponse(result);
+    return this.buildTextResponse({
+      ...result,
+      ...unattemptedStoreRelationshipResponseFields(parsed.relationships),
+    });
   }
 
   // Helper method to get entity IDs from a source_id
@@ -7266,6 +7286,7 @@ export class NeotomaServer {
         unknown_fields: [],
         related_entities: [],
         related_relationships: [],
+        ...storeRelationshipResponseFields(relationships, [], false),
       });
     }
 
@@ -7491,6 +7512,7 @@ export class NeotomaServer {
           unknown_fields: replayUnknownFieldNames,
           related_entities: relatedData.entities,
           related_relationships: relatedData.relationships,
+          ...storeRelationshipResponseFields(relationships, [], false),
         });
       }
     }
@@ -7659,13 +7681,11 @@ export class NeotomaServer {
           : {}),
         ...(result.hint ? { hint: result.hint } : {}),
         relationships_created: interpretationRelationshipsCreated,
+        ...storeRelationshipResponseFields(relationships, interpretationRelationshipsRefused),
         ...storeWriteCompletionResponseFields(storeWriteCompletion, {
           hasInterpretation: true,
           hasIdempotencyKey: Boolean(idempotencyKey),
         }),
-        ...(interpretationRelationshipsRefused.length > 0
-          ? { relationships_refused: interpretationRelationshipsRefused }
-          : {}),
       });
     }
 
@@ -8930,11 +8950,11 @@ export class NeotomaServer {
       related_entities: relatedData.entities,
       related_relationships: relatedData.relationships,
       relationships_created: relationshipsCreated,
+      ...storeRelationshipResponseFields(relationships, relationshipsRefused),
       ...storeWriteCompletionResponseFields(storeWriteCompletion, {
         hasInterpretation: false,
         hasIdempotencyKey: Boolean(idempotencyKey),
       }),
-      ...(relationshipsRefused.length > 0 ? { relationships_refused: relationshipsRefused } : {}),
       ...(schemaStoreWarnings.length > 0 ? { store_warnings: schemaStoreWarnings } : {}),
     });
   }
