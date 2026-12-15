@@ -321,9 +321,8 @@ export function entityIdTenantSalt(userId?: string | null): string | undefined {
 function urlIdentityValue(entityType: string, raw: string): string | null {
   const value = raw.trim();
   const prefix = `${entityType.toLowerCase()}:`;
-  const fieldValue = value.slice(0, prefix.length).toLowerCase() === prefix
-    ? value.slice(prefix.length)
-    : value;
+  const fieldValue =
+    value.slice(0, prefix.length).toLowerCase() === prefix ? value.slice(prefix.length) : value;
   return /^https?:\/\//i.test(fieldValue) ? `${entityType}:${fieldValue}` : null;
 }
 
