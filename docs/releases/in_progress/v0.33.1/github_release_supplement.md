@@ -6,7 +6,7 @@ Neotoma v0.33.1 improves how files are sent to `store`.
 
 ## Breaking changes
 
-None.
+No breaking changes.
 
 ## Security hardening
 

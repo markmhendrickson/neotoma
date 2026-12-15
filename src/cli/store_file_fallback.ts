@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -15,10 +16,32 @@ function isPathRefusal(error: unknown): boolean {
   );
 }
 
+/** Reads a regular file of at most `limit` bytes; null for anything else. */
+async function readRegularFileWithin(filePath: string, limit: number): Promise<Buffer | null> {
+  // Non-blocking, so opening a pipe returns instead of waiting for a writer.
+  const handle = await fs.open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.size > limit) return null;
+    // The file can grow after the size check, so the read is capped too.
+    const buffer = Buffer.alloc(limit + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, null);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    return length > limit ? null : buffer.subarray(0, length);
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
  * POST /store, resending a local file as bytes when the server refuses its path.
- * Every command that sends `file_path` goes through here. Reference storage and
- * files too large for the body keep the server's error for the caller to report.
+ * Every command that sends `file_path` goes through here. Reference storage, paths
+ * that are not regular files and files too large for the body keep the server's
+ * error for the caller to report.
  */
 export async function postStoreWithByteFallback(
   post: (body: Record<string, unknown>) => Promise<StorePostResult>,
@@ -29,9 +52,8 @@ export async function postStoreWithByteFallback(
   const filePath = body.file_path;
   if (typeof filePath !== "string" || body.source_storage === "reference") return result;
   if (!isPathRefusal(result.error)) return result;
-  // Size first: reading a huge file would exhaust memory before the limit applied.
-  if ((await fs.stat(filePath)).size > MAX_UPLOAD_BYTES) return result;
-  const bytes = await fs.readFile(filePath);
+  const bytes = await readRegularFileWithin(filePath, MAX_UPLOAD_BYTES);
+  if (!bytes) return result;
   const retry: Record<string, unknown> = {
     ...body,
     file_content: bytes.toString("base64"),

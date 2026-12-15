@@ -53,13 +53,42 @@ describe("postStoreWithByteFallback", () => {
     expect(other.sent).toHaveLength(1);
   });
 
-  it("keeps the server error for a file too large to inline", async () => {
-    await writeFile(file, Buffer.alloc(8 * 1024 * 1024));
-    const read = vi.spyOn(fs, "readFile");
-    const { sent, result } = await run({ file_path: file }, refusal);
-    expect(read).not.toHaveBeenCalled();
-    read.mockRestore();
+  async function expectServerError(filePath: string) {
+    const { sent, result } = await run({ file_path: filePath }, refusal);
     expect(sent).toHaveLength(1);
     expect(result.error).toBe(refusal);
+  }
+
+  it("keeps the server error for a file too large to inline, without reading it", async () => {
+    await writeFile(file, Buffer.alloc(8 * 1024 * 1024));
+    const realOpen = fs.open.bind(fs);
+    const reads = vi.fn();
+    const open = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await realOpen(...args);
+      vi.spyOn(handle, "read").mockImplementation(reads);
+      return handle;
+    });
+    await expectServerError(file);
+    expect(reads).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it("keeps the server error for a path that is not a regular file", async () => {
+    await expectServerError(folder);
+    if (process.platform !== "win32") await expectServerError("/dev/zero");
+  });
+
+  it("caps the read when a file is larger than its reported size", async () => {
+    await writeFile(file, Buffer.alloc(8 * 1024 * 1024));
+    const realOpen = fs.open.bind(fs);
+    const open = vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await realOpen(...args);
+      const stat = await handle.stat();
+      stat.size = 0;
+      vi.spyOn(handle, "stat").mockResolvedValue(stat);
+      return handle;
+    });
+    await expectServerError(file);
+    open.mockRestore();
   });
 });
