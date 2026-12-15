@@ -218,10 +218,11 @@ After the RC PR is merged and the user confirms execute, run **every** step belo
    ```
    Skip this step if the working tree was clean at confirm time. If this step creates or changes any commit included in the release, rerun Step 3.5 before continuing to version bump, merge, tag, or push.
 
-2. **Bump version** in `package.json` (and workspaces if monorepo):
+2. **Bump version and the published-site pin in the release commit**. The Pages site builds from the release tag, so set `frontend/src/site/published_package_version.json` and every `neotoma@X.Y.Z` install command under `docs/topics/install/` and `docs/topics/es/install/` to `X.Y.Z` alongside `package.json` (and workspaces if monorepo), before committing or tagging:
    ```bash
    npm version X.Y.Z --no-git-tag-version
-   git add package.json package-lock.json
+   # Set the site pin and published install commands to X.Y.Z before staging.
+   git add package.json package-lock.json frontend/src/site/published_package_version.json docs/topics/install/ docs/topics/es/install/
    git commit -m "Bump version to vX.Y.Z"
    ```
 

@@ -42,7 +42,15 @@ describe("published site version guard", () => {
     expect(runCheck("not-a-version").status).not.toBe(0);
   });
 
-  it("rejects a mismatching Markdown install pin", () => {
+  it.each([
+    ["0.33.0", true],
+    ["0.32.0", false],
+    ["0.33.0-beta.1", false],
+    ["0.33.0.1", false],
+    ["latest", false],
+    ["0.33.invalid", false],
+    ["", false],
+  ])("checks the complete Markdown install specifier %j", (specifier, accepted) => {
     const fixtureRoot = mkdtempSync(join(tmpdir(), "neotoma-install-guidance-"));
     temporaryDirectories.push(fixtureRoot);
     mkdirSync(resolve(fixtureRoot, "scripts"));
@@ -55,11 +63,15 @@ describe("published site version guard", () => {
       resolve(fixtureRoot, "frontend/src/site/published_package_version.json"),
       '{"version":"0.33.0"}'
     );
-    writeFileSync(resolve(fixtureRoot, "docs/topics/es/install/mismatch.md"), "Install with neotoma@0.32.0.\n");
-    const mismatch = runCheck("0.33.0", 0, fixtureScript);
-    expect(mismatch.status).not.toBe(0);
-    expect(mismatch.stderr).toContain("mismatch.md");
-    expect(mismatch.stderr).toContain("neotoma@0.32.0");
+    writeFileSync(resolve(fixtureRoot, "docs/topics/es/install/guide.md"), `Install with \`neotoma@${specifier}\`.\n`);
+    const result = runCheck("0.33.0", 0, fixtureScript);
+    if (accepted) {
+      expect(result.status).toBe(0);
+    } else {
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("guide.md");
+      expect(result.stderr).toContain(`neotoma@${specifier}`);
+    }
   });
 
   it("runs the guard before the Pages build command", async () => {

@@ -16,8 +16,8 @@ function checkInstallGuidance(directory, pinned) {
     if (entry.isDirectory()) {
       checkInstallGuidance(path, pinned);
     } else if (entry.isFile() && entry.name.endsWith(".md")) {
-      const versions = readFileSync(path, "utf8").matchAll(/neotoma@(\d+\.\d+\.\d+)/g);
-      for (const match of versions) {
+      const specifiers = readFileSync(path, "utf8").matchAll(/neotoma@([^\s`'"<>]*)/g);
+      for (const match of specifiers) {
         if (match[1] !== pinned) {
           throw new Error(
             `Install guidance ${path.slice(root.length + 1)} pins neotoma@${match[1]} instead of neotoma@${pinned}`
