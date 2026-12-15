@@ -21,10 +21,10 @@ You use more than one AI agent: maybe Claude Code, Cursor, ChatGPT, and Codex. E
 
 Most "AI memory" stores text and finds it again by similarity. That is useful for recall, but it does not give you a reliable, current version of a fact, and it cannot show you why a value is what it is.
 
-Neotoma is a state layer. It records each fact as an immutable observation, resolves observations into entities (a person, a task, a transaction), and computes a current snapshot for each entity. Three things follow:
+Neotoma is a state layer. It records facts as observations, resolves observations into entities (a person, a task, a transaction), and computes a current snapshot for each entity. Three things follow:
 
 - **Deterministic.** The same observations always produce the same snapshot. IDs are derived by hashing the inputs, so results are reproducible.
-- **Immutable and traceable.** Observations are append-only. Corrections add a new observation; they never erase the old one. Every field in a snapshot traces back to the observation, source, agent, and time that set it.
+- **Traceable.** A correction is added as a new observation; it doesn't overwrite the earlier one. Snapshot fields carry provenance for the observations that set them.
 - **Yours.** Everything lives in a local SQLite file and local file storage under a directory you control. Nothing is used for training, and you can export it all.
 
 ## What it stores
