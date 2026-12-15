@@ -5,6 +5,8 @@
  */
 
 import path from "node:path";
+import { lstat, mkdir, readFile, readdir, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -91,6 +93,89 @@ describe("Raw Storage Service", () => {
   });
 
   describe("storeRawContent", () => {
+    it("restores missing bytes on a same-key replay without replacing the source row", async () => {
+      const previous = process.env.NEOTOMA_TEST_REAL_STORAGE;
+      process.env.NEOTOMA_TEST_REAL_STORAGE = "1";
+      const buffer = Buffer.from(`missing-source-replay-${randomUUID()}`, "utf-8");
+      const key = `missing-source-replay-${randomUUID()}`;
+      try {
+        const first = await storeRawContent({
+          userId: testUserId,
+          fileBuffer: buffer,
+          mimeType: "text/plain",
+          idempotencyKey: key,
+        });
+        testSourceIds.push(first.sourceId);
+        const storedPath = resolveLocalSourceFilePath(first.storageUrl)!;
+        await unlink(storedPath);
+
+        const replay = await storeRawContent({
+          userId: testUserId,
+          fileBuffer: buffer,
+          mimeType: "text/plain",
+          idempotencyKey: key,
+        });
+        expect(replay).toMatchObject({ sourceId: first.sourceId, deduplicated: true, bytesRestored: true });
+        expect(await readFile(storedPath)).toEqual(buffer);
+        const healthy = await storeRawContent({ userId: testUserId, fileBuffer: buffer, mimeType: "text/plain" });
+        expect(healthy.bytesRestored).toBe(false);
+
+        await writeFile(storedPath, buffer.subarray(0, 3));
+        const partialReplay = await storeRawContent({ userId: testUserId, fileBuffer: buffer, mimeType: "text/plain" });
+        expect(partialReplay).toMatchObject({ sourceId: first.sourceId, bytesRestored: true });
+        expect(await readFile(storedPath)).toEqual(buffer);
+      } finally {
+        if (previous === undefined) delete process.env.NEOTOMA_TEST_REAL_STORAGE;
+        else process.env.NEOTOMA_TEST_REAL_STORAGE = previous;
+      }
+    });
+
+    it("restores the stored object in place when its path is a link", async () => {
+      const previous = process.env.NEOTOMA_TEST_REAL_STORAGE;
+      process.env.NEOTOMA_TEST_REAL_STORAGE = "1";
+      const buffer = Buffer.from(`stored-object-replay-${randomUUID()}`, "utf-8");
+      const outsidePath = path.join(tmpdir(), `stored-object-${randomUUID()}`);
+      const outsideBytes = Buffer.from("outside file stays unchanged");
+      let storedPath: string | undefined;
+      try {
+        const first = await storeRawContent({ userId: testUserId, fileBuffer: buffer, mimeType: "text/plain" });
+        testSourceIds.push(first.sourceId);
+        storedPath = resolveLocalSourceFilePath(first.storageUrl)!;
+        await writeFile(outsidePath, outsideBytes);
+        await unlink(storedPath);
+        await symlink(outsidePath, storedPath);
+
+        const replay = await storeRawContent({ userId: testUserId, fileBuffer: buffer, mimeType: "text/plain" });
+        expect(replay).toMatchObject({ sourceId: first.sourceId, bytesRestored: true });
+        expect(await readFile(outsidePath)).toEqual(outsideBytes);
+        expect(await readFile(storedPath)).toEqual(buffer);
+        expect((await lstat(storedPath)).isSymbolicLink()).toBe(false);
+      } finally {
+        if (storedPath) await unlink(storedPath).catch(() => undefined);
+        await unlink(outsidePath).catch(() => undefined);
+        if (previous === undefined) delete process.env.NEOTOMA_TEST_REAL_STORAGE;
+        else process.env.NEOTOMA_TEST_REAL_STORAGE = previous;
+      }
+    });
+
+    it("refuses to restore a stored object under a linked parent", async () => {
+      const userPath = path.join(config.rawStorageDir, `stored-object-${randomUUID()}`);
+      const outsideDir = path.join(tmpdir(), `stored-object-dir-${randomUUID()}`);
+      await mkdir(config.rawStorageDir, { recursive: true });
+      await mkdir(outsideDir);
+      try {
+        await symlink(outsideDir, userPath, "dir");
+        const result = await db.storage.from("sources").upload(
+          `${path.basename(userPath)}/object`, Buffer.from("restored bytes"), { upsert: true }
+        );
+        expect(result.error).toBeTruthy();
+        expect(await readdir(outsideDir)).toEqual([]);
+      } finally {
+        await unlink(userPath).catch(() => undefined);
+        await rmdir(outsideDir);
+      }
+    });
+
     it("should store new content and create source record", async () => {
       const buffer = Buffer.from("test invoice content", "utf-8");
       

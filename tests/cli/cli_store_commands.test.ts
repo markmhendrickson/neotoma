@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import { randomUUID } from "crypto";
 import { TestIdTracker } from "../helpers/cleanup_helpers.js";
-import { writeFile, mkdir } from "fs/promises";
+import { writeFile, mkdir, readFile, unlink } from "fs/promises";
 import { join } from "path";
 import { tmpdir } from "os";
 import { db } from "../../src/db.js";
+import { config } from "../../src/config.js";
 import { execAsync } from "../helpers/cli_local_target.js";
 
 
@@ -448,6 +449,28 @@ describe("CLI store commands", () => {
   });
 
   describe("upload command", () => {
+    it("reports restored bytes after upload --local replays a missing stored file", async () => {
+      const testFile = join(testDir, "upload-local-restore.txt");
+      const content = "upload local restore content";
+      await writeFile(testFile, content);
+      const previous = process.env.NEOTOMA_TEST_REAL_STORAGE;
+      process.env.NEOTOMA_TEST_REAL_STORAGE = "1";
+      try {
+        const first = JSON.parse((await execAsync(`${CLI_PATH} upload "${testFile}" --local --json`)).stdout);
+        tracker.trackSource(first.source_id);
+        const { data: source } = await db.from("sources").select("storage_url").eq("id", first.source_id).single();
+        const storedPath = join(config.rawStorageDir, source!.storage_url);
+        await unlink(storedPath);
+
+        const replay = JSON.parse((await execAsync(`${CLI_PATH} upload "${testFile}" --local --json`)).stdout);
+        expect(replay).toMatchObject({ source_id: first.source_id, deduplicated: true, bytes_restored: true });
+        expect(await readFile(storedPath, "utf8")).toBe(content);
+      } finally {
+        if (previous === undefined) delete process.env.NEOTOMA_TEST_REAL_STORAGE;
+        else process.env.NEOTOMA_TEST_REAL_STORAGE = previous;
+      }
+    });
+
     it("should upload file with --json", async () => {
       const testFile = join(testDir, "upload-test.txt");
       await writeFile(testFile, "Upload command test content");

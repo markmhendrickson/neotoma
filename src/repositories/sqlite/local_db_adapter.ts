@@ -1394,21 +1394,63 @@ class LocalStorageBucket {
   ): Promise<QueryResult<null>> {
     const targetPath = this.resolvePath(objectPath);
     const dir = path.dirname(targetPath);
-    mkdirSync(dir, { recursive: true });
+    const root =
+      this.bucket === "sources"
+        ? path.resolve(config.rawStorageDir)
+        : path.resolve(config.dataDir, "storage", this.bucket);
 
-    try {
-      if (!options?.upsert) {
+    const assertNoLinkedParent = async () => {
+      let current = root;
+      for (const component of ["", ...path.relative(root, dir).split(path.sep).filter(Boolean)]) {
+        if (component) current = path.join(current, component);
         try {
-          await fs.access(targetPath);
-          return {
-            data: null,
-            error: { message: "File already exists", code: "STORAGE_FILE_EXISTS" },
-          };
-        } catch {
-          // continue
+          if ((await fs.lstat(current)).isSymbolicLink()) {
+            throw new Error("Stored object parent is a link");
+          }
+        } catch (error: any) {
+          if (error.code !== "ENOENT") throw error;
         }
       }
-      await fs.writeFile(targetPath, data);
+    };
+
+    try {
+      await assertNoLinkedParent();
+      mkdirSync(dir, { recursive: true });
+      await assertNoLinkedParent();
+      if (!options?.upsert) {
+        try {
+          const handle = await fs.open(targetPath, "wx");
+          try {
+            await handle.writeFile(data);
+          } finally {
+            await handle.close();
+          }
+        } catch (error: any) {
+          if (error.code === "EEXIST") {
+            return {
+              data: null,
+              error: { message: "File already exists", code: "STORAGE_FILE_EXISTS" },
+            };
+          }
+          throw error;
+        }
+      } else {
+        const temporaryPath = path.join(dir, `.stored-object-${crypto.randomUUID()}`);
+        try {
+          const handle = await fs.open(temporaryPath, "wx");
+          try {
+            await handle.writeFile(data);
+          } finally {
+            await handle.close();
+          }
+          await assertNoLinkedParent();
+          await fs.rename(temporaryPath, targetPath);
+        } finally {
+          await fs.unlink(temporaryPath).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+          });
+        }
+      }
       return { data: null, error: null };
     } catch (error: any) {
       return { data: null, error: { message: error.message || String(error) } };

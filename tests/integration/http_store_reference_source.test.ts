@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../../src/actions.js";
 import { db } from "../../src/db.js";
+import { resolveLocalSourceFilePath } from "../../src/services/raw_storage.js";
 
 const TEST_USER_ID = "00000000-0000-0000-0000-000000000001";
 const API_PORT = 18122;
@@ -55,6 +56,36 @@ describe("POST /store — source_storage:'reference' (#1826 REST path)", () => {
     fs.writeFileSync(filePath, content, "utf-8");
     return filePath;
   }
+
+  it("restores missing inline bytes on replay and leaves plan mode read only", async () => {
+    const previous = process.env.NEOTOMA_TEST_REAL_STORAGE;
+    process.env.NEOTOMA_TEST_REAL_STORAGE = "1";
+    const content = Buffer.from(`http-inline-restore-${Date.now()}`);
+    const body = { user_id: TEST_USER_ID, file_content: content.toString("base64"), mime_type: "text/plain", idempotency_key: `http-inline-restore-${Date.now()}` };
+    let storedPath: string | undefined;
+    try {
+      const post = async (payload: Record<string, unknown>) => {
+        const response = await fetch(`${API_BASE}/store`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        expect(response.status).toBe(200);
+        return (await response.json()) as Record<string, unknown>;
+      };
+      const first = await post(body);
+      createdSourceIds.push(first.source_id as string);
+      const { data: source } = await db.from("sources").select("storage_url").eq("id", first.source_id as string).single();
+      storedPath = resolveLocalSourceFilePath(source!.storage_url)!;
+      fs.rmSync(storedPath);
+      const plan = await post({ ...body, commit: false });
+      expect(plan.bytes_restored).toBe(false);
+      expect(fs.existsSync(storedPath)).toBe(false);
+      const replay = await post(body);
+      expect(replay).toMatchObject({ source_id: first.source_id, bytes_restored: true });
+      expect(fs.readFileSync(storedPath)).toEqual(content);
+    } finally {
+      if (storedPath) fs.rmSync(storedPath, { force: true });
+      if (previous === undefined) delete process.env.NEOTOMA_TEST_REAL_STORAGE;
+      else process.env.NEOTOMA_TEST_REAL_STORAGE = previous;
+    }
+  });
 
   it("file-only store writes storage_mode=reference on the sources row", async () => {
     const filePath = makeTempFile(`http-ref-${Date.now()}`);

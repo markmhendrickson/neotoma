@@ -6671,6 +6671,7 @@ export class NeotomaServer {
         content_hash: computeContentHash(fileBuffer),
         file_size: fileBuffer.length,
         deduplicated: false,
+        bytes_restored: false,
         entities_created: 0,
         observations_created: 0,
       });
@@ -6697,6 +6698,7 @@ export class NeotomaServer {
       content_hash: storageResult.contentHash,
       file_size: storageResult.fileSize,
       deduplicated: storageResult.deduplicated,
+      bytes_restored: storageResult.bytesRestored,
     };
 
     const assetInfo = await this.ensureUnstructuredAssetEntity({

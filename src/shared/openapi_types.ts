@@ -5157,6 +5157,8 @@ export interface components {
       content_hash?: string;
       file_size?: number;
       deduplicated?: boolean;
+      /** @description True when a deduplicated inline source had missing or damaged stored bytes restored from this request. A source_storage reference request never restores bytes, even when it matches an inline source. */
+      bytes_restored?: boolean;
       interpretation?: {
         [key: string]: unknown;
       };
