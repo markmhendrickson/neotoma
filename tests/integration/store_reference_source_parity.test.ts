@@ -18,6 +18,7 @@
 
 import { createServer } from "node:http";
 import fs from "node:fs";
+import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -107,6 +108,105 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
       //    — identical outcome regardless of surface or input shape.
       const persistedMode = await readSourceStorageMode(result.sourceId);
       expect(persistedMode).toBe("reference");
+    });
+  }
+
+  for (const scenario of REFERENCE_PARITY_MATRIX) {
+    it(`${scenario.surface} ${scenario.shape} file_path follows the HTTP listener`, async () => {
+      const previousHost = process.env.NEOTOMA_HTTP_HOST;
+      const previousLocal = process.env.NEOTOMA_FILESYSTEM_LOCAL;
+      const previousBaseUrl = process.env.NEOTOMA_BASE_URL;
+      const previousNeotomaEnv = process.env.NEOTOMA_ENV;
+      const previousNodeEnv = process.env.NODE_ENV;
+      const filePath = makeReferenceTempFile(
+        tempDirs,
+        `listener-${scenario.surface}-${scenario.shape}-${Date.now()}`,
+        `listener-${scenario.surface}-${scenario.shape}.txt`
+      );
+      const withEntities = scenario.shape === "file+entities";
+      const request = (idempotencyKey: string) => ({
+        user_id: TEST_USER_ID,
+        file_path: filePath,
+        mime_type: "text/plain",
+        source_storage: "reference",
+        idempotency_key: idempotencyKey,
+        file_idempotency_key: `${idempotencyKey}-file`,
+        ...(withEntities ? { entities: [{ entity_type: "note", title: idempotencyKey }] } : {}),
+      });
+      const send = async (idempotencyKey: string) => {
+        if (scenario.surface === "mcp") {
+          return (mcpServer as unknown as {
+            executeTool: (name: string, args: unknown) => Promise<unknown>;
+          }).executeTool("store", request(idempotencyKey));
+        }
+        return fetch(`${API_BASE}/store`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(request(idempotencyKey)),
+        });
+      };
+
+      try {
+        process.env.NEOTOMA_BASE_URL = "http://localhost:3000";
+        process.env.NEOTOMA_ENV = "test";
+        process.env.NODE_ENV = "test";
+        process.env.NEOTOMA_HTTP_HOST = "0.0.0.0";
+        delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
+        const refusedKey = `listener-refused-${scenario.surface}-${scenario.shape}-${Date.now()}`;
+        if (scenario.surface === "mcp") {
+          await expect(send(refusedKey)).rejects.toThrow("ERR_FILE_PATH_IS_SERVER_LOCAL");
+        } else {
+          const response = (await send(refusedKey)) as Response;
+          expect(response.status).toBe(400);
+          const error = (await response.json()) as { error_code: string; message: string };
+          expect(error.error_code).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+          expect(error.message).toContain("file_content");
+        }
+        const { data: refusedSources, error: refusedSourcesError } = await db
+          .from("sources")
+          .select("id")
+          .eq("original_filename", path.basename(filePath));
+        expect(refusedSourcesError).toBeNull();
+        expect(refusedSources ?? []).toHaveLength(0);
+
+        for (const [label, host, explicit] of [
+          ["loopback", "127.0.0.1", undefined],
+          ["explicit", "0.0.0.0", "true"],
+        ] as const) {
+          process.env.NEOTOMA_HTTP_HOST = host;
+          if (explicit === undefined) delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
+          else process.env.NEOTOMA_FILESYSTEM_LOCAL = explicit;
+          const idempotencyKey =
+            `listener-${label}-${scenario.surface}-${scenario.shape}-${Date.now()}`;
+          const result =
+            scenario.surface === "mcp"
+              ? await storeReferenceViaMcp(mcpServer, {
+                  userId: TEST_USER_ID,
+                  filePath,
+                  idempotencyKey,
+                  withEntities,
+                })
+              : await storeReferenceViaRest(API_BASE, {
+                  userId: TEST_USER_ID,
+                  filePath,
+                  idempotencyKey,
+                  withEntities,
+                });
+          createdSourceIds.push(result.sourceId);
+          expect(await readSourceStorageMode(result.sourceId)).toBe("reference");
+        }
+      } finally {
+        if (previousHost === undefined) delete process.env.NEOTOMA_HTTP_HOST;
+        else process.env.NEOTOMA_HTTP_HOST = previousHost;
+        if (previousLocal === undefined) delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
+        else process.env.NEOTOMA_FILESYSTEM_LOCAL = previousLocal;
+        if (previousBaseUrl === undefined) delete process.env.NEOTOMA_BASE_URL;
+        else process.env.NEOTOMA_BASE_URL = previousBaseUrl;
+        if (previousNeotomaEnv === undefined) delete process.env.NEOTOMA_ENV;
+        else process.env.NEOTOMA_ENV = previousNeotomaEnv;
+        if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = previousNodeEnv;
+      }
     });
   }
 

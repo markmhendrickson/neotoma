@@ -27,6 +27,33 @@ import type { AddressInfo } from "node:net";
 import net from "node:net";
 import { describe, it, expect, afterEach } from "vitest";
 import { tryListen, resolveHttpBindHost, isLoopbackHost } from "../../src/actions.js";
+import { isFilesystemLocalToCaller } from "../../src/services/file_input_diagnostics.js";
+
+describe("file_path locality and the HTTP listener", () => {
+  it("uses the loopback default for stdio", () => {
+    expect(isFilesystemLocalToCaller({})).toBe(true);
+  });
+
+  it("follows non-loopback and loopback listener addresses", () => {
+    expect(isFilesystemLocalToCaller({ NEOTOMA_HTTP_HOST: "0.0.0.0" })).toBe(false);
+    expect(isFilesystemLocalToCaller({ NEOTOMA_HTTP_HOST: "::" })).toBe(false);
+    expect(isFilesystemLocalToCaller({ NEOTOMA_HTTP_HOST: "127.0.0.1" })).toBe(true);
+    expect(isFilesystemLocalToCaller({ NEOTOMA_HTTP_HOST: "::1" })).toBe(true);
+  });
+
+  it("lets the explicit setting override a non-loopback listener", () => {
+    expect(
+      isFilesystemLocalToCaller({
+        NEOTOMA_HTTP_HOST: "0.0.0.0",
+        NEOTOMA_FILESYSTEM_LOCAL: "true",
+      })
+    ).toBe(true);
+  });
+
+  it("uses the shared production setting with a loopback listener", () => {
+    expect(isFilesystemLocalToCaller({ NEOTOMA_ENV: "production" })).toBe(false);
+  });
+});
 
 describe("resolveHttpBindHost", () => {
   it("defaults to loopback when NEOTOMA_HTTP_HOST is unset", () => {
