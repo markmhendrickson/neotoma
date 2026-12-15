@@ -1,6 +1,6 @@
 # Logistics & supply chain
 
-Supply chain decisions involve complex constraint evaluation — carrier availability, cost thresholds, delivery windows, capacity limits — that change continuously. When a routing decision leads to a delay or cost overrun, operations teams need to understand what constraints the system evaluated and why it chose a specific path. Neotoma provides constraint snapshots, routing provenance, and inventory position history, enabling logistics teams and AI agents to reconstruct the decision context as recorded by any routing choice, including the constraints that were active, the alternatives that were evaluated, and the inventory positions that informed the decision.
+Supply chains track changing constraints, routes, and inventory positions. Neotoma computes current structured state from observations, with provenance to the inputs used for operational review.
 
 ## Entity examples
 

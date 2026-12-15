@@ -83,13 +83,13 @@ export function buildToolDefinitions(
       name: "retrieve_entity_snapshot",
       description: desc(
         "retrieve_entity_snapshot",
-        "Retrieve the current snapshot of an entity with provenance information. Optional historical cutoffs: 'at' filters observations on observed_at, which public store and correct stamp with the server clock at write time, so it answers 'what had been asserted by T', not 'what was true in the world at T'; 'at_ingested' filters on created_at (row-insertion time), which prevents look-ahead from backfilled observations. When both are supplied, both bounds are applied. Domain date fields such as measured_at are ordinary fields, not a time axis; native valid-time queries are not supported. list_relationships and retrieve_related_entities accept the same cutoffs."
+        "Retrieve the current snapshot of an entity with provenance information. Optional cutoffs over currently stored observations: 'at' filters observations on observed_at, which public store and correct stamp with the server clock at write time, so it answers 'what had been asserted by T', not 'what was true in the world at T'; 'at_ingested' filters on created_at (row-insertion time), which prevents look-ahead from backfilled observations. When both are supplied, both bounds are applied. Domain date fields such as measured_at are ordinary fields, not a time axis; native valid-time queries are not supported. list_relationships and retrieve_related_entities accept the same cutoffs."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("retrieve_entity_snapshot"),
     },
     {
       name: "list_observations",
-      description: desc("list_observations", "List all observations for a given entity"),
+      description: desc("list_observations", "List observations currently associated with a given entity"),
       inputSchema: getOpenApiInputSchemaOrThrow("list_observations"),
     },
     {
@@ -117,7 +117,7 @@ export function buildToolDefinitions(
       name: "list_relationships",
       description: desc(
         "list_relationships",
-        "List relationships for an entity, or discover the relationship type(s) between two specific entities. Filter by entity_id (with direction), or by source_entity_id and/or target_entity_id, and optionally relationship_type. To discover the type before delete_relationship, pass both source_entity_id and target_entity_id: each returned relationship carries its relationship_type. Soft-deleted relationships are excluded by default, so a deleted edge will not be re-offered for deletion; pass include_deleted: true to include them for audit. Paginated via limit/offset. Pass at (cutoff on observed_at) and/or at_ingested (cutoff on created_at) to list the relationships as the state recorded by T, not event (valid) time. Both bounds apply when both are given; at_ingested also excludes backfills, observations written after T even if their observed time is earlier. As of T an edge is listed only if the edge and both of its endpoint entities exist as of T. Liveness is decided from the observations visible at T, so soft-deleted edges are excluded unless include_deleted is true. It replays observations in memory, so it costs more than a current read. The response carries an as_of echo."
+        "List relationships for an entity, or discover the relationship type(s) between two specific entities. Filter by entity_id (with direction), or by source_entity_id and/or target_entity_id, and optionally relationship_type. To discover the type before delete_relationship, pass both source_entity_id and target_entity_id: each returned relationship carries its relationship_type. Soft-deleted relationships are excluded by default, so a deleted edge will not be re-offered for deletion; pass include_deleted: true to include them for audit. Paginated via limit/offset. Pass at (cutoff on observed_at) and/or at_ingested (cutoff on created_at) to filter currently stored observations by T, not event (valid) time. Both bounds apply when both are given; at_ingested also excludes backfills, observations written after T even if their observed time is earlier. As of T an edge is listed only if the edge and both of its endpoint entities exist as of T. Liveness is decided from the observations visible at T, so soft-deleted edges are excluded unless include_deleted is true. It replays observations in memory, so it costs more than a current read. The response carries an as_of echo."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("list_relationships"),
     },
@@ -384,7 +384,7 @@ export function buildToolDefinitions(
       name: "retrieve_related_entities",
       description: desc(
         "retrieve_related_entities",
-        "Retrieve entities connected to a given entity via relationships. Supports n-hop traversal. Pass at and/or at_ingested to answer as the state recorded by T, not event (valid) time; same meaning as on retrieve_entity_snapshot, and at_ingested also excludes backfills. An edge is returned only if the edge and both endpoint entities exist as of T, entity snapshots are replayed as of T, and edges soft-deleted as of T are excluded (the current read does not filter soft-deleted edges). It replays observations in memory, so it costs more than a current read; max_hops is not capped, so keep it small."
+        "Retrieve entities connected to a given entity via relationships. Supports n-hop traversal. Pass at and/or at_ingested to filter currently stored observations by T, not event (valid) time; same meaning as on retrieve_entity_snapshot, and at_ingested also excludes backfills. An edge is returned only if the edge and both endpoint entities exist as of T, entity snapshots are replayed as of T, and edges soft-deleted as of T are excluded (the current read does not filter soft-deleted edges). It replays observations in memory, so it costs more than a current read; max_hops is not capped, so keep it small."
       ),
       inputSchema: {
         type: "object",
@@ -665,7 +665,7 @@ export function buildToolDefinitions(
       name: "delete_entity",
       description: desc(
         "delete_entity",
-        "Hide an entity from current snapshots and queries through an immutable lifecycle observation. After the explicit authority cutover, serialized action sequence controls visibility; before cutover, existing legacy behavior applies. Each accepted request is a separate action, without an idempotency key or conditional rollback baseline. Physical legal erasure is a separate operation."
+        "Hide an entity from current snapshots and queries through a lifecycle observation. After the explicit authority cutover, serialized action sequence controls visibility; before cutover, existing legacy behavior applies. Each accepted request is a separate action, without an idempotency key or conditional rollback baseline. Physical legal erasure is a separate operation."
       ),
       inputSchema: {
         type: "object",
@@ -694,7 +694,7 @@ export function buildToolDefinitions(
       name: "delete_relationship",
       description: desc(
         "delete_relationship",
-        "Delete a relationship. Requires the exact relationship_type between the two entities; if unknown, call list_relationships with source_entity_id and target_entity_id first to discover it. Creates a deletion observation so the relationship is excluded from snapshots and queries. Immutable and reversible for audit. Returns 404 with a discovery hint when no live relationship matches the supplied triple."
+        "Delete a relationship. Requires the exact relationship_type between the two entities; if unknown, call list_relationships with source_entity_id and target_entity_id first to discover it. Creates a deletion observation so the relationship is excluded from snapshots and queries. Reversible through a restoration action. Returns 404 with a discovery hint when no live relationship matches the supplied triple."
       ),
       inputSchema: {
         type: "object",
@@ -730,7 +730,7 @@ export function buildToolDefinitions(
       name: "restore_entity",
       description: desc(
         "restore_entity",
-        "Restore visibility of an entity through an immutable lifecycle observation and expose its current factual reduction, including ordinary facts accepted while hidden. After the explicit authority cutover, serialized action sequence controls visibility; before cutover, existing legacy behavior applies. Each accepted request is a separate action, without an idempotency key or historical beforeimage restoration."
+        "Restore visibility of an entity through a lifecycle observation and expose its current factual reduction, including ordinary facts accepted while hidden. After the explicit authority cutover, serialized action sequence controls visibility; before cutover, existing legacy behavior applies. Each accepted request is a separate action, without an idempotency key or historical beforeimage restoration."
       ),
       inputSchema: {
         type: "object",
@@ -759,7 +759,7 @@ export function buildToolDefinitions(
       name: "restore_relationship",
       description: desc(
         "restore_relationship",
-        "Restore a deleted relationship. Creates an immutable restoration observation that outranks earlier observations. Relationship becomes visible in snapshots and queries again; later explicit deletion remains possible."
+        "Restore a deleted relationship. Creates a restoration observation that outranks earlier observations. Relationship becomes visible in snapshots and queries again; later explicit deletion remains possible."
       ),
       inputSchema: {
         type: "object",

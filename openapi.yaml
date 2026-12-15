@@ -7107,7 +7107,7 @@ paths:
                 at:
                   type: string
                   description: >-
-                    Observation-time cutoff (ISO 8601). Computes the snapshot from
+                    Observation-time cutoff (ISO 8601). Computes the snapshot from currently stored
                     observations whose `observed_at` ≤ this timestamp. Public `store`
                     and `correct` stamp `observed_at` with the server clock at write
                     time; callers cannot set it. For ordinary writes `at` therefore
@@ -7119,7 +7119,7 @@ paths:
                 at_ingested:
                   type: string
                   description: >-
-                    Ingestion-time cutoff (ISO 8601). Computes the snapshot from
+                    Ingestion-time cutoff (ISO 8601). Computes the snapshot from currently stored
                     observations whose `created_at` (row-insertion time) ≤ this
                     timestamp. Public `store` and `correct` assign both timestamps
                     during the write, but they are not guaranteed to be identical:

@@ -28,7 +28,7 @@ installation but provides
 </MdxI18nLink>
 ,
 <MdxI18nLink to="/versioned-history" className="text-foreground underline hover:text-foreground">
-  versioned history
+  corrections and current state
 </MdxI18nLink>
 , and
 <MdxI18nLink to="/human-inspectability" className="text-foreground underline hover:text-foreground">

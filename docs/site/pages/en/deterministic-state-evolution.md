@@ -58,7 +58,7 @@ write the resulting structured entities to Neotoma; the storage path itself is d
 
 See
 <MdxI18nLink to="/versioned-history" className="text-foreground underline hover:text-foreground">
-  versioned history
+  corrections and current state
 </MdxI18nLink>
 ,
 <MdxI18nLink to="/replayable-timeline" className="text-foreground underline hover:text-foreground">

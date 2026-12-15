@@ -140,7 +140,7 @@ The existing product comparisons (Mem0, Zep, mmry) represent the VC-funded compe
 
 The simplest local store. Strong consistency, column types, mature ecosystem.
 
-**What breaks:** Standard CRUD (UPDATE) overwrites previous state. No versioning — you can't reconstruct what an entity looked like last Tuesday. No conflict detection — last write wins silently. No provenance — no audit trail for who changed what and when. No cross-tool sync — single-file, no MCP. No entity resolution — you build it yourself. No schema evolution — migrations are manual. Neotoma uses SQLite internally but adds the architecture that delivers memory guarantees on top.
+**What breaks:** Standard CRUD (UPDATE) overwrites previous state. No conflict detection — last write wins silently. No provenance — no audit trail for who changed what and when. No cross-tool sync — single-file, no MCP. No entity resolution — you build it yourself. No schema evolution — migrations are manual. Neotoma uses SQLite internally but adds the architecture that delivers memory guarantees on top.
 
 ### git + markdown (SOUL.md, HEARTBEAT.md, markdown CRM)
 
@@ -173,7 +173,7 @@ Retrieval-augmented memory: vector embeddings, semantic search, probabilistic ma
 
 **Current landscape (Q1 2026):** Mem0 ($24M raised), Letta ($10M seed at $70M valuation, Graphiti project at 20K+ GitHub stars), Zep. Vector search is becoming a commodity feature — embedded in Postgres extensions, integrated database features, and managed services. The market is bifurcating: file-first for single-user/local agents, VC-funded infrastructure for enterprise/multi-user durability, governance, and scale.
 
-**What Neotoma provides that they don't:** State integrity, not retrieval quality. Deterministic state evolution (same inputs → same state). Versioned history with temporal queries. Schema constraints with write-time validation. Field-level provenance. Cross-tool access via MCP. Local-first with no cloud dependency.
+**What Neotoma provides that they don't:** State integrity, not retrieval quality. Deterministic state evolution (same inputs → same state). Schema constraints with write-time validation. Field-level provenance. Cross-tool access via MCP. Local-first with no cloud dependency.
 
 ### The coordination gap (no alternative fills it)
 
@@ -211,7 +211,7 @@ A competitive vocabulary for explaining Neotoma's architectural position relativ
 
 **The two planes:**
 
-- **Data plane** — The surface that stores, serves, and signals canonical state. Neotoma occupies this plane. Reads are deterministic, writes are versioned, and every fact traces to its source. The data plane answers: *what is true right now, and what had been recorded by any past write-time cutoff?*
+- **Data plane** — The surface that stores, serves, and signals canonical state. Neotoma occupies this plane. Reads are deterministic, writes create observations, and current values carry provenance. The data plane answers: *what is true right now, and what had been recorded by any past write-time cutoff?*
 
 - **Action plane** — The surface that performs side effects in external systems. MCP action servers (Gmail send, Slack post, calendar create, code execution) occupy this plane. Actions consume state from the data plane and produce effects in the world. The action plane answers: *what should happen, given what is true?*
 
@@ -255,7 +255,7 @@ Neotoma's market wedge is a dual entry point, not a single hook.
 
 **Chronic pain (drives adoption):** Fragmented, disposable memory across tools. The user is the human sync layer — re-prompting, re-correcting, manually carrying context between sessions and tools. Cost is diffuse: attention, repetition, low-grade frustration.
 
-**Acute pain (drives conversion):** Agent acts confidently on wrong, stale, or lossy-compressed state. The user cannot reconstruct what the agent believed when it made the decision. Cost is concrete: lost work, bad decisions, eroded trust in agent autonomy.
+**Acute pain (drives conversion):** Agent acts confidently on wrong, stale, or lossy-compressed state. The user cannot trace the source of the value the agent used. Cost is concrete: lost work, bad decisions, eroded trust in agent autonomy.
 
 The chronic tax creates latent demand. The acute crisis creates urgency. Both are required: continuity opens the door; state integrity closes the sale.
 
@@ -302,9 +302,9 @@ Expansion:
 
 Observability tools (Langfuse, LangSmith, Helicone) answer: *"What happened?"*
 
-Neotoma answers: *"What had been recorded (composed state) by then?"*
+Neotoma answers: *"What is the current composed state, and where did its values come from?"*
 
-The distinction: observability records events, logs, and traces. State integrity proves the deterministic composed entity state as recorded by any write-time cutoff, with multi-writer conflict resolution and version-bound provenance. See `/build-vs-buy` for the full framework.
+The distinction: observability records events, logs, and traces. State integrity provides deterministic current entity state with field-level provenance, with multi-writer conflict resolution and version-bound provenance. See `/build-vs-buy` for the full framework.
 
 ### Messaging principles
 

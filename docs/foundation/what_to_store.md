@@ -16,9 +16,9 @@ Curating *before* you store is the anti-pattern — you'd be doing manually, and
 
 ## Principle
 
-Neotoma stores any structured fact that benefits from deterministic state evolution, versioning, and provenance. The deciding question is not "is this personal data?" but **"does this fact benefit from being versioned, auditable, and reproducible?"**
+Neotoma stores any structured fact that benefits from deterministic state computation and provenance. The deciding question is not "is this personal data?" but **"does this fact benefit from consistent current state and provenance?"**
 
-If an agent or user would later need to recall a fact, verify when it changed, trace why a decision was made, : it belongs in Neotoma.
+If an agent or user would later need to recall a fact or trace the source of a current value, it belongs in Neotoma.
 
 ## Agents store for you
 
@@ -138,7 +138,7 @@ This protocol extends the general store-first rule (which applies to reading ext
 When deciding whether to store something, apply this test:
 
 1. **Recallability** — Would an agent or user need this fact again in a future session?
-2. **Auditability** — Would someone need to know when this fact was recorded or how it changed?
+2. **Auditability** — Would someone need to trace a current value to its source?
 3. **Reproducibility** — Would this fact help explain a current value?
 4. **Relationship value** — Does this fact connect to other entities in useful ways (people, tasks, events)?
 

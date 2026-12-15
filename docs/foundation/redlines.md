@@ -23,7 +23,7 @@ Neotoma exists to be the system of record for AI agents — the designated
 place where a fact about agent-held state is settled — built on write
 integrity rather than retrieval performance. The architectural
 commitments named in [`core_identity.md`](core_identity.md) and
-[`philosophy.md`](philosophy.md) (observations, hash-based entity
+[`philosophy.md`](philosophy.md) (append-only observations, hash-based entity
 identity, schema-bound writes, pipeline provenance, replayable timelines,
 local-first operation, MIT-licensed open source, MCP-based cross-harness
 portability, entirely user-controlled) are the form this commitment takes in

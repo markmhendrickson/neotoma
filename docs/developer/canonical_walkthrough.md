@@ -131,7 +131,7 @@ Load when implementing ingestion, reducer, or timeline changes.
 ### Validation Checklist
 - [ ] Change respects State Layer boundaries
 - [ ] Idempotency enforced for store and correct
-- [ ] Observations remain immutable
+- [ ] Corrections add new observations without overwriting earlier ones
 - [ ] Reducer output deterministic
 - [ ] Timeline events derived only from extracted dates
 - [ ] Tests updated or added

@@ -58,7 +58,7 @@ LLMs and the LLM app layer above them (Cursor, Claude Code, custom orchestrators
 
 - **Deterministic writes** — same input produces the same observation; no probabilistic drift
 - **Schema-bound entities** — structure that scales without compensatory engineering
-- **Append-only versioning** — no silent overwrites; supersession is explicit and traceable
+- **Observation-based state** — entity state is computed from observations; corrections add new observations
 - **Field-level provenance** — every value traces to the observation that produced it
 - **Entity resolution** — "Acme Corp" and "ACME CORP" resolve to one canonical entity across tools and sessions
 - **Cross-tool access** — one memory available everywhere the user's agents run, not platform-locked

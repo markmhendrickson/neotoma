@@ -8,7 +8,7 @@ nav_group: reference
 nav_order: 60
 ---
 
-Peer sync lets two explicit Neotoma instances exchange selected entity state without a central hub. Each side stores immutable sync-originated observations and the reducer computes snapshots locally, so peers stay independent stores of truth that converge through signed webhooks. Available since v0.12.0.
+Peer sync lets two explicit Neotoma instances exchange selected entity state without a central hub. Each side stores sync-originated observations and the reducer computes snapshots locally, so peers stay independent stores of truth that converge through signed webhooks. Available since v0.12.0.
 
 Use peer sync when:
 

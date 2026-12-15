@@ -87,7 +87,7 @@ Three modes — not separate personas, but facets of one person's workflow. For 
 | Mode | Tax they pay | Escaping | Into |
 |------|-------------|----------|------|
 | Operating | Re-prompting, context re-establishment, manual cross-tool sync | Context janitor — human sync layer | Operator with continuity — steering, not driving |
-| Infrastructure debugging | Checkpoint logic, custom diffing, state serialization glue | Log archaeologist — reverse-engineering truth | Platform engineer with replayable state |
+| Infrastructure debugging | Checkpoint logic, custom diffing, state serialization glue | Log archaeologist — reverse-engineering truth | Platform engineer with inspectable state |
 | Building pipelines | Prompt engineering workarounds, dedup hacks, memory regression fixes | Inference babysitter — absorbing variance | Builder on solid ground |
 
 ### Adoption ecosystem
@@ -253,16 +253,16 @@ Structured paths from current tools to Neotoma, organized by what the ICP tried,
 
 | Currently using | Why it fails | Receptive to |
 |---|---|---|
-| **Claude Projects KB** | Per-project file uploads with 200K context; no cross-project state, no structured extraction, no versioning, no entity resolution, Claude.ai-only | Cross-tool structured state via MCP; schema-first entities with provenance; works in every MCP-connected tool, not just one |
+| **Claude Projects KB** | Per-project file uploads with 200K context; no cross-project state, no structured extraction, no entity resolution, Claude.ai-only | Cross-tool structured state via MCP; schema-first entities with provenance; works in every MCP-connected tool, not just one |
 | **Claude chat memory** | RAG over past Claude.ai conversations; retrieval-based not state-based, no schema, no provenance, no write surface, Claude.ai-only | Deterministic composed state (not retrieval fragments); cross-tool; agents read and write structured entities |
 | **Claude Cowork memory** | CLAUDE.md + auto-learnings (200-line / 25KB cap); local-only, no structured queries, no entity resolution, no cross-tool sync, degrades at scale (Fulkerson failure mode) | Schema-constrained entities that scale without degradation; cross-tool access; temporal queries; no cap on structured state |
-| **Memory tool / homebrew** (API memory files, MEMORY.md, custom implementations) | Client-managed, per-app, no shared state across tools, no provenance, no versioning, maintenance burden grows with scale | All guarantees without building and maintaining it yourself; shared state across all MCP-connected tools |
+| **Memory tool / homebrew** (API memory files, MEMORY.md, custom implementations) | Client-managed, per-app, no shared state across tools, no provenance, maintenance burden grows with scale | Shared structured state across MCP-connected tools |
 | **ChatGPT memory** | Auto-captured preferences within ChatGPT; opaque, non-auditable, ChatGPT-only, no structured schema, no cross-tool portability | Transparent, inspectable state with full provenance; cross-tool via MCP; user controls what's stored and how |
 | **Markdown / flat files** (CLAUDE.md, SOUL.md) | Doesn't scale; agents write Python scripts to manage files; no schema enforcement | Schema-constrained entities that scale without compensatory engineering |
 | **Notion / Airtable** | Fine for human editing; breaks when adding agent reviewers; insufficient hooks for inter-agent validation | MCP-native data layer purpose-built for agent read/write |
-| **JSON / CSV files** | Any real size triggers compensatory tooling; no versioning; last-write-wins | Append-only writes with versioning; no silent overwrites |
+| **JSON / CSV files** | Any real size triggers compensatory tooling; last-write-wins | Deterministic current state with field-level provenance |
 | **RAG / vector memory** (Mem0, Zep, LangChain) | Re-derives structure every session; entity resolution inconsistent; no provenance | Persistent canonical state; traceable observations; schema-bound entities |
-| **Custom Postgres / SQLite** | Works initially; no versioning, conflict detection, provenance, or cross-tool sync out of the box; maintenance burden grows | All the above, without building and maintaining it yourself |
+| **Custom Postgres / SQLite** | Works initially; requires added conflict detection, provenance, and cross-tool sync; maintenance burden grows | Shared structured state without building and maintaining it yourself |
 | **Nothing (raw re-prompting)** | Attention tax compounds daily; context lost every session | Immediate relief — Priority 1 data stores automatically from first session |
 
 ---
@@ -498,7 +498,7 @@ What makes them tell someone else:
 
 ## Category Contrast
 
-Neotoma is not retrieval memory. Retrieval memory (RAG, vector DB, LangChain-style) performs context lookup over unstructured documents. Neotoma enforces deterministic state evolution: every state change is versioned, schema-bound, replayable, and auditable. The correct comparison axis is *guarantees*, not *features*.
+Neotoma is not retrieval memory. Retrieval memory (RAG, vector DB, LangChain-style) performs context lookup over unstructured documents. Neotoma enforces deterministic state evolution: entity state is computed from schema-bound observations with field-level provenance. The correct comparison axis is *guarantees*, not *features*.
 
 - Retrieval memory → context lookup
 - Deterministic memory → state governance
@@ -525,21 +525,21 @@ Objections mapped to framing layers (core incentive, role transformation, tax re
 
 - *"Platform memory is good enough"* → Does it follow you across tools? Can you verify a correction from last week is still held? Platform memory is tool-specific and non-auditable.
 - *"Another tool to manage"* → Runs as an MCP server behind your existing tools — no new UI or workflow.
-- *"I tried [Mem0 / native memory / custom memory] and it made things worse"* → That's exactly the failure mode Neotoma prevents. Fuzzy memory approximates recall; Neotoma enforces write integrity. Every observation is append-only, schema-constrained, and provenance-traced. The question isn't whether your agent should remember — it's whether you can verify that what it remembers is true.
+- *"I tried [Mem0 / native memory / custom memory] and it made things worse"* → That's exactly the failure mode Neotoma prevents. Fuzzy memory approximates recall; Neotoma enforces write integrity. Entity state is computed from schema-bound observations with field-level provenance. The question isn't whether your agent should remember — it's whether you can verify that what it remembers is true.
 
 ### Field-validated objections
 
-- *"How is this better than SQLite?"* → SQLite is a valid starting point. What it lacks: versioning (UPDATE overwrites), conflict detection (last-write-wins silently), provenance, cross-tool sync, entity resolution, and schema evolution. Neotoma uses SQLite internally but adds the architecture for memory guarantees on top.
+- *"How is this better than SQLite?"* → SQLite is a valid starting point. What it lacks: conflict detection (last-write-wins silently), provenance, cross-tool sync, entity resolution, and schema evolution. Neotoma uses SQLite internally but adds the architecture for memory guarantees on top.
 
-- *"Should I use this alongside platform memory?"* → Complementary. Platform memory stores conversational preferences within one tool. Neotoma stores durable structured state with versioning, entity resolution, and cross-tool access via MCP. Both run simultaneously.
+- *"Should I use this alongside platform memory?"* → Complementary. Platform memory stores conversational preferences within one tool. Neotoma stores durable structured state with entity resolution, and cross-tool access via MCP. Both run simultaneously.
 
-- *"How does ingestion work?"* → Agent-driven. Your agent decides what to observe, fills the parameters, Neotoma versions it. No background scanning, no passive data collection.
+- *"How does ingestion work?"* → Agent-driven. Your agent decides what to observe, fills the parameters, Neotoma stores it. No background scanning, no passive data collection.
 
-- *"What counts as a fact worth remembering?"* → Start with conversations, contacts, tasks, decisions. The heuristic: if it benefits from recall, audit, replay, or linking to other entities, store it.
+- *"What counts as a fact worth remembering?"* → Start with conversations, contacts, tasks, decisions. The heuristic: if it benefits from recall, audit or linking to other entities, store it.
 
 - *"This feels like a solution looking for a problem"* → Start from the failure mode: "What breaks when your agent forgets last week?" If the answer involves re-explaining context, debugging unreproducible behavior, or manually syncing state, the problem is real. If the answer is "nothing," this person is not the ICP.
 
-- *"I deliberately create fresh contexts so the model forgets — why would I want memory?"* → Because Neotoma is the opposite of fuzzy memory. Every observation is append-only, schema-bound, and inspectable. You don't lose the control you have when you start fresh — you gain a place where the things you do want to keep can't silently change underneath you, and where every decision the agent makes can be traced to the observation that produced it.
+- *"I deliberately create fresh contexts so the model forgets — why would I want memory?"* → Because Neotoma is the opposite of fuzzy memory. Current entity values are schema-bound and inspectable. You don't lose the control you have when you start fresh — you gain a place where you can inspect the provenance of current values, and where every decision the agent makes can be traced to the observation that produced it.
 <!-- Source: ent_727fee4a94cfaea86880a0f1 -->
 
 ---
@@ -556,7 +556,7 @@ The ICP describes problems in everyday language. This table maps their vocabular
 | "remembering", "saving" | **Observing** / storing | Observations are recorded; snapshots are computed from them. |
 | "forgetting", "losing things" | **State drift** / silent reversion | State changes or disappears without trace. |
 | "contradiction", "it said something different" | **Conflicting state** / merge conflict | Two observations disagree; Neotoma detects and surfaces this. |
-| "history", "what happened" | **Timeline** / observation log | Append-only, replayable sequence of all state changes. |
+| "history", "what happened" | **Timeline** / observation log | Dated events derived from source fields. |
 | "debugging what went wrong" | **Provenance tracing** / state replay | Tracing an output back through the observation that produced it. |
 | "syncing between tools" | **Cross-tool state consistency** (via MCP) | The ICP manually carries context; Neotoma provides a shared substrate. |
 | "schema", "structure" | **Schema** (same term) | Rare overlap — technical users already use this word correctly. |

@@ -43,7 +43,7 @@ This page tours what each area does. You can disable or relocate the Inspector w
 
 From entity detail you can:
 
-- **Correct a field**: submit a correction, which becomes a high-priority observation that wins in the snapshot. The prior value is preserved in history.
+- **Correct a field**: submit a correction, which becomes a high-priority observation that wins in the snapshot. A correction is added as a new observation; it doesn't overwrite the earlier one.
 - **Merge** two entities that are duplicates, moving observations and relationships onto one.
 - **Delete and restore**: soft-delete an entity (reversible) with a deletion observation.
 

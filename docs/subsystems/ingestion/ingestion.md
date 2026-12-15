@@ -7,13 +7,13 @@ Raw Content → Sources → [Interpretations](#interpretation) → [Observations
 **Key Principles:**
 1. **Content-Addressed Storage**: Raw content [stored](#storing) with SHA-256 hash for deduplication
 2. **Versioned [Interpretation](#interpretation)**: Each [interpretation](#interpretation) creates a new [interpretation](#interpretation) record
-3. **Immutable [Observations](#observation)**: Reinterpretation creates NEW [observations](#observation); never modifies existing
+3. **Reinterpretation**: Reinterpretation creates new [observations](#observation)
 4. **User Isolation**: All tables user-scoped with RLS
 5. **Correction via Priority**: User corrections create priority-1000 [observations](#observation) that override AI
 **Benefits:**
 - **[Provenance](#provenance)**: Every [observation](#observation) traces to [source](#source) and [interpretation](#interpretation)
 - **Auditability**: [Interpretation](#interpretation) config logged; can understand how data was [extracted](#extraction)
-- **Flexibility**: Can reinterpret with new models without losing history
+- **Flexibility**: Can reinterpret with new models to produce new observations
 - **Cost Control**: [Interpretation](#interpretation) quotas prevent runaway AI costs
 See [`docs/subsystems/sources.md`](../sources.md) for complete sources-first architecture details.
 ## Scope

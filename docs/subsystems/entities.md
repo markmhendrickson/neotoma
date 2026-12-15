@@ -10,7 +10,7 @@ This document covers:
 - Deterministic, hash-based entity IDs
 - Aliases and metadata
 - User isolation and RLS
-- Merge tracking columns (`merged_to_entity_id`, `merged_at`) and how merge handling preserves history
+- Merge tracking columns (`merged_to_entity_id`, `merged_at`) and how merge handling moves observations
 
 This document does NOT cover:
 
@@ -26,8 +26,8 @@ An **entity** is the canonical record for a person, company, location, document,
 **Why the entity row exists separately from observations and snapshots:**
 
 1. Observations need a stable target to point at, so they can be created out-of-order and from multiple sources before any snapshot exists.
-2. Merge needs a permanent target — when two entities are merged, the loser's row stays in `entities` (with `merged_to_entity_id` set) so historical observations can still resolve.
-3. Aliases, identity decisions, and merge history have to live somewhere durable; snapshots are recomputed views and aren't the right home.
+2. Merge needs a permanent target — when two entities are merged, the loser's row stays in `entities` (with `merged_to_entity_id` set) so references to the merged entity can still resolve.
+3. Aliases, identity decisions, and merge records have to live somewhere durable; snapshots are recomputed views and aren't the right home.
 
 ## 2. `entities` Table
 
@@ -115,7 +115,7 @@ In practice, the entity row is much smaller than the snapshot. Anything that loo
 
 When `merge_entities(from_id, to_id)` runs:
 
-1. Observations whose `entity_id` is `from_id` are rewritten to `to_id` (an immutable rewrite — the original observation is replaced, not edited in place; see [`entity_merge.md`](./entity_merge.md)).
+1. Observations whose `entity_id` is `from_id` are rewritten to `to_id` (the observation row is updated in place; see [`entity_merge.md`](./entity_merge.md)).
 2. `from` entity row stays in `entities` with `merged_to_entity_id = to_id` and `merged_at = NOW()`.
 3. `from` snapshot is deleted from `entity_snapshots`; `to` snapshot is recomputed from the now-larger observation set.
 4. An immutable row is appended to `entity_merges` recording the operation.

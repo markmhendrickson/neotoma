@@ -1,6 +1,6 @@
 ---
 title: Inspector — Observations and Sources
-summary: View every observation against an entity and trace it back to the originating source record.
+summary: View observations currently associated with an entity and trace it back to the originating source record.
 category: development
 subcategory: ui
 order: 30
@@ -12,10 +12,9 @@ tags: [inspector, observations, sources]
 # Inspector — Observations and Sources
 
 The Observations and Sources screen (`/inspector/observations-and-sources`)
-exposes the immutable layer of the State Layer:
+exposes the observations and sources behind entity snapshots:
 
-- **Observations** are append-only facts about an entity. Once stored, they
-  are never edited; corrections create new observations.
+- **Observations** are facts about an entity. A correction is added as a new observation; it doesn't overwrite the earlier one.
 - **Sources** are the records that produced observations — emails, file
   imports, manual entries. Sources are also immutable; reinterpretation
   creates new observations against the same source.
@@ -28,7 +27,7 @@ audit how any field on any entity got its current value.
 - **Observation log.** Filterable by entity, source, observed-at range. Each
   row shows the entity, field path, observed value, and source.
 - **Source detail.** Per-source view including the raw payload (if surfaced
-  by the source's parser), every observation it produced, and provenance
+  by the source's parser), the observations currently linked to it, and provenance
   metadata (parser, config hash, timestamp).
 - **Reinterpretation history.** When a single source has produced multiple
   observation generations, the screen surfaces the chain so you can see how

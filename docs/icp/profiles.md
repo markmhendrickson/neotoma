@@ -172,8 +172,8 @@ The person is debugging, evaluating, or building the platform layer that agents 
 
 ### Use Cases (Infrastructure Mode)
 - **State management dependency:** Integrate Neotoma as the state layer in agent runtime infrastructure
-- **Evaluation harnesses:** Use replayable timeline for agent evaluation and regression testing
-- **Observability pipelines:** Feed Neotoma's versioned history into observability and debugging tools
+- **Evaluation harnesses:** Use timeline events and current snapshots for agent evaluation and regression testing
+- **Observability pipelines:** Feed Neotoma's current state and provenance into observability and debugging tools
 - **Production debugging:** Replay agent state to reproduce and diagnose production failures
 
 ### Workflows (Infrastructure Mode)
@@ -190,7 +190,7 @@ Restoring the ability to iterate on agent state. You can't debug what you can't 
 
 **Escaping: Log archaeologist.** Reconstructing what happened from scattered logs, guessing at state transitions, reverse-engineering truth from artifacts instead of querying it directly.
 
-**Into: Platform engineer with replayable state.** Diff any entity between versions. Replay any run to a specific point in time. Trace any output back to the observation that produced it. Debugging becomes querying a timeline, not reading tea leaves.
+**Into: Platform engineer with inspectable state.** Trace current values back to their observations and inspect dated timeline events.
 
 ## Operational Mode 2: Building Agent Systems
 
@@ -205,7 +205,7 @@ The person is building agents that execute multi-step workflows with tool callin
 
 ### Use Cases (Building Mode)
 - **Agent memory backend:** Neotoma as MCP-backed memory for agent frameworks
-- **Multi-step workflow state:** Structured memory and versioned history for multi-step agent pipelines
+- **Multi-step workflow state:** Structured memory for multi-step agent pipelines
 - **Cross-agent coordination:** Shared state substrate for multi-agent systems
 - **Debugging and evaluation:** Replay agent state to reproduce bugs and validate behavior changes
 - **Provenance and audit:** Trace agent decisions back to source observations
@@ -266,10 +266,9 @@ Across all three modes, Neotoma provides the same guarantees:
 
 - **Deterministic state evolution:** Same observations always produce the same entity state
 - **Schema-bound entities:** Reject malformed data; prevent garbage-in-garbage-out
-- **Versioned history:** Every state change creates a new version; nothing is silently lost
-- **Replayable timeline:** Reconstruct any historical state from the observation log
+- **Observation-based state:** Entity state is computed from observations
 - **Cross-platform MCP:** One memory layer accessible from any agent or tool
-- **Append-only observation log:** Complete provenance trail for every state change
+- **Field-level provenance:** Current values cite their observations
 - **Privacy-first:** Data stays local; no provider access
 
 ## A-ha Moments (By Mode)
@@ -304,7 +303,7 @@ Across all three modes, Neotoma provides the same guarantees:
 | Mode | Current Solutions | Why They'd Switch |
 |------|------------------|-------------------|
 | Infrastructure | Custom state management, event sourcing frameworks, ad-hoc logging | No current solution provides deterministic agent state with replayability; custom is expensive to maintain |
-| Building | RAG memory (Mem0, Zep), LangChain/LangGraph memory, file-based memory, custom state | Existing memory lacks deterministic guarantees; debugging impossible without versioned history |
+| Building | RAG memory (Mem0, Zep), LangChain/LangGraph memory, file-based memory, custom state | Existing memory lacks deterministic guarantees; debugging requires source-backed state |
 | Operating | Platform memory (Claude, ChatGPT), PKM tools (Obsidian, Notion), manual sync | Platform memory is tool-specific and non-deterministic; PKM lacks MCP integration |
 
 ## Key Objections (Unified)
@@ -313,7 +312,7 @@ Across all three modes, Neotoma provides the same guarantees:
 - **"How is this different from RAG memory?"** → RAG does context lookup; Neotoma enforces deterministic state evolution. Different guarantees.
 - **"How is this different from ChatGPT memory?"** → ChatGPT memory is tool-specific, non-deterministic, non-auditable; Neotoma is cross-tool, versioned, schema-bound
 - **"Another tool to manage"** → Runs as MCP server behind existing tools; no new UI required
-- **"Lock-in concerns"** → MIT license, open-source, portable append-only log
+- **"Lock-in concerns"** → MIT license, open-source, portable structured data
 - **"Setup complexity"** → `npx neotoma` install, MCP config in 5 minutes
 - **"Privacy concerns"** → Local-first, data stays on your machine
 
@@ -345,8 +344,7 @@ Across all three modes, Neotoma provides the same guarantees:
 - MCP integration (primary interface across all modes)
 - Deterministic state evolution (core guarantee)
 - Schema validation and entity resolution
-- Versioned history and replayable timeline
-- Append-only observation log with provenance
+- Deterministic current state with field-level provenance
 - Local-first architecture (privacy, no cloud dependency)
 - CLI for inspection and management
 - Stable API interface
@@ -2575,4 +2573,4 @@ Load when:
 - [ ] Use case is clearly defined for target ICP
 - [ ] Feature serves Tier 1 ICPs (developer release requirement)
 - [ ] Tier 2+ features clearly marked as post-initial-dev-release
-- [ ] Messaging uses state integrity vocabulary (deterministic, versioned, replayable, auditable, schema-bound)
+- [ ] Messaging uses state integrity vocabulary (deterministic, inspectable, schema-bound)

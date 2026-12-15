@@ -79,7 +79,7 @@ Both products address fragmented personal data, but serve fundamentally differen
 - **Storage:** PostgreSQL with row-level security
 - **Processing:** Deterministic extraction (regex/parsing), no LLM in MVP
 - **Extensibility:** MCP actions, external providers (Gmail, Plaid)
-- **Security:** Encryption, immutable state layer, full provenance
+- **Security:** Encryption, deterministic state layer, full provenance
 ## Market Positioning
 ### mmry.io
 **Category:** Personal Search Engine / Digital Memory Tool
