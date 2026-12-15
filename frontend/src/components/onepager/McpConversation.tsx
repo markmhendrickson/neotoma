@@ -41,7 +41,7 @@ const turns: readonly Turn[] = [
   { kind: "user", text: "What's due now, and what supports that date?" },
   {
     kind: "agent",
-    text: "Acme's INV-2041 is $3,200 USD, due October 29, 2026. The current due date traces to the email retrieved through Gmail MCP. A correction is added as a new observation; it doesn't overwrite the earlier one. The amount still traces to the invoice you supplied.",
+    text: "Acme's INV-2041 is $3,200 USD, due October 29, 2026. The current due date traces to the email retrieved through Gmail MCP. The later observation supplies the current due date. The amount still traces to the invoice you supplied.",
   },
 ];
 
@@ -54,7 +54,7 @@ const turnsEs: readonly Turn[] = [
   { kind: "tool", label: "Gmail MCP · buscar y leer correo", result: "Último correo de INV-2041 recuperado · vencimiento cambiado al 29 de octubre de 2026 · importe sin cambios" },
   { kind: "tool", label: "Neotoma MCP · guardar prueba y volver a leer", result: "La instantánea y la procedencia del campo seleccionan el 29 de octubre · el importe sigue en 3.200 USD" },
   { kind: "user", text: "¿Cuándo vence ahora y qué respalda esa fecha?" },
-  { kind: "agent", text: "La factura INV-2041 de Acme es de 3.200 USD y vence el 29 de octubre de 2026. El vencimiento actual proviene del correo recuperado mediante Gmail MCP. Una corrección se añade como una nueva observación; no sobrescribe la anterior. El importe sigue respaldado por la factura que facilitaste." },
+  { kind: "agent", text: "La factura INV-2041 de Acme es de 3.200 USD y vence el 29 de octubre de 2026. El vencimiento actual proviene del correo recuperado mediante Gmail MCP. La observación posterior aporta el vencimiento actual. El importe sigue respaldado por la factura que facilitaste." },
 ];
 
 function ChatMessage({
