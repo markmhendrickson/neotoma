@@ -99,7 +99,9 @@ import {
 // Retrieve-scope narrowing: one sentence telling agents that a list carrying
 // `narrowed_by_capability: true` may be narrowed, so an empty result is not proof of
 // absence (+153 chars). Raised 150 chars to 153,400.
-const FULL_BLOCK_MAX_CHARS = 153_400;
+// Store-reply relationship outcomes: the existing rule now says to report a write done
+// only when `complete` is true (+203 chars after condensing). Raised 200 chars to 153,600.
+const FULL_BLOCK_MAX_CHARS = 153_600;
 
 /**
  * Ceiling for the compact payload served when NEOTOMA_MCP_COMPACT_INSTRUCTIONS=1.
