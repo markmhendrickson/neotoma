@@ -59,6 +59,8 @@ import { OwnedEntityNotFoundError, SOURCES_STORAGE_BUCKET } from "./services/sco
 import {
   invalidEntityIdRelationshipRefusal,
   relationshipRefusalFromError,
+  storeRelationshipResponseFields,
+  unattemptedStoreRelationshipResponseFields,
   unresolvedRelationshipRefusal,
   type StoreRelationshipCreated,
   type StoreRelationshipRefused,
@@ -8892,6 +8894,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       entities_created: 0,
       observations_created: existingEntities.length,
       entities: existingEntities,
+      ...storeRelationshipResponseFields(relationships, [], false),
     };
   }
 
@@ -10194,7 +10197,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       hasInterpretation: Boolean(interpretation),
       hasIdempotencyKey: Boolean(idempotencyKey),
     }),
-    ...(relationshipsRefused.length > 0 ? { relationships_refused: relationshipsRefused } : {}),
+    ...storeRelationshipResponseFields(relationships, relationshipsRefused, commit),
     ...(aggregatedWarnings.length > 0 ? { warnings: aggregatedWarnings } : {}),
     ...(schemaStoreWarnings.length > 0 ? { store_warnings: schemaStoreWarnings } : {}),
     ...(unknownFieldNames.length > 0
@@ -10569,12 +10572,21 @@ async function handleStorePost(
       return res.json({
         structured: structuredResult,
         unstructured: unstructuredResult,
+        ...(parsed.data.relationships !== undefined
+          ? {
+              relationships_refused: structuredResult.relationships_refused,
+              complete: structuredResult.complete,
+            }
+          : {}),
       });
     }
     if (structuredResult) {
       return res.json(structuredResult);
     }
-    return res.status(200).json(unstructuredResult);
+    return res.status(200).json({
+      ...unstructuredResult,
+      ...unattemptedStoreRelationshipResponseFields(parsed.data.relationships),
+    });
   } catch (error) {
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);

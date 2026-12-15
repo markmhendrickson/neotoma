@@ -100,8 +100,10 @@ import {
 // `narrowed_by_capability: true` may be narrowed, so an empty result is not proof of
 // absence (+153 chars). Raised 150 chars to 153,400.
 // Restored source bytes (`bytes_restored`): one condensed rule line so agents report
-// a repair only after retrieving the content (+217 chars). Raised 200 chars to 153,600.
-const FULL_BLOCK_MAX_CHARS = 153_600;
+// a repair only after retrieving the content (+217 chars). Raised 200 more chars.
+// Store-reply relationship outcomes: the existing rule now says to report a write done
+// only when `complete` is true (+203 chars after condensing). Both rules together: raised to 153,800.
+const FULL_BLOCK_MAX_CHARS = 153_800;
 
 /**
  * Ceiling for the compact payload served when NEOTOMA_MCP_COMPACT_INSTRUCTIONS=1.
