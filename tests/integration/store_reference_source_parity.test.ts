@@ -20,6 +20,8 @@ import { createServer } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { app } from "../../src/actions.js";
@@ -40,6 +42,7 @@ const API_BASE = `http://127.0.0.1:${API_PORT}`;
 describe("store source_storage:'reference' — MCP↔REST contract parity (#1826 retrospective)", () => {
   let httpServer: ReturnType<typeof createServer>;
   let mcpServer: NeotomaServer;
+  let mcpClient: Client;
   const createdSourceIds: string[] = [];
   const tempDirs: string[] = [];
 
@@ -54,6 +57,13 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
     // MCP surface: NeotomaServer dispatch (the same path `/mcp` tools/call routes
     // a `store` call into). Inject the test user so no real auth token is needed.
     mcpServer = new NeotomaServer();
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    mcpClient = new Client({ name: "reference-parity", version: "0.0.0" }, { capabilities: {} });
+    await (
+      mcpServer as unknown as { mcpServer: { server: { connect: (t: unknown) => Promise<void> } } }
+    ).mcpServer.server.connect(serverTransport);
+    await mcpClient.connect(clientTransport);
+    // The handshake sets the default local user; the scenarios write as the test user.
     (mcpServer as unknown as { authenticatedUserId: string }).authenticatedUserId = TEST_USER_ID;
   });
 
@@ -135,9 +145,7 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
       });
       const send = async (idempotencyKey: string) => {
         if (scenario.surface === "mcp") {
-          return (mcpServer as unknown as {
-            executeTool: (name: string, args: unknown) => Promise<unknown>;
-          }).executeTool("store", request(idempotencyKey));
+          return mcpClient.callTool({ name: "store", arguments: request(idempotencyKey) });
         }
         return fetch(`${API_BASE}/store`, {
           method: "POST",
@@ -186,8 +194,7 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
           process.env.NEOTOMA_HTTP_HOST = host;
           if (explicit === undefined) delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
           else process.env.NEOTOMA_FILESYSTEM_LOCAL = explicit;
-          const idempotencyKey =
-            `listener-${label}-${scenario.surface}-${scenario.shape}-${Date.now()}`;
+          const idempotencyKey = `listener-${label}-${scenario.surface}-${scenario.shape}-${Date.now()}`;
           const result =
             scenario.surface === "mcp"
               ? await storeReferenceViaMcp(mcpServer, {

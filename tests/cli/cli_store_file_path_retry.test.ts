@@ -83,7 +83,8 @@ describe("CLI store file_path handling", () => {
     const { requests, result } = await run("reference");
     expect(requests).toHaveLength(1);
     expect(requests[0].source_storage).toBe("reference");
-    expect(result.error).toContain("ERR_FILE_PATH_IS_SERVER_LOCAL");
-    expect(result.error).toContain(hint);
+    const { error } = JSON.parse(result.error) as { error: string };
+    expect(error).toContain("ERR_FILE_PATH_IS_SERVER_LOCAL");
+    expect(error).toContain(hint);
   });
 });

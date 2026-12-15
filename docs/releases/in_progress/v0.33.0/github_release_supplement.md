@@ -9,9 +9,6 @@ Neotoma v0.33.0 limits guest share links to the current view of a record, lets o
 
 ## Behavior changes
 
-- **file_path follows where the server listens.** Only `true`, `1`, `yes`, or `on` in `NEOTOMA_FILESYSTEM_LOCAL` select local file handling; other nonblank values do not. Blank values use listener and environment defaults. REST and MCP provide a structured hint when file_path cannot be used.
-- **CLI store follows the server's file_path response.** With a local base URL, `neotoma store --file-path` retries with file_content and mime_type when the server asks for bytes. Reference storage reports the error and hint.
-
 - **Guest share links serve the current view only.**
   - Who: anyone who calls the API with a guest link (`access_token` or Bearer), or with a signed identity that has no matching grant.
   - Now: `GET /entities/:id/observations` and `GET /entities/:id/relationships` answer a guest with `403 GUEST_TOKEN_SCOPE` under every access mode, whether or not the record exists. An invalid link still gets `401 GUEST_TOKEN_INVALID`. An admitted agent that also presents a guest link is judged as a guest on these lists.
@@ -65,7 +62,5 @@ The diff classifier marked this release sensitive (`src/actions.ts`, `src/middle
 Review: `docs/releases/in_progress/v0.33.0/security_review.md`. The deployed probe report will be `docs/releases/in_progress/v0.33.0/post_deploy_security_probes.md`. No advisory is opened or referenced.
 
 ## Breaking changes
-
-- **file_path requires a local server listener or an explicit local setting.** Requests that use file_path when the server does not listen on loopback return `ERR_FILE_PATH_IS_SERVER_LOCAL` with a structured hint. Send file_content with mime_type and source_storage "inline" instead.
 
 - **Guest links can no longer list observations or relationships.** `GET /entities/:id/observations` and `GET /entities/:id/relationships` return `403 GUEST_TOKEN_SCOPE` to a guest. The message suggests asking the sender for another link, but no guest link opens these lists. Read the record with `GET /entities/:id` or `GET /entities/:id/html`. An integration that needs the lists must use the owner's credentials or an admitted agent grant.
