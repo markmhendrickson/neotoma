@@ -2842,6 +2842,15 @@ export class NeotomaServer {
         if (error instanceof McpError) {
           throw error;
         }
+        const { FileInputError } = await import("./services/file_input_diagnostics.js");
+        if (error instanceof FileInputError) {
+          throw new McpError(ErrorCode.InvalidParams, error.message, {
+            code: error.code,
+            message: error.message,
+            hint: error.hint,
+            details: error.details,
+          });
+        }
         const { StoreConditionError } = await import("./services/store_condition_keys.js");
         if (error instanceof StoreConditionError) {
           throw new McpError(
@@ -6358,6 +6367,14 @@ export class NeotomaServer {
       );
 
     const parsed = schema.parse(args);
+
+    if (parsed.file_path) {
+      const { isFilesystemLocalToCaller, buildFilePathServerLocalError } =
+        await import("./services/file_input_diagnostics.js");
+      if (!isFilesystemLocalToCaller()) {
+        throw buildFilePathServerLocalError(parsed.file_path);
+      }
+    }
 
     // Every structured entity names its type before any other step, so the
     // rule holds on every branch below (normal, overflow intake, commit:false,

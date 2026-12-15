@@ -4,6 +4,12 @@ One entry per payload whose declared `outcome` changed in a release. The release
 
 Format: one bullet per flip, keyed by the Neotoma version that introduced the new outcome. Name the fixture path and the before/after state.
 
+## v0.33.1
+
+- No payload fixture flips: the only new rejection is the MCP `store` overflow intake carrying `file_path` on a
+  remote instance, so `tests/integration/mcp_store_reference_source.test.ts` exercises it instead of the HTTP
+  replay runner (`POST /store` does not accept `intake`).
+
 ## v0.33.0
 
 - No payload fixture flips: the new outcome needs a guest token, so `tests/security/guest_current_view_only.test.ts` and `tests/security/guest_entity_list_reads.test.ts` exercise it instead of the unauthenticated replay runner. `GET /entities/:id/observations` and `GET /entities/:id/relationships` now refuse every guest principal with `403 GUEST_TOKEN_SCOPE`; previously a guest whose link covered the record could read them when the type's access mode allowed it. A guest reads the record through `GET /entities/:id` or `GET /entities/:id/html`. The refusal carries no structured hint yet. Named in the v0.33.0 supplement's **Breaking changes** section.
