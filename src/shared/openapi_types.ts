@@ -64,6 +64,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/ready/storage": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Storage write check
+     * @description Checks free space on the volume holding the database file against NEOTOMA_READY_MIN_FREE_MB (default 64), then writes and fsyncs a small probe file in the same directory. Returns 503 when either fails or exceeds NEOTOMA_READY_WRITE_TIMEOUT_MS. The result is cached for NEOTOMA_READY_WRITE_CACHE_MS (default 30s) and concurrent requests share one probe. A 200 does not prove the database itself accepts writes. Returns 200 with storage_write "skipped" when the probe is disabled with NEOTOMA_READY_WRITE_PROBE=0.
+     */
+    get: operations["storageReadinessCheck"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/openapi.yaml": {
     parameters: {
       query?: never;
@@ -2856,11 +2876,37 @@ export interface components {
       checks?: {
         /** @enum {string} */
         database?: "ok" | "failed";
+        /**
+         * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file). Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
+         * @enum {string}
+         */
+        storage_write?: "ok" | "failed" | "skipped";
       };
+      storage_write_reason?: components["schemas"]["StorageWriteReason"];
       /** @description Probe duration, reported on success and failure alike. Degradation is progressive, so the trend matters as much as the verdict. */
       latency_ms?: number;
       /** @description Failure reason. Present only when ok is false. */
       error?: string;
+    };
+    /**
+     * @description Short fixed reason for a storage write result other than ok. Paths, sizes and raw error text are logged, never returned.
+     * @enum {string}
+     */
+    StorageWriteReason:
+      | "below_free_space_floor"
+      | "free_space_check_failed"
+      | "write_failed"
+      | "write_timeout"
+      | "disabled";
+    /** @description Result of the /ready/storage check. */
+    StorageReadinessResult: {
+      /** @description False only when the storage write probe failed. */
+      ok?: boolean;
+      checks?: {
+        /** @enum {string} */
+        storage_write?: "ok" | "failed" | "skipped";
+      };
+      reason?: components["schemas"]["StorageWriteReason"];
     };
     FileUrlResponse: {
       /** @description Signed URL for accessing the file */
@@ -4632,6 +4678,19 @@ export interface components {
       source_peer_id?: string;
     };
     StoreResponse: {
+      /**
+       * @description Present when a combined request carried `relationships`; false if
+       *     any requested relationship was refused, the request was a plan
+       *     (`commit: false`), or the reply replays an existing result. On replay,
+       *     no edges were attempted in this call; verify the graph.
+       */
+      complete?: boolean;
+      /**
+       * @description Refusals from the structured leg of a combined store, including
+       *     an empty array when all requested relationships were written or a
+       *     replay did not attempt them; check `complete` and verify the graph.
+       */
+      relationships_refused?: components["schemas"]["RelationshipRefusal"][];
       structured?: components["schemas"]["StoreStructuredResponse"];
       unstructured?: components["schemas"]["StoreUnstructuredResponse"];
     };
@@ -4755,6 +4814,15 @@ export interface components {
       private_storage_residue_possible?: boolean;
     };
     StoreStructuredResponse: {
+      /**
+       * @description Present when the request carried `relationships`. False if any
+       *     requested relationship was refused, the request was a plan
+       *     (`commit: false`), or the reply replays an existing result;
+       *     true when all were written. On replay, no edges were attempted in
+       *     this call; verify the graph.
+       *     `success` continues to report the store operation's existing status.
+       */
+      complete?: boolean;
       operation_receipt?: components["schemas"]["ConditionalStoreReceipt"];
       /**
        * @description Current snapshot availability, separate from the retained original receipt.
@@ -4892,8 +4960,11 @@ export interface components {
       /**
        * @description Relationships from the request's `relationships` array that were
        *     not written. The entities in the call are still stored. Present
-       *     only when at least one relationship was refused. An endpoint that
-       *     does not exist and one owned by another user are both reported as
+       *     whenever the store request carried `relationships`, including an
+       *     empty array when all requested relationships were written. On an
+       *     idempotency replay, the array is empty and `complete` is false:
+       *     no edges were attempted in this call, so verify the graph. An endpoint
+       *     that does not exist and one owned by another user are both reported as
        *     `RELATIONSHIP_ENDPOINT_NOT_FOUND` with the same reason.
        */
       relationships_refused?: components["schemas"]["RelationshipRefusal"][];
@@ -5103,6 +5174,16 @@ export interface components {
     };
     StoreUnstructuredResponse: {
       /**
+       * @description Present when a file-only store carried `relationships`; false when
+       *     an edge could not be attempted because no structured entities were supplied.
+       */
+      complete?: boolean;
+      /**
+       * @description Requested edges a file-only store could not attempt. Present when
+       *     the request carried `relationships`, including an empty array.
+       */
+      relationships_refused?: components["schemas"]["RelationshipRefusal"][];
+      /**
        * @description Id of the persisted source row. `null` when the request ran in
        *     plan/dry-run mode (`commit: false`): nothing was persisted, so
        *     there is no source to point at.
@@ -5111,6 +5192,8 @@ export interface components {
       content_hash?: string;
       file_size?: number;
       deduplicated?: boolean;
+      /** @description True when a deduplicated inline source had missing or damaged stored bytes restored from this request. A source_storage reference request never restores bytes, even when it matches an inline source. */
+      bytes_restored?: boolean;
       interpretation?: {
         [key: string]: unknown;
       };
@@ -5442,6 +5525,35 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ReadinessResult"];
+        };
+      };
+    };
+  };
+  storageReadinessCheck: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Storage accepted the probe write above the free-space floor */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StorageReadinessResult"];
+        };
+      };
+      /** @description Free space below the floor, or the probe write failed or timed out */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StorageReadinessResult"];
         };
       };
     };

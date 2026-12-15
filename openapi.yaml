@@ -538,6 +538,15 @@ components:
             database:
               type: string
               enum: [ok, failed]
+            storage_write:
+              type: string
+              enum: [ok, failed, skipped]
+              description: >-
+                Cached result of the storage write probe (free-space floor
+                plus a synced probe file next to the database file). Does not
+                change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
+        storage_write_reason:
+          $ref: "#/components/schemas/StorageWriteReason"
         latency_ms:
           type: integer
           description: >-
@@ -546,6 +555,28 @@ components:
         error:
           type: string
           description: Failure reason. Present only when ok is false.
+    StorageWriteReason:
+      type: string
+      description: >-
+        Short fixed reason for a storage write result other than ok. Paths,
+        sizes and raw error text are logged, never returned.
+      enum:
+        [below_free_space_floor, free_space_check_failed, write_failed, write_timeout, disabled]
+    StorageReadinessResult:
+      type: object
+      description: Result of the /ready/storage check.
+      properties:
+        ok:
+          type: boolean
+          description: False only when the storage write probe failed.
+        checks:
+          type: object
+          properties:
+            storage_write:
+              type: string
+              enum: [ok, failed, skipped]
+        reason:
+          $ref: "#/components/schemas/StorageWriteReason"
     FileUrlResponse:
       type: object
       properties:
@@ -3024,6 +3055,21 @@ components:
     StoreResponse:
       type: object
       properties:
+        complete:
+          type: boolean
+          description: |
+            Present when a combined request carried `relationships`; false if
+            any requested relationship was refused, the request was a plan
+            (`commit: false`), or the reply replays an existing result. On replay,
+            no edges were attempted in this call; verify the graph.
+        relationships_refused:
+          type: array
+          description: |
+            Refusals from the structured leg of a combined store, including
+            an empty array when all requested relationships were written or a
+            replay did not attempt them; check `complete` and verify the graph.
+          items:
+            $ref: "#/components/schemas/RelationshipRefusal"
         structured:
           $ref: "#/components/schemas/StoreStructuredResponse"
         unstructured:
@@ -3193,6 +3239,15 @@ components:
     StoreStructuredResponse:
       type: object
       properties:
+        complete:
+          type: boolean
+          description: |
+            Present when the request carried `relationships`. False if any
+            requested relationship was refused, the request was a plan
+            (`commit: false`), or the reply replays an existing result;
+            true when all were written. On replay, no edges were attempted in
+            this call; verify the graph.
+            `success` continues to report the store operation's existing status.
         operation_receipt:
           $ref: "#/components/schemas/ConditionalStoreReceipt"
         current_snapshot_status:
@@ -3360,8 +3415,11 @@ components:
           description: |
             Relationships from the request's `relationships` array that were
             not written. The entities in the call are still stored. Present
-            only when at least one relationship was refused. An endpoint that
-            does not exist and one owned by another user are both reported as
+            whenever the store request carried `relationships`, including an
+            empty array when all requested relationships were written. On an
+            idempotency replay, the array is empty and `complete` is false:
+            no edges were attempted in this call, so verify the graph. An endpoint
+            that does not exist and one owned by another user are both reported as
             `RELATIONSHIP_ENDPOINT_NOT_FOUND` with the same reason.
           items:
             $ref: "#/components/schemas/RelationshipRefusal"
@@ -3625,6 +3683,18 @@ components:
     StoreUnstructuredResponse:
       type: object
       properties:
+        complete:
+          type: boolean
+          description: |
+            Present when a file-only store carried `relationships`; false when
+            an edge could not be attempted because no structured entities were supplied.
+        relationships_refused:
+          type: array
+          description: |
+            Requested edges a file-only store could not attempt. Present when
+            the request carried `relationships`, including an empty array.
+          items:
+            $ref: "#/components/schemas/RelationshipRefusal"
         source_id:
           type: string
           nullable: true
@@ -3638,6 +3708,9 @@ components:
           type: integer
         deduplicated:
           type: boolean
+        bytes_restored:
+          type: boolean
+          description: True when a deduplicated inline source had missing or damaged stored bytes restored from this request. A source_storage reference request never restores bytes, even when it matches an inline source.
         interpretation:
           type: object
           additionalProperties: true
@@ -4001,6 +4074,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReadinessResult"
+
+  /ready/storage:
+    get:
+      summary: Storage write check
+      description: >-
+        Checks free space on the volume holding the database file against
+        NEOTOMA_READY_MIN_FREE_MB (default 64), then writes and fsyncs a small
+        probe file in the same directory. Returns 503 when either fails or
+        exceeds NEOTOMA_READY_WRITE_TIMEOUT_MS. The result is cached for
+        NEOTOMA_READY_WRITE_CACHE_MS (default 30s) and concurrent requests
+        share one probe. A 200 does not prove the database itself accepts
+        writes. Returns 200 with storage_write "skipped" when the probe is
+        disabled with NEOTOMA_READY_WRITE_PROBE=0.
+      operationId: storageReadinessCheck
+      security: []
+      responses:
+        "200":
+          description: Storage accepted the probe write above the free-space floor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageReadinessResult"
+        "503":
+          description: Free space below the floor, or the probe write failed or timed out
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageReadinessResult"
 
   /openapi.yaml:
     get:

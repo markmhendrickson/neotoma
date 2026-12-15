@@ -226,6 +226,7 @@ describe("OpenAPI tool schemas", () => {
       "mime_type",
       "entities_created",
       "observations_created",
+      "bytes_restored",
     ])("declares %s", (field) => {
       expect(properties[field], `StoreUnstructuredResponse.${field} is undeclared`).toBeTruthy();
     });
@@ -331,12 +332,24 @@ describe("OpenAPI tool schemas", () => {
         schemas?: Record<
           string,
           {
-            properties?: Record<string, { items?: Record<string, unknown> }>;
+            properties?: Record<string, { type?: string; items?: Record<string, unknown> }>;
           }
         >;
       };
     };
     const schemas = rawSpec.components?.schemas ?? {};
+
+    it("StoreStructuredResponse declares the relationship completion flag", () => {
+      const props = schemas.StoreStructuredResponse?.properties;
+      expect(props?.complete).toMatchObject({ type: "boolean" });
+      expect(props?.relationships_refused?.type).toBe("array");
+      const combined = schemas.StoreResponse?.properties;
+      expect(combined?.complete).toMatchObject({ type: "boolean" });
+      expect(combined?.relationships_refused?.type).toBe("array");
+      const fileOnly = schemas.StoreUnstructuredResponse?.properties;
+      expect(fileOnly?.complete).toMatchObject({ type: "boolean" });
+      expect(fileOnly?.relationships_refused?.type).toBe("array");
+    });
 
     it.each(["StoreStructuredResponse", "CreateInterpretationResponse"])(
       "%s declares relationships_created and relationships_refused",

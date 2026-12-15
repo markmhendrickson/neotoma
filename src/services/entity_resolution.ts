@@ -327,6 +327,12 @@ export function entityIdTenantSalt(userId?: string | null): string | undefined {
 }
 
 /**
+ * A person or contact value that is a URL, with or without type prefixes. Its
+ * path segments are locators, so ones such as `/Dr/` are not honorifics.
+ */
+const URL_NAME = /^(?:\s*(?:person|contact)\s*:)*\s*https?:\/\//i;
+
+/**
  * Normalize entity value for consistent resolution (entity ID hashing).
  *
  * More aggressive normalization reduces duplicate entities caused by slight
@@ -362,7 +368,7 @@ export function normalizeEntityValue(entityType: string, raw: string): string {
       .trim();
   }
 
-  if (entityType === "person" || entityType === "contact") {
+  if ((entityType === "person" || entityType === "contact") && !URL_NAME.test(normalized)) {
     normalized = normalized.replace(/\b(mr|mrs|ms|dr|prof|sir|jr|sr|ii|iii|iv)\.?\b/gi, "").trim();
   }
 
@@ -399,7 +405,7 @@ export function formatCanonicalNameForStorage(entityType: string, raw: string): 
       .trim();
   }
 
-  if (entityType === "person" || entityType === "contact") {
+  if ((entityType === "person" || entityType === "contact") && !URL_NAME.test(s)) {
     s = s.replace(/\b(mr|mrs|ms|dr|prof|sir|jr|sr|ii|iii|iv)\.?\b/gi, "").trim();
   }
 

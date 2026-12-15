@@ -23,6 +23,7 @@ import path from "path";
 
 import { db } from "../../src/db.js";
 import { NeotomaServer } from "../../src/server.js";
+import { resolveLocalSourceFilePath } from "../../src/services/raw_storage.js";
 
 // ─── setup / teardown ───────────────────────────────────────────────────────
 
@@ -74,6 +75,35 @@ describe("MCP store — source_storage:'reference' (agent-observable surface)", 
     fs.writeFileSync(filePath, content, "utf-8");
     return filePath;
   }
+
+  it("restores missing inline bytes while plan mode leaves them missing", async () => {
+    const previous = process.env.NEOTOMA_TEST_REAL_STORAGE;
+    process.env.NEOTOMA_TEST_REAL_STORAGE = "1";
+    const bytes = Buffer.from(`mcp-inline-restore-${Date.now()}`);
+    const args = { user_id: testUserId, file_content: bytes.toString("base64"), mime_type: "text/plain", idempotency_key: `mcp-inline-restore-${Date.now()}` };
+    const call = async (input: Record<string, unknown>) => {
+      const response = await (server as unknown as { store: (args: unknown) => Promise<{ content: Array<{ text: string }> }> }).store(input);
+      return JSON.parse(response.content[0]!.text) as Record<string, unknown>;
+    };
+    let storedPath: string | undefined;
+    try {
+      const first = await call(args);
+      createdSourceIds.push(first.source_id as string);
+      const { data: source } = await db.from("sources").select("storage_url").eq("id", first.source_id as string).single();
+      storedPath = resolveLocalSourceFilePath(source!.storage_url)!;
+      fs.rmSync(storedPath);
+      const plan = await call({ ...args, commit: false });
+      expect(plan.bytes_restored).toBe(false);
+      expect(fs.existsSync(storedPath)).toBe(false);
+      const replay = await call(args);
+      expect(replay).toMatchObject({ source_id: first.source_id, bytes_restored: true });
+      expect(fs.readFileSync(storedPath)).toEqual(bytes);
+    } finally {
+      if (storedPath) fs.rmSync(storedPath, { force: true });
+      if (previous === undefined) delete process.env.NEOTOMA_TEST_REAL_STORAGE;
+      else process.env.NEOTOMA_TEST_REAL_STORAGE = previous;
+    }
+  });
 
   // ─── 1. reference row persists path, content_hash, size_bytes ─────────────
 

@@ -90,7 +90,7 @@ docs/private/governance/00_GENERATION.md:
     - path: docs/conventions/documentation_standards.md
       type: explicit
       reason: Documentation standards reference generation requirements
-    - path: docs/context/index_rules.mdc
+    - path: docs/README.md
       type: explicit
       reason: Index rules reference generation requirements
 
@@ -109,7 +109,7 @@ docs/foundation/philosophy.md:
       type: restates
       reason: Restates principles from philosophy
 
-docs/foundation/agent_instructions.md:
+AGENTS.md:
   downstream:
     - path: docs/conventions/documentation_standards.md
       type: explicit

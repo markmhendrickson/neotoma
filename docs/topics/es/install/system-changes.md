@@ -12,7 +12,7 @@ Antes de ejecutar un comando, elige la [guía de conexión](https://neotoma.io/e
 
 ## Archivos y permisos de una instalación local
 
-`npm install -g neotoma@0.27.0` añade el binario CLI. `neotoma init` crea un directorio de configuración, dos bases de datos SQLite locales (perfiles de desarrollo y producción) y un archivo de entorno. Por defecto, init añade también una entrada de Neotoma a la configuración MCP de Cursor. Ejecuta `neotoma init --interactive` para elegir cada paso.
+`npm install -g neotoma@0.33.0` añade el binario CLI. `neotoma init` crea un directorio de configuración, dos bases de datos SQLite locales (perfiles de desarrollo y producción) y un archivo de entorno. Por defecto, init añade también una entrada de Neotoma a la configuración MCP de Cursor. Ejecuta `neotoma init --interactive` para elegir cada paso.
 
 El inventario siguiente describe rutas locales y efectos del flujo documentado de instalación y configuración de Claude Code. Otros entornos tienen sus propias guías y pueden afectar a otros archivos. Estas rutas y el comportamiento de reset no prometen que un cliente remoto escriba en su propia máquina.
 

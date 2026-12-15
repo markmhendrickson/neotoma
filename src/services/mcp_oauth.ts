@@ -590,7 +590,17 @@ export function isRedirectUriAllowedForTunnel(redirectUri: string, selfHost?: st
       const self = selfHost.toLowerCase().replace(/:\d+$/, "");
       if (host === self) return true;
     }
-    if (host === "chatgpt.com" || host === "chat.openai.com") return true;
+    if (isOpenAiCustomGptRedirectUri(redirectUri)) return true;
+    if (
+      protocol === "https:" &&
+      host === "chatgpt.com" &&
+      url.port === "" &&
+      !url.username &&
+      !url.password &&
+      (url.pathname === "/connector_platform_oauth_redirect" ||
+        /^\/connector\/oauth\/[^/]+$/.test(url.pathname))
+    )
+      return true;
     // Operator-configured exact callback URLs. Additive: empty by default, and
     // checked only after every pre-existing rule has already declined.
     if (isRedirectUriInConfiguredAllowlist(redirectUri)) return true;

@@ -211,4 +211,28 @@ describe("operator-configured OAuth trusted callback URLs (HTTP authorize surfac
     const thirdParty = await authorizeOverTunnel(app, "https://evil.com/steal-code");
     expect(thirdParty.rejectedByAllowlist).toBe(true);
   });
+
+  it("accepts Custom GPT callbacks while refusing other paths on the same hosts", async () => {
+    currentTempDir = path.join(process.cwd(), "tmp", `neotoma-oauth-trusted-${Date.now()}`);
+    const { app } = await loadAppWithTrustedCallbacks(currentTempDir, undefined);
+
+    for (const host of ["chatgpt.com", "chat.openai.com"]) {
+      const callback = await authorizeOverTunnel(app, `https://${host}/aip/g-test/oauth/callback`);
+      expect(callback.rejectedByAllowlist).toBe(false);
+      const otherPath = await authorizeOverTunnel(app, `https://${host}/other/path`);
+      expect(otherPath.rejectedByAllowlist).toBe(true);
+    }
+    for (const callbackUri of [
+      "https://chatgpt.com/connector/oauth/callback-id",
+      "https://chatgpt.com/connector_platform_oauth_redirect",
+    ]) {
+      const callback = await authorizeOverTunnel(app, callbackUri);
+      expect(callback.rejectedByAllowlist).toBe(false);
+    }
+    const otherHost = await authorizeOverTunnel(
+      app,
+      "https://other.example.com/aip/g-test/oauth/callback"
+    );
+    expect(otherHost.rejectedByAllowlist).toBe(true);
+  });
 });

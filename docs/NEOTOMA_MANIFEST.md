@@ -129,7 +129,7 @@ source -> observation(priority=100) -> correction(priority=1000) -> snapshot
 Load this manifest before any code or documentation work.
 
 ### Required Co-Loaded Documents
-- `docs/context/index_rules.mdc`
+- `docs/README.md`
 - `docs/foundation/core_identity.md`
 - `docs/foundation/philosophy.md`
 - `docs/architecture/determinism.md`

@@ -331,6 +331,52 @@ describe("store: an interrupted write is never reported as a plain success (#214
     );
     expect(await observationCount()).toBe(3);
   });
+
+  it("REST core: even the same relationship request has no completed replay outcome", async () => {
+    const key = `relationship-replay-rest-${randomUUID()}`;
+    const entities = makeEntities(2);
+    const originalRelationships = [
+      { relationship_type: "REFERS_TO", source_index: 0, target_index: 1 },
+    ];
+    const first = await storeAll(key, entities, { relationships: originalRelationships });
+    expect((first as Record<string, unknown>).complete).toBe(true);
+    const sameRequestReplay = await storeAll(key, entities, {
+      relationships: originalRelationships,
+    });
+    expect((sameRequestReplay as Record<string, unknown>).complete).toBe(false);
+
+    const replay = await storeAll(key, entities, {
+      relationships: [{ relationship_type: "REFERS_TO", source_index: 1, target_index: 0 }],
+    });
+    expect((replay as Record<string, unknown>).replayed).toBe(true);
+    expect((replay as Record<string, unknown>).complete).toBe(false);
+    expect((replay as Record<string, unknown>).relationships_refused).toEqual([]);
+    expect(await observationCount()).toBe(2);
+  });
+
+  it("MCP: even the same relationship request has no completed replay outcome", async () => {
+    const server = new NeotomaServer();
+    (server as unknown as { authenticatedUserId: string }).authenticatedUserId = userId;
+    const key = `relationship-replay-mcp-${randomUUID()}`;
+    const entities = makeEntities(2);
+    const originalRelationships = [
+      { relationship_type: "REFERS_TO", source_index: 0, target_index: 1 },
+    ];
+    const call = async (relationships: unknown[]) => {
+      const response = await (
+        server as unknown as {
+          store: (args: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>;
+        }
+      ).store({ user_id: userId, idempotency_key: key, entities, relationships });
+      return JSON.parse(response.content[0].text) as Record<string, unknown>;
+    };
+    expect((await call(originalRelationships)).complete).toBe(true);
+    expect((await call(originalRelationships)).complete).toBe(false);
+    const replay = await call([{ relationship_type: "REFERS_TO", source_index: 1, target_index: 0 }]);
+    expect(replay.complete).toBe(false);
+    expect(replay.relationships_refused).toEqual([]);
+    expect(await observationCount()).toBe(2);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -340,6 +386,8 @@ describe("store: an interrupted write is never reported as a plain success (#214
 
 type StoreHttpBody = {
   replayed?: boolean;
+  complete?: boolean;
+  relationships_refused?: unknown[];
   error_code?: string;
   message?: string;
   details?: {
@@ -767,6 +815,30 @@ describe("POST /store: unfinished keyed writes over HTTP (#2144)", () => {
     routeType = `store_partial_write_2144_route_${routeBatch}`;
     routeTrigger = `interrupt_2144_route_${routeBatch}`;
   });
+
+  it("reports no relationship completion on an existing-key replay, including commit: false", async () => {
+    const key = `route-relationship-replay-${randomUUID()}`;
+    const entities = routeEntities(2);
+    const relationships = [{ relationship_type: "REFERS_TO", source_index: 0, target_index: 1 }];
+    const request = { idempotency_key: key, entities, relationships };
+
+    const first = await post(request);
+    expect(first.status).toBe(200);
+    expect(first.json.complete).toBe(true);
+
+    const replay = await post(request);
+    expect(replay.status).toBe(200);
+    expect(replay.json.replayed).toBe(true);
+    expect(replay.json.complete).toBe(false);
+    expect(replay.json.relationships_refused).toEqual([]);
+
+    const dryReplay = await post({ ...request, commit: false });
+    expect(dryReplay.status).toBe(200);
+    expect(dryReplay.json.replayed).toBe(true);
+    expect(dryReplay.json.complete).toBe(false);
+    expect(dryReplay.json.relationships_refused).toEqual([]);
+    expect(await routeObservationCount()).toBe(2);
+  });
   afterEach(async () => {
     const conn = await getDb();
     await conn.exec(`DROP TRIGGER IF EXISTS ${routeTrigger}`);
@@ -777,6 +849,8 @@ describe("POST /store: unfinished keyed writes over HTTP (#2144)", () => {
       .eq("entity_type", routeType);
     const ids = (ents ?? []).map((e: { id: string }) => e.id);
     if (ids.length > 0) {
+      await db.from("relationship_observations").delete().in("source_entity_id", ids);
+      await db.from("relationship_snapshots").delete().in("source_entity_id", ids);
       await db.from("observations").delete().in("entity_id", ids);
       await db.from("entity_snapshots").delete().in("entity_id", ids);
       await db.from("entities").delete().in("id", ids);

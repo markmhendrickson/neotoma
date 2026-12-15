@@ -16524,11 +16524,13 @@ program
             content_hash: string;
             file_size: number;
             deduplicated?: boolean;
+            bytes_restored: boolean;
           } = {
             source_id: storageResult.sourceId,
             content_hash: storageResult.contentHash,
             file_size: storageResult.fileSize,
             deduplicated: storageResult.deduplicated,
+            bytes_restored: storageResult.bytesRestored,
           };
 
           writeOutput(response, outputMode);
