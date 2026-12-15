@@ -111,7 +111,7 @@ A correction adds a new observation with source priority 1000 and no source. The
 
 Who made a correction is recorded only for writes over MCP, and only as the client name that the MCP client reports about itself.
 
-Deleting an entity records the deletion and hides the entity from snapshots and queries; its observations are not removed. `restore_entity` reverses it. The separate GDPR deletion path in `src/services/gdpr_deletion.ts` handles erasure requests.
+Deleting an entity records the deletion and hides the entity from snapshot and entity-list reads; other reads can still return it. Its observations are not removed. `restore_entity` reverses it. There is no supported public hard-erasure path; see `docs/subsystems/deletion.md`.
 
 ## Interfaces
 

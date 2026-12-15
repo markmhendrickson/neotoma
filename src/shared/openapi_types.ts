@@ -706,9 +706,9 @@ export interface paths {
      *        reduced observation sets.
      *     5. Inserts a `entity_splits` audit row for auditability.
      *
-     *     No observation content (`fields`, `observed_at`, `source_id`,
-     *     `interpretation_id`) is ever modified — the immutability guarantee
-     *     consumers rely on is preserved. Typed relationships remain bound to
+     *     Split reassigns observations to another entity by changing their `entity_id`.
+     *     It does not change observation content (`fields`, `observed_at`,
+     *     `source_id`, `interpretation_id`). Typed relationships remain bound to
      *     the source entity; callers are responsible for rebuilding edges onto
      *     the new entity via `create_relationship`.
      */
@@ -2355,8 +2355,8 @@ export interface paths {
     /**
      * Revoke an owned guest access token
      * @description Owner-authenticated administration of one existing token. The request
-     *     binds an original immutable observation, not a bearer value or digest.
-     *     Appends one immutable revocation observation in one transaction and
+     *     binds an original stored observation, not a bearer value or digest.
+     *     Adds one revocation observation without overwriting earlier ones in one transaction and
      *     returns metadata only. The token history is read by the same rules as
      *     guest-token validation: partial correction records narrow the token,
      *     lifecycle (`_deleted`) records are honoured, and a token that already
@@ -8257,7 +8257,7 @@ export interface operations {
            * @default false
            */
           include_cleared_fields?: boolean;
-          /** @description Observation-time cutoff (ISO 8601). Computes the snapshot from currently stored observations whose `observed_at` ≤ this timestamp. Public `store` and `correct` stamp `observed_at` with the server clock at write time; callers cannot set it. For ordinary writes `at` therefore answers "what had been asserted by T", not "what was true in the world at T": a fact stored after T is excluded even when it describes an earlier moment. Domain date fields on an entity (for example `measured_at` or `date`) are ordinary fields, not a reducer time axis; native valid-time queries are not supported. */
+          /** @description Observation-time cutoff (ISO 8601). Computes the snapshot from currently stored observations whose `observed_at` ≤ this timestamp. Public `store` and `correct` stamp `observed_at` with the server clock at write time; callers cannot set it. For ordinary writes `at` therefore selects observations currently stored and associated with this entity at cutoff T; it does not answer "what was true in the world at T". A fact stored after T is excluded even when it describes an earlier moment. Domain date fields on an entity (for example `measured_at` or `date`) are ordinary fields, not a reducer time axis; native valid-time queries are not supported. */
           at?: string;
           /** @description Ingestion-time cutoff (ISO 8601). Computes the snapshot from currently stored observations whose `created_at` (row-insertion time) ≤ this timestamp. Public `store` and `correct` assign both timestamps during the write, but they are not guaranteed to be identical: assertion stamping and row insertion can occur at different moments. This cutoff excludes any row inserted after T, even if its `observed_at` is earlier. Neither cutoff filters domain date fields. When both `at` and `at_ingested` are supplied, both bounds are applied (AND logic): an observation must satisfy `observed_at ≤ at` AND `created_at ≤ at_ingested`. */
           at_ingested?: string;
@@ -8520,9 +8520,9 @@ export interface operations {
                * @default false
                */
               include_deleted?: boolean;
-              /** @description Write-time cutoff on `observed_at` (ISO 8601), not event (valid) time: the state as recorded by T. Same name and meaning as `at` on `/get_entity_snapshot`. Only observations with `observed_at` ≤ this timestamp are visible, so an edge, a metadata value or an entity written after T is not part of the answer. An edge is visible as of T only if the edge and both of its endpoint entities are. Edge liveness is decided from the visible observations only, so an edge soft-deleted after T is live as of T. */
+              /** @description Write-time cutoff on `observed_at` (ISO 8601), not event (valid) time: the state reduced from observations currently stored and associated with each entity at cutoff T. Same name and meaning as `at` on `/get_entity_snapshot`. Only observations with `observed_at` ≤ this timestamp are visible, so an edge, a metadata value or an entity written after T is not part of the answer. An edge is visible as of T only if the edge and both of its endpoint entities are. Edge liveness is decided from the visible observations only, so an edge soft-deleted after T is live as of T. */
               at?: string;
-              /** @description Write-time cutoff on `created_at` (ISO 8601): what the record held by T. Same name and meaning as `at_ingested` on `/get_entity_snapshot`. Also excludes backfills: observations written after T are not visible even if their `observed_at` is earlier (use `at` alone to include them). When both `at` and `at_ingested` are supplied, both bounds apply (AND). The response carries an `as_of` echo of the cutoffs applied. Replays observations in memory, so it costs more than a current read. */
+              /** @description Write-time cutoff on `created_at` (ISO 8601) over observations currently stored and associated with each entity. Same name and meaning as `at_ingested` on `/get_entity_snapshot`. Also excludes backfills: observations written after T are not visible even if their `observed_at` is earlier (use `at` alone to include them). When both `at` and `at_ingested` are supplied, both bounds apply (AND). The response carries an `as_of` echo of the cutoffs applied. Replays observations in memory, so it costs more than a current read. */
               at_ingested?: string;
               /**
                * @description Optional user_id override (scoped to callers with privilege to query on
@@ -8903,9 +8903,9 @@ export interface operations {
           max_hops?: number;
           /** @default true */
           include_entities?: boolean;
-          /** @description Write-time cutoff on `observed_at` (ISO 8601), not event (valid) time: the state as recorded by T. Same name and meaning as `at` on `/get_entity_snapshot`. Only observations with `observed_at` ≤ this timestamp are visible, so an edge, a metadata value or an entity written after T is not part of the answer. An edge is visible as of T only if the edge and both of its endpoint entities are. Edge liveness is decided from the visible observations only, so an edge soft-deleted after T is live as of T. */
+          /** @description Write-time cutoff on `observed_at` (ISO 8601), not event (valid) time: the state reduced from observations currently stored and associated with each entity at cutoff T. Same name and meaning as `at` on `/get_entity_snapshot`. Only observations with `observed_at` ≤ this timestamp are visible, so an edge, a metadata value or an entity written after T is not part of the answer. An edge is visible as of T only if the edge and both of its endpoint entities are. Edge liveness is decided from the visible observations only, so an edge soft-deleted after T is live as of T. */
           at?: string;
-          /** @description Write-time cutoff on `created_at` (ISO 8601): what the record held by T. Same name and meaning as `at_ingested` on `/get_entity_snapshot`. Also excludes backfills: observations written after T are not visible even if their `observed_at` is earlier (use `at` alone to include them). When both `at` and `at_ingested` are supplied, both bounds apply (AND). The response carries an `as_of` echo of the cutoffs applied. Replays observations in memory, so it costs more than a current read. */
+          /** @description Write-time cutoff on `created_at` (ISO 8601) over observations currently stored and associated with each entity. Same name and meaning as `at_ingested` on `/get_entity_snapshot`. Also excludes backfills: observations written after T are not visible even if their `observed_at` is earlier (use `at` alone to include them). When both `at` and `at_ingested` are supplied, both bounds apply (AND). The response carries an `as_of` echo of the cutoffs applied. Replays observations in memory, so it costs more than a current read. */
           at_ingested?: string;
         };
       };

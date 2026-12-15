@@ -173,7 +173,7 @@ Semantics:
 - Commit author is derived from `agent_id` / `user_id` when available, else a stable fallback.
 - Index-page changes ride in the same commit as the records that triggered them.
 - Empty diffs skip the commit (content-hash no-op guard).
-- `git log path/to/entity.md` returns the full observation history for that entity.
+- `git log path/to/entity.md` shows versions of the mirrored snapshot; use `list_observations` for observations currently associated with the entity.
 
 Concurrency is serialized through the mirror write queue to avoid interleaved commits.
 

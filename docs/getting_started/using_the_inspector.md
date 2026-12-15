@@ -24,7 +24,7 @@ This page tours what each area does. You can disable or relocate the Inspector w
 
 - **Entities**: browse every entity, filter by type and status, search.
 - **Entity detail**: the current snapshot, raw fragments (fields not yet on the schema), observations, relationships, and timeline for one entity. From here you correct fields, merge, and delete.
-- **Entity history and provenance**: the full observation history for an entity, with the agent and source behind each value.
+- **Entity history and provenance**: the observations currently associated with an entity, with the agent and source behind each value.
 - **Observations**, **Sources**, **Interpretations**: the underlying records used to compute snapshots. Sources show the original ingested content and metadata.
 - **Recent activity**: a stream of recent creates, updates, corrections, and merges.
 

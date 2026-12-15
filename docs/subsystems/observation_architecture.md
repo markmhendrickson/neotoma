@@ -51,6 +51,7 @@ flowchart TD
 - **Auditability without replay determinism:** Interpretation config logged; outputs may vary
 See [`docs/architecture/architectural_decisions.md`](../architecture/architectural_decisions.md) for complete architectural rationale and [`docs/subsystems/sources.md`](./sources.md) for source and interpretation details.
 ## 2. Observation Lifecycle
+Stores and corrections add observations without overwriting earlier ones. Merge and split can reassign an observation to another entity by changing `entity_id`; maintenance such as schema-repair rollback and sandbox reset can delete observations. The database does not prohibit either operation.
 ### 2.1 Observation Creation
 Observations are created during ingestion:
 1. **Extract Fields:** Use schema-specific extraction rules
@@ -137,7 +138,7 @@ async function getObservationsBySource(
 ## 3. Entity Snapshot Computation Flow
 ### 3.1 Reducer Execution
 Snapshots are computed by reducers:
-1. **Load Observations:** Fetch all observations for entity
+1. **Load Observations:** Fetch observations currently stored and associated with the entity
 2. **Load Schema:** Get schema definition and merge policies
 3. **Sort Observations:** Sort by `observed_at DESC` (deterministic)
 4. **Apply Merge Policies:** For each field, apply merge strategy
@@ -146,7 +147,7 @@ Snapshots are computed by reducers:
 ```mermaid
 %%{init: {'theme':'neutral'}}%%
 flowchart TD
-    Start[New Observation Created] --> LoadObs[Load All Observations<br/>for Entity]
+    Start[New Observation Created] --> LoadObs[Load Current Stored Observations<br/>for Entity]
     LoadObs --> LoadSchema[Load Schema +<br/>Merge Policies]
     LoadSchema --> Sort[Sort Observations<br/>by observed_at DESC]
     Sort --> Loop[For Each Field]
@@ -232,7 +233,7 @@ Provenance enables timeline view—the primary way to understand entity evolutio
 ## 5. Integration with Event-Sourcing
 ### 5.1 Event-Sourcing Foundation
 Neotoma's event-sourcing foundation (FU-050) provides:
-- `state_events` table (append-only log)
+- legacy `state_events` table (dropped on database open by the current SQLite schema)
 - Reducer infrastructure (apply events → compute state)
 - Deterministic snapshot computation
 - Event emission patterns
@@ -389,4 +390,4 @@ Load `docs/subsystems/observation_architecture.md` when:
 - [ ] Three-layer model ([Source](../vocabulary/canonical_terms.md#source) → [Entity](../vocabulary/canonical_terms.md#entity) → [Observation](../vocabulary/canonical_terms.md#observation) → [Snapshot](../vocabulary/canonical_terms.md#snapshot)) respected
 - [ ] [Reducer](../vocabulary/canonical_terms.md#reducer) determinism maintained
 - [ ] Integration with schema registry verified
-- [ ] Tests verify [observation](../vocabulary/canonical_terms.md#observation) immutability and [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) computation
+- [ ] Tests verify correction by addition, merge/split reassignment, maintenance exceptions, and [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) computation

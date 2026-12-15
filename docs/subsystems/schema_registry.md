@@ -298,7 +298,7 @@ Schema versions use semantic versioning (major.minor.patch):
 
 **Backward Compatibility:**
 - Old schema versions (e.g., `1.0.0`) remain readable
-- Observations store their `schema_version` at creation time (immutable)
+- Observations store their `schema_version` at creation time (retained by schema evolution; merge, split, and maintenance can reassign or delete observations)
 - Snapshots are computed using the active schema, which can read observations from any version
 - Reducers handle missing fields gracefully (optional fields may be absent in old observations)
 ### 3.2 Active Schema

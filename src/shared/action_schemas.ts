@@ -52,7 +52,7 @@ export const EntitySnapshotRequestSchema = z.object({
    * Observation-time cutoff (ISO 8601). Computes the snapshot from currently stored
    * observations whose `observed_at` ≤ this timestamp. Public store and correct
    * stamp `observed_at` with the server clock at write time, so this answers
-   * "what had been asserted by T", not "what was true in the world at T".
+   * observations currently stored and associated with the entity by T, not "what was true in the world at T".
    * Domain date fields are ordinary fields, not a reducer time axis.
    */
   at: z.string().optional(),

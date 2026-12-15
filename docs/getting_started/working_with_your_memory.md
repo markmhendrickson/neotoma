@@ -29,7 +29,7 @@ A correction is added as a new observation; it doesn't overwrite the earlier one
 
 When two records turn out to be the same thing, **merge** them: observations and relationships move onto one entity, with an audit record. When one record should become two, **split** it by a rule (for example, by source or date). Both operations are transactional and reversible to inspect. The Inspector surfaces likely duplicates. See [entity merge](../subsystems/entity_merge.md).
 
-To remove something, **soft-delete** it (reversible, audited) or run a GDPR-style deletion for stronger removal. See [deletion](../subsystems/deletion.md).
+To remove something, **soft-delete** it (reversible, audited) ; there is no supported public path for hard erasure. See [deletion](../subsystems/deletion.md).
 
 ## Searching and retrieving
 

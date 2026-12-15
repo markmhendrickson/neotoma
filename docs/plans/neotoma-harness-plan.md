@@ -126,7 +126,7 @@ The genuinely new work is meaningful but smaller than earlier drafts implied. Mo
 
 ### The substrate stays substrate
 
-Neotoma's state layer remains pure and deterministic: append-only observations, hash-based entity IDs, schema-first extraction, full provenance, deterministic reducers. Nothing about this changes. The harness is *strategy-layer* surface that consumes the substrate through its public interfaces (CLI, MCP, REST), exactly as Cursor or Claude Code does.
+Neotoma's state layer remains pure and deterministic: stores and corrections that add observations without overwriting earlier ones, hash-based entity IDs, schema-first extraction, full provenance, deterministic reducers. Nothing about this changes. The harness is *strategy-layer* surface that consumes the substrate through its public interfaces (CLI, MCP, REST), exactly as Cursor or Claude Code does.
 
 ### Storage abstraction enables browser deployment
 
@@ -135,7 +135,7 @@ The substrate's storage layer needs to be genuinely abstract — not "SQLite wit
 - **SQLite on disk** — current implementation, used in local installs.
 - **Browser storage** — used in the hosted experience, implemented via either IndexedDB-native or SQLite-via-WASM (sql.js, absurd-sql, wa-sqlite). Choice between these is an engineering decision; SQLite-WASM lets the substrate use identical SQL across both backends but adds bundle size and initialization cost.
 
-Both backends honor the same substrate contract: deterministic operations, append-only observation log, schema enforcement, provenance integrity. Operational characteristics (latency, concurrency, quota handling) differ between backends; substrate-property guarantees do not.
+Both backends honor the same substrate contract: deterministic operations, observation log (merge, split, and maintenance can reassign or delete rows), schema enforcement, provenance integrity. Operational characteristics (latency, concurrency, quota handling) differ between backends; substrate-property guarantees do not.
 
 This abstraction is forced into existence by the browser deployment requirement and is architecturally valuable independent of it — it makes the substrate's storage interface honestly portable rather than implicitly SQLite-coupled.
 
@@ -268,7 +268,7 @@ This is a substrate-level commitment, not a UX feature added later. Conversation
 
 #### Why this is a substrate concern, not just a feature
 
-Cross-harness conversation visibility is the most direct possible demonstration of what Neotoma actually does. The substrate's append-only observation log, with full provenance and deterministic reconstruction, applied to the user's conversational history across their entire agent stack: every conversation is preserved, every turn is auditable, every state write is traceable to the conversation that produced it.
+Cross-harness conversation visibility is the most direct possible demonstration of what Neotoma actually does. The substrate's observation log (merge, split, and maintenance can reassign or delete rows), with full provenance and deterministic reconstruction, applied to the user's conversational history across their entire agent stack: currently stored conversations and turns are auditable, and each retained state write is traceable to the conversation that produced it.
 
 This also addresses the README's core pain — "your agents forget" — at the most visible layer. With conversation capture, agents don't forget what they discussed because the substrate remembers the entire dialogue, not just the substantive state writes that emerged from it. The user gets continuity across sessions, across tools, across days.
 
@@ -1110,7 +1110,7 @@ The harness's value as an evaluator depends on this discipline. A frictionless e
 
 The Neotoma Agent is conceptually five roles (intake/router, scenario generator, explainer, evaluator, provisioner) but operationally none of them are long-running. They're stateless request handlers; LLM calls happen on demand; Neotoma is the only thing that persists. Every agent role reads its working context from Neotoma at the start of a request and writes back at the end. Between requests, nothing is running.
 
-This is exactly the pattern Neotoma is designed for — append-only observation log, deterministic state, hash-based entity IDs that let any new request resolve back to the right entities without session-aware servers. The "memory" in this system isn't in any agent's context window; it's in Neotoma. The agents are deliberately memoryless; coherence comes from the substrate. *That is the demo.*
+This is exactly the pattern Neotoma is designed for — observation log (merge, split, and maintenance can reassign or delete rows), deterministic state, hash-based entity IDs that let any new request resolve back to the right entities without session-aware servers. The "memory" in this system isn't in any agent's context window; it's in Neotoma. The agents are deliberately memoryless; coherence comes from the substrate. *That is the demo.*
 
 ### Dogfooding: the harness runs on Neotoma
 
@@ -1467,7 +1467,7 @@ The plan was assessed against the aggregate evaluator feedback analysis (ent_3b3
 | **Cross-tool context fragmentation** (#1 adoption trigger) | Multi-conversation UX surfaces cross-harness history | Browse, search, fork conversations captured from Cursor/Claude Code/etc. |
 | **Cognitive cold-start ("what should I store?")** | Scratch store + scenario generator prefills sample records | User interacts with populated state immediately |
 | **Can't assess fit without committing** | Evaluator role honestly assesses fit; disqualification discipline | Harness recommends against Neotoma when fit isn't there |
-| **Positioning too abstract / architectural** | Prompt taxonomy organized by felt experience, not features | "Stop re-explaining your project to Claude" not "append-only observations" |
+| **Positioning too abstract / architectural** | Prompt taxonomy organized by felt experience, not features | "Stop re-explaining your project to Claude" rather than a storage-mechanism claim |
 
 #### Themes Partially Addressed
 

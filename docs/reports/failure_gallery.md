@@ -9,7 +9,7 @@ Provide a single reference for common failure modes, expected error envelopes, a
 1. Failure cases must map to canonical error codes.
 2. Errors must not include PII.
 3. Idempotent operations must not create duplicates.
-4. Observations remain immutable even after failures.
+4. Stores and corrections add observations without overwriting earlier ones; merge, split, and maintenance can reassign or delete them.
 
 ## Definitions
 - **Failure case**: A deterministic scenario that produces a known error envelope.

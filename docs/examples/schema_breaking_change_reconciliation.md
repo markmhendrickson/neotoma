@@ -197,7 +197,7 @@ This example demonstrates how an entity snapshot is reconciled when a breaking s
 
 ## Key Points
 
-### 1. Observations Are Immutable
+### 1. Schema changes leave existing observation content intact
 - `obs_001` keeps `schema_version: "1.0.0"` forever
 - `obs_002` uses `schema_version: "2.0.0"`
 - Both coexist in the database
@@ -473,7 +473,7 @@ This example demonstrates how an entity snapshot is reconciled when a field's ty
 ## Summary
 
 **Breaking changes work because:**
-1. Observations are immutable (keep their original `schema_version`)
+1. Schema evolution keeps existing observations at their original `schema_version`; merge, split, and maintenance can reassign or delete them
 2. Reducer uses **schema-projection filtering**: only fields defined in the active schema appear in snapshots
 3. Removed fields are excluded from snapshots but their observation data is preserved
 4. Re-adding a removed field restores it in snapshots — observation data resurfaces

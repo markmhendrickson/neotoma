@@ -30,14 +30,14 @@ This proposal was migrated from `.cursor/plans/agent_trust_framework_eb38ca7d.pl
 
 ## Context
 
-Neotoma already has blockchain-like design patterns (immutable observations, content-addressed storage, provenance chains, deterministic reducers). However, for multi-agent scenarios with varying trust levels, additional trust infrastructure is needed.
+Neotoma already has blockchain-like design patterns (observations added by store or correction without overwriting earlier ones, content-addressed storage, provenance chains, deterministic reducers). However, for multi-agent scenarios with varying trust levels, additional trust infrastructure is needed.
 
 **Existing Foundation:**
 
 - Ed25519 signature utilities in [`src/crypto/signature.ts`](src/crypto/signature.ts)
 - Agent identity abstraction (stub) in [`src/crypto/agent_identity.ts`](src/crypto/agent_identity.ts)
 - Content-addressed storage with SHA-256 hashing
-- Immutable observation architecture
+- Observation correction by addition; merge, split, and maintenance exceptions
 
 **Upcoming in v2.0.0 (per [`docs/releases/v2.0.0/release_plan.md`](docs/releases/v2.0.0/release_plan.md)):**
 

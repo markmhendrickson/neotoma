@@ -80,10 +80,12 @@ function snapshotCutoffDescriptions(specPath: string): { at: string; at_ingested
 
 function expectAssertionTimeWording(label: string, at: string, atIngested: string) {
   expect(at, `${label}: at`).toMatch(/observed_at/);
+  expect(at, `${label}: at`).toMatch(/currently stored and associated with this entity/);
   expect(at, `${label}: at`).toMatch(/server clock at write time/);
   expect(at, `${label}: at`).toMatch(/valid-time queries are not supported/);
   expect(at, `${label}: at`).not.toMatch(EVENT_TIME_CLAIM);
   expect(atIngested, `${label}: at_ingested`).toMatch(/created_at/);
+  expect(atIngested, `${label}: at_ingested`).toMatch(/currently stored/);
   expect(atIngested, `${label}: at_ingested`).toMatch(/not guaranteed to be identical/);
   expect(atIngested, `${label}: at_ingested`).not.toMatch(EVENT_TIME_CLAIM);
 }
@@ -137,6 +139,7 @@ describe("retrieve_entity_snapshot cutoff wording matches the stamped clocks", (
       .find((v): v is string => typeof v === "string");
     expect(yamlText).toBeDefined();
     expect(yamlText!.trim()).toBe(inline);
+    expect(inline).toMatch(/observations currently stored and associated with the entity/);
     expect(inline).toMatch(/observed_at/);
     expect(inline).toMatch(/server clock at write time/);
     expect(inline).toMatch(/at_ingested' filters on created_at/);

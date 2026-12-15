@@ -10,7 +10,7 @@ visibility: internal
 
 # Sources-First Ingestion v10 (archived — shipped)
 
-> **Status:** Implemented. This proposal's design (content-hashed sources, versioned interpretations, immutable observations, deterministic reducer) is the architecture now described canonically in [`docs/subsystems/ingestion/ingestion.md`](../../subsystems/ingestion/ingestion.md) and [`docs/subsystems/sources.md`](../../subsystems/sources.md). Kept in `archived/` for historical reference.
+> **Status:** Implemented. This proposal's design (content-hashed sources, versioned interpretations, observations added by store or correction without overwriting earlier ones, deterministic reducer) is the architecture now described canonically in [`docs/subsystems/ingestion/ingestion.md`](../../subsystems/ingestion/ingestion.md) and [`docs/subsystems/sources.md`](../../subsystems/sources.md). Kept in `archived/` for historical reference.
 
 ## Proposal Context
 

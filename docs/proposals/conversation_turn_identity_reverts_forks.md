@@ -21,7 +21,7 @@ estimated_effort: "Restore-turns design (overwrite OK, history via list_observat
 
 **Relevance:** Clients that support branching (Cursor, etc.) and users who revert/edit messages need predictable behavior: either one conversation per branch, or one conversation with branch/turn identifiers so the graph can represent forks and "current branch."
 
-**Invariant:** **Preserve full observation history.** Overwriting in the current snapshot between branches is acceptable. Users can inspect historical branches via `list_observations` (and related provenance). The contract does not require branch_id; agents restore turns with a per-store-varying idempotency key and stable turn identity in the message entity.
+**Invariant:** **Preserve observations currently associated with the entity.** Overwriting in the current snapshot between branches is acceptable. Users can inspect historical branches via `list_observations` (and related provenance). The contract does not require branch_id; agents restore turns with a per-store-varying idempotency key and stable turn identity in the message entity.
 
 ---
 
@@ -98,7 +98,7 @@ To satisfy **preserve all branch data**, no two stores from different branches m
 
 ## What's In Scope (restore-turns design)
 
-- **Preserve full observation history** invariant: overwriting in current snapshot between branches is acceptable; users inspect historical branches via `list_observations`.
+- **Preserve observations currently associated with the entity** invariant: overwriting in current snapshot between branches is acceptable; users inspect historical branches via `list_observations`.
 - Stable conversation_id and turn identity (host-provided when possible).
 - Idempotency_key includes a per-store unique value (e.g. timestamp_ms or UUID) so each store creates a new observation; same logical turn entity via stable turn identity (turn_key or id = conversation_id:turn_id) in the message entity.
 - No branch_id requirement.

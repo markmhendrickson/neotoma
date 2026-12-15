@@ -131,7 +131,7 @@ With MCP client connected:
 - [ ] `create_relationship` creates typed relationship; `list_relationships` shows it
 - [ ] `merge_entities` merges two entities; merged entity excluded from default `retrieve_entities`
 - [ ] `reinterpret` on a source creates new interpretation run and new observations; existing observations unchanged
-- [ ] `delete_entity` soft-deletes; entity excluded from default queries
+- [ ] `delete_entity` soft-deletes; entity hidden from snapshot and entity-list reads, but potentially visible on other read paths
 - [ ] `restore_entity` restores soft-deleted entity
 
 ### 3.4 Resources (if exposed)
