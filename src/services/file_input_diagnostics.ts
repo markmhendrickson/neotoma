@@ -1,6 +1,7 @@
 import { runtimeEnv } from "../config_embedded.js";
 import { isLoopbackHost, resolveBindHostFromEnv } from "../shared/bind_host.js";
 import { isProductionEnvironment } from "../shared/environment.js";
+import { getCallerOnThisMachine } from "./request_locality.js";
 // File-input diagnostics for `store()` / `parse_file()` (#2325)
 //
 // `file_path` is resolved on the *server's* filesystem, never the caller's.
@@ -80,6 +81,8 @@ export function isFilesystemLocalToCaller(
   env: NodeJS.ProcessEnv = runtimeEnv(),
   callerOnThisMachine?: boolean | null
 ): boolean {
+  const verdict =
+    callerOnThisMachine === undefined ? getCallerOnThisMachine() : callerOnThisMachine;
   const explicit = env.NEOTOMA_FILESYSTEM_LOCAL;
   if (explicit?.trim()) {
     return /^(true|1|yes|on)$/i.test(explicit.trim());
@@ -87,7 +90,7 @@ export function isFilesystemLocalToCaller(
 
   // An HTTP call carries its own evidence of where it came from; a call that
   // does not arrive on this machine cannot name a path on it.
-  if (callerOnThisMachine === false) return false;
+  if (verdict === false) return false;
 
   // The WebSocket bridge passes its environment to the MCP process it starts.
   if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_WS_HOST", env))) return false;
@@ -119,17 +122,14 @@ export function isFilesystemLocalToCaller(
  * The error a remote caller gets for `file_path`.
  *
  * Names the cause (the parameter is server-local) rather than the symptom (a
- * missing file), and names both routes out: upload the bytes for anything
- * large, inline them for anything small.
+ * missing file), and names the way out: inline the bytes with file_content.
  */
 export function buildFilePathServerLocalError(filePath: string): FileInputError {
   return new FileInputError(
     ERR_FILE_PATH_IS_SERVER_LOCAL,
     `${ERR_FILE_PATH_IS_SERVER_LOCAL}: 'file_path' is resolved on the server's filesystem, ` +
       `not the caller's. This instance is remote, so it cannot read your local path ` +
-      `(${filePath}). Upload the bytes instead: POST /sources/upload (multipart/form-data), ` +
-      `then pass the returned source_id to store() — or, for small files, inline them with ` +
-      `file_content (base64) + mime_type.`,
+      `(${filePath}). Send the bytes instead: inline them with file_content (base64) + mime_type.`,
     { file_path: filePath },
     'Send the file as file_content (base64) with mime_type and source_storage "inline", using the MCP store tool or POST /store.'
   );

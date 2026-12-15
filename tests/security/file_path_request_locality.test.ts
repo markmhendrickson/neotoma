@@ -7,8 +7,10 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app } from "../../src/actions.js";
 import { NeotomaServer } from "../../src/server.js";
-import { runWithRequestContext } from "../../src/services/request_context.js";
-import { requestArrivedOnThisMachine } from "../../src/services/request_locality.js";
+import {
+  requestArrivedOnThisMachine,
+  runWithCallerOnThisMachine,
+} from "../../src/services/request_locality.js";
 import { isFilesystemLocalToCaller } from "../../src/services/file_input_diagnostics.js";
 
 function fakeRequest(options: {
@@ -209,7 +211,7 @@ describe("MCP store with file_path", () => {
   it("is refused when the HTTP connection says the caller is elsewhere", async () => {
     const server = new NeotomaServer();
     await expect(
-      runWithRequestContext({ agentIdentity: null, callerOnThisMachine: false }, () =>
+      runWithCallerOnThisMachine(false, () =>
         (server as any).store({
           user_id: randomUUID(),
           file_path: "/tmp/not-read.txt",

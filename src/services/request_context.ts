@@ -95,12 +95,6 @@ export interface RequestContext {
   /** The access log's auth method label for the HTTP request, when known. */
   authMethod?: string | null;
   /**
-   * Whether the HTTP connection that carried this call came from this machine
-   * (see `requestArrivedOnThisMachine`). Absent off HTTP (stdio, CLI), where no
-   * connection exists to judge.
-   */
-  callerOnThisMachine?: boolean;
-  /**
    * Run label from the `x-neotoma-run-id` request header, already passed
    * through the audit sanitiser (retrieve_scope_audit.ts), or null when the
    * header is absent or not a valid label. A log label for the retrieve-scope

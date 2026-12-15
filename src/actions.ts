@@ -354,7 +354,7 @@ import {
 } from "./services/record_as_of.js";
 import { isProductionEnvironment } from "./shared/environment.js";
 import { isLoopbackHost, resolveBindHostFromEnv } from "./shared/bind_host.js";
-import { requestArrivedOnThisMachine } from "./services/request_locality.js";
+import { connectionLocality, requestArrivedOnThisMachine } from "./services/request_locality.js";
 import {
   jsonAccessLog,
   resolveAccessLogFormat,
@@ -393,6 +393,8 @@ export function getResolvedServerMode(): NeotomaSandboxModeName | null {
 }
 
 export const app = express();
+// First, so every handler and nested request scope below sees where the call came from.
+app.use(connectionLocality());
 const mcpLookupReceiptObserver = createMcpLookupReceiptObserver();
 if (mcpLookupReceiptObserver) app.use(mcpLookupReceiptObserver);
 // Trust proxy headers (required for express-rate-limit when X-Forwarded-For is present)
@@ -2698,7 +2700,6 @@ app.all("/mcp", async (req, res) => {
           attributionDecision: getAttributionDecisionFromRequest(req),
           aauthAdmission: aauthAdmissionForRequest,
           mcpConnectionId: connectionIdHeader ?? null,
-          callerOnThisMachine: requestArrivedOnThisMachine(req),
           ...readLogRequestFields(req),
         },
         () => statelessServer.handleStatelessRequest(body, { headers: req.headers })
@@ -2887,7 +2888,6 @@ app.all("/mcp", async (req, res) => {
         // the request's X-Connection-Id header.
         mcpConnectionId: connectionIdHeader ?? null,
         mcpLookupTiming,
-        callerOnThisMachine: requestArrivedOnThisMachine(req),
         ...readLogRequestFields(req),
       },
       () => transport!.handleRequest(req, res, req.body)

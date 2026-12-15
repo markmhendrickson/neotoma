@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **922**
-- Backend and repo Vitest files: **868**
+- Total automated test files: **923**
+- Backend and repo Vitest files: **869**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -75,7 +75,7 @@ flowchart TD
 | Vitest integration tests | 279 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
-| Vitest security tests | 28 |
+| Vitest security tests | 29 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -972,11 +972,12 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (28):**
+**Files (29):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
 - `tests/security/exact_identity_transport.test.ts`
+- `tests/security/file_path_request_locality.test.ts`
 - `tests/security/guest_current_view_only.test.ts`
 - `tests/security/guest_entity_list_reads.test.ts`
 - `tests/security/guest_issue_submit_attribution.test.ts`

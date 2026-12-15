@@ -2827,10 +2827,6 @@ export class NeotomaServer {
             authMethod: getRequestContext()?.authMethod ?? null,
             // Log label for the retrieve-scope audit line; nothing else reads it.
             retrieveAuditRunId: getRequestContext()?.retrieveAuditRunId ?? null,
-            // The HTTP connection's verdict on where the caller is, read by the file_path check.
-            ...(getRequestContext()?.callerOnThisMachine === undefined
-              ? {}
-              : { callerOnThisMachine: getRequestContext()!.callerOnThisMachine }),
           },
           () => this.executeToolWithReadLog(name, args)
         );
@@ -6377,7 +6373,7 @@ export class NeotomaServer {
     if (parsed.file_path) {
       const { isFilesystemLocalToCaller, buildFilePathServerLocalError } =
         await import("./services/file_input_diagnostics.js");
-      if (!isFilesystemLocalToCaller(undefined, getRequestContext()?.callerOnThisMachine)) {
+      if (!isFilesystemLocalToCaller()) {
         throw buildFilePathServerLocalError(parsed.file_path);
       }
     }
