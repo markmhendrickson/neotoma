@@ -29,9 +29,11 @@
  */
 
 import { isDeepStrictEqual } from "node:util";
+import { createHash } from "node:crypto";
 import { db } from "../db.js";
 import { logger } from "../utils/logger.js";
-import type { StoreRelationshipRefused } from "./store_relationships.js";
+import type { StoreRelationshipRefused, StoreRelationshipRequest } from "./store_relationships.js";
+import { stableSerialize } from "./stable_serialize.js";
 import {
   currentDbAbortSignal,
   detachDbAbortSignal,
@@ -55,13 +57,26 @@ export function readStoreWriteState(provenance: unknown): StoreWriteState | unde
   return state === "in_progress" || state === "complete" ? state : undefined;
 }
 
-/** Refusals retained with the existing completion marker for exact-key replays. */
+/** Bind the relationship outcome to the ordered request, including an empty list. */
+function relationshipRequestHash(relationships: readonly StoreRelationshipRequest[]): string {
+  return createHash("sha256").update(stableSerialize(relationships)).digest("hex");
+}
+
+/** Refusals retained with the completion marker only for the same relationship request. */
 export function readStoreRelationshipRefusals(
-  provenance: unknown
+  provenance: unknown,
+  relationships: readonly StoreRelationshipRequest[] | undefined
 ): StoreRelationshipRefused[] | undefined {
+  if (relationships === undefined) return undefined;
   if (!provenance || typeof provenance !== "object") return undefined;
   const marker = (provenance as Record<string, unknown>)[STORE_WRITE_PROVENANCE_KEY];
   if (!marker || typeof marker !== "object") return undefined;
+  if (
+    (marker as { relationships_request_hash?: unknown }).relationships_request_hash !==
+    relationshipRequestHash(relationships)
+  ) {
+    return undefined;
+  }
   const refusals = (marker as { relationships_refused?: unknown }).relationships_refused;
   return Array.isArray(refusals) ? (refusals as StoreRelationshipRefused[]) : undefined;
 }
@@ -104,6 +119,7 @@ export function legacyWriteLooksIncomplete(params: {
 export async function markStoreWriteComplete(
   sourceId: string,
   userId: string,
+  relationships?: readonly StoreRelationshipRequest[],
   relationshipRefusals?: readonly StoreRelationshipRefused[]
 ): Promise<void> {
   const { data: row, error: readError } = await db
@@ -135,6 +151,9 @@ export async function markStoreWriteComplete(
           ...(relationshipRefusals !== undefined
             ? { relationships_refused: relationshipRefusals }
             : {}),
+          ...(relationships !== undefined
+            ? { relationships_request_hash: relationshipRequestHash(relationships) }
+            : {}),
         },
       },
     })
@@ -156,7 +175,10 @@ export async function markStoreWriteComplete(
   }
   if (
     relationshipRefusals !== undefined &&
-    !isDeepStrictEqual(readStoreRelationshipRefusals(after?.provenance), relationshipRefusals)
+    !isDeepStrictEqual(
+      readStoreRelationshipRefusals(after?.provenance, relationships),
+      relationshipRefusals
+    )
   ) {
     throw new Error(`Store relationship outcome did not persist for source ${sourceId}`);
   }
@@ -184,10 +206,11 @@ export type StoreWriteCompletion = { state: "complete" } | { state: "unconfirmed
 export async function confirmStoreWriteComplete(
   sourceId: string,
   userId: string,
+  relationships?: readonly StoreRelationshipRequest[],
   relationshipRefusals?: readonly StoreRelationshipRefused[]
 ): Promise<StoreWriteCompletion> {
   try {
-    await markStoreWriteComplete(sourceId, userId, relationshipRefusals);
+    await markStoreWriteComplete(sourceId, userId, relationships, relationshipRefusals);
     return { state: "complete" };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

@@ -7479,7 +7479,7 @@ export class NeotomaServer {
 
         const recordedRefusals = (
           await import("./services/store_write_state.js")
-        ).readStoreRelationshipRefusals(existingSource.provenance);
+        ).readStoreRelationshipRefusals(existingSource.provenance, relationships);
         return this.buildTextResponse({
           source_id: existingSource.id,
           entities:
@@ -7653,6 +7653,7 @@ export class NeotomaServer {
       const storeWriteCompletion = await confirmStoreWriteComplete(
         storageResult.sourceId,
         userId,
+        relationships,
         relationships === undefined ? undefined : interpretationRelationshipsRefused
       );
 
@@ -8905,6 +8906,7 @@ export class NeotomaServer {
     const storeWriteCompletion = await confirmStoreWriteComplete(
       storageResult.sourceId,
       userId,
+      relationships,
       relationships === undefined ? undefined : relationshipsRefused
     );
 

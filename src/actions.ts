@@ -8860,7 +8860,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
 
     const recordedRefusals = (
       await import("./services/store_write_state.js")
-    ).readStoreRelationshipRefusals(existingSource.provenance);
+    ).readStoreRelationshipRefusals(existingSource.provenance, relationships);
 
     // Idempotency replay: the source row already exists for
     // (user_id, idempotency_key) with identical content. No new observations
@@ -9744,6 +9744,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
     storeWriteCompletion = await confirmStoreWriteComplete(
       storageResult.sourceId,
       userId,
+      relationships,
       relationships === undefined ? undefined : relationshipsRefused
     );
   }

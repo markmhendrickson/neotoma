@@ -91,7 +91,8 @@ export function unattemptedStoreRelationshipResponseFields(
       code: RELATIONSHIP_NOT_CREATED,
       reason:
         "File-only store does not create requested relationships; supply entities to store or use create_relationships.",
-    }))
+    })),
+    false
   );
 }
 

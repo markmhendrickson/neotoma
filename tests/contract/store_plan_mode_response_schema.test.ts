@@ -186,6 +186,19 @@ describe("real plan-mode /store responses conform to the OpenAPI response schema
     expectConforms(res.json, "StoreUnstructuredResponse");
   });
 
+  it("file-only plan with an empty relationship list reports incomplete", async () => {
+    const res = await callHttp(offline.base, "/store", {
+      file_content: Buffer.from(`plan relationship ${randomUUID()}`).toString("base64"),
+      mime_type: "text/plain",
+      relationships: [],
+      commit: false,
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.relationships_refused).toEqual([]);
+    expect(res.json.complete).toBe(false);
+    expectConforms(res.json, "StoreUnstructuredResponse");
+  });
+
   it("reference unstructured (source_storage:reference + commit:false)", async () => {
     const file = join(dir, `ref-${randomUUID()}.txt`);
     await writeFile(file, `plan contract reference ${randomUUID()}`);

@@ -331,6 +331,52 @@ describe("store: an interrupted write is never reported as a plain success (#214
     );
     expect(await observationCount()).toBe(3);
   });
+
+  it("REST core: a changed relationship request cannot inherit a completed replay outcome", async () => {
+    const key = `relationship-replay-rest-${randomUUID()}`;
+    const entities = makeEntities(2);
+    const originalRelationships = [
+      { relationship_type: "REFERS_TO", source_index: 0, target_index: 1 },
+    ];
+    const first = await storeAll(key, entities, { relationships: originalRelationships });
+    expect((first as Record<string, unknown>).complete).toBe(true);
+    const sameRequestReplay = await storeAll(key, entities, {
+      relationships: originalRelationships,
+    });
+    expect((sameRequestReplay as Record<string, unknown>).complete).toBe(true);
+
+    const replay = await storeAll(key, entities, {
+      relationships: [{ relationship_type: "REFERS_TO", source_index: 1, target_index: 0 }],
+    });
+    expect((replay as Record<string, unknown>).replayed).toBe(true);
+    expect((replay as Record<string, unknown>).complete).toBe(false);
+    expect((replay as Record<string, unknown>).relationships_refused).toEqual([]);
+    expect(await observationCount()).toBe(2);
+  });
+
+  it("MCP: a changed relationship request cannot inherit a completed replay outcome", async () => {
+    const server = new NeotomaServer();
+    (server as unknown as { authenticatedUserId: string }).authenticatedUserId = userId;
+    const key = `relationship-replay-mcp-${randomUUID()}`;
+    const entities = makeEntities(2);
+    const originalRelationships = [
+      { relationship_type: "REFERS_TO", source_index: 0, target_index: 1 },
+    ];
+    const call = async (relationships: unknown[]) => {
+      const response = await (
+        server as unknown as {
+          store: (args: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>;
+        }
+      ).store({ user_id: userId, idempotency_key: key, entities, relationships });
+      return JSON.parse(response.content[0].text) as Record<string, unknown>;
+    };
+    expect((await call(originalRelationships)).complete).toBe(true);
+    expect((await call(originalRelationships)).complete).toBe(true);
+    const replay = await call([{ relationship_type: "REFERS_TO", source_index: 1, target_index: 0 }]);
+    expect(replay.complete).toBe(false);
+    expect(replay.relationships_refused).toEqual([]);
+    expect(await observationCount()).toBe(2);
+  });
 });
 
 // ---------------------------------------------------------------------------

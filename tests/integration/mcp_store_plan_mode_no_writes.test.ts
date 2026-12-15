@@ -136,6 +136,18 @@ describe("MCP store tool: commit:false performs no source writes (by-reference +
   });
 
   describe("inline unstructured leg (file_content, no entities)", () => {
+    it("reports an empty relationship plan as incomplete", async () => {
+      const result = await callStore(server, {
+        idempotency_key: `mcp-plan-empty-relationships-${randomUUID()}`,
+        file_content: Buffer.from("relationship plan").toString("base64"),
+        mime_type: "text/plain",
+        relationships: [],
+        commit: false,
+      });
+      expect(result.relationships_refused).toEqual([]);
+      expect(result.complete).toBe(false);
+    });
+
     it("commit:false leaves the sources table untouched and nulls source_id", async () => {
       const before = await countSourcesForUser(userId);
 
@@ -216,6 +228,16 @@ describe("MCP store tool: commit:false performs no source writes (by-reference +
   });
 
   describe("overflow intake leg", () => {
+    it("reports an empty relationship plan as incomplete", async () => {
+      const result = await callStore(server, {
+        intake: { mode: "overflow", reason: "relationship plan" },
+        relationships: [],
+        commit: false,
+      });
+      expect(result.relationships_refused).toEqual([]);
+      expect(result.complete).toBe(false);
+    });
+
     it("commit:false returns a plan receipt without creating the overflow sink", async () => {
       const sinkPath = join(testDir, `overflow-${randomUUID()}.jsonl`);
       const previousSink = process.env.NEOTOMA_OVERFLOW_SINK;
