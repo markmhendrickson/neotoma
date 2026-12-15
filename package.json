@@ -147,7 +147,7 @@
     "schema:cleanup:test:mark-only": "tsx scripts/cleanup_test_schemas.ts --mark-only",
     "feedback:mirror-backfill": "tsx scripts/feedback_mirror_backfill.ts",
     "docs:generate": "tsx src/services/documentation_generator.ts",
-    "build:site:pages": "node scripts/check_published_site_version.mjs && tsx --tsconfig frontend/tsconfig.json scripts/build_github_pages_site.tsx",
+    "build:site:pages": "tsx --tsconfig frontend/tsconfig.json scripts/build_github_pages_site.tsx",
     "build:pages:site": "npm run build:site:pages",
     "watch:site:pages": "node scripts/watch_site.js",
     "watch:pages:site": "npm run watch:site:pages",

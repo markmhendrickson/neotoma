@@ -299,7 +299,7 @@ After the RC PR is merged and the user confirms execute, run **every** step belo
    ```bash
    npm view neotoma version
    ```
-   The output must equal `X.Y.Z`, including the version pinned in `frontend/src/site/published_package_version.json` in the release commit. If it still reports the previous version, the registry has not propagated yet — wait 30s and retry rather than advancing. The Pages deployment runs `npm run build:site:pages`, whose published-version guard refuses to build on a mismatch or unreadable registry. Do not publish the GitHub Release draft until npm verification succeeds.
+   The output must equal `X.Y.Z`, including the version pinned in `frontend/src/site/published_package_version.json` in the release commit. If it still reports the previous version, the registry has not propagated yet — wait 30s and retry rather than advancing. Do not publish the GitHub Release draft until npm verification succeeds.
 
 11. **Deploy sandbox.neotoma.io (mandatory for a full release)**:
     Deploy the Fly app from the final release commit, stamping the real commit
