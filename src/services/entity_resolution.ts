@@ -101,11 +101,11 @@ export class CanonicalNameUnresolvedError extends Error {
       : " No usable name/identifier fields were provided.";
     super(
       params.message ??
-        (`Cannot derive canonical_name for "${params.entityType}"${preview}. ` +
-        `Declare \`canonical_name_fields\` on the ${params.entityType} schema ` +
-        `to make this deterministic, or supply one of: canonical_name, name, ` +
-        `full_name, title, email, url. See ` +
-        `docs/foundation/schema_agnostic_design_rules.md.${seen}`)
+        `Cannot derive canonical_name for "${params.entityType}"${preview}. ` +
+          `Declare \`canonical_name_fields\` on the ${params.entityType} schema ` +
+          `to make this deterministic, or supply one of: canonical_name, name, ` +
+          `full_name, title, email, url. See ` +
+          `docs/foundation/schema_agnostic_design_rules.md.${seen}`
     );
     this.name = "CanonicalNameUnresolvedError";
     this.entityType = params.entityType;

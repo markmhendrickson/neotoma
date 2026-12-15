@@ -7205,7 +7205,12 @@ export class NeotomaServer {
         identity_rule: string;
         action: string;
       }> = [];
-      const issues: Array<{ observation_index: number; entity_type: string; message: string; hint?: string }> = [];
+      const issues: Array<{
+        observation_index: number;
+        entity_type: string;
+        message: string;
+        hint?: string;
+      }> = [];
       for (let i = 0; i < entities.length; i++) {
         const entityData = entities[i] ?? {};
         const entityType = storeEntityTypeOf(entityData);
@@ -7245,7 +7250,9 @@ export class NeotomaServer {
               observation_index: i,
               entity_type: entityType,
               message: (err as Error).message,
-              ...(err instanceof CanonicalNameUnresolvedError && err.hint ? { hint: err.hint } : {}),
+              ...(err instanceof CanonicalNameUnresolvedError && err.hint
+                ? { hint: err.hint }
+                : {}),
             });
           } else {
             throw err;
@@ -7681,7 +7688,12 @@ export class NeotomaServer {
     // entity N leaves entities 0..N-1 already committed (partial write). The
     // pre-pass uses commit=false so it only tests derivation without touching
     // the DB. The commit pass below runs only when all entities pass.
-    const preResolutionIssues: Array<{ index: number; entityType: string; message: string; hint?: string }> = [];
+    const preResolutionIssues: Array<{
+      index: number;
+      entityType: string;
+      message: string;
+      hint?: string;
+    }> = [];
     // One fresh set per pass when resuming (#2144): see `resumeClaimedEntityIds`.
     const preClaimedEntityIds = resumeSourceId !== undefined ? new Set<string>() : undefined;
     for (let preIdx = 0; preIdx < entities.length; preIdx++) {
