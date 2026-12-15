@@ -8,7 +8,6 @@ import {
   setApiUrl,
   clearApiUrl,
   getAuthToken,
-  getRefreshToken,
   setAuthToken,
   clearAuthToken,
   signOutKeySession,
@@ -259,6 +258,17 @@ export default function SettingsPage() {
                 point the app at a different Neotoma instance.
               </div>
             ) : null}
+            {isOAuthSignInSupported() ? (
+              <Button
+                variant="outline"
+                className="w-fit max-w-full shrink-0"
+                onClick={handleSignOut}
+                disabled={signingOut}
+              >
+                <LogOut className="h-4 w-4" />
+                {signingOut ? "Signing out…" : "Sign out"}
+              </Button>
+            ) : null}
             {activeSandboxSession && !showAdvanced ? (
               <div className="flex min-w-0 flex-col gap-2">
                 <Button
@@ -297,19 +307,7 @@ export default function SettingsPage() {
                       : `Default for the current Neotoma environment (${connectionEnvBadge}): ${defaultApiUrl}`}
                   </p>
                 </div>
-                {getRefreshToken() ? (
-                  <div className="min-w-0 space-y-2">
-                    <Button
-                      variant="outline"
-                      className="w-fit max-w-full shrink-0"
-                      onClick={handleSignOut}
-                      disabled={signingOut}
-                    >
-                      <LogOut className="h-4 w-4" />
-                      {signingOut ? "Signing out…" : "Sign out"}
-                    </Button>
-                  </div>
-                ) : isOAuthSignInSupported() ? (
+                {isOAuthSignInSupported() ? (
                   <div className="min-w-0 space-y-2">
                     <Button
                       variant="default"

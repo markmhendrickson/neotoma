@@ -1,0 +1,61 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { clearAuthToken, getRefreshToken, setAuthSession } from "../api/client";
+import SettingsPage from "./settings";
+
+vi.mock("@/hooks/use_infra", () => ({
+  useHealthCheck: () => ({ data: { ok: true } }),
+  useServerInfo: () => ({ data: undefined }),
+  // The server can still identify the key session after local tokens are cleared.
+  useMe: () => ({ data: { user_id: "test-user" } }),
+  useHealthCheckSnapshots: () => ({ data: undefined, isPending: false }),
+}));
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+vi.mock("@/components/layout/page_shell", () => ({
+  PageShell: ({ children }: { children: React.ReactNode }) =>
+    createElement("main", null, children),
+}));
+vi.mock("@/components/shared/session_attestation_card", () => ({
+  SessionAttestationCard: () => null,
+}));
+vi.mock("@/components/shared/inspector_theme_toggle", () => ({
+  InspectorThemeToggle: () => null,
+}));
+vi.mock("@/components/shared/attribution_summary", () => ({
+  AttributionSummary: () => null,
+}));
+vi.mock("@/components/ui/tooltip", () => ({
+  Tooltip: ({ children }: { children: React.ReactNode }) =>
+    createElement("div", null, children),
+  TooltipTrigger: ({ children }: { children: React.ReactNode }) => children,
+  TooltipContent: () => null,
+}));
+vi.mock("@/lib/oauth_signin", () => ({
+  isOAuthSignInSupported: () => true,
+  startOAuthSignIn: vi.fn(),
+}));
+
+const values = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => values.get(key) ?? null,
+  setItem: (key: string, value: string) => values.set(key, value),
+  removeItem: (key: string) => values.delete(key),
+});
+
+describe("Settings sign-out availability", () => {
+  beforeEach(() => values.clear());
+
+  it("keeps Sign out reachable with a server session and no local tokens", () => {
+    setAuthSession({ access_token: "access", refresh_token: "refresh" });
+    clearAuthToken();
+    expect(getRefreshToken()).toBeNull();
+
+    const html = renderToStaticMarkup(createElement(SettingsPage));
+    expect(html).toContain("test-user");
+    expect(html).toContain("Sign out");
+    expect(html).toContain("Sign in");
+  });
+});
