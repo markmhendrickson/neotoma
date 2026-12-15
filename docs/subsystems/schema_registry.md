@@ -50,6 +50,7 @@ See [`docs/subsystems/schema.md`](./schema.md) for complete table definition.
 interface SchemaDefinition {
   fields: Record<string, FieldDefinition>;
   canonical_name_fields?: Array<string | { composite: string[] }>; // Identity rules
+  date_only_identity_digest?: { date_field: string; content_field: string }; // Digest content when the last composite field is date-only
   identity_opt_out?: string;       // e.g. "heuristic_canonical_name"
   store_warnings?: StoreWarningRule[]; // Non-fatal data-quality warnings
   temporal_fields?: TemporalFieldRule[]; // Timeline event emission
@@ -417,6 +418,7 @@ Schemas MUST be validated before registration:
 - Merge policies must reference valid fields
 - Schema version must be unique per entity_type
 - `content_field` (if present) must be a non-empty string that names an existing field on the schema
+- `date_only_identity_digest` (if present) must name a declared date field at the end of a composite identity rule and a declared string content field
 
 ### 4.2a Store Warnings (`store_warnings` and `content_field`)
 

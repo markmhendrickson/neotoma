@@ -7183,7 +7183,7 @@ export class NeotomaServer {
         identity_rule: string;
         action: string;
       }> = [];
-      const issues: Array<{ observation_index: number; entity_type: string; message: string }> = [];
+      const issues: Array<{ observation_index: number; entity_type: string; message: string; hint?: string }> = [];
       for (let i = 0; i < entities.length; i++) {
         const entityData = entities[i] ?? {};
         const entityType = storeEntityTypeOf(entityData);
@@ -7223,6 +7223,7 @@ export class NeotomaServer {
               observation_index: i,
               entity_type: entityType,
               message: (err as Error).message,
+              ...(err instanceof CanonicalNameUnresolvedError && err.hint ? { hint: err.hint } : {}),
             });
           } else {
             throw err;
@@ -7233,7 +7234,8 @@ export class NeotomaServer {
         throw new McpError(
           ErrorCode.InvalidParams,
           `store_structured plan: ${issues.length} entity issue(s). ` +
-            issues.map((iss) => `[${iss.observation_index}] ${iss.message}`).join(" | ")
+            issues.map((iss) => `[${iss.observation_index}] ${iss.message}`).join(" | "),
+          { hint: issues.find((issue) => issue.hint)?.hint }
         );
       }
       return this.buildTextResponse({
@@ -7657,7 +7659,7 @@ export class NeotomaServer {
     // entity N leaves entities 0..N-1 already committed (partial write). The
     // pre-pass uses commit=false so it only tests derivation without touching
     // the DB. The commit pass below runs only when all entities pass.
-    const preResolutionIssues: Array<{ index: number; entityType: string; message: string }> = [];
+    const preResolutionIssues: Array<{ index: number; entityType: string; message: string; hint?: string }> = [];
     // One fresh set per pass when resuming (#2144): see `resumeClaimedEntityIds`.
     const preClaimedEntityIds = resumeSourceId !== undefined ? new Set<string>() : undefined;
     for (let preIdx = 0; preIdx < entities.length; preIdx++) {
@@ -7695,6 +7697,7 @@ export class NeotomaServer {
             index: preIdx,
             entityType: preEntityType,
             message: (err as Error).message,
+            ...(err instanceof CanonicalNameUnresolvedError && err.hint ? { hint: err.hint } : {}),
           });
         } else {
           throw err;
@@ -7707,7 +7710,8 @@ export class NeotomaServer {
         `store: ${preResolutionIssues.length} entity resolution issue(s) in batch — no entities were written. ` +
           preResolutionIssues
             .map((iss) => `[entity ${iss.index}, type=${iss.entityType}] ${iss.message}`)
-            .join(" | ")
+            .join(" | "),
+        { hint: preResolutionIssues.find((issue) => issue.hint)?.hint }
       );
     }
 
@@ -8044,7 +8048,8 @@ export class NeotomaServer {
         if (err instanceof CanonicalNameUnresolvedError) {
           throw new McpError(
             ErrorCode.InvalidParams,
-            `Observation ${createdEntities.length} (${entityType}): ${err.message}`
+            `Observation ${createdEntities.length} (${entityType}): ${err.message}`,
+            { error_code: err.code, ...(err.hint ? { hint: err.hint } : {}) }
           );
         }
         if (err instanceof MergeRefusedError) {

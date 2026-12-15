@@ -84,8 +84,15 @@ export class CanonicalNameUnresolvedError extends Error {
   public readonly entityType: string;
   public readonly seenFields: string[];
   public readonly attemptedValue: string | null;
+  public readonly hint?: string;
 
-  constructor(params: { entityType: string; seenFields: string[]; attemptedValue: string | null }) {
+  constructor(params: {
+    entityType: string;
+    seenFields: string[];
+    attemptedValue: string | null;
+    hint?: string;
+    message?: string;
+  }) {
     const preview = params.attemptedValue
       ? ` (derivation landed on "${params.attemptedValue}", a rejected token)`
       : "";
@@ -93,16 +100,18 @@ export class CanonicalNameUnresolvedError extends Error {
       ? ` Seen fields: ${params.seenFields.join(", ")}.`
       : " No usable name/identifier fields were provided.";
     super(
-      `Cannot derive canonical_name for "${params.entityType}"${preview}. ` +
+      params.message ??
+        (`Cannot derive canonical_name for "${params.entityType}"${preview}. ` +
         `Declare \`canonical_name_fields\` on the ${params.entityType} schema ` +
         `to make this deterministic, or supply one of: canonical_name, name, ` +
         `full_name, title, email, url. See ` +
-        `docs/foundation/schema_agnostic_design_rules.md.${seen}`
+        `docs/foundation/schema_agnostic_design_rules.md.${seen}`)
     );
     this.name = "CanonicalNameUnresolvedError";
     this.entityType = params.entityType;
     this.seenFields = params.seenFields;
     this.attemptedValue = params.attemptedValue;
+    this.hint = params.hint;
   }
 }
 
@@ -452,6 +461,8 @@ function tryComposite(
         entityType,
         seenFields: Object.keys(fields),
         attemptedValue: null,
+        message: `Cannot derive canonical_name for "${entityType}": date-only ${schema.date_only_identity_digest.date_field} has no non-empty ${schema.date_only_identity_digest.content_field}.`,
+        hint: `A date-only ${schema.date_only_identity_digest.date_field} requires a non-empty ${schema.date_only_identity_digest.content_field}. Supply that field or a full timestamp; for an update without it, use target_id.`,
       });
     }
     parts.push(createHash("sha256").update(content, "utf8").digest("hex"));

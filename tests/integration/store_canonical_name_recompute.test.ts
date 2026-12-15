@@ -372,6 +372,37 @@ describe("store: date-only content disambiguates messages (#2957)", () => {
           ]));
           expect(bodies.get(firstId)).toBe("first email");
           expect(bodies.get(secondId)).toBe("second email");
+
+          const noBodyEntity = {
+            entity_type: type,
+            schema_version: "1.0",
+            sender: "Alex Example",
+            sent_at: "2026-01-15",
+            ...(inThread ? { thread_id: "thread-2957" } : {}),
+          };
+          try {
+            if (surface === "mcp") {
+              await (server as any).store({
+                user_id: TEST_USER_ID,
+                idempotency_key: `message-2957-${randomUUID()}`,
+                entities: [noBodyEntity],
+              });
+            } else {
+              await (await import("../../src/actions.js")).storeStructuredForApi({
+                userId: TEST_USER_ID,
+                idempotencyKey: `message-2957-${randomUUID()}`,
+                sourcePriority: 100,
+                entities: [noBodyEntity],
+              });
+            }
+            throw new Error("Expected date-only identity refusal");
+          } catch (error) {
+            if (surface === "mcp") {
+              expect((error as { data?: { hint?: string } }).data?.hint).toMatch(/non-empty body/);
+            } else {
+              expect((error as { issues?: Array<{ hint?: string }> }).issues?.[0]?.hint).toMatch(/non-empty body/);
+            }
+          }
         } finally {
           if (sourceIds.length) {
             await db.from("raw_fragments").delete().in("source_id", sourceIds);

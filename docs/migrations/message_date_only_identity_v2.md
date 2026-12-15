@@ -13,6 +13,13 @@ The built-in v2.0 definition is available for registration. Existing active
 v1.0 registrations are preserved by the normal schema seeder; activating v2.0
 is an explicit schema upgrade. The old schema and observations remain intact.
 
+Activate with MCP `register_schema`, passing the complete built-in `message`
+v2.0 `schema_definition` and `reducer_config`, `schema_version: "2.0"`, and
+`activate: true`. Read back `describe_entity_type("message")` and confirm
+version 2.0 and `date_only_identity_digest` before re-importing. The CLI
+`schemas register --schema` accepts field definitions only, so it cannot
+register this complete identity declaration.
+
 For a source previously imported under v1.0, re-submit each original message
 as a new v2.0 observation after activation. In particular, if two bodies were
 collapsed into one old entity, submit both original message payloads

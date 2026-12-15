@@ -81,9 +81,16 @@ describe("Entity Resolution Service", () => {
     });
 
     it("refuses a date-only message without body", () => {
-      expect(() => deriveCanonicalNameFromFieldsWithTrace(
-        "message", { sender: "Alex Example", sent_at: "2026-01-15" }, schema
-      )).toThrow(CanonicalNameUnresolvedError);
+      try {
+        deriveCanonicalNameFromFieldsWithTrace(
+          "message", { sender: "Alex Example", sent_at: "2026-01-15" }, schema
+        );
+        throw new Error("Expected date-only identity refusal");
+      } catch (error) {
+        expect(error).toBeInstanceOf(CanonicalNameUnresolvedError);
+        expect((error as CanonicalNameUnresolvedError).hint).toMatch(/non-empty body/);
+        expect((error as CanonicalNameUnresolvedError).hint).toMatch(/target_id/);
+      }
     });
   });
 
