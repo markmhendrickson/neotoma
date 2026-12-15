@@ -146,7 +146,7 @@ describe("retrieve_entity_snapshot cutoff wording matches the stamped clocks", (
   it("the MCP instructions make no event-time claim for `at`", () => {
     const line = read("docs/developer/mcp/instructions.md")
       .split("\n")
-      .find((l) => l.includes("use retrieve_entity_snapshot for current or historical"));
+      .find((l) => l.includes("use retrieve_entity_snapshot for current state or a cutoff"));
     expect(line).toBeDefined();
     expect(line).toMatch(/observed_at/);
     expect(line).toMatch(/server clock at write time: assertion time, not world time/);
