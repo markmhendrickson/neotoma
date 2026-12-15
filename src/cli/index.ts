@@ -34,6 +34,7 @@ import {
 import { WIN_SHELL, shellOnWin } from "../shared/spawn_platform.js";
 import { parseCliCorrectedValue } from "./parse_cli_corrected_value.js";
 import { parseSchemaFields } from "./parse_schema_fields.js";
+import { postStoreWithByteFallback } from "./store_file_fallback.js";
 import { getOpenApiOperationMapping } from "../shared/contract_mappings.js";
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
 import { getRecordDisplaySummary } from "../shared/record_display_summary.js";
@@ -16133,24 +16134,11 @@ program
       commit,
       strict,
     };
-    let { data, error } = await api.POST("/store", { body });
-    if (errorCodeOf(error) === "ERR_FILE_PATH_IS_SERVER_LOCAL" && opts.filePath) {
-      if (opts.sourceStorage === "reference") {
-        throw new Error(`Failed to store payload: ${formatRequestError(error)}`);
-      }
-      const fileBytes = await fs.readFile(unstructuredBody.file_path as string);
-      const maxUploadBytes = Math.floor(10 * 1024 * 1024 * 0.72);
-      if (fileBytes.length > maxUploadBytes) {
-        throw new Error(`Failed to store payload: ${formatRequestError(error)}`);
-      }
-      const retryBody = {
-        ...body,
-        file_content: fileBytes.toString("base64"),
-        source_storage: "inline" as const,
-      };
-      delete (retryBody as Record<string, unknown>).file_path;
-      ({ data, error } = await api.POST("/store", { body: retryBody }));
-    }
+    const { data, error } = await postStoreWithByteFallback(
+      (request) => api.POST("/store", { body: request as any }),
+      body as Record<string, unknown>,
+      inferMimeTypeForPath(opts.filePath ?? "")
+    );
     if (error) throw new Error(`Failed to store payload: ${formatRequestError(error)}`);
     const storeResult = data as Record<string, unknown> | null;
 
@@ -16342,7 +16330,11 @@ program
       body.observation_source = normalizeObservationSourceFlag(opts.observationSource as string);
     }
 
-    const { data, error } = await api.POST("/store", { body: body as any });
+    const { data, error } = await postStoreWithByteFallback(
+      (request) => api.POST("/store", { body: request as any }),
+      body,
+      sourceMime
+    );
     if (error) throw new Error(`Failed to ingest payload: ${JSON.stringify(error)}`);
 
     const storeResult = (data ?? {}) as Record<string, unknown>;
@@ -16580,8 +16572,12 @@ program
         idempotency_key: opts.idempotencyKey,
       };
 
-      const { data, error } = await api.POST("/store", { body });
-      if (error) throw new Error("Failed to upload file");
+      const { data, error } = await postStoreWithByteFallback(
+        (request) => api.POST("/store", { body: request as any }),
+        body,
+        mimeType
+      );
+      if (error) throw new Error(`Failed to upload file: ${formatRequestError(error)}`);
       writeOutput(data, outputMode);
     }
   );

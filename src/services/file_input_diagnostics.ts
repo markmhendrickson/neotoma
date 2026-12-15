@@ -1,5 +1,9 @@
 import { runtimeEnv } from "../config_embedded.js";
-import { isLoopbackHost, resolveBindHostFromEnv } from "../shared/bind_host.js";
+import {
+  hasListenerBeyondLoopback,
+  isLoopbackHost,
+  resolveBindHostFromEnv,
+} from "../shared/bind_host.js";
 import { isProductionEnvironment } from "../shared/environment.js";
 // File-input diagnostics for `store()` / `parse_file()` (#2325)
 //
@@ -83,6 +87,11 @@ export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv())
   }
 
   if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_HTTP_HOST", env))) return false;
+  // The WebSocket bridge passes its environment to the MCP process it starts.
+  if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_WS_HOST", env))) return false;
+  // The dev proxy forwards to the loopback listener from its own bind host.
+  if (!isLoopbackHost(resolveBindHostFromEnv("PROXY_HOST", env))) return false;
+  if (hasListenerBeyondLoopback()) return false;
 
   const baseUrl = env.NEOTOMA_BASE_URL?.trim();
   if (baseUrl) {

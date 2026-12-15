@@ -353,7 +353,7 @@ import {
   retrieveRelatedEntitiesAsOf,
 } from "./services/record_as_of.js";
 import { isProductionEnvironment } from "./shared/environment.js";
-import { isLoopbackHost, resolveBindHostFromEnv } from "./shared/bind_host.js";
+import { isLoopbackHost, recordListenerHost, resolveBindHostFromEnv } from "./shared/bind_host.js";
 import {
   jsonAccessLog,
   resolveAccessLogFormat,
@@ -15044,6 +15044,7 @@ export function tryListen(
       return;
     }
     assertRouteTableIsReachable();
+    recordListenerHost(effectiveHost);
     const server = app.listen(port, effectiveHost, () => {
       // When `port === 0` the OS assigns an ephemeral port. We must report
       // the actually-bound port back to callers (the eval harness's

@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 describe("CLI store file_path handling", () => {
-  async function run(storage?: "reference") {
+  async function run(storage?: "reference", command: "store" | "ingest" | "upload" = "store") {
     const folder = await mkdtemp(path.join(tmpdir(), "neotoma-cli-path-"));
     folders.push(folder);
     const file = path.join(folder, "input.txt");
@@ -45,13 +45,18 @@ describe("CLI store file_path handling", () => {
     try {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Missing test port");
+      const entities = path.join(folder, "entities.json");
+      await writeFile(entities, JSON.stringify([{ entity_type: "note", title: "n" }]));
+      const commandArgs = {
+        store: ["store", "--file-path", file],
+        ingest: ["ingest", "--entities", entities, "--source-file", file],
+        upload: ["upload", file],
+      }[command];
       const args = [
         "dist/cli/index.js",
         "--base-url",
         `http://127.0.0.1:${address.port}`,
-        "store",
-        "--file-path",
-        file,
+        ...commandArgs,
         "--json",
       ];
       if (storage) args.push("--source-storage", storage);
@@ -87,4 +92,21 @@ describe("CLI store file_path handling", () => {
     expect(error).toContain("ERR_FILE_PATH_IS_SERVER_LOCAL");
     expect(error).toContain(hint);
   });
+
+  it.each(["ingest", "upload"] as const)(
+    "%s resends bytes when the path is refused",
+    async (command) => {
+      const { requests, result, file } = await run(undefined, command);
+      expect(result.error).toBe("");
+      expect(requests).toHaveLength(2);
+      expect(requests[0].file_path).toBe(file);
+      expect(requests[1].file_path).toBeUndefined();
+      expect(requests[1]).toMatchObject({
+        file_content: Buffer.from("file bytes to store").toString("base64"),
+        mime_type: "text/plain",
+        original_filename: "input.txt",
+        source_storage: "inline",
+      });
+    }
+  );
 });

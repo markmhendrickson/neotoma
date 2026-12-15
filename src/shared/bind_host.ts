@@ -33,6 +33,25 @@ export function resolveBindHostFromEnv(
   return raw.length > 0 ? raw : DEFAULT_BIND_HOST;
 }
 
+let listeningBeyondLoopback = false;
+
+/**
+ * Record the host a listener was actually given. A caller can pass one that the
+ * environment does not show, so locality checks consult this as well.
+ */
+export function recordListenerHost(host: string): void {
+  if (!isLoopbackHost(host)) listeningBeyondLoopback = true;
+}
+
+/** True once any listener in this process was given a non-loopback host. */
+export function hasListenerBeyondLoopback(): boolean {
+  return listeningBeyondLoopback;
+}
+
+export function resetRecordedListenerHostsForTests(): void {
+  listeningBeyondLoopback = false;
+}
+
 /** True when the given bind host resolves to a loopback-only address. */
 export function isLoopbackHost(host: string): boolean {
   const normalized = host.trim().toLowerCase();
