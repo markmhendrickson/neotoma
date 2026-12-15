@@ -749,6 +749,7 @@ Cross-instance peer sync. Backed by `src/services/sync/` and the HTTP `/peers` s
 ### Store
 
 - `neotoma store`:
+  - `--file-path <path>` sends the path; if the server asks for bytes, the CLI retries with file_content and mime_type. `ingest`, `upload` and transcript import do the same. `--source-storage reference` keeps the path and reports the server's hint; `inline` is the default.
   - Preferred structured input: `--entities <json>` or `--file <path>`
   - Compatibility alias: `--json=<json>` maps to structured `--entities` for backward compatibility.
     - Use `--json=` (equals, no space) so the payload is parsed as entities input.
