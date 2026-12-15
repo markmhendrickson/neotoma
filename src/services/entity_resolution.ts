@@ -1347,7 +1347,13 @@ export async function resolveEntityWithTrace(
     // for appending observations without allowing a row to acquire an identity
     // already owned by another deterministic entity.
     if (schema?.canonical_name_fields && schema.canonical_name_fields.length > 0) {
-      const derivation = deriveCanonicalNameFromSchemaRules(entityType, fields, schema);
+      let derivation: CanonicalNameDerivation | null;
+      try {
+        derivation = deriveCanonicalNameFromSchemaRules(entityType, fields, schema);
+      } catch (error) {
+        if (!(error instanceof CanonicalNameUnresolvedError)) throw error;
+        derivation = null;
+      }
       if (derivation) {
         const canonicalEntityId = generateEntityId(
           entityType,

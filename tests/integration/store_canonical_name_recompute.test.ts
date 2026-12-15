@@ -302,6 +302,7 @@ describe("store: date-only content disambiguates messages (#2957)", () => {
                 sent_at: { type: "date", required: true },
                 thread_id: { type: "string", required: false },
                 body: { type: "string", required: false, preserveCase: true },
+                status: { type: "string", required: false },
               },
               canonical_name_fields: [
                 { composite: ["thread_id", "sender", "sent_at"] },
@@ -372,6 +373,37 @@ describe("store: date-only content disambiguates messages (#2957)", () => {
           ]));
           expect(bodies.get(firstId)).toBe("first email");
           expect(bodies.get(secondId)).toBe("second email");
+
+          const update = {
+            entity_type: type,
+            schema_version: "1.0",
+            target_id: firstId,
+            sender: "Alex Example",
+            sent_at: "2026-01-15",
+            status: "read",
+            ...(inThread ? { thread_id: "thread-2957" } : {}),
+          };
+          const updateKey = `message-2957-${randomUUID()}`;
+          const updated = surface === "mcp"
+            ? JSON.parse((await (server as any).store({
+                user_id: TEST_USER_ID, idempotency_key: updateKey, entities: [update],
+              })).content[0].text)
+            : await (await import("../../src/actions.js")).storeStructuredForApi({
+                userId: TEST_USER_ID,
+                idempotencyKey: updateKey,
+                sourcePriority: 100,
+                entities: [update],
+              });
+          if (updated.source_id) sourceIds.push(updated.source_id);
+          expect(updated.entities[0].entity_id).toBe(firstId);
+          const { data: updatedSnapshot, error: updatedSnapshotError } = await db
+            .from("entity_snapshots")
+            .select("snapshot")
+            .eq("entity_id", firstId)
+            .single();
+          expect(updatedSnapshotError).toBeNull();
+          expect((updatedSnapshot?.snapshot as { status?: string }).status).toBe("read");
+          expect((updatedSnapshot?.snapshot as { body?: string }).body).toBe("first email");
 
           const noBodyEntity = {
             entity_type: type,
