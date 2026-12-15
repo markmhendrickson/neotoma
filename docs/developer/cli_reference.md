@@ -458,7 +458,7 @@ Config scope for `neotoma init` is a binary switch: `--project-local` writes to 
 ### Harness setup
 
 - `neotoma setup`: One-shot, idempotent harness setup. It runs init when needed, configures MCP entries, applies agent CLI instruction files, installs lifecycle hooks or the Claude Code plugin for the selected harness, then patches permission allowlists where the harness supports them.
-  - `--tool <claude-code|cursor|codex|openclaw|claude-desktop>`: Target harness. Without it, interactive setup asks which assistant to configure, defaulting to the `neotoma status` hint when available. With `--yes`, setup uses the hint or Cursor without asking. Claude Code uses project `.mcp.json`; Codex uses `.codex/config.toml` for project scope and `~/.codex/config.toml` for user scope; Claude Desktop uses its app config in every scope. Cursor uses `.cursor/mcp.json`. Windsurf, Continue, VS Code, and IronClaw require their manual guides under `docs/developer/`.
+  - `--tool <claude-code|cursor|codex|openclaw|claude-desktop>`: Target harness. Without it, setup uses the `neotoma status` hint or Cursor. Claude Code uses project `.mcp.json`; Codex uses `.codex/config.toml` for project scope and `~/.codex/config.toml` for user scope; Claude Desktop uses its app config in every scope. Cursor uses `.cursor/mcp.json`. Windsurf, Continue, VS Code, and IronClaw require their manual guides under `docs/developer/`.
   - `--install-scope <project|user|both>`: Scope for MCP entries and agent CLI instruction files.
   - `--scope <project|user|both>`: Permission-file scope only. This is intentionally separate from `--install-scope`.
   - `--mcp-transport <a|b|c|d|e>`: Same transport presets as `neotoma mcp config`.
@@ -466,7 +466,7 @@ Config scope for `neotoma init` is a binary switch: `--project-local` writes to 
   - `--skip-hooks`: Skip lifecycle hook/plugin installation.
   - `--all-harnesses`: Infer hook-capable harnesses from MCP configs and install hooks for all of them. The default remains one harness via `--tool` or the `neotoma status` hint.
   - `--dry-run`: Plan the setup without writing files.
-  - `--yes`: Suppress prompts in init, MCP config, CLI instruction config, and hook install paths; use default MCP transport `b` unless `--mcp-transport` is set.
+  - `--yes`: Confirm the supported init, CLI instruction config, and hook install prompts. Set `--mcp-transport` to select an MCP preset.
   - `--skip-permissions`: Skip permission-file writes.
 
 `neotoma setup` writes a structured report when the global `--output json` flag is active. The report includes `steps[]`, `permission_patches`, `doctor_before`, `doctor_after`, `overall_ok`, `verify_line`, and `privacy_transport_summary`, which lets agent-led installs show exactly what changed.

@@ -92,9 +92,28 @@ function applyClaudeDesktopServerIdMigration(
  * Detect dev/prod Neotoma servers in Codex TOML (sections [mcp_servers.neotoma-dev] and [mcp_servers.neotoma]).
  */
 function detectNeotomaServersFromCodexToml(content: string): { hasDev: boolean; hasProd: boolean } {
-  const hasDev = /\[mcp_servers\.neotoma-dev\]/m.test(content);
-  const hasProd = /\[mcp_servers\.neotoma\]/m.test(content);
+  // Match TOML dotted table keys, including quoted keys and whitespace around dots.
+  const table = /^\s*\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:"(neotoma(?:-dev)?)"|'(neotoma(?:-dev)?)'|(neotoma(?:-dev)?))\s*\]\s*(?:#.*)?$/gm;
+  let hasDev = false;
+  let hasProd = false;
+  for (const match of content.matchAll(table)) {
+    const name = match[1] ?? match[2] ?? match[3];
+    if (name === "neotoma-dev") hasDev = true;
+    if (name === "neotoma") hasProd = true;
+  }
   return { hasDev, hasProd };
+}
+
+const CODEX_MARKER = "# --- Neotoma MCP servers (do not edit by hand) ---";
+const CODEX_MARKER_END = "# --- end Neotoma MCP servers ---";
+
+function codexContentOutsideManagedBlock(content: string): string {
+  const start = content.indexOf(CODEX_MARKER);
+  const end = content.indexOf(CODEX_MARKER_END);
+  if (start === -1 && end === -1) return content;
+  if (start === -1 || end < start || content.indexOf(CODEX_MARKER, start + 1) !== -1)
+    throw new Error("Malformed Neotoma Codex config block.");
+  return content.slice(0, start) + content.slice(end + CODEX_MARKER_END.length);
 }
 
 /** Escape a string for TOML (basic quotes; multiline uses triple quotes). */
@@ -144,13 +163,13 @@ async function syncCodexUserConfig(
       throw err;
     }
   }
-  const marker = "# --- Neotoma MCP servers (do not edit by hand) ---";
-  const markerEnd = "# --- end Neotoma MCP servers ---";
-  const present = detectNeotomaServersFromCodexToml(content);
+  const marker = CODEX_MARKER;
+  const markerEnd = CODEX_MARKER_END;
+  const outside = codexContentOutsideManagedBlock(content);
+  const present = detectNeotomaServersFromCodexToml(outside);
   const blocks: string[] = [];
   for (const [id, config] of Object.entries(entries)) {
-    if (!content.includes(marker) && (id === "neotoma" ? present.hasProd : present.hasDev))
-      continue;
+    if (id === "neotoma" ? present.hasProd : present.hasDev) continue;
     const lines = [`[mcp_servers.${id}]`];
     if ("url" in config && typeof config.url === "string") {
       lines.push(`url = ${escapeTomlString(config.url)}`);
@@ -2039,15 +2058,11 @@ export async function offerInstall(
           throw error;
         });
         const status = detectNeotomaServersFromCodexToml(existing);
-        const hasManagedBlock = existing.includes(
-          "# --- Neotoma MCP servers (do not edit by hand) ---"
+        const outsideStatus = detectNeotomaServersFromCodexToml(
+          codexContentOutsideManagedBlock(existing)
         );
         if (status.hasDev && status.hasProd && !options.rewriteExistingNeotoma) continue;
-        if (
-          options.rewriteExistingNeotoma &&
-          !hasManagedBlock &&
-          (status.hasDev || status.hasProd)
-        ) {
+        if (options.rewriteExistingNeotoma && (outsideStatus.hasDev || outsideStatus.hasProd)) {
           throw new Error(`Cannot rewrite unmarked Codex MCP entries: ${target}`);
         }
         await syncCodexUserConfig(installRoot, sessionPorts, selectedTransport, target);
@@ -2056,11 +2071,8 @@ export async function offerInstall(
           ...Object.keys(
             neotomaServerEntriesForTransport(installRoot, sessionPorts, selectedTransport)
           )
-            .filter(
-              (server_key) =>
-                hasManagedBlock ||
-                options.rewriteExistingNeotoma ||
-                (server_key === "neotoma" ? !status.hasProd : !status.hasDev)
+            .filter((server_key) =>
+              server_key === "neotoma" ? !outsideStatus.hasProd : !outsideStatus.hasDev
             )
             .map((server_key) => ({ server_key, transport: selectedTransport }))
         );
@@ -2247,7 +2259,7 @@ export async function offerInstall(
     if (choice === null) {
       return { installed: false, message: "Installation cancelled." };
     }
-    if (!options?.mcpTransport && !options?.assumeYes && process.stdin.isTTY) {
+    if (!options?.mcpTransport && process.stdin.isTTY) {
       selectedTransport = await promptMcpTransport();
     }
     await ensureAAuthKeysForSignedTransport(selectedTransport, silent);
@@ -2333,7 +2345,7 @@ export async function offerInstall(
     return { installed: false, message: "Installation cancelled." };
   }
   const scope = installChoiceToScope(installChoice);
-  if (!options?.mcpTransport && !options?.assumeYes && process.stdin.isTTY) {
+  if (!options?.mcpTransport && process.stdin.isTTY) {
     selectedTransport = await promptMcpTransport();
   }
   await ensureAAuthKeysForSignedTransport(selectedTransport, silent);

@@ -10508,29 +10508,7 @@ program
   )
   .action(async (opts) => {
     const outputMode = resolveOutputMode();
-    const setupTools = ["claude-code", "cursor", "codex", "openclaw", "claude-desktop"] as const;
     let setupTool: string | undefined = opts.tool;
-    if (!setupTool && !opts.yes && process.stdin.isTTY) {
-      const { runDoctor } = await import("./doctor.js");
-      const hint = (await runDoctor({ cwd: process.cwd() })).current_tool_hint;
-      const defaultTool =
-        hint && setupTools.includes(hint as (typeof setupTools)[number]) ? hint : "cursor";
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-      const answer = await new Promise<string>((resolve, reject) => {
-        rl.on("close", () => reject(new Error("Assistant selection cancelled.")));
-        rl.question(
-          `Which assistant should Neotoma configure? (${setupTools.join("/")}) [${defaultTool}]: `,
-          (value) => {
-            resolve(value.trim().toLowerCase());
-            rl.close();
-          }
-        );
-      });
-      setupTool = answer || defaultTool;
-      if (!setupTools.includes(setupTool as (typeof setupTools)[number])) {
-        throw new Error(`Invalid assistant. Use ${setupTools.join(", ")}.`);
-      }
-    }
     if (!setupTool) {
       const { runDoctor } = await import("./doctor.js");
       setupTool = (await runDoctor({ cwd: process.cwd() })).current_tool_hint ?? "cursor";
