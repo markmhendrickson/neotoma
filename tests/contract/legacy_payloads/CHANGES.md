@@ -6,7 +6,9 @@ Format: one bullet per flip, keyed by the Neotoma version that introduced the ne
 
 ## v0.33.1
 
-- `v0.33.x/store_overflow_file_path_remote` records consistent `file_path` handling for overflow intake on a remote instance: `ERR_FILE_PATH_IS_SERVER_LOCAL` with a structured `file_content` hint.
+- No payload fixture flips: the only new rejection is the MCP `store` overflow intake carrying `file_path` on a
+  remote instance, so `tests/integration/mcp_store_reference_source.test.ts` exercises it instead of the HTTP
+  replay runner (`POST /store` does not accept `intake`).
 
 ## v0.33.0
 

@@ -16,12 +16,10 @@
  */
 
 import fs from "node:fs";
-import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import yaml from "js-yaml";
-import { app } from "../../../src/actions.js";
 
 const TEST_USER_ID = "00000000-0000-0000-0000-000000000000";
 
@@ -36,7 +34,6 @@ interface OutcomeSpec {
   error_code?: string;
   issue_code?: string;
   hint_match?: string;
-  server_environment?: "production";
   notes?: string;
 }
 
@@ -129,33 +126,6 @@ async function sendRequest(
   return { status: res.status, body: parsed };
 }
 
-async function sendScenarioRequest(
-  scenario: Scenario,
-  body: unknown,
-): Promise<{ status: number; body: unknown }> {
-  const serverEnvironment = scenario.outcome.server_environment;
-  if (!serverEnvironment) {
-    return sendRequest(resolveApiBase(), scenario.outcome.endpoint, body);
-  }
-
-  const server = createServer(app);
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  try {
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("Missing test server address");
-    vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "");
-    vi.stubEnv("NEOTOMA_BASE_URL", "");
-    vi.stubEnv("NEOTOMA_ENV", serverEnvironment);
-    return await sendRequest(`http://127.0.0.1:${address.port}`, scenario.outcome.endpoint, body);
-  } finally {
-    vi.unstubAllEnvs();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-}
-
 function stampUniquePerRun(
   body: Record<string, unknown>,
   scenario: Scenario,
@@ -246,12 +216,17 @@ describe("Legacy-payload corpus", () => {
 
   for (const scenario of scenarios) {
     it(`${scenario.version}/${scenario.name} → ${scenario.outcome.outcome}`, async () => {
+      const apiBase = resolveApiBase();
       const raw = JSON.parse(fs.readFileSync(scenario.payloadPath, "utf-8"));
       const body =
         typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? stampUniquePerRun(raw as Record<string, unknown>, scenario)
           : raw;
-      const { status, body: responseBody } = await sendScenarioRequest(scenario, body);
+      const { status, body: responseBody } = await sendRequest(
+        apiBase,
+        scenario.outcome.endpoint,
+        body,
+      );
 
       switch (scenario.outcome.outcome) {
         case "valid": {

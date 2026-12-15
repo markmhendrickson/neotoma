@@ -57,7 +57,7 @@ describe("POST /store — source_storage:'reference' (#1826 REST path)", () => {
     return filePath;
   }
 
-  it("keeps file_path handling consistent for a remote overflow input", async () => {
+  it("keeps file_path handling consistent for a remote file_path", async () => {
     vi.stubEnv("NEOTOMA_FILESYSTEM_LOCAL", "false");
     const response = await fetch(`${API_BASE}/store`, {
       method: "POST",
@@ -65,8 +65,7 @@ describe("POST /store — source_storage:'reference' (#1826 REST path)", () => {
       body: JSON.stringify({
         user_id: TEST_USER_ID,
         file_path: "/synthetic/example.txt",
-        idempotency_key: "locality-rest-overflow",
-        intake: { mode: "overflow", reason: "example" },
+        idempotency_key: "locality-rest-file-path",
       }),
     });
     expect(response.status).toBe(400);
