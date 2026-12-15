@@ -448,7 +448,12 @@ function tryComposite(
     parts.push(String(value).trim());
   }
   if (parts.length === 0) return null;
-  return formatCanonicalNameForStorage(entityType, `${entityType}:${parts.join("|")}`);
+  // A lone URL value may already carry the type prefix; do not add a second one.
+  const urlIdentity = parts.length === 1 ? urlIdentityValue(entityType, parts[0]) : null;
+  return formatCanonicalNameForStorage(
+    entityType,
+    urlIdentity ?? `${entityType}:${parts.join("|")}`
+  );
 }
 
 function deriveCanonicalNameFromSchemaRules(
