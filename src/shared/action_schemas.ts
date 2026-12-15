@@ -49,15 +49,15 @@ export const EntitySnapshotRequestSchema = z.object({
   entity_id: z.string(),
   include_cleared_fields: z.boolean().optional(),
   /**
-   * Observation-time cutoff (ISO 8601). Reconstructs the snapshot from
+   * Observation-time cutoff (ISO 8601). Computes the snapshot from currently stored
    * observations whose `observed_at` ≤ this timestamp. Public store and correct
    * stamp `observed_at` with the server clock at write time, so this answers
-   * "what had been asserted by T", not "what was true in the world at T".
+   * observations currently stored and associated with the entity by T, not "what was true in the world at T".
    * Domain date fields are ordinary fields, not a reducer time axis.
    */
   at: z.string().optional(),
   /**
-   * Ingestion-time cutoff (ISO 8601). Reconstructs the snapshot from
+   * Ingestion-time cutoff (ISO 8601). Computes the snapshot from currently stored
    * observations whose `created_at` (row-insertion time) ≤ this timestamp.
    * Public store and correct assign both timestamps during the write, but
    * assertion stamping and row insertion can occur at different moments.

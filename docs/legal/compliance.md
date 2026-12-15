@@ -57,32 +57,14 @@ This document does NOT cover:
 1. User requests correction via support ticket
 2. Verify user identity and data ownership
 3. Identify incorrect data (record, entity, or property)
-4. **Limitation:** Neotoma stores immutable state layer — cannot modify extracted data
+4. **Limitation:** A correction is added as a new observation and doesn't overwrite the extracted data; an entity merge or split can move observations, and maintenance operations can delete them.
 5. **Solution:** User uploads corrected document → new record created with correct data
 6. Document original record as superseded (add `superseded_by` field if needed)
 7. Notify user of correction method
 **Right to Erasure (Article 17):**
-**Procedure:**
-1. User requests deletion via support ticket or `delete_request@neotoma.com`
-2. Verify user identity
-3. Check legal basis:
-   - **If consent-based:** Proceed with deletion
-   - **If contract-based:** May retain if necessary for contract performance
-   - **If legal obligation:** Retain if required by law (e.g., tax records)
-4. Execute deletion:
-   ```sql
-   -- Delete user's records and related data
-   DELETE FROM record_entity_edges WHERE record_id IN (
-     SELECT id FROM records WHERE user_id = $1
-   );
-   DELETE FROM record_event_edges WHERE record_id IN (
-     SELECT id FROM records WHERE user_id = $1
-   );
-   DELETE FROM records WHERE user_id = $1;
-   -- Note: Entities may be shared; only delete if no other records reference them
-   ```
-5. Confirm deletion within 30 days
-6. Log deletion request and execution date
+**Current software status:** Entity and relationship soft deletion is available. It adds a deletion observation; the underlying observations and sources remain. Snapshot and entity-list reads hide it, but not every read applies the deletion yet: `list_observations` still returns a deleted entity's observations, `retrieve_related_entities` can still return related records, and the Inspector has been reported to show them too ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). The GDPR hard-delete service is not callable through the current public API, MCP, or CLI and cannot process requests on the current SQLite schema, which has no `deletion_requests` table. Cryptographic erasure and physical deletion are not a working user-data erasure path. Do not confirm an erasure request as completed on the basis of soft deletion. The hard-delete implementation is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
+
+**Procedure:** Verify the requester and record the request and its applicable obligations outside the unavailable GDPR workflow. If an entity or relationship must be hidden from active reads, use the public soft-delete action, and do not treat the item as hidden from reads that do not yet apply the deletion ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). Escalate requests requiring permanent erasure to the operator; this release has no supported hard-delete procedure to run or completion result to verify.
 **Right to Data Portability (Article 20):**
 **Procedure:**
 1. User requests data export via support ticket
@@ -684,69 +666,34 @@ This document does NOT cover:
 
 **Reference:** `docs/subsystems/deletion.md` — Complete deletion architecture and procedures
 
-Neotoma uses a **two-tier deletion approach** that satisfies GDPR Article 17 while maintaining immutability:
+Current software provides soft deletion. A two-tier deletion approach is proposed, but the hard-delete tier is not operational (see [Right to Erasure](#12-data-subject-rights)).
 
-**Tier 1: Soft Deletion (Immutable)**
-- Creates deletion observation with `_deleted: true` field
-- Highest priority (1000) to override other observations
-- Maintains full audit trail and immutability
-- Reducers exclude deleted entities from snapshots
-- Queries filter deleted items by default
+**Tier 1: Soft Deletion**
+- Adds a deletion observation without removing the stored facts.
+- Hides a deleted entity from snapshot and entity-list reads; some other reads still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). Entity visibility uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
 
-**Tier 2: Hard Deletion (GDPR-Compliant)**
-- **Cryptographic Erasure**: Encrypt data with user-specific key, then delete key (data becomes irretrievable)
-- **Physical Deletion**: Delete observations and snapshots after legal retention periods expire (breaks immutability)
+**Proposed tier 2: Hard Deletion**
+- Cryptographic erasure and physical deletion are not available as a supported request path. Soft deletion does not erase stored data.
 
 **User-Requested Deletion Process:**
 
-1. User requests deletion via support ticket or `delete_request@neotoma.com`
-2. Verify user identity
-3. Check legal basis:
-   - **If consent-based:** Proceed with soft deletion + cryptographic erasure
-   - **If contract-based:** May retain if necessary for contract performance
-   - **If legal obligation:** Soft delete now, cryptographic erasure after retention period (e.g., tax records after 7 years)
-4. Create deletion request:
-   ```typescript
-   await createDeletionRequest(
-     userId,
-     deletionType: "entity" | "relationship" | "user_data_complete",
-     entityId?, // Optional
-     legalBasis: "user_request" | "consent_withdrawal" | ...,
-     retentionPeriodDays?, // For legal obligations
-     retentionReason? // E.g., "Tax records - 7 years"
-   );
-   ```
-5. Execute deletion:
-   - **Immediate**: Soft deletion (data removed from active use)
-   - **Within 30 days**: Cryptographic erasure (data made irretrievable) or wait for retention period
-6. Delete from backups (within 30-day backup retention period)
-7. Confirm deletion to user (within 30 days)
-8. Log deletion request and execution in `deletion_requests` table
+1. Verify the requester's identity and determine the applicable obligation.
+2. Record and track the request outside Neotoma's unavailable `deletion_requests` workflow.
+3. If appropriate, soft-delete the identified entity or relationship and read it back to verify that snapshot and entity-list reads hide it. That check does not show it is hidden from every read ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
+4. Do not represent that action as permanent erasure. Escalate any required hard erasure and communicate its actual status to the requester.
 
 **Deletion Verification:**
-- Verify soft deletion observation created
-- Verify hard deletion executed (encryption key deleted or physical deletion)
-- Verify data deleted from backups (within retention period)
-- Confirm deletion to user via email
-- Document deletion request completion in `deletion_requests` table
+- Verify that the soft-delete action succeeded and that snapshot and entity-list reads hide the item; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
+- Treat hard erasure, backup deletion, and request completion as unverified unless independently performed and checked outside this software path.
 
 **GDPR Timeline Compliance:**
 - **Standard**: 30 days from request
 - **Extended**: Up to 90 days for complex requests (must notify user within first month)
-- **Immediate**: Soft deletion happens within hours
-- **Backup deletion**: Within 30-day backup retention period
+- These are response targets, not automated guarantees of the current software.
 
 **Automated Deletion:**
 
-**Retention Period Expiration:**
-- **Policy**: Automatically trigger hard deletion when retention periods expire
-- **Process**: Daily cron job checks `deletion_requests` for expired retention periods
-- **Example**: Tax records deleted 7 years after soft deletion
-
-**Deadline Monitoring:**
-- **Daily cron job**: Checks deletion request deadlines
-- **Approaching deadline alerts**: Generated 7 days before deadline
-- **Overdue escalation**: Automatic processing or manual escalation for complex requests
+The GDPR deadline monitor depends on the absent `deletion_requests` table and is not an operational scheduler. Track deadlines and retention decisions outside this software path.
 ## 9. Regulatory Compliance
 ### 9.1 GDPR (EU/EEA)
 **Status:** Applicable (if EU users)
