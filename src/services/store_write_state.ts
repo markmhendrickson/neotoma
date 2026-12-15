@@ -88,10 +88,7 @@ export function legacyWriteLooksIncomplete(params: {
  * is stored. A same-key replay finishes the marker idempotently (observation
  * ids are deterministic), except for a store that carries an interpretation.
  */
-export async function markStoreWriteComplete(
-  sourceId: string,
-  userId: string
-): Promise<void> {
+export async function markStoreWriteComplete(sourceId: string, userId: string): Promise<void> {
   const { data: row, error: readError } = await db
     .from("sources")
     .select("provenance")
