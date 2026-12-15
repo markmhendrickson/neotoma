@@ -3671,7 +3671,7 @@ components:
           type: boolean
         bytes_restored:
           type: boolean
-          description: True when a deduplicated inline source had missing or damaged stored bytes restored from this request.
+          description: True when a deduplicated inline source had missing or damaged stored bytes restored from this request. A source_storage reference request never restores bytes, even when it matches an inline source.
         interpretation:
           type: object
           additionalProperties: true
