@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -14,7 +14,7 @@ afterEach(() => {
   }
 });
 
-function runCheck(registryVersion: string, registryExitCode = 0) {
+function runCheck(registryVersion: string, registryExitCode = 0, scriptPath = script) {
   const directory = mkdtempSync(join(tmpdir(), "neotoma-published-site-version-"));
   temporaryDirectories.push(directory);
   writeFileSync(
@@ -22,7 +22,7 @@ function runCheck(registryVersion: string, registryExitCode = 0) {
     `#!/bin/sh\nprintf '"%s"\\n' '${registryVersion}'\nexit ${registryExitCode}\n`,
     { mode: 0o755 }
   );
-  return spawnSync(process.execPath, [script], {
+  return spawnSync(process.execPath, [scriptPath], {
     cwd: root,
     encoding: "utf8",
     env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH ?? ""}` },
@@ -43,16 +43,23 @@ describe("published site version guard", () => {
   });
 
   it("rejects a mismatching Markdown install pin", () => {
-    const path = resolve(root, "docs/topics/es/install/.published-version-mismatch-test.md");
-    try {
-      writeFileSync(path, "Install with neotoma@0.32.0.\n");
-      const mismatch = runCheck("0.33.0");
-      expect(mismatch.status).not.toBe(0);
-      expect(mismatch.stderr).toContain(".published-version-mismatch-test.md");
-      expect(mismatch.stderr).toContain("neotoma@0.32.0");
-    } finally {
-      rmSync(path, { force: true });
-    }
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "neotoma-install-guidance-"));
+    temporaryDirectories.push(fixtureRoot);
+    mkdirSync(resolve(fixtureRoot, "scripts"));
+    mkdirSync(resolve(fixtureRoot, "frontend/src/site"), { recursive: true });
+    mkdirSync(resolve(fixtureRoot, "docs/topics/install"), { recursive: true });
+    mkdirSync(resolve(fixtureRoot, "docs/topics/es/install"), { recursive: true });
+    const fixtureScript = resolve(fixtureRoot, "scripts/check_published_site_version.mjs");
+    copyFileSync(script, fixtureScript);
+    writeFileSync(
+      resolve(fixtureRoot, "frontend/src/site/published_package_version.json"),
+      '{"version":"0.33.0"}'
+    );
+    writeFileSync(resolve(fixtureRoot, "docs/topics/es/install/mismatch.md"), "Install with neotoma@0.32.0.\n");
+    const mismatch = runCheck("0.33.0", 0, fixtureScript);
+    expect(mismatch.status).not.toBe(0);
+    expect(mismatch.stderr).toContain("mismatch.md");
+    expect(mismatch.stderr).toContain("neotoma@0.32.0");
   });
 
   it("runs the guard before the Pages build command", async () => {

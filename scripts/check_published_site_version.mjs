@@ -8,14 +8,20 @@ const pinPath = resolve(root, "frontend/src/site/published_package_version.json"
 const semver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 function checkInstallGuidance(directory, pinned) {
-  for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  const entries = readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
+  for (const entry of entries) {
     const path = resolve(directory, entry.name);
     if (entry.isDirectory()) {
       checkInstallGuidance(path, pinned);
     } else if (entry.isFile() && entry.name.endsWith(".md")) {
-      for (const match of readFileSync(path, "utf8").matchAll(/neotoma@(\d+\.\d+\.\d+)/g)) {
+      const versions = readFileSync(path, "utf8").matchAll(/neotoma@(\d+\.\d+\.\d+)/g);
+      for (const match of versions) {
         if (match[1] !== pinned) {
-          throw new Error(`Install guidance ${path.slice(root.length + 1)} pins neotoma@${match[1]} instead of neotoma@${pinned}`);
+          throw new Error(
+            `Install guidance ${path.slice(root.length + 1)} pins neotoma@${match[1]} instead of neotoma@${pinned}`
+          );
         }
       }
     }
