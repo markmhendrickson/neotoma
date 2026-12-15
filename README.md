@@ -30,7 +30,7 @@ It is built for developers building and operating AI agents who need a shared re
 
 ## What Neotoma is
 
-Neotoma is a system of record, not a chat memory or a vector cache. It records observations from your sources, resolves them into entities, and computes a current snapshot for each entity by reducing its observations in a deterministic order. Corrections and reinterpretations add observations; an entity merge or split can move earlier observations, and maintenance operations can delete them.
+Neotoma is a system of record, not a chat memory or a vector cache. It records observations from your sources, resolves them into entities, and computes a current snapshot for each entity by reducing its observations in a deterministic order. A correction is added as a new observation; it doesn't overwrite the earlier one. Reinterpretations also add observations; an entity merge or split can move earlier observations, and maintenance operations can delete them.
 
 Three properties hold across every interface:
 
