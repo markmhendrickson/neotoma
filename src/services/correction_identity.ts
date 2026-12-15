@@ -39,7 +39,7 @@
  * the merge_array_by_key exception.
  */
 export const CORRECTION_RULE_TEXT =
-  "A correction stays authoritative on its field, whatever the field's merge rule and whatever the priority or source kind of any other write, until a later correction replaces it; among corrections the later one wins by deterministic recency, and on a merge_array field it replaces the whole array (merge_array_by_key fields excepted: corrections combine by key).";
+  "A correction stays authoritative on its field while its observation remains stored and associated with the entity, whatever the field's merge rule and whatever the priority or source kind of any other write, until a later correction replaces it; among corrections the later one wins by deterministic recency, and on a merge_array field it replaces the whole array (merge_array_by_key fields excepted: corrections combine by key).";
 
 /** `source_priority` of every correction. The highest tier any in-tree writer uses for field data. */
 export const CORRECTION_SOURCE_PRIORITY = 1000;

@@ -1423,7 +1423,7 @@ This enables full explainability: for any fact in the system, you can trace it b
 
 ### 3.12 `correct`
 
-**Purpose:** Create a priority-1000 correction [observation](../vocabulary/canonical_terms.md#observation) to override lower-priority AI-[extracted](../vocabulary/canonical_terms.md#extraction) fields. A correction stays authoritative on its field, whatever the field's merge rule and whatever the priority or source kind of any other write, until a later correction replaces it; among corrections the later one wins by deterministic recency, and on a merge_array field it replaces the whole array (merge_array_by_key fields excepted: corrections combine by key). This is how the [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) is computed. Read the snapshot and field provenance back before claiming the correction took effect.
+**Purpose:** Create a priority-1000 correction [observation](../vocabulary/canonical_terms.md#observation) to override lower-priority AI-[extracted](../vocabulary/canonical_terms.md#extraction) fields. A correction stays authoritative on its field while its observation remains stored and associated with the entity, whatever the field's merge rule and whatever the priority or source kind of any other write, until a later correction replaces it; among corrections the later one wins by deterministic recency, and on a merge_array field it replaces the whole array (merge_array_by_key fields excepted: corrections combine by key). This is how the [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) is computed. Read the snapshot and field provenance back before claiming the correction took effect.
 
 **Request Schema:**
 
@@ -1775,7 +1775,7 @@ This enables full explainability: for any fact in the system, you can trace it b
 
 ### 3.20 `update_schema_incremental`
 
-**Purpose:** Incrementally update a schema by adding or removing fields. Adding fields creates a minor version bump; removing fields creates a major version bump. Removed fields are excluded from future snapshots via schema-projection filtering in the reducer, but all observation data is preserved and can be restored by re-adding the field. Optionally migrates existing raw_fragments to observations for historical data backfill.
+**Purpose:** Incrementally update a schema by adding or removing fields. Adding fields creates a minor version bump; removing fields creates a major version bump. Removed fields are excluded from future snapshots via schema-projection filtering in the reducer, and removing a field does not delete observation data; re-adding the field shows stored values again. Optionally migrates existing raw_fragments to observations for historical data backfill.
 
 **Request Schema:**
 
@@ -1838,7 +1838,7 @@ At least one of `fields_to_add` or `fields_to_remove` must be provided and non-e
 **Consistency:** Strong (schema updates are atomic)
 **Determinism:** Yes (same fields + same schema version → same snapshot)
 
-**IMPORTANT:** Schema updates apply **immediately** to new data. When you call this action with `activate=true` (default), all subsequent `store` calls will automatically use the updated schema. The `migrate_existing` option is only for backfilling historical data that was stored before the schema update. Removed fields stop appearing in snapshots immediately upon activation due to schema-projection filtering in the reducer, but observation data for those fields is preserved indefinitely and can be restored by re-adding the field.
+**IMPORTANT:** Schema updates apply **immediately** to new data. When you call this action with `activate=true` (default), all subsequent `store` calls will automatically use the updated schema. The `migrate_existing` option is only for backfilling historical data that was stored before the schema update. Removed fields stop appearing in snapshots immediately upon activation due to schema-projection filtering in the reducer, but removing a field does not delete observation data; re-adding the field shows stored values again.
 
 **When to Use:**
 
