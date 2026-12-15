@@ -53,7 +53,7 @@ neotoma entities list --type task
 neotoma upload ./invoice.pdf
 ```
 
-The store call records an observation and resolves it to a `task` entity. The list call reads the current snapshot. The upload call ingests a file: Neotoma extracts text (PDF, CSV, Parquet, JSON, and text are supported; images and audio are stored as raw sources), and your agent can extract structured records from it.
+The store call records an immutable observation and resolves it to a `task` entity. The list call reads the current snapshot. The upload call ingests a file: Neotoma extracts text (PDF, CSV, Parquet, JSON, and text are supported; images and audio are stored as raw sources), and your agent can extract structured records from it.
 
 From an agent, the same operations happen through MCP tool calls such as `store`, `retrieve_entities`, and `retrieve_entity_by_identifier`. Every MCP call logs its equivalent CLI command, so you can always see what ran.
 

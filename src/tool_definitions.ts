@@ -566,7 +566,7 @@ export function buildToolDefinitions(
     },
     {
       name: "correct",
-      description: `Create a priority-1000 correction observation to override lower-priority extracted fields. ${CORRECTION_RULE_TEXT} Read back the entity snapshot and field provenance before claiming the correction took effect. On a merge_array field send the complete list you want, not just the change (pass [] to clear it, and expected_version if another writer may change it concurrently).`,
+      description: `Create a priority-1000 correction observation to override lower-priority extracted fields. ${CORRECTION_RULE_TEXT} An entity merge or split can move observations, and maintenance operations can delete them. Read back the entity snapshot and field provenance before claiming the correction took effect. On a merge_array field send the complete list you want, not just the change (pass [] to clear it, and expected_version if another writer may change it concurrently).`,
       inputSchema: {
         type: "object",
         properties: {
@@ -935,7 +935,7 @@ export function buildToolDefinitions(
       name: "update_schema_incremental",
       description: desc(
         "update_schema_incremental",
-        "Incrementally update a schema by adding or removing fields, replacing the entity type's identity rule via canonical_name_fields, or replacing schema_definition.planning via a standalone planning declaration. Omitted planning preserves the current declaration; read_only never grants write authority. Adding fields creates a minor version bump; removing fields or changing canonical_name_fields creates a major version bump. Removed fields are excluded from future snapshots via schema-projection filtering, but all observation data is preserved and can be restored by re-adding the field. canonical_name_fields changes apply to new writes only — they do not retroactively re-key existing entities. Optionally migrates existing raw_fragments to observations for historical data backfill."
+        "Incrementally update a schema by adding or removing fields, replacing the entity type's identity rule via canonical_name_fields, or replacing schema_definition.planning via a standalone planning declaration. Omitted planning preserves the current declaration; read_only never grants write authority. Adding fields creates a minor version bump; removing fields or changing canonical_name_fields creates a major version bump. Removed fields are excluded from future snapshots via schema-projection filtering, and removing a field does not delete observation data; re-adding the field shows stored values again. canonical_name_fields changes apply to new writes only — they do not retroactively re-key existing entities. Optionally migrates existing raw_fragments to observations for historical data backfill."
       ),
       inputSchema: {
         type: "object",
@@ -967,7 +967,7 @@ export function buildToolDefinitions(
           fields_to_remove: {
             type: "array",
             description:
-              "Field names to remove from schema (triggers major version bump). Observation data is preserved; fields can be restored by re-adding them later.",
+              "Field names to remove from schema (triggers major version bump). Removing a field does not delete observation data; re-add it later to show stored values again.",
             items: { type: "string" },
           },
           canonical_name_fields: {

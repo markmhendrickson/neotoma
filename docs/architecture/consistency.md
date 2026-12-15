@@ -225,7 +225,7 @@ test("a just-created entity is returned by entity search immediately", async () 
 - Observation records: `id`, `entity_id`, `entity_type`, `schema_version`, `source_record_id`, `observed_at`, `fields`, `specificity_score`, `source_priority`
 **Consistency Guarantee:**
 - After observation creation, subsequent queries for observations MUST return the observation immediately.
-- Entity state is computed from observations.
+- Observations are immutable once created.
 **Implementation:**
 - Transactional INSERT into `observations` table
 - Commit before returning success

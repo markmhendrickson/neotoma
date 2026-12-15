@@ -99,7 +99,7 @@ Applies to `neotoma@0.33.0`. Every entry has a tracking issue.
 
 ### As-of reads cover only some reads
 
-**What you will observe.** Three MCP reads take a historical cutoff: `retrieve_entity_snapshot` for one entity, `list_relationships`, and `retrieve_related_entities`. Both cutoffs are write clocks, so they reduce observations currently stored and associated with each entity at cutoff T. `at` filters `observed_at`, which public `store` and `correct` stamp from the server clock when they write the observation; `at_ingested` filters the row-insertion clock in `created_at`. Neither cutoff is valid time: domain dates such as `measured_at` and `date` are ordinary fields, and Neotoma does not yet represent valid-time intervals. On the two relationship reads an edge is visible at cutoff T only if the edge and both of its entities are. There is still no historical cutoff across the rest of the record: `retrieve_entities` (lists, counts, search ranking, sorting), `list_timeline_events`, `retrieve_graph_neighborhood` and `GET /relationships` return current state only.
+**What you will observe.** Three MCP reads take a historical cutoff: `retrieve_entity_snapshot` for one entity, `list_relationships`, and `retrieve_related_entities`. Both cutoffs are write clocks, so they return the state as recorded by T. `at` filters `observed_at`, which public `store` and `correct` stamp from the server clock when they write the observation; `at_ingested` filters the row-insertion clock in `created_at`. Neither cutoff is valid time: domain dates such as `measured_at` and `date` are ordinary fields, and Neotoma does not yet represent valid-time intervals. On the two relationship reads an edge is visible at cutoff T only if the edge and both of its entities are. There is still no historical cutoff across the rest of the record: `retrieve_entities` (lists, counts, search ranking, sorting), `list_timeline_events`, `retrieve_graph_neighborhood` and `GET /relationships` return current state only.
 
 **Workaround.** Find the entities you need with a current-state query, then read each one with `retrieve_entity_snapshot` and `at` or `at_ingested`. For domain-time questions, store the relevant dates as fields and apply the date or interval logic in the consuming application.
 
@@ -109,7 +109,7 @@ Applies to `neotoma@0.33.0`. Every entry has a tracking issue.
 
 **What you will observe.** `neotoma entities export` writes each entity's current fields. `neotoma snapshots export` adds a per-field provenance map (field to the observation ID that set it) and attribution summaries. The Markdown mirror writes entities, relationships, sources, and timeline days. None of them writes the observations themselves, so an export does not carry observation history, and importing it into an empty instance with `neotoma entities import` gives each entity one new observation. Earlier values and per-entity as-of reads do not survive the round trip.
 
-**Workaround.** To copy the current stored data, copy the data directory (the SQLite database and the source files) rather than exporting. The current observations associated with an entity can be read with `list_observations` or `GET /entities/{id}/observations`.
+**Workaround.** To move or back up a record with its history, copy the data directory (the SQLite database and the source files) rather than exporting. One entity's full history can be read with `list_observations` or `GET /entities/{id}/observations`.
 
 **Tracking.** [#2250](https://github.com/markmhendrickson/neotoma/issues/2250)
 

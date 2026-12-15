@@ -36,7 +36,7 @@ Not all Neotoma components are deterministic. The following table explicitly cla
 AI interpretation is **auditable but not replay-deterministic**:
 - `interpretations` table stores `interpretation_config` (model, version, parameters)
 - Multiple interpretations for the same source create NEW observations
-- Stores and corrections add observations without overwriting earlier ones; merge, split, and maintenance can reassign or delete them
+- Prior observations are never modified (immutability preserved)
 - Audit trail shows exactly how data was interpreted at each point in time
 **Implication:** Entity resolution may create duplicates. The `merge_entities()` capability exists to repair duplicates deterministically after the fact.
 ### 1.4 Idempotence vs Determinism: Key Distinction
@@ -95,7 +95,7 @@ AI interpretation is **auditable but not replay-deterministic**:
 Neotoma does not (and cannot) make the agent layer deterministic. Instead, the architecture targets **bounded convergence**: given reasonable LLM behavior, the entity graph converges toward a consistent state over time, with the deterministic core ensuring convergence is monotonic.
 
 Properties of bounded convergence:
-1. **Deterministic reduction:** Entity state is computed from observations
+1. **Immutability prevents corruption:** Stochastic variance accumulates as new observations, never overwrites existing truth
 2. **Canonicalization narrows variance:** Normalization + hashing collapses semantically equivalent but syntactically different LLM outputs to the same observation
 3. **Reducers arbitrate conflicts:** Merge policies resolve multi-observation conflicts deterministically regardless of observation order
 4. **Entity merge repairs divergence:** `merge_entities()` deterministically repairs duplicate entities created by variant tool-selection paths

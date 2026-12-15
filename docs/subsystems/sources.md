@@ -573,8 +573,8 @@ A structured `/store` or MCP `store` that carries an `idempotency_key` stamps
 `provenance.store_write` (`in_progress`, then `complete`) on the keyed source
 row. It is the only change to `provenance` after a source row is inserted, and
 it is bookkeeping about the ingest, not a fact about the world: the stored bytes
-remain unchanged by store or correction. Merge, split, and maintenance can reassign
-or delete observations. Clients cannot send the marker; it is set server-side only. See `docs/architecture/idempotence_pattern.md` § Store write
+and every observation stay immutable. Clients cannot send the marker; it is set
+server-side only. See `docs/architecture/idempotence_pattern.md` § Store write
 completion.
 
 ## 11. Security Model

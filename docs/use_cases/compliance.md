@@ -1,6 +1,6 @@
 # Vendor risk & compliance
 
-Vendor risk management requires structured profiles, screening results, questionnaire responses, and assessments. Neotoma computes their current state from observations and exposes field provenance for review.
+Vendor risk management demands knowing exactly what was assessed, when, and under which criteria — yet most compliance teams rely on scattered spreadsheets, email threads, and single-date PDFs that lose their temporal context the moment they're filed. Neotoma provides a deterministic state layer that versions every vendor profile, screening result, questionnaire response, and risk assessment as immutable observations with full provenance, enabling compliance officers and AI agents to reconstruct the precise risk picture as recorded by any approval decision.
 
 ## Entity examples
 

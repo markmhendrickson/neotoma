@@ -173,7 +173,7 @@ config block, "small" means an afternoon, "medium" means a short FU.
   custom ESLint rule using the TS type checker. Effort: **medium** (semgrep's
   TS type awareness is limited; getting low false-positive rate likely needs a
   custom ESLint rule that reads the TS type). Justification: directly encodes
-  the "store and correction add observations without overwriting earlier ones; reinterpretation creates a new observation"
+  the "observations are immutable; reinterpretation = new observation"
   invariant. Only worth the medium effort if the first three rules don't
   already catch the regressions we actually see in PR review — revisit after
   six months of data on the cheaper rules.

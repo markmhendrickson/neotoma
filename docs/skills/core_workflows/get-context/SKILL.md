@@ -32,7 +32,7 @@ Synthesize a context brief about a target entity before substantive work begins.
 | ---------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `snapshot` | Current entity snapshot only. No history, no graph walk.                                                 | Quick orientation; agent has most context already. |
 | `standard` | Snapshot, recent observations (last 30 days), linked open tasks, last 5 communication touchpoints.       | Default. Covers most pre-work briefs.              |
-| `full`     | Standard plus observations currently associated with the entity, all linked tasks, all communication threads, one-hop graph walk. | Decision memos, due diligence, escalations.        |
+| `full`     | Standard plus full observation history, all linked tasks, all communication threads, one-hop graph walk. | Decision memos, due diligence, escalations.        |
 
 The caller MUST specify a tier. The skill MUST NOT silently upgrade or downgrade.
 

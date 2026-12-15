@@ -298,7 +298,7 @@ Schema versions use semantic versioning (major.minor.patch):
 
 **Backward Compatibility:**
 - Old schema versions (e.g., `1.0.0`) remain readable
-- Observations store their `schema_version` at creation time (retained by schema evolution; merge, split, and maintenance can reassign or delete observations)
+- Observations store their `schema_version` at creation time (immutable)
 - Snapshots are computed using the active schema, which can read observations from any version
 - Reducers handle missing fields gracefully (optional fields may be absent in old observations)
 ### 3.2 Active Schema
@@ -321,9 +321,9 @@ This creates versioned JSON files (e.g., `invoice/v1.0.json`) containing complet
 
 **How Breaking Changes Work with Existing Data:**
 
-Schema versions allow observations made under older definitions to be interpreted:
+Neotoma's immutable observation model enables breaking schema changes without data loss:
 
-1. **Observation schema version**: Each observation stores its `schema_version` at creation time
+1. **Observations are Immutable**: Each observation stores its `schema_version` at creation time and never changes
 2. **Multiple Versions Coexist**: Old observations (e.g., `schema_version: "1.0.0"`) and new observations (e.g., `schema_version: "2.0.0"`) can exist simultaneously
 3. **Snapshots Use Active Schema**: Entity snapshots are computed using the active schema, which must handle missing fields from old observations
 4. **Backward Compatibility**: The active schema must be able to read observations from all previous versions
@@ -334,7 +334,7 @@ Schema versions allow observations made under older definitions to be interprete
 2. **Ensure backward compatibility**: New schema must handle missing fields from old observations
 3. **Set new version as active** (deactivates old version)
 4. **New observations** automatically use new schema version
-5. **Older observations retain their recorded schema versions**
+5. **Old observations remain unchanged** (immutable)
 6. **Snapshots recomputed** using new schema (handles missing fields gracefully)
 
 **Reconciliation Example:**
@@ -347,7 +347,7 @@ See [`docs/examples/schema_breaking_change_reconciliation.md`](../examples/schem
 - If a field exists in any observation (even from old schema), it can appear in the snapshot
 - Removed fields from schema don't prevent them from appearing in snapshots
 - Fields without merge policies use default `"last_write"` strategy
-- Older observations retain their recorded `schema_version`
+- Old observations keep their original `schema_version` (immutable)
 - Snapshot's `schema_version` reflects the active schema used for computation
 
 **Example: Removing a Field (Breaking Change)**
@@ -358,7 +358,7 @@ See [`docs/examples/schema_breaking_change_reconciliation.md`](../examples/schem
 - Reducer collects fields from **all observations**, not just the schema
 - If `old_field` exists in old observations, it will still appear in the snapshot
 - Removed fields use default merge policy (`last_write`)
-- Older observations retain their recorded `schema_version`
+- Old observations keep their original `schema_version` (immutable)
 
 **Migration Process for Non-Breaking Changes:**
 

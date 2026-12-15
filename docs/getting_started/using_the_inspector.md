@@ -24,8 +24,8 @@ This page tours what each area does. You can disable or relocate the Inspector w
 
 - **Entities**: browse every entity, filter by type and status, search.
 - **Entity detail**: the current snapshot, raw fragments (fields not yet on the schema), observations, relationships, and timeline for one entity. From here you correct fields, merge, and delete.
-- **Entity history and provenance**: the observations currently associated with an entity, with the agent and source behind each value.
-- **Observations**, **Sources**, **Interpretations**: the underlying records used to compute snapshots. Sources show the original ingested content and metadata.
+- **Entity history and provenance**: the full observation history for an entity, with the agent and source behind each value.
+- **Observations**, **Sources**, **Interpretations**: the raw, immutable layers beneath snapshots. Sources show the original ingested content and metadata.
 - **Recent activity**: a stream of recent creates, updates, corrections, and merges.
 
 ## Relationships, timeline, and the graph
@@ -43,9 +43,9 @@ This page tours what each area does. You can disable or relocate the Inspector w
 
 From entity detail you can:
 
-- **Correct a field**: submit a correction, which becomes a high-priority observation that wins in the snapshot. A correction is added as a new observation; it doesn't overwrite the earlier one.
+- **Correct a field**: submit a correction, which becomes a high-priority observation that wins in the snapshot. The prior value is preserved in history.
 - **Merge** two entities that are duplicates, moving observations and relationships onto one.
-- **Delete and restore**: soft-delete an entity (reversible) with a deletion observation.
+- **Delete and restore**: soft-delete an entity (reversible) with a full audit trail.
 
 See [Working with your memory](working_with_your_memory.md) for the concepts behind these actions.
 

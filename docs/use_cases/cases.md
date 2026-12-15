@@ -1,6 +1,6 @@
 # Legal & investigation cases
 
-Legal and investigation cases collect evidence, filings, and interactions over time. Neotoma stores them as structured entities and exposes provenance for current recorded facts.
+Legal proceedings and investigations hinge on establishing what was known at specific moments — yet case files grow across months or years, with evidence, filings, and witness statements accumulating in ways that make temporal reconstruction difficult. Neotoma enables legal teams to reconstruct what had been recorded by any point in a case timeline by versioning every piece of evidence, filing, party interaction, and case development as immutable observations with full provenance. This supports litigation strategy, regulatory defense, and internal investigations where the sequence and timing of knowledge is as important as the knowledge itself.
 
 ## Entity examples
 

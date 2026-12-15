@@ -41,7 +41,7 @@ Every claim below must map to a **primary** proof (code or schema) and a **secon
 
 | Claim | Primary proof (examples) | Secondary proof (examples) |
 |-------|--------------------------|------------------------------|
-| Store and correction add observations; merge, split, and maintenance exceptions | `src/services/observation_storage.ts` (or current storage module) | `docs/subsystems/` + schema snapshots |
+| Append-only / immutable observations | `src/services/observation_storage.ts` (or current storage module) | `docs/subsystems/` + schema snapshots |
 | Versioned / deterministic IDs | `src/services/entity_resolution.ts`, reducer paths | `docs/foundation/entity_resolution.md` |
 | Schema-bound | `src/services/schema_registry.ts` (or equivalent) | `docs/foundation/schema_agnostic_design_rules.md` |
 | Field-level provenance | observation / interpretation services | `docs/subsystems/sources.md` |

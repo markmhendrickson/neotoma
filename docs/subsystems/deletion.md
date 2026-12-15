@@ -10,7 +10,7 @@ Current public entity and relationship deletion adds observations that hide data
 
 The proposed two-tier approach is:
 
-1. **Soft Deletion (Immutable)**: Deletion observations that mark data as deleted
+1. **Soft Deletion**: Deletion observations that mark data as deleted
 2. **Hard Deletion (not operational)**: Cryptographic erasure or physical deletion for irretrievable data removal
 
 ---
@@ -60,7 +60,7 @@ This is software and owned synthetic migration preparation. Runtime migration, c
 **Proposed tier 2: Hard Deletion (not operational)**
 
 - **Cryptographic Erasure**: A proposed design to make data irretrievable by deleting an encryption key; the current function does not implement a verifiable key-deletion workflow.
-- **Physical Deletion**: Delete observations and snapshots after legal retention periods expire (breaks immutability)
+- **Physical Deletion**: Delete observations and snapshots after legal retention periods expire (removes stored history)
 
 ### GDPR Requirements
 
@@ -176,7 +176,7 @@ If an agent (or user) stores or updates an entity that was previously soft-delet
 
 1. **Store succeeds**: A new observation is written with normal `source_priority` (e.g. 100 for store, 0 for interpretation).
 2. **Deletion still wins**: The deletion observation has `source_priority: 1000`. Snapshot and queries sort by priority then time; the deletion observation remains the highest-priority observation, so the entity is still treated as deleted.
-3. **Effect**: The new data is stored immutably (audit trail intact), but the entity does not reappear in default queries, and `getEntityById` returns null. There is no automatic "revive" from a later store.
+3. **Effect**: The new data is stored as a further observation, and the entity does not reappear in default queries, and `getEntityById` returns null. There is no automatic "revive" from a later store.
 
 **To restore the entity**, use the explicit restore action (see Flow 1b below).
 
@@ -237,7 +237,7 @@ graph TD
  H --> I[Data irretrievable]
  F -->|Physical deletion| J[Delete observations]
  J --> K[Delete snapshots]
- K --> L[Immutability broken]
+ K --> L[Stored history removed]
  E --> M[Monitor retention expiration]
  M --> F
  I --> N[Mark completed]
@@ -433,7 +433,7 @@ Load this document when:
 ### Forbidden Patterns
 
 - Deleting observations directly (use soft deletion)
-- Modifying `_deleted` field after creation (immutability)
+- Modifying `_deleted` field after creation (record a new observation instead)
 - Skipping deletion observation check in reducers
 - Returning deleted entities from queries without explicit flag
 - Extending deadlines beyond 90 days (GDPR limit)

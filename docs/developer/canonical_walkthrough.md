@@ -8,7 +8,7 @@ Provide a single, deterministic walkthrough of the ingestion pipeline so develop
 ## Invariants
 1. Inputs are explicit and user provided only.
 2. Idempotency is enforced with `idempotency_key`.
-3. A correction is added as a new observation; it doesn't overwrite the earlier one.
+3. Observations are immutable and corrections create new observations.
 4. Snapshots are deterministic reducer outputs.
 5. Events derive only from extracted date fields.
 6. No inference or prediction is allowed.
@@ -117,7 +117,7 @@ Load when implementing ingestion, reducer, or timeline changes.
 
 ### Constraints Agents Must Enforce
 1. Idempotency keys are required for store and correct operations.
-2. A correction is added as a new observation; it doesn't overwrite the earlier one.
+2. Observations are immutable, corrections create new observations.
 3. Snapshots are deterministic reducer outputs.
 4. Events derive only from extracted date fields.
 5. No inference beyond extracted fields.
@@ -131,7 +131,7 @@ Load when implementing ingestion, reducer, or timeline changes.
 ### Validation Checklist
 - [ ] Change respects State Layer boundaries
 - [ ] Idempotency enforced for store and correct
-- [ ] Corrections add new observations without overwriting earlier ones
+- [ ] Observations remain immutable
 - [ ] Reducer output deterministic
 - [ ] Timeline events derived only from extracted dates
 - [ ] Tests updated or added

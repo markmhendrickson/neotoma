@@ -19,7 +19,7 @@ reducer extracted from temporal fields on entities.
 - Every schema declares `temporal_fields`. When a value in one of those
   fields is set or changes, the reducer emits a deterministic
   `timeline_event` with a hash-based ID.
-- Timeline events are derived from source date fields.
+- Events are immutable once written, just like observations.
 - The Timeline screen reads events through `list_timeline_events`, sorted
   ascending or descending by `event_time`.
 

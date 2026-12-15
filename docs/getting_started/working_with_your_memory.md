@@ -15,7 +15,7 @@ This page explains the everyday loop: agents write facts, you inspect and correc
 
 ## What gets stored, and when
 
-Neotoma stores only what you or your agent explicitly write. There is no background scanning. The recommended agent behavior is store-first: an agent retrieves what it already knows, then stores the user's message and any facts implied by it, as observations.
+Neotoma stores only what you or your agent explicitly write. There is no background scanning. The recommended agent behavior is store-first: an agent retrieves what it already knows, then stores the user's message and any facts implied by it, as immutable observations.
 
 A fact becomes an entity through a deterministic pipeline: a **source** (the raw input, stored once) yields **observations** (atomic facts), which resolve to an **entity**, whose **snapshot** is the current reduced state. See [what to store](../foundation/what_to_store.md) and [record types](../subsystems/record_types.md).
 
@@ -23,13 +23,13 @@ You can store structured records directly or ingest files. Supported file format
 
 ## Correcting facts
 
-A correction is added as a new observation; it doesn't overwrite the earlier one. It has high priority when entity state is computed from observations. Correct a field from the Inspector entity detail, or through the `correct` operation. The reducer that computes snapshots from observations is described in [the reducer](../subsystems/reducer.md).
+You never edit a stored value in place. A correction is a new, high-priority observation that wins when the snapshot is computed, while the prior value stays in history. Correct a field from the Inspector entity detail, or through the `correct` operation. Because corrections carry the highest priority, they hold across tools and sessions. The reducer that computes snapshots from observations is described in [the reducer](../subsystems/reducer.md).
 
 ## Reconciling entities
 
 When two records turn out to be the same thing, **merge** them: observations and relationships move onto one entity, with an audit record. When one record should become two, **split** it by a rule (for example, by source or date). Both operations are transactional and reversible to inspect. The Inspector surfaces likely duplicates. See [entity merge](../subsystems/entity_merge.md).
 
-To remove something, **soft-delete** it (reversible, audited) ; there is no supported public path for hard erasure. See [deletion](../subsystems/deletion.md).
+To remove something, **soft-delete** it (reversible, audited) or run a GDPR-style deletion for stronger removal. See [deletion](../subsystems/deletion.md).
 
 ## Searching and retrieving
 
@@ -37,7 +37,7 @@ You can find entities by identifier (name, email, and similar), resolve identity
 
 ## Relationships and timeline
 
-Connect entities with typed relationships (for example `PART_OF`, `DEPENDS_ON`, `REFERS_TO`). Date fields automatically emit timeline events across types. See [relationships](../subsystems/relationships.md) and [timeline events](../subsystems/timeline_events.md).
+Connect entities with typed relationships (for example `PART_OF`, `DEPENDS_ON`, `REFERS_TO`). Date fields automatically emit timeline events, giving you a replayable history across types. See [relationships](../subsystems/relationships.md) and [timeline events](../subsystems/timeline_events.md).
 
 ## Exporting and owning your data
 

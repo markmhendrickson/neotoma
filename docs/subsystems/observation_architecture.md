@@ -47,11 +47,10 @@ flowchart TD
 - **Enables multi-source merging:** Multiple sources contribute observations about same entity
 - **Provides full provenance:** Every snapshot field traces to source AND interpretation config
 - **Supports deterministic merging:** Reducers compute snapshots deterministically
-- **Enables reinterpretation:** Same source can be reinterpreted with new models, producing new observations
+- **Enables reinterpretation:** Same source can be reinterpreted with new models; observations immutable
 - **Auditability without replay determinism:** Interpretation config logged; outputs may vary
 See [`docs/architecture/architectural_decisions.md`](../architecture/architectural_decisions.md) for complete architectural rationale and [`docs/subsystems/sources.md`](./sources.md) for source and interpretation details.
 ## 2. Observation Lifecycle
-Stores and corrections add observations without overwriting earlier ones. Merge and split can reassign an observation to another entity by changing `entity_id`; maintenance such as schema-repair rollback and sandbox reset can delete observations. The database does not prohibit either operation.
 ### 2.1 Observation Creation
 Observations are created during ingestion:
 1. **Extract Fields:** Use schema-specific extraction rules
@@ -115,7 +114,7 @@ const correctionObservation = {
 **Key property:** Corrections persist across reinterpretation. Even if a source is reinterpreted with a new model, the correction observation remains and continues to override lower-priority AI-extracted values. A correction also outlasts every other write to the same field, whatever the field's merge rule and whatever the other write's `source_priority` or `observation_source`, until a later correction replaces it; on a `merge_array` field the later correction replaces the whole array (merge_array_by_key fields excepted: corrections combine by key) ([reducer §3.6](reducer.md)).
 ### 2.2 Observation Storage
 Observations are stored in `observations` table:
-- Carries the recorded schema version
+- Immutable once created
 - Multiple observations can exist for same entity
 - Indexed by `entity_id` and `observed_at`
 - Linked to [source](../vocabulary/canonical_terms.md#source) via `source_material_id`
@@ -138,7 +137,7 @@ async function getObservationsBySource(
 ## 3. Entity Snapshot Computation Flow
 ### 3.1 Reducer Execution
 Snapshots are computed by reducers:
-1. **Load Observations:** Fetch observations currently stored and associated with the entity
+1. **Load Observations:** Fetch all observations for entity
 2. **Load Schema:** Get schema definition and merge policies
 3. **Sort Observations:** Sort by `observed_at DESC` (deterministic)
 4. **Apply Merge Policies:** For each field, apply merge strategy
@@ -147,7 +146,7 @@ Snapshots are computed by reducers:
 ```mermaid
 %%{init: {'theme':'neutral'}}%%
 flowchart TD
-    Start[New Observation Created] --> LoadObs[Load Current Stored Observations<br/>for Entity]
+    Start[New Observation Created] --> LoadObs[Load All Observations<br/>for Entity]
     LoadObs --> LoadSchema[Load Schema +<br/>Merge Policies]
     LoadSchema --> Sort[Sort Observations<br/>by observed_at DESC]
     Sort --> Loop[For Each Field]
@@ -233,15 +232,15 @@ Provenance enables timeline view—the primary way to understand entity evolutio
 ## 5. Integration with Event-Sourcing
 ### 5.1 Event-Sourcing Foundation
 Neotoma's event-sourcing foundation (FU-050) provides:
-- legacy `state_events` table (dropped on database open by the current SQLite schema)
+- `state_events` table (append-only log)
 - Reducer infrastructure (apply events → compute state)
-- Deterministic snapshot computation
+- Historical replay capability
 - Event emission patterns
 ### 5.2 Observation Integration
 Observations integrate with event-sourcing:
 - **Observation Creation:** Emits `ObservationCreated` event
 - **Snapshot Computation:** Emits `SnapshotComputed` event
-- **Snapshot Computation:** Entity state is computed from observations. Cutoff queries filter the observations currently stored by `observed_at` (`at`) or `created_at` (`at_ingested`); neither is valid time.
+- **Historical Replay (Primary):** Observations can be replayed to recompute entity snapshots as recorded by any write-time cutoff (`at` filters `observed_at`; `at_ingested` filters `created_at`; neither is valid time)—this is the primary historical inspection capability since entities evolve over time as new observations arrive
 **Event Emission:**
 ```typescript
 async function createObservation(observation: Observation): Promise<void> {
@@ -373,21 +372,21 @@ Load `docs/subsystems/observation_architecture.md` when:
 - Debugging multi-source entity resolution
 - Integrating with event-sourcing foundation
 ### Constraints Agents Must Enforce
-1. **Corrections MUST create a new observation** rather than overwrite an earlier one
+1. **Observations MUST be immutable** (once created, never modified)
 2. **Snapshots MUST be computed by reducers** (not directly updated)
 3. **Provenance MUST be tracked** (every field traces to observation)
 4. **Schema version MUST be referenced** (for deterministic replay)
 ### Forbidden Patterns
-- ❌ Overwriting an earlier observation when correcting a value
+- ❌ Modifying observations after creation
 - ❌ Direct snapshot updates (must use reducers)
 - ❌ Missing provenance tracking
 - ❌ Schema version mismatches
 ### Validation Checklist
-- [ ] Corrections add a new observation without overwriting an earlier one
+- [ ] [Observations](../vocabulary/canonical_terms.md#observation) are immutable (no updates after creation)
 - [ ] [Snapshots](../vocabulary/canonical_terms.md#snapshot) computed via [reducers](../vocabulary/canonical_terms.md#reducer) only
 - [ ] [Provenance](../vocabulary/canonical_terms.md#provenance) tracked for all [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) fields
 - [ ] [Entity schema](../vocabulary/canonical_terms.md#entity-schema) version referenced in [observations](../vocabulary/canonical_terms.md#observation)
 - [ ] Three-layer model ([Source](../vocabulary/canonical_terms.md#source) → [Entity](../vocabulary/canonical_terms.md#entity) → [Observation](../vocabulary/canonical_terms.md#observation) → [Snapshot](../vocabulary/canonical_terms.md#snapshot)) respected
 - [ ] [Reducer](../vocabulary/canonical_terms.md#reducer) determinism maintained
 - [ ] Integration with schema registry verified
-- [ ] Tests verify correction by addition, merge/split reassignment, maintenance exceptions, and [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) computation
+- [ ] Tests verify [observation](../vocabulary/canonical_terms.md#observation) immutability and [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) computation

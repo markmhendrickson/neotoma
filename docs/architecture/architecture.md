@@ -111,7 +111,7 @@ A correction adds a new observation with source priority 1000 and no source. The
 
 Who made a correction is recorded only for writes over MCP, and only as the client name that the MCP client reports about itself.
 
-Deleting an entity records the deletion and hides the entity from snapshot and entity-list reads; other reads can still return it. Its observations are not removed. `restore_entity` reverses it. There is no supported public hard-erasure path; see `docs/subsystems/deletion.md`.
+Deleting an entity records the deletion and hides the entity from snapshots and queries; its observations are not removed. `restore_entity` reverses it. The separate GDPR deletion path in `src/services/gdpr_deletion.ts` handles erasure requests.
 
 ## Interfaces
 
@@ -234,7 +234,7 @@ Load it before a structural or cross-module change, when adding an MCP tool or R
 1. Writes reach snapshots only through observations and the reducer; no code path edits a snapshot directly.
 2. Reducers stay deterministic: the same observations and merge policies produce the same snapshot.
 3. Every snapshot field names the observation that set it.
-4. A correction is added as a new observation; it doesn't overwrite the earlier one.
+4. A correction adds an observation; it never edits an earlier one.
 5. User-scoped reads and writes filter on the authenticated `user_id`.
 6. Neotoma emits signals about completed writes; it does not act on them.
 7. Statements in this document describe shipped behaviour; anything planned goes in an issue or a plan, not here.

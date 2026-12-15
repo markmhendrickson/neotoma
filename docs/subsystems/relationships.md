@@ -29,7 +29,7 @@ Source → Relationship Observations → Relationship Reducer → Relationship S
 **Relationship Observations:**
 - Multiple sources can create observations about the same relationship
 - Each observation records metadata fields from a specific source
-- Observations are timestamped
+- Observations are immutable and timestamped
 - Enable full provenance tracking
 
 **Relationship Snapshots:**

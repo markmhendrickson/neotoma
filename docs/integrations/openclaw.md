@@ -20,7 +20,7 @@ const neotomaPlugin = {
   id: "neotoma",
   name: "Neotoma",
   description:
-    "Structured personal data memory with observations, schema evolution, and provenance tracking",
+    "Structured personal data memory with append-only observations, schema evolution, and provenance tracking",
   register(api: PluginApi) { /* tool + hook registration */ },
 };
 export default neotomaPlugin;

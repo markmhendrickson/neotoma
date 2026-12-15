@@ -13,7 +13,7 @@ This document does NOT cover:
 ## 1. Core Schema Principles
 ### 1.1 Foundational Invariants
 These principles MUST be maintained across all schema changes:
-1. **Observation-based state:** Entity state is computed from observations
+1. **Immutability:** Once written, truth never changes (exceptions: metadata like `updated_at`)
 2. **Provenance:** All data traces to source (file, timestamp, user)
 3. **Determinism:** Same input → same schema structure
 4. **Explainability:** All fields map to extraction source
@@ -96,7 +96,7 @@ CREATE POLICY "Service role full access" ON observations
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 ```
 **Notes:**
-- Entity state is computed from observations
+- Observations are immutable once created
 - Multiple observations can exist for the same entity from different sources
 - Reducers merge observations into entity snapshots deterministically
 - `source_id` and `interpretation_id` provide full provenance chain
@@ -512,7 +512,7 @@ CREATE INDEX idx_relationship_observations_user ON relationship_observations(use
 
 **Notes:**
 - Multiple sources can create observations about the same relationship
-- A correction is added as a new observation; it doesn't overwrite the earlier one. Corrections have higher priority in entity state.
+- Observations are immutable; corrections create new observations with higher priority
 - Unique constraint prevents duplicate observations from same source
 - See [`docs/subsystems/relationships.md`](./relationships.md) for observation patterns
 
@@ -1060,7 +1060,7 @@ Each [entity type](#entity-type) SHOULD include `schema_version` in observation 
 **Backward Compatibility:**
 - Old schema versions MUST remain readable
 - Application MUST handle missing fields gracefully
-- Observations carry the `schema_version` assigned at creation
+- Observations are immutable - they keep their original `schema_version`
 - Snapshots use the active schema and must handle missing fields from old observations
 **Example Version Migration:**
 ```typescript

@@ -1,6 +1,6 @@
 # Issues
 
-Neotoma includes a built-in issue tracker backed by `issue` entities. Issues are stored as observations with provenance, and can optionally mirror to a GitHub Issues repo for public collaboration.
+Neotoma includes a built-in issue tracker backed by `issue` entities. Issues are stored as immutable observations with full provenance, and can optionally mirror to a GitHub Issues repo for public collaboration.
 
 ## Creating issues
 

@@ -1,6 +1,6 @@
 # Portfolio monitoring
 
-Portfolio teams track metrics, valuations, milestones, and commitments across companies. Neotoma stores these as structured entities and exposes provenance for current recorded values.
+Fund managers need to track portfolio company performance, valuation changes, milestone achievements, and LP commitments across time — but conventional portfolio management tools present only current state, making it difficult to understand what had been recorded before earlier choices such as follow-on investments or markups. Neotoma provides versioned state for every portfolio company metric, valuation event, and LP commitment, enabling fund operations teams and AI agents to reconstruct the information landscape as recorded by any write-time cutoff and answer temporal questions about investment timing and rationale.
 
 ## Entity examples
 

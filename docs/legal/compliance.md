@@ -57,7 +57,7 @@ This document does NOT cover:
 1. User requests correction via support ticket
 2. Verify user identity and data ownership
 3. Identify incorrect data (record, entity, or property)
-4. **Limitation:** Neotoma stores immutable state layer — cannot modify extracted data
+4. **Limitation:** A correction is added as a new observation and doesn't overwrite the extracted data; an entity merge or split can move observations, and maintenance operations can delete them.
 5. **Solution:** User uploads corrected document → new record created with correct data
 6. Document original record as superseded (add `superseded_by` field if needed)
 7. Notify user of correction method
@@ -668,7 +668,7 @@ This document does NOT cover:
 
 Current software provides soft deletion. A two-tier deletion approach is proposed, but the hard-delete tier is not operational (see [Right to Erasure](#12-data-subject-rights)).
 
-**Tier 1: Soft Deletion (Immutable)**
+**Tier 1: Soft Deletion**
 - Adds a deletion observation without removing the stored facts.
 - Hides a deleted entity from snapshot and entity-list reads; some other reads still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). Entity visibility uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
 

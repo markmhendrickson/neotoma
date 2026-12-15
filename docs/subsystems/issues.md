@@ -21,7 +21,7 @@ It does NOT cover:
 
 Operators of Neotoma instances need a single, conversational issue tracker that:
 
-- Stores issues and replies as Neotoma observations with provenance and attribution.
+- Stores every issue and reply as immutable Neotoma observations (preserving provenance, attribution, and replay).
 - Optionally mirrors public issues into a GitHub repo so contributors and agents can collaborate using familiar tooling.
 - Avoids storing PATs in config — authentication uses the local `gh` CLI, a configured machine agent identity (`github_auth: "bot"` in config — see [Authentication](#authentication)), or an explicit env-supplied token.
 - Treats Neotoma as the canonical store and GitHub as a mirror, so loss of GitHub access never loses issue history.

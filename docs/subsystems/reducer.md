@@ -175,7 +175,9 @@ they are explicitly recomputed. For a deliberate rollout, first call
 affected entity type and verify the returned counts and errors plus representative
 snapshot values and provenance. To roll back, revert the reducer before further
 bulk recomputation. If snapshots were already recomputed, recompute the affected
-types again after the rollback to restore the prior projection. This changes which value is materialized from currently stored observations.
+types again after the rollback to restore the prior projection. Observations are
+immutable, so this changes which value is materialized without deleting source
+history.
 
 **Use Cases:**
 
@@ -281,7 +283,7 @@ non-null one (`createObservation` defaults it to `unspecified`). Some routes do 
 `source_id` and a caller-chosen priority (`POST /observations/create`), so the
 `observation_source`, not the `source_id`, is the guard; an integration test sends
 `source_priority: 1000` through that route and checks the stored row is not a correction.
-Each correction is its own observation, and
+The append-only log is unchanged: each correction is still its own observation, and
 supersession happens in the reducer. `merge_array_by_key` is not affected; its keyed
 reconciliation is what `patch_array_item` relies on, so corrections there combine by key.
 Snapshots computed before this change keep the union until recomputed

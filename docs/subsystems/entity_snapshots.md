@@ -128,7 +128,7 @@ See [`docs/subsystems/reducer.md`](./reducer.md) for merge-strategy details and 
 
 > Same observations + same schema + same `reducer_config` ⇒ same snapshot, byte-for-byte (modulo `computed_at`).
 
-This lets Neotoma compute entity state deterministically and detect non-determinism in custom reducers. See [`docs/architecture/determinism.md`](../architecture/determinism.md).
+This is what lets Neotoma replay state as recorded by any write-time cutoff, audit the recorded history, and detect non-determinism in custom reducers. See [`docs/architecture/determinism.md`](../architecture/determinism.md).
 
 ## 4. The Provenance Map
 
@@ -176,7 +176,7 @@ Local query plans use the vec table for KNN and then JOIN through `entity_embedd
 
 | Property               | Observations            | Entity snapshots                              |
 | ---------------------- | ----------------------- | --------------------------------------------- |
-| Mutability             | May be reassigned or deleted | Recomputed in place                           |
+| Mutability             | Immutable               | Recomputed in place                           |
 | Authority              | Ground truth            | Derived view of ground truth                  |
 | Cardinality per entity | Many                    | At most one per `entity_id`                   |
 | Provenance             | Self-describing         | Maps each field back to a winning observation |

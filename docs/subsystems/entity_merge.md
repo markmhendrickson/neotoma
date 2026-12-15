@@ -329,7 +329,7 @@ Symmetric with `entity_merges`: one row per split, `(user_id, idempotency_key)` 
 
 ### 7.5.5 Immutability Reconciliation
 
-`split_entity` updates the `entity_id` foreign key on observations — the same mutation the shipped `merge_entities` flow performs via `rewriteObservationEntityId`. The rule that store and correction add observations without overwriting earlier content (see [docs/subsystems/observation_architecture.md](./observation_architecture.md)) is preserved: `fields`, `observed_at`, `source_id`, and `interpretation_id` are never modified. Any future ADR that tightens FK mutability applies to merge AND split together.
+`split_entity` updates the `entity_id` foreign key on observations — the same mutation the shipped `merge_entities` flow performs via `rewriteObservationEntityId`. The doctrine that "observation content is immutable" (see [docs/subsystems/observation_architecture.md](./observation_architecture.md)) is preserved: `fields`, `observed_at`, `source_id`, and `interpretation_id` are never modified. Any future ADR that tightens FK mutability applies to merge AND split together.
 
 ### 7.5.6 Typed Relationships
 
