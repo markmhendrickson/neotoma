@@ -121,7 +121,7 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
       const filePath = makeReferenceTempFile(
         tempDirs,
         `listener-${scenario.surface}-${scenario.shape}-${Date.now()}`,
-        `listener-${scenario.surface}-${scenario.shape}.txt`
+        `listener-${scenario.surface}-${scenario.shape}-${Date.now()}.txt`
       );
       const withEntities = scenario.shape === "file+entities";
       const request = (idempotencyKey: string) => ({
