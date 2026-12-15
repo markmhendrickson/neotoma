@@ -1,15 +1,17 @@
 # Deletion Subsystem
 
-_(Subsystem Documentation: GDPR Compliance with Immutability)_
+_(Subsystem documentation: soft deletion and proposed hard erasure)_
 
 ---
 
 ## Purpose
 
-The deletion subsystem implements GDPR Article 17 (Right to Erasure) compliance while maintaining Neotoma's immutability guarantees through a two-tier deletion approach:
+Current public entity and relationship deletion adds observations that hide data from snapshot and entity-list reads; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
+
+The proposed two-tier approach is:
 
 1. **Soft Deletion (Immutable)**: Deletion observations that mark data as deleted
-2. **Hard Deletion (GDPR-Compliant)**: Cryptographic erasure or physical deletion for irretrievable data removal
+2. **Hard Deletion (not operational)**: Cryptographic erasure or physical deletion for irretrievable data removal
 
 ---
 
@@ -18,9 +20,9 @@ The deletion subsystem implements GDPR Article 17 (Right to Erasure) compliance 
 This document covers:
 
 - Soft deletion via deletion observations
-- Hard deletion via cryptographic erasure and physical deletion
-- Deletion request tracking and deadline monitoring
-- GDPR compliance requirements and timelines
+- Proposed hard deletion via cryptographic erasure and physical deletion
+- Proposed deletion request tracking and deadline monitoring
+- GDPR requirements and proposed timelines
 - Integration with observation-snapshot architecture
 
 This document does NOT cover:
@@ -49,17 +51,15 @@ This is software and owned synthetic migration preparation. Runtime migration, c
 
 ### Two-Tier Deletion Approach
 
-**Tier 1: Soft Deletion (Immutable)**
+**Tier 1: Soft Deletion (current)**
 
-- Creates deletion observation with `_deleted: true` field
-- Highest priority (1000) to override other observations
-- Maintains full audit trail and immutability
-- Reducers exclude deleted entities from snapshots
-- Queries filter deleted items by default
+- Adds a deletion observation without removing stored facts.
+- Uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
+- Hides a deleted entity from snapshot and entity-list reads. Not every read applies the deletion yet: `list_observations` still returns a deleted entity's observations, `retrieve_related_entities` can still return related records, and the Inspector has been reported to show them too ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
 
-**Tier 2: Hard Deletion (GDPR-Compliant)**
+**Proposed tier 2: Hard Deletion (not operational)**
 
-- **Cryptographic Erasure**: Encrypt data with user-specific key, then delete key (data becomes irretrievable)
+- **Cryptographic Erasure**: A proposed design to make data irretrievable by deleting an encryption key; the current function does not implement a verifiable key-deletion workflow.
 - **Physical Deletion**: Delete observations and snapshots after legal retention periods expire (breaks immutability)
 
 ### GDPR Requirements
@@ -110,7 +110,7 @@ Deletion observations use the existing `observations` table:
 
 ### Deletion Request Schema
 
-Deletion requests are tracked in the `deletion_requests` table:
+The proposed deletion request model uses a `deletion_requests` table, which is absent from the current SQLite schema:
 
 ```typescript
 {
@@ -222,7 +222,7 @@ Relationship deletion differs from entity deletion in its addressing: `delete_re
 - **Discovery-before-delete is required.** `delete_relationship` verifies a live (non-deleted) edge matches the supplied triple via `relationshipsService.getRelationshipSnapshot` before writing the deletion observation. A triple that matches no live edge returns `404 RESOURCE_NOT_FOUND` with a structured `details.hint` steering the caller to `list_relationships` (passing `source_entity_id` + `target_entity_id`) for `relationship_type` discovery. This replaces the prior silent no-op, which wrote a deletion observation for an edge that never existed and returned `200` — a violation of _Explicit Over Implicit_ (`product_principles.md` § 10.2).
 - **`list_relationships` excludes soft-deleted edges by default.** Because the snapshot row persists after deletion (deletion is an observation, never an in-place mutation), `list_relationships` filters rows whose highest-priority observation is a deletion. Without this, a caller following the documented discovery-then-delete flow would re-encounter a just-deleted edge and re-delete it into the new `404`. Pass `include_deleted: true` to surface soft-deleted edges for audit. The filter is implemented once (`relationshipsService.filterDeletedRelationships`) and shared by every relationship read path. See `relationships.md` § 6.6.
 
-### Flow 2: GDPR Hard Deletion Workflow
+### Flow 2: Proposed GDPR Hard Deletion Workflow (not operational)
 
 ```mermaid
 %%{init: {'theme':'neutral'}}%%
@@ -244,7 +244,7 @@ graph TD
  L --> N
 ```
 
-### Flow 3: Deadline Monitoring
+### Flow 3: Proposed Deadline Monitoring (not operational)
 
 ```mermaid
 %%{init: {'theme':'neutral'}}%%
@@ -301,56 +301,13 @@ import { isEntityDeleted } from "./services/deletion.js";
 const deleted = await isEntityDeleted(entityId, userId);
 ```
 
-### Hard Deletion (GDPR)
+### Hard Deletion Service Exports (not a callable product path)
 
-```typescript
-// Create deletion request
-import { createDeletionRequest } from "./services/gdpr_deletion.js";
+`src/services/gdpr_deletion.ts` exports `createDeletionRequest`, `processDeletionRequest`, `cryptographicErasure`, and `physicalDeletion`. They are not wired to public actions. Request creation cannot work without the missing table, and the erasure functions do not establish verified erasure. Do not invoke them to fulfill an erasure request.
 
-await createDeletionRequest(
-  userId: string,
-  deletionType: "entity" | "relationship" | "user_data_complete",
-  entityId?: string,
-  relationshipId?: string,
-  legalBasis?: "user_request" | "consent_withdrawal" | ...,
-  retentionPeriodDays?: number,
-  retentionReason?: string
-);
+### Deadline Monitor Exports (not scheduled)
 
-// Process deletion request
-import { processDeletionRequest } from "./services/gdpr_deletion.js";
-
-await processDeletionRequest(deletionRequestId: string);
-
-// Cryptographic erasure
-import { cryptographicErasure } from "./services/gdpr_deletion.js";
-
-await cryptographicErasure(userId: string, entityId?: string);
-
-// Physical deletion
-import { physicalDeletion } from "./services/gdpr_deletion.js";
-
-await physicalDeletion(userId: string, entityId?: string);
-```
-
-### Deadline Monitoring
-
-```typescript
-// Check deletion deadlines
-import { checkDeletionDeadlines } from "./services/deletion_monitor.js";
-
-const alerts = await checkDeletionDeadlines(alertThresholdDays?: number);
-
-// Process overdue requests
-import { processOverdueRequests } from "./services/deletion_monitor.js";
-
-const results = await processOverdueRequests(autoProcess?: boolean);
-
-// Daily cron job
-import { dailyCronJob } from "./services/deletion_monitor.js";
-
-const report = await dailyCronJob(autoProcessOverdue?: boolean);
-```
+`src/services/deletion_monitor.ts` exports `checkDeletionDeadlines`, `processOverdueRequests`, and `dailyCronJob`. The current product does not schedule them, and they depend on the absent request table.
 
 ---
 
@@ -419,19 +376,9 @@ async queryEntities(
 - Data must be "erased" (removed from active processing)
 - Data must be "irretrievable" (cannot be recovered)
 
-**How This Subsystem Satisfies GDPR:**
+**Current implementation:** Soft deletion hides entities from snapshot and entity-list reads but not yet from every read ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)), and stored observations remain. It is not permanent erasure and does not by itself satisfy an erasure request. The hard-delete and deadline functions are incomplete and unavailable through the public surfaces; no GDPR compliance or completed erasure follows from invoking soft deletion.
 
-- ✅ Soft deletion immediately removes data from active use
-- ✅ Cryptographic erasure makes data irretrievable (GDPR-compliant)
-- ✅ Maintains immutability (observations remain, just encrypted)
-- ✅ Full audit trail maintained
-- ✅ Timeline compliance (30 days standard, 90 days extended)
-- ✅ Legal obligations respected (retention periods)
-
-**Recommended Implementation:**
-
-- **Default**: Soft deletion + Cryptographic erasure (immediate)
-- **Legal obligations**: Soft delete now, cryptographic erasure after retention period
+**Proposed implementation:** Add a supported, verifiable hard-erasure workflow with request tracking and retention handling. Until then, handle erasure obligations outside this software path.
 
 ---
 
@@ -448,10 +395,10 @@ async queryEntities(
 ### Integration Tests
 
 - Complete soft deletion workflow
-- Cryptographic erasure workflow
-- Legal obligation retention period handling
-- Deadline monitoring and alerts
-- Extension handling (up to 90 days)
+- Proposed cryptographic erasure workflow once implemented
+- Proposed legal obligation retention period handling
+- Proposed deadline monitoring and alerts
+- Proposed extension handling
 
 ---
 
@@ -479,9 +426,9 @@ Load this document when:
 2. **Entity visibility MUST use the recorded phase**: pre-cutover legacy priority behavior; post-cutover validated server authority sequence. Relationship behavior is separate.
 3. **Reducers MUST return null for deleted entities** (not empty snapshot)
 4. **Queries MUST filter deleted items by default** (require explicit includeDeleted flag)
-5. **GDPR deadlines MUST be tracked** (30 days standard, 90 days extended)
-6. **Cryptographic erasure MUST delete encryption key** (makes data irretrievable)
-7. **Physical deletion MUST only be used after retention periods** (last resort)
+5. **Do not claim GDPR deadlines are automatically tracked** by the current software.
+6. **Do not claim cryptographic erasure is complete** from the current function's log message.
+7. **Do not claim physical deletion is available** as a supported public request path.
 
 ### Forbidden Patterns
 
@@ -498,12 +445,8 @@ Load this document when:
 - [ ] Entity action uses the phase-appropriate visibility selector and preserves the original public arguments
 - [ ] Reducer returns null for deleted entities
 - [ ] Queries filter deleted items by default
-- [ ] Deletion requests tracked with GDPR deadlines
-- [ ] Deadline monitoring implemented (daily cron)
-- [ ] Cryptographic erasure deletes encryption key
-- [ ] Physical deletion only after retention period expires
-- [ ] Full audit trail maintained
-- [ ] GDPR compliance requirements met
+- [ ] Hard erasure and deadline tracking described as proposed until implemented and verified
+- [ ] Soft deletion not represented as irreversible erasure
 
 ---
 

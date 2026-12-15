@@ -304,8 +304,9 @@ describe("README checkable claims", () => {
     }
   });
 
-  it("says no observation is overwritten, not that nothing is", () => {
-    expect(readme).toContain("No observation is overwritten by a later write.");
+  it("says a correction does not overwrite, not that nothing is ever overwritten", () => {
+    expect(readme).toContain("A correction is added as a new observation; it doesn't overwrite the earlier one.");
+    expect(readme).not.toContain("No observation is overwritten");
     expect(readme).not.toContain("Nothing is overwritten by a later write.");
   });
 
