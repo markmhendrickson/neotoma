@@ -131,12 +131,11 @@ export default function SettingsPage() {
       clearApiUrl();
     }
     if (token) {
-      setAuthToken(token);
-      setHasOAuthSession(false);
+      if (token !== getAuthToken()) setAuthToken(token);
     } else {
       clearAuthToken();
-      setHasOAuthSession(false);
     }
+    setHasOAuthSession(Boolean(getRefreshToken()));
     qc.invalidateQueries();
     toast.success(apiUrl.trim() ? "Connection override saved" : "Using default connection");
   }

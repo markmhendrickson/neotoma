@@ -3603,7 +3603,7 @@ app.post("/mcp/oauth/sign-out", async (req, res) => {
     );
     let connection: { connectionId: string; userId: string };
     try {
-      connection = await validateTokenAndGetConnectionId(authorization.slice(7));
+      connection = await validateTokenAndGetConnectionId(authorization.slice(7), true);
     } catch (error) {
       logError("MCPOAuthSignOut", req, error);
       return sendError(res, 401, "AUTH_INVALID", "Invalid OAuth access token");

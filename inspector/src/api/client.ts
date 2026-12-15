@@ -212,9 +212,6 @@ export function clearAuthToken() {
 /** End the Inspector OAuth connection and key-session before clearing local tokens. */
 export async function signOutKeySession(): Promise<void> {
   if (!getRefreshToken()) throw new Error("No Inspector OAuth session to sign out.");
-  if (getTokenExpiresAt() != null && Date.now() >= getTokenExpiresAt()! - TOKEN_EXPIRY_SKEW_MS) {
-    if (!(await refreshAccessTokenOnce())) throw new Error("Could not renew session for sign out.");
-  }
   const token = getAuthToken();
   if (!token) throw new Error("No Inspector OAuth access token to sign out.");
   const res = await fetch(`${requireApiBase()}/mcp/oauth/sign-out`, {

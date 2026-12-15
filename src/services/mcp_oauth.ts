@@ -2038,6 +2038,7 @@ export async function getTokenResponseForConnection(
  * Validate Bearer token and get associated connection ID
  *
  * Validates the access token and returns the connection ID it belongs to.
+ * Sign-out may resolve an expired token solely to revoke that same connection.
  *
  * @param accessToken - Bearer access token from OAuth flow
  * @returns Connection ID and user ID
@@ -2047,7 +2048,8 @@ export async function getTokenResponseForConnection(
  * // connectionId: "cursor-2025-01-27-abc123"
  */
 export async function validateTokenAndGetConnectionId(
-  accessToken: string
+  accessToken: string,
+  allowExpiredForRevocation = false
 ): Promise<{ connectionId: string; userId: string }> {
   if (isLocalBackend) {
     const connection = await getLocalConnectionByAccessToken(accessToken);
@@ -2055,6 +2057,7 @@ export async function validateTokenAndGetConnectionId(
       throw createOAuthError.connectionNotFound("Connection not found for access token");
     }
     if (
+      !allowExpiredForRevocation &&
       connection.access_token_expires_at &&
       new Date(connection.access_token_expires_at).getTime() < Date.now()
     ) {
@@ -2078,6 +2081,7 @@ export async function validateTokenAndGetConnectionId(
     throw createOAuthError.connectionNotFound("Connection not found for access token");
   }
   if (
+    !allowExpiredForRevocation &&
     connection.access_token_expires_at &&
     new Date(connection.access_token_expires_at).getTime() < Date.now()
   ) {

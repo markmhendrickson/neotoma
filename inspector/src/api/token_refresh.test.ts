@@ -140,6 +140,7 @@ describe("Inspector OAuth token refresh (#2005)", () => {
       expect(fetchMock).not.toHaveBeenCalled();
       expect(getAuthToken()).toBe("manual");
     });
+
   });
 
   describe("401 refresh-and-retry", () => {

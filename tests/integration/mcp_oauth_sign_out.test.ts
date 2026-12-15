@@ -196,6 +196,12 @@ describe("OAuth key-session sign-out and failed sign-in", () => {
     const callback = await oauth.completeLocalAuthorization(auth.state, user.id);
     const token = await oauth.getTokenResponseForConnection(callback.code, codeVerifier);
     const cookie = await signIn(app);
+    const { getDb } = await import("../../src/repositories/db/connection.js");
+    const db = await getDb();
+    await db
+      .prepare("UPDATE mcp_oauth_connections SET access_token_expires_at = ? WHERE connection_id = ?")
+      .run("2000-01-01T00:00:00.000Z", connectionId);
+    await expect(oauth.validateTokenAndGetConnectionId(token.access_token)).rejects.toThrow();
 
     const reply = await request(app, "POST", "/mcp/oauth/sign-out", {
       cookie,
