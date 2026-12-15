@@ -3029,12 +3029,14 @@ components:
           description: |
             Present when a combined request carried `relationships`; false if
             any requested relationship was refused, the request was a plan
-            (`commit: false`), or an older idempotency replay has no recorded outcome.
+            (`commit: false`), or the reply replays an existing result. On replay,
+            no edges were attempted in this call; verify the graph.
         relationships_refused:
           type: array
           description: |
             Refusals from the structured leg of a combined store, including
-            an empty array when all requested relationships were written.
+            an empty array when all requested relationships were written or a
+            replay did not attempt them; check `complete` and verify the graph.
           items:
             $ref: "#/components/schemas/RelationshipRefusal"
         structured:
@@ -3211,8 +3213,9 @@ components:
           description: |
             Present when the request carried `relationships`. False if any
             requested relationship was refused, the request was a plan
-            (`commit: false`), or an older idempotency replay has no recorded outcome;
-            true when all were written.
+            (`commit: false`), or the reply replays an existing result;
+            true when all were written. On replay, no edges were attempted in
+            this call; verify the graph.
             `success` continues to report the store operation's existing status.
         operation_receipt:
           $ref: "#/components/schemas/ConditionalStoreReceipt"
@@ -3383,9 +3386,9 @@ components:
             not written. The entities in the call are still stored. Present
             whenever the store request carried `relationships`, including an
             empty array when all requested relationships were written. On an
-            older idempotency replay without a recorded outcome, the array is
-            empty and `complete` is false; the outcome must be verified by a
-            graph read. An endpoint that does not exist and one owned by another user are both reported as
+            idempotency replay, the array is empty and `complete` is false:
+            no edges were attempted in this call, so verify the graph. An endpoint
+            that does not exist and one owned by another user are both reported as
             `RELATIONSHIP_ENDPOINT_NOT_FOUND` with the same reason.
           items:
             $ref: "#/components/schemas/RelationshipRefusal"

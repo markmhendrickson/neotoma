@@ -723,7 +723,7 @@ describe("scoped source, file-URL and relationship reads", () => {
           { relationship_type: "REFERS_TO", source_index: 0, target_entity_id: missingId },
         ],
       }));
-      expect(replay.relationships_refused).toEqual(refused);
+      expect(replay.relationships_refused).toEqual([]);
       expect(replay.complete).toBe(false);
     });
 

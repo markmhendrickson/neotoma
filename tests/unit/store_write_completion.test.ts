@@ -1,73 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createHash } from "node:crypto";
 import { logger } from "../../src/utils/logger.js";
-import { stableSerialize } from "../../src/services/stable_serialize.js";
 
 const fromMock = vi.hoisted(() => vi.fn());
 vi.mock("../../src/db.js", () => ({ db: { from: fromMock } }));
 
 import {
   confirmStoreWriteComplete,
-  readStoreRelationshipRefusals,
   storeWriteCompletionResponseFields,
 } from "../../src/services/store_write_state.js";
-import { storeRelationshipResponseFields } from "../../src/services/store_relationships.js";
-
-describe("store relationship replay outcome", () => {
-  const relationships = [{ relationship_type: "REFERS_TO", source_index: 0, target_index: 1 }];
-
-  it("retains refusals in the existing completion marker", () => {
-    const refusal = {
-      relationship_index: 0,
-      relationship_type: "REFERS_TO",
-      code: "RELATIONSHIP_REFERENCE_UNRESOLVED",
-      reason: "Synthetic unresolved index",
-    };
-    const recorded = readStoreRelationshipRefusals(
-      {
-        store_write: {
-          state: "complete",
-          relationships_refused: [refusal],
-          relationships_request_hash: createHash("sha256")
-            .update(stableSerialize(relationships))
-            .digest("hex"),
-        },
-      },
-      relationships
-    );
-    expect(
-      storeRelationshipResponseFields(relationships, recorded ?? [], recorded !== undefined)
-    ).toEqual({ relationships_refused: [refusal], complete: false });
-  });
-
-  it("fails closed when an older completion marker has no outcome", () => {
-    const recorded = readStoreRelationshipRefusals(
-      { store_write: { state: "complete" } },
-      relationships
-    );
-    expect(
-      storeRelationshipResponseFields(relationships, recorded ?? [], recorded !== undefined)
-    ).toEqual({ relationships_refused: [], complete: false });
-  });
-
-  it("fails closed when the recorded request differs, even if its outcome was complete", () => {
-    const recorded = readStoreRelationshipRefusals(
-      {
-        store_write: {
-          state: "complete",
-          relationships_refused: [],
-          relationships_request_hash: createHash("sha256")
-            .update(stableSerialize([]))
-            .digest("hex"),
-        },
-      },
-      relationships
-    );
-    expect(
-      storeRelationshipResponseFields(relationships, recorded ?? [], recorded !== undefined)
-    ).toEqual({ relationships_refused: [], complete: false });
-  });
-});
 
 describe("storeWriteCompletionResponseFields", () => {
   it("is empty for a confirmed store", () => {

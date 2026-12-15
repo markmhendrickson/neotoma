@@ -132,13 +132,11 @@ Completion is recorded on the source row in `provenance.store_write`:
   relationship the write refuses (for example an endpoint or cycle rule) is
   reported in `relationships_refused` and is not retried on replay; the write
   is still marked complete.
-- When the request carried relationships, the marker also retains its
-  `relationships_refused` list and a hash of the ordered relationship request.
-  A same-key replay returns that list and the corresponding `complete` boolean
-  only when its relationship request matches the recorded hash. A different
-  list is not attempted on replay and reports `complete: false`. Older markers
-  without the request hash also report `complete: false` because their
-  relationship outcome cannot be bound to the replayed request.
+- A same-key replay served from the existing result does not attempt the
+  request's relationships. Whenever the replay request carries `relationships`,
+  its reply has `relationships_refused: []` and `complete: false`, even with
+  `commit: false`. This says no edges were attempted in this call; verify the
+  graph before claiming relationship completion.
 
 The marker lives in the existing `sources.provenance` JSON, so it needs no
 migration and no flag. Reverting the change leaves it as inert data and

@@ -7477,9 +7477,6 @@ export class NeotomaServer {
           }
         }
 
-        const recordedRefusals = (
-          await import("./services/store_write_state.js")
-        ).readStoreRelationshipRefusals(existingSource.provenance, relationships);
         return this.buildTextResponse({
           source_id: existingSource.id,
           entities:
@@ -7496,11 +7493,7 @@ export class NeotomaServer {
           unknown_fields: replayUnknownFieldNames,
           related_entities: relatedData.entities,
           related_relationships: relatedData.relationships,
-          ...storeRelationshipResponseFields(
-            relationships,
-            recordedRefusals ?? [],
-            recordedRefusals !== undefined
-          ),
+          ...storeRelationshipResponseFields(relationships, [], false),
         });
       }
     }
@@ -7650,12 +7643,7 @@ export class NeotomaServer {
       // a replay of this key knows the write finished (#2144).
       const { confirmStoreWriteComplete, storeWriteCompletionResponseFields } =
         await import("./services/store_write_state.js");
-      const storeWriteCompletion = await confirmStoreWriteComplete(
-        storageResult.sourceId,
-        userId,
-        relationships,
-        relationships === undefined ? undefined : interpretationRelationshipsRefused
-      );
+      const storeWriteCompletion = await confirmStoreWriteComplete(storageResult.sourceId, userId);
 
       return this.buildTextResponse({
         source_id: storageResult.sourceId,
@@ -8903,12 +8891,7 @@ export class NeotomaServer {
     // a replay of this key knows the write finished (#2144).
     const { confirmStoreWriteComplete, storeWriteCompletionResponseFields } =
       await import("./services/store_write_state.js");
-    const storeWriteCompletion = await confirmStoreWriteComplete(
-      storageResult.sourceId,
-      userId,
-      relationships,
-      relationships === undefined ? undefined : relationshipsRefused
-    );
+    const storeWriteCompletion = await confirmStoreWriteComplete(storageResult.sourceId, userId);
 
     return this.buildTextResponse({
       source_id: storageResult.sourceId,

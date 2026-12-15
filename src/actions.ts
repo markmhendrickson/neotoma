@@ -8858,10 +8858,6 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       deduplicated: true,
     }));
 
-    const recordedRefusals = (
-      await import("./services/store_write_state.js")
-    ).readStoreRelationshipRefusals(existingSource.provenance, relationships);
-
     // Idempotency replay: the source row already exists for
     // (user_id, idempotency_key) with identical content. No new observations
     // or entities were written. Callers distinguish this from a zero-commit
@@ -8874,11 +8870,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
       entities_created: 0,
       observations_created: existingEntities.length,
       entities: existingEntities,
-      ...storeRelationshipResponseFields(
-        relationships,
-        recordedRefusals ?? [],
-        recordedRefusals !== undefined
-      ),
+      ...storeRelationshipResponseFields(relationships, [], false),
     };
   }
 
@@ -9741,12 +9733,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
   let storeWriteCompletion: StoreWriteCompletion = { state: "complete" };
   if (commit && storageResult) {
     const { confirmStoreWriteComplete } = await import("./services/store_write_state.js");
-    storeWriteCompletion = await confirmStoreWriteComplete(
-      storageResult.sourceId,
-      userId,
-      relationships,
-      relationships === undefined ? undefined : relationshipsRefused
-    );
+    storeWriteCompletion = await confirmStoreWriteComplete(storageResult.sourceId, userId);
   }
 
   // R3: aggregate non-fatal resolver warnings across the batch so callers
