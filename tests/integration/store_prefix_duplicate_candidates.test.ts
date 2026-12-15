@@ -14,6 +14,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { NeotomaServer } from "../../src/server.js";
 import { db } from "../../src/db.js";
 import { cleanupEntityType } from "../helpers/cleanup_helpers.js";
+import { execAsync } from "../helpers/cli_local_target.js";
 
 const TEST_USER_ID = "00000000-0000-0000-0000-000000000099";
 
@@ -57,15 +58,22 @@ describe("store response: prefix_duplicate_candidates", () => {
       const storeAs = server as unknown as {
         store: (params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>;
       };
-      const urls = ["https://example.test/Dr/profile", "https://example.test/Mr/profile"];
+      const urls = [
+        "https://example.test/Dr/profile",
+        "https://example.test/Mr/profile",
+        "https://example.test/Ms/profile",
+      ];
       const ids: string[] = [];
 
       for (const [index, url] of urls.entries()) {
+        const input = index === 0
+          ? `${entityType.toUpperCase()}:${url}`
+          : index === 1 ? `${entityType}:${url}` : url;
         const result = await storeAs.store({
           user_id: TEST_USER_ID,
           idempotency_key: `url-name-${entityType}-${index}`,
           commit: true,
-          entities: [{ entity_type: entityType, name: url, schema_version: "1.0" }],
+          entities: [{ entity_type: entityType, name: input, schema_version: "1.0" }],
         });
         const response = JSON.parse(result.content[0].text) as StoreResponse;
         expect(response.error).toBeUndefined();
@@ -81,7 +89,57 @@ describe("store response: prefix_duplicate_candidates", () => {
         expect(stored?.canonical_name).toBe(`${entityType}:${url}`);
       }
 
-      expect(ids[0]).not.toBe(ids[1]);
+      expect(new Set(ids).size).toBe(urls.length);
+    }
+  );
+
+  it.each(["http", "cli"] as const)(
+    "%s store preserves distinct person and contact URL identities and stored names",
+    async (surface) => {
+      const apiBase = `http://127.0.0.1:${process.env.NEOTOMA_SESSION_DEV_PORT ?? "18099"}`;
+      for (const entityType of ["person", "contact"]) {
+        const ids: string[] = [];
+        for (const [index, token] of ["Dr", "Mr", "Ms"].entries()) {
+          const url = `https://example.test/${surface}/${entityType}/${token}/profile`;
+          const input = index === 0
+            ? `${entityType.toUpperCase()}:${url}`
+            : index === 1 ? `${entityType}:${url}` : url;
+          const payload = {
+            user_id: TEST_USER_ID,
+            idempotency_key: `url-name-${surface}-${entityType}-${index}`,
+            commit: true,
+            entities: [{ entity_type: entityType, name: input, schema_version: "1.0" }],
+          };
+          let response: StoreResponse;
+          if (surface === "http") {
+            const result = await fetch(`${apiBase}/store`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            expect(result.status).toBe(200);
+            response = (await result.json()) as StoreResponse;
+          } else {
+            const { stdout } = await execAsync(
+              `node dist/cli/index.js store --entities '${JSON.stringify(payload.entities)}' ` +
+                `--idempotency-key "${payload.idempotency_key}" --user-id "${TEST_USER_ID}" --json`
+            );
+            response = JSON.parse(stdout) as StoreResponse;
+          }
+          expect(response.error).toBeUndefined();
+          expect(response.entities).toHaveLength(1);
+          const entityId = response.entities![0].entity_id!;
+          ids.push(entityId);
+          const { data: stored, error } = await db
+            .from("entities")
+            .select("canonical_name")
+            .eq("id", entityId)
+            .single();
+          expect(error).toBeNull();
+          expect(stored?.canonical_name).toBe(`${entityType}:${url}`);
+        }
+        expect(new Set(ids).size).toBe(3);
+      }
     }
   );
 

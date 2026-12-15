@@ -106,13 +106,26 @@ describe("Entity Resolution Service", () => {
   });
 
   describe("normalizeEntityValue", () => {
-    it("keeps title-like tokens in URL contact identities", () => {
+    it("keeps URL tokens and canonicalizes bare and mixed-case type prefixes", () => {
       for (const entityType of ["person", "contact"]) {
-        const dr = `${entityType}:https://example.test/Dr/profile`;
-        const mr = `${entityType}:https://example.test/Mr/profile`;
-        expect(normalizeEntityValue(entityType, dr)).toBe(dr.toLowerCase());
-        expect(formatCanonicalNameForStorage(entityType, dr)).toBe(dr);
+        const dr = "https://example.test/Dr/profile";
+        const mr = "https://example.test/Mr/profile";
+        const mixedPrefix = `${entityType.toUpperCase()}:${dr}`;
+        for (const input of [dr, `${entityType}:${dr}`, mixedPrefix]) {
+          expect(normalizeEntityValue(entityType, input)).toBe(`${entityType}:${dr}`);
+          expect(formatCanonicalNameForStorage(entityType, input)).toBe(`${entityType}:${dr}`);
+          expect(generateEntityId(entityType, input)).toBe(generateEntityId(entityType, dr));
+        }
         expect(generateEntityId(entityType, dr)).not.toBe(generateEntityId(entityType, mr));
+        expect(generateEntityId(entityType, dr)).not.toBe(
+          generateEntityId(entityType, dr.replace("/Dr/", "/dr/"))
+        );
+        expect(deriveCanonicalNameFromFields(entityType, { name: mixedPrefix })).toBe(
+          `${entityType}:${dr}`
+        );
+        expect(
+          deriveCanonicalNameFromFields(entityType, { name: mixedPrefix }, { canonical_name_fields: ["name"] })
+        ).toBe(`${entityType}:${dr}`);
       }
     });
     describe("Company normalization", () => {
