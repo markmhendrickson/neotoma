@@ -89,7 +89,10 @@ export function buildToolDefinitions(
     },
     {
       name: "list_observations",
-      description: desc("list_observations", "List observations currently associated with a given entity"),
+      description: desc(
+        "list_observations",
+        "List observations currently associated with a given entity"
+      ),
       inputSchema: getOpenApiInputSchemaOrThrow("list_observations"),
     },
     {

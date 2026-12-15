@@ -39,11 +39,11 @@ Neotoma is the **state layer**: a deterministic, event-sourced, reducer-driven w
 
 Neotoma:
 
-- Stores observations and computes entity snapshots through deterministic reducers
+- Stores observations (immutable, append-only) and computes entity snapshots through deterministic reducers
 - Generates hash-based, content-addressed entity and event IDs
 - Exposes structured access through MCP, CLI, and OpenAPI surfaces
 - Emits substrate signals to registered consumers after every successful write (best-effort, fire-and-forget)
-- Enforces schema-first ingestion and field-level provenance
+- Enforces schema-first ingestion, full provenance, and immutability of recorded truth
 
 The state layer never:
 

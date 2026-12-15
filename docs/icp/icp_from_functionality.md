@@ -18,7 +18,7 @@ This document states who Neotoma is primarily for. It is derived only from a fir
 The functional audit covered:
 
 - The MCP server (about 60 tools) and the REST API (about 100 endpoints), over stdio, WebSocket, and HTTP transports.
-- The core data model: content-addressed sources and observations, deterministic entity resolution, reduced snapshots, typed relationships, and timeline events.
+- The core data model: immutable sources and observations, deterministic entity resolution, reduced snapshots, typed relationships, and timeline events.
 - The schema subsystem: schema inference, recommendation, auto-enhancement, and schema-agnostic per-type behavior.
 - Search: local semantic vector search (sqlite-vec) plus keyword and identifier resolution.
 - Auth and multi-agent control: local auth, MCP OAuth, hardware-attested agent auth (Apple Secure Enclave, TPM 2.0, WebAuthn/FIDO2, YubiKey, Windows TBS), agent grants, and capabilities.
@@ -45,14 +45,14 @@ Neotoma ships as an MCP server and REST API with drop-in hook packages (Claude C
 | Three export paths (bounded `MEMORY.md`, JSON snapshot with provenance, full Markdown mirror) | The user values portability and the ability to leave or inspect at any time |
 | Personal and work record types (contacts, tasks, transactions, decisions, events) plus skills for email, finances, conversations, calendar, contacts, and codebases | The user manages their own life and work data, not a single narrow vertical |
 | Agent attribution, grants, capabilities, and hardware attestation on every write | **Infrastructure, not a buyer signal (O3, 2026-09-16).** This machinery is what makes attribution and provenance answerable rather than asserted, so it is load-bearing for the guarantees above. It does not imply a distinct user who adopts Neotoma *for* it. |
-| Deterministic current state with field-level provenance in the Inspector | The user cares about correctness and being able to trace and trust what agents stored |
+| Deterministic, immutable, fully provenanced state with an Inspector audit trail | The user cares about correctness and being able to trace and trust what agents stored |
 
 ### Jobs to be done
 
 - Keep what agents learn from disappearing between sessions and tools.
 - Maintain one consistent version of each fact across every agent and host.
-- Correct a fact and verify the resulting current value and its provenance.
-- Inspect current entity state and provenance for agent writes.
+- Correct a fact once and have the correction hold everywhere, permanently and traceably.
+- Inspect, replay, and audit what any agent stored and why.
 - Control, per agent, what can be written and to which types.
 - Keep all of this on hardware the person owns, with a clean exit path.
 

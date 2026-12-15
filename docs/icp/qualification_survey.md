@@ -95,7 +95,7 @@ Survey to determine whether contacts match target ICPs and to collect contextual
 
 *(Open text)*
 
-### Q7a. If a tool computed deterministic current entity state from observations with field-level provenance, where would you first apply it?
+### Q7a. If a tool guaranteed deterministic state evolution (same inputs always produce the same state) with full replay from an append-only observation log, where would you first apply it?
 
 *(Single select)*
 
@@ -146,7 +146,7 @@ Survey to determine whether contacts match target ICPs and to collect contextual
 - Deterministic state: same inputs always produce the same entity state
 - Versioned history: every state change creates a new version, nothing silently lost
 - Schema validation: reject malformed data rather than silently accepting it
-- Timeline events: inspect dated events derived from source fields
+- Replayable timeline: reconstruct any past state from the observation log
 - Cross-agent shared state: multiple agents read/write to a consistent state substrate
 
 ---

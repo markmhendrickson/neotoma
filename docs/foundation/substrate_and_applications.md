@@ -8,7 +8,7 @@ It exists because a serious adopter — someone building a real product on Neoto
 
 ## The substrate is not the application's moat
 
-Neotoma's primitives — observations, deterministic reducers, content-derived identity, provenance, a typed memory graph — are patterns, not patents. They are meant to be adopted widely. An application's defensibility does **not** come from running on Neotoma, any more than a SaaS product's defensibility comes from running on Postgres. We say this plainly because it is the foundation of everything below: **if the substrate were the application's moat, depending on it would be a trap.** It is not, so it is not.
+Neotoma's primitives — append-only observations, deterministic reducers, content-derived identity, provenance, a typed memory graph — are patterns, not patents. They are meant to be adopted widely. An application's defensibility does **not** come from running on Neotoma, any more than a SaaS product's defensibility comes from running on Postgres. We say this plainly because it is the foundation of everything below: **if the substrate were the application's moat, depending on it would be a trap.** It is not, so it is not.
 
 An application built on Neotoma keeps its moat where moats actually live:
 
