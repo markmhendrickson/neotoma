@@ -14,7 +14,7 @@ An omitted field says less than an explicit value. For example, omitting a statu
 
 ## Corrections add evidence
 
-A correction creates another observation. The earlier observation remains inspectable, which lets a reader understand why the current value differs from the first recorded value. While its observation remains stored and associated with the entity, a correction stays authoritative on its field until a later correction replaces it, whatever the field's merge policy. A merge or split can move the observation, and maintenance can delete it. An ordinary write does not displace it. Among several corrections, the field's merge policy still applies, so `merge_array_by_key` combines them by key.
+A correction creates another observation. The earlier observation stays inspectable while it remains stored and associated with the entity, which lets a reader understand why the current value differs from the first recorded value. While its observation remains stored and associated with the entity, a correction stays authoritative on its field until a later correction replaces it, whatever the field's merge policy. A merge or split can move the observation, and maintenance can delete it. An ordinary write does not displace it. Among several corrections, the field's merge policy still applies, so `merge_array_by_key` combines them by key.
 
 Where a field holds no correction, its merge policy decides among ordinary writes. For a field whose policy is `last_write`, the later observed timestamp decides. For a field configured as `highest_priority`, the source priority and then defined tie breakers decide. Array merge policies have their own contribution rules. Read the policy for the entity type before predicting the winner.
 
