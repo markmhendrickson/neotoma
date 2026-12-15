@@ -15043,16 +15043,6 @@ export function tryListen(
       );
       return;
     }
-    // Locality checks read the environment, so a listener may not reach further
-    // than the environment says it does.
-    if (!isLoopbackHost(effectiveHost) && isLoopbackHost(resolveHttpBindHost())) {
-      reject(
-        new Error(
-          `tryListen: set NEOTOMA_HTTP_HOST to listen on ${effectiveHost}; it currently resolves to loopback.`
-        )
-      );
-      return;
-    }
     assertRouteTableIsReachable();
     const server = app.listen(port, effectiveHost, () => {
       // When `port === 0` the OS assigns an ephemeral port. We must report

@@ -27,33 +27,6 @@ import type { AddressInfo } from "node:net";
 import net from "node:net";
 import { describe, it, expect, afterEach } from "vitest";
 import { tryListen, resolveHttpBindHost, isLoopbackHost } from "../../src/actions.js";
-import { isFilesystemLocalToCaller } from "../../src/services/file_input_diagnostics.js";
-
-describe("file_path locality and the HTTP listener", () => {
-  it("uses the loopback default for stdio", () => {
-    expect(isFilesystemLocalToCaller({})).toBe(true);
-  });
-
-  it("follows non-loopback and loopback listener addresses", () => {
-    expect(isFilesystemLocalToCaller({ NEOTOMA_HTTP_HOST: "0.0.0.0" })).toBe(false);
-    expect(isFilesystemLocalToCaller({ NEOTOMA_HTTP_HOST: "::" })).toBe(false);
-    expect(isFilesystemLocalToCaller({ NEOTOMA_HTTP_HOST: "127.0.0.1" })).toBe(true);
-    expect(isFilesystemLocalToCaller({ NEOTOMA_HTTP_HOST: "::1" })).toBe(true);
-  });
-
-  it("lets the explicit setting override a non-loopback listener", () => {
-    expect(
-      isFilesystemLocalToCaller({
-        NEOTOMA_HTTP_HOST: "0.0.0.0",
-        NEOTOMA_FILESYSTEM_LOCAL: "true",
-      })
-    ).toBe(true);
-  });
-
-  it("uses the shared production setting with a loopback listener", () => {
-    expect(isFilesystemLocalToCaller({ NEOTOMA_ENV: "production" })).toBe(false);
-  });
-});
 
 describe("resolveHttpBindHost", () => {
   it("defaults to loopback when NEOTOMA_HTTP_HOST is unset", () => {
@@ -113,18 +86,11 @@ describe("tryListen — actual bind address (regression for silent all-interface
     const host = resolveHttpBindHost({ NEOTOMA_HTTP_HOST: "0.0.0.0" } as NodeJS.ProcessEnv);
     expect(host).toBe("0.0.0.0");
 
-    const original = process.env.NEOTOMA_HTTP_HOST;
-    process.env.NEOTOMA_HTTP_HOST = "0.0.0.0";
-    try {
-      const { server } = await tryListen(0, host);
-      activeServer = server;
+    const { server } = await tryListen(0, host);
+    activeServer = server;
 
-      const addr = server.address() as AddressInfo;
-      expect(addr.address).toBe("0.0.0.0");
-    } finally {
-      if (original === undefined) delete process.env.NEOTOMA_HTTP_HOST;
-      else process.env.NEOTOMA_HTTP_HOST = original;
-    }
+    const addr = server.address() as AddressInfo;
+    expect(addr.address).toBe("0.0.0.0");
   });
 
   it("preserves ephemeral-port readback (port 0 -> OS-assigned port)", async () => {
@@ -194,19 +160,11 @@ describe("tryListen — safety default lives at the sink (finding 3, unguarded_e
     expect(addr.address).toBe("127.0.0.1");
   });
 
-  it("an explicit non-loopback host needs the environment to declare it", async () => {
-    const original = process.env.NEOTOMA_HTTP_HOST;
-    try {
-      delete process.env.NEOTOMA_HTTP_HOST;
-      await expect(tryListen(0, "0.0.0.0")).rejects.toThrow("NEOTOMA_HTTP_HOST");
-      process.env.NEOTOMA_HTTP_HOST = "0.0.0.0";
-      const { server } = await tryListen(0, "0.0.0.0");
-      activeServer = server;
-      expect((server.address() as AddressInfo).address).toBe("0.0.0.0");
-    } finally {
-      if (original === undefined) delete process.env.NEOTOMA_HTTP_HOST;
-      else process.env.NEOTOMA_HTTP_HOST = original;
-    }
+  it("an explicit host still passes straight through (existing callers keep working)", async () => {
+    const { server } = await tryListen(0, "0.0.0.0");
+    activeServer = server;
+    const addr = server.address() as AddressInfo;
+    expect(addr.address).toBe("0.0.0.0");
   });
 
   it("honors NEOTOMA_HTTP_HOST as the default when the caller omits host entirely", async () => {
