@@ -8,8 +8,17 @@
  * store pipeline via POST /store (unstructured file path). Dry-run by default.
  */
 
+import { postStoreWithByteFallback } from "./store_file_fallback.js";
 import { stat } from "node:fs/promises";
 import type { NeotomaApiClient } from "../shared/api_client.js";
+
+/** MIME type sent when a transcript has to travel as bytes. */
+function transcriptMimeType(filePath: string): string {
+  if (filePath.endsWith(".jsonl")) return "application/x-ndjson";
+  if (filePath.endsWith(".json")) return "application/json";
+  if (filePath.endsWith(".md")) return "text/markdown";
+  return "application/octet-stream";
+}
 
 export interface TranscriptImportOptions {
   /** Limit discovery to a specific harness. Default: all detected harnesses. */
@@ -241,7 +250,11 @@ export async function runTranscriptImport(
           process.stderr.write(`  [warn] no session identity for ${filePath}: ${reason}\n`);
         }
 
-        const { error } = await (api as any).POST("/store", { body });
+        const { error } = await postStoreWithByteFallback(
+          (request) => (api as any).POST("/store", { body: request }),
+          body,
+          transcriptMimeType(filePath)
+        );
         if (error) {
           const msg =
             typeof error === "object" && error !== null && "message" in error

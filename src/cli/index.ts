@@ -34,6 +34,7 @@ import {
 import { WIN_SHELL, shellOnWin } from "../shared/spawn_platform.js";
 import { parseCliCorrectedValue } from "./parse_cli_corrected_value.js";
 import { parseSchemaFields } from "./parse_schema_fields.js";
+import { postStoreWithByteFallback } from "./store_file_fallback.js";
 import { getOpenApiOperationMapping } from "../shared/contract_mappings.js";
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
 import { getRecordDisplaySummary } from "../shared/record_display_summary.js";
@@ -15937,6 +15938,7 @@ program
   .option("--entities <json>", "Inline JSON array of entities (legacy structured store)")
   .option("--file <path>", "Path to JSON file containing entity array (legacy structured store)")
   .option("--file-path <path>", "Path to any file to store (unstructured pipeline)")
+  .option("--source-storage <mode>", "Source storage mode: inline or reference")
   .option("--file-content <content>", "Inline file content to store")
   .option("--user-id <id>", "User ID for the operation")
   .option(
@@ -16031,6 +16033,12 @@ program
     }
     const hasStructured = Array.isArray(entities) && (entities as unknown[]).length > 0;
     const hasUnstructured = Boolean(opts.filePath || opts.fileContent);
+    if (opts.sourceStorage && !["inline", "reference"].includes(opts.sourceStorage)) {
+      throw new Error("--source-storage must be inline or reference");
+    }
+    if (opts.sourceStorage && !opts.filePath) {
+      throw new Error("--source-storage requires --file-path");
+    }
 
     if (!hasStructured && !hasUnstructured) {
       throw new Error(
@@ -16051,6 +16059,7 @@ program
           file_path: resolvedPath,
           mime_type: inferMimeTypeForPath(resolvedPath),
           original_filename: originalFilename,
+          ...(opts.sourceStorage ? { source_storage: opts.sourceStorage } : {}),
         };
       } else {
         const fileBuffer = Buffer.from(opts.fileContent as string, "utf-8");
@@ -16118,16 +16127,19 @@ program
 
     const commit = !(opts.plan || opts.dryRun);
     const strict = Boolean(opts.strict);
-    const { data, error } = await api.POST("/store", {
-      body: {
-        ...structuredBody,
-        ...unstructuredBody,
-        user_id: opts.userId,
-        commit,
-        strict,
-      },
-    });
-    if (error) throw new Error(`Failed to store payload: ${JSON.stringify(error)}`);
+    const body = {
+      ...structuredBody,
+      ...unstructuredBody,
+      user_id: opts.userId,
+      commit,
+      strict,
+    };
+    const { data, error } = await postStoreWithByteFallback(
+      (request) => api.POST("/store", { body: request as any }),
+      body as Record<string, unknown>,
+      inferMimeTypeForPath(opts.filePath ?? "")
+    );
+    if (error) throw new Error(`Failed to store payload: ${formatRequestError(error)}`);
     const storeResult = data as Record<string, unknown> | null;
 
     // Defensive guard (v0.5.1+): in commit mode, a zero-create response that
@@ -16318,7 +16330,11 @@ program
       body.observation_source = normalizeObservationSourceFlag(opts.observationSource as string);
     }
 
-    const { data, error } = await api.POST("/store", { body: body as any });
+    const { data, error } = await postStoreWithByteFallback(
+      (request) => api.POST("/store", { body: request as any }),
+      body,
+      sourceMime
+    );
     if (error) throw new Error(`Failed to ingest payload: ${JSON.stringify(error)}`);
 
     const storeResult = (data ?? {}) as Record<string, unknown>;
@@ -16556,8 +16572,12 @@ program
         idempotency_key: opts.idempotencyKey,
       };
 
-      const { data, error } = await api.POST("/store", { body });
-      if (error) throw new Error("Failed to upload file");
+      const { data, error } = await postStoreWithByteFallback(
+        (request) => api.POST("/store", { body: request as any }),
+        body,
+        mimeType
+      );
+      if (error) throw new Error(`Failed to upload file: ${formatRequestError(error)}`);
       writeOutput(data, outputMode);
     }
   );

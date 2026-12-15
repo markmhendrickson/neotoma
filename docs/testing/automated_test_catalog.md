@@ -61,19 +61,19 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **920**
-- Backend and repo Vitest files: **866**
+- Total automated test files: **922**
+- Backend and repo Vitest files: **868**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 266 |
+| Vitest unit tests | 267 |
 | Vitest service tests | 69 |
 | Source-adjacent tests | 72 |
 | Vitest integration tests | 279 |
-| Vitest CLI tests | 99 |
+| Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
 | Vitest security tests | 28 |
 | Vitest subscription tests | 7 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (266):**
+**Files (267):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -359,6 +359,7 @@ flowchart TD
 - `tests/unit/static_bearer_gate_only_id.test.ts`
 - `tests/unit/store_alias_dispatch.test.ts`
 - `tests/unit/store_data_origin.test.ts`
+- `tests/unit/store_file_fallback.test.ts`
 - `tests/unit/store_path_write_indexes.test.ts`
 - `tests/unit/store_strict_and_consistency.test.ts`
 - `tests/unit/store_warning_rule.test.ts`
@@ -824,7 +825,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/cli`
 **Requirements:** Basic `.env`; some tests provision temp config homes automatically.
-**Files (99):**
+**Files (100):**
 - `tests/cli/api_client_offline_fallback.test.ts`
 - `tests/cli/backup_verify.test.ts`
 - `tests/cli/cli_aauth_bearer.test.ts`
@@ -876,6 +877,7 @@ flowchart TD
 - `tests/cli/cli_status_doctor_alias.test.ts`
 - `tests/cli/cli_store_commands.test.ts`
 - `tests/cli/cli_store_data_origin.test.ts`
+- `tests/cli/cli_store_file_path_retry.test.ts`
 - `tests/cli/cli_store_file_vs_entities_parity.test.ts`
 - `tests/cli/cli_store_observation_source.test.ts`
 - `tests/cli/cli_store_plan_mode_no_writes.test.ts`
