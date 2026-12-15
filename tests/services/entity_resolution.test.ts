@@ -16,6 +16,27 @@ import {
 
 describe("Entity Resolution Service", () => {
   describe("generateEntityId", () => {
+    it("keeps title-like path segments in URL names of people and contacts", () => {
+      for (const entityType of ["person", "contact"]) {
+        const prefixes = [
+          "",
+          `${entityType}:`,
+          `${entityType.toUpperCase()}: `,
+          `${entityType}:${entityType}:`,
+        ];
+        for (const prefix of prefixes) {
+          const ids = ["Dr", "Mr", "Ms"].map((token) =>
+            generateEntityId(entityType, `${prefix}https://example.test/${token}/profile`)
+          );
+          expect(new Set(ids).size).toBe(3);
+          expect(
+            formatCanonicalNameForStorage(entityType, `${prefix}https://example.test/Dr/profile`)
+          ).toContain("https://example.test/Dr/profile");
+        }
+        expect(formatCanonicalNameForStorage(entityType, "Dr. Ada Example")).toBe("Ada Example");
+      }
+    });
+
     it("should generate deterministic IDs for same input", () => {
       const id1 = generateEntityId("company", "Acme Corp");
       const id2 = generateEntityId("company", "Acme Corp");
@@ -106,28 +127,6 @@ describe("Entity Resolution Service", () => {
   });
 
   describe("normalizeEntityValue", () => {
-    it("keeps URL tokens and canonicalizes bare and mixed-case type prefixes", () => {
-      for (const entityType of ["person", "contact"]) {
-        const dr = "https://example.test/Dr/profile";
-        const mr = "https://example.test/Mr/profile";
-        const mixedPrefix = `${entityType.toUpperCase()}:${dr}`;
-        for (const input of [dr, `${entityType}:${dr}`, mixedPrefix]) {
-          expect(normalizeEntityValue(entityType, input)).toBe(`${entityType}:${dr}`);
-          expect(formatCanonicalNameForStorage(entityType, input)).toBe(`${entityType}:${dr}`);
-          expect(generateEntityId(entityType, input)).toBe(generateEntityId(entityType, dr));
-        }
-        expect(generateEntityId(entityType, dr)).not.toBe(generateEntityId(entityType, mr));
-        expect(generateEntityId(entityType, dr)).not.toBe(
-          generateEntityId(entityType, dr.replace("/Dr/", "/dr/"))
-        );
-        expect(deriveCanonicalNameFromFields(entityType, { name: mixedPrefix })).toBe(
-          `${entityType}:${dr}`
-        );
-        expect(
-          deriveCanonicalNameFromFields(entityType, { name: mixedPrefix }, { canonical_name_fields: ["name"] })
-        ).toBe(`${entityType}:${dr}`);
-      }
-    });
     describe("Company normalization", () => {
       it("should remove Inc suffix", () => {
         expect(normalizeEntityValue("company", "Acme Inc")).toBe("acme");

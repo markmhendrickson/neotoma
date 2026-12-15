@@ -317,14 +317,11 @@ export function entityIdTenantSalt(userId?: string | null): string | undefined {
   return enabled ? userId : undefined;
 }
 
-/** Return the single canonical URL identity, whether or not a type prefix was supplied. */
-function urlIdentityValue(entityType: string, raw: string): string | null {
-  const value = raw.trim();
-  const prefix = `${entityType.toLowerCase()}:`;
-  const fieldValue =
-    value.slice(0, prefix.length).toLowerCase() === prefix ? value.slice(prefix.length) : value;
-  return /^https?:\/\//i.test(fieldValue) ? `${entityType}:${fieldValue}` : null;
-}
+/**
+ * A person or contact value that is a URL, with or without type prefixes. Its
+ * path segments are locators, so ones such as `/Dr/` are not honorifics.
+ */
+const URL_NAME = /^(?:\s*(?:person|contact)\s*:)*\s*https?:\/\//i;
 
 /**
  * Normalize entity value for consistent resolution (entity ID hashing).
@@ -334,8 +331,6 @@ function urlIdentityValue(entityType: string, raw: string): string | null {
  * "ACME Corp, Inc.").
  */
 export function normalizeEntityValue(entityType: string, raw: string): string {
-  const urlIdentity = urlIdentityValue(entityType, raw);
-  if (urlIdentity !== null) return urlIdentity;
   let normalized = raw.trim().toLowerCase();
 
   // Email addresses: keep local-part and domain intact for hashing and identifier
@@ -364,7 +359,7 @@ export function normalizeEntityValue(entityType: string, raw: string): string {
       .trim();
   }
 
-  if (entityType === "person" || entityType === "contact") {
+  if ((entityType === "person" || entityType === "contact") && !URL_NAME.test(normalized)) {
     normalized = normalized.replace(/\b(mr|mrs|ms|dr|prof|sir|jr|sr|ii|iii|iv)\.?\b/gi, "").trim();
   }
 
@@ -381,12 +376,10 @@ export function normalizeEntityValue(entityType: string, raw: string): string {
  * Human-readable canonical name for persistence. Applies the same structural
  * rules as {@link normalizeEntityValue} (suffixes, honorifics, punctuation,
  * whitespace) but preserves letter casing. {@link generateEntityId} still
- * hashes {@link normalizeEntityValue} of this string. URL path casing remains
- * significant in both names and IDs.
+ * hashes {@link normalizeEntityValue} of this string, so IDs stay stable and
+ * case-insensitive.
  */
 export function formatCanonicalNameForStorage(entityType: string, raw: string): string {
-  const urlIdentity = urlIdentityValue(entityType, raw);
-  if (urlIdentity !== null) return urlIdentity;
   let s = raw.trim();
   const probe = s.toLowerCase();
   const isIdDerived = probe.startsWith("id:") || /^\w+:/.test(probe);
@@ -403,7 +396,7 @@ export function formatCanonicalNameForStorage(entityType: string, raw: string): 
       .trim();
   }
 
-  if (entityType === "person" || entityType === "contact") {
+  if ((entityType === "person" || entityType === "contact") && !URL_NAME.test(s)) {
     s = s.replace(/\b(mr|mrs|ms|dr|prof|sir|jr|sr|ii|iii|iv)\.?\b/gi, "").trim();
   }
 
@@ -448,12 +441,7 @@ function tryComposite(
     parts.push(String(value).trim());
   }
   if (parts.length === 0) return null;
-  // A lone URL value may already carry the type prefix; do not add a second one.
-  const urlIdentity = parts.length === 1 ? urlIdentityValue(entityType, parts[0]) : null;
-  return formatCanonicalNameForStorage(
-    entityType,
-    urlIdentity ?? `${entityType}:${parts.join("|")}`
-  );
+  return formatCanonicalNameForStorage(entityType, `${entityType}:${parts.join("|")}`);
 }
 
 function deriveCanonicalNameFromSchemaRules(
@@ -482,12 +470,9 @@ function deriveCanonicalNameFromSchemaRules(
     if (typeof rule === "string") {
       const v = fields[rule];
       if (v == null || String(v).trim() === "") continue;
-      const fieldValue = String(v).trim();
-      // Check the schema value before adding the type prefix: URL path tokens
-      // such as /Dr/ are locators, not person honorifics.
       const canonical = formatCanonicalNameForStorage(
         entityType,
-        urlIdentityValue(entityType, fieldValue) ?? `${entityType}:${fieldValue}`
+        `${entityType}:${String(v).trim()}`
       );
       return {
         canonicalName: canonical,
@@ -686,7 +671,7 @@ export function deriveCanonicalNameFromFieldsWithTrace(
   // verbatim — do not apply the heuristic normalizer that strips hyphens.
   // Any other path still goes through formatCanonicalNameForStorage.
   const canonicalName =
-    matchedRule === "name_key:canonical_name" && urlIdentityValue(entityType, resolvedRaw) === null
+    matchedRule === "name_key:canonical_name"
       ? resolvedRaw.trim()
       : formatCanonicalNameForStorage(entityType, resolvedRaw);
 

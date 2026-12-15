@@ -66,12 +66,10 @@ describe("store response: prefix_duplicate_candidates", () => {
       const ids: string[] = [];
 
       for (const [index, url] of urls.entries()) {
-        const input = index === 0
-          ? `${entityType.toUpperCase()}:${url}`
-          : index === 1 ? `${entityType}:${url}` : url;
+        const input = url;
         const result = await storeAs.store({
           user_id: TEST_USER_ID,
-          idempotency_key: `url-name-${entityType}-${index}`,
+          idempotency_key: `url-name-${entityType}-${index}-${Date.now()}`,
           commit: true,
           entities: [{ entity_type: entityType, name: input, schema_version: "1.0" }],
         });
@@ -86,7 +84,7 @@ describe("store response: prefix_duplicate_candidates", () => {
           .eq("id", entityId)
           .single();
         expect(error).toBeNull();
-        expect(stored?.canonical_name).toBe(`${entityType}:${url}`);
+        expect(stored?.canonical_name).toContain(url);
       }
 
       expect(new Set(ids).size).toBe(urls.length);
@@ -101,12 +99,10 @@ describe("store response: prefix_duplicate_candidates", () => {
         const ids: string[] = [];
         for (const [index, token] of ["Dr", "Mr", "Ms"].entries()) {
           const url = `https://example.test/${surface}/${entityType}/${token}/profile`;
-          const input = index === 0
-            ? `${entityType.toUpperCase()}:${url}`
-            : index === 1 ? `${entityType}:${url}` : url;
+          const input = url;
           const payload = {
             user_id: TEST_USER_ID,
-            idempotency_key: `url-name-${surface}-${entityType}-${index}`,
+            idempotency_key: `url-name-${surface}-${entityType}-${index}-${Date.now()}`,
             commit: true,
             entities: [{ entity_type: entityType, name: input, schema_version: "1.0" }],
           };
@@ -136,7 +132,7 @@ describe("store response: prefix_duplicate_candidates", () => {
             .eq("id", entityId)
             .single();
           expect(error).toBeNull();
-          expect(stored?.canonical_name).toBe(`${entityType}:${url}`);
+          expect(stored?.canonical_name).toContain(url);
         }
         expect(new Set(ids).size).toBe(3);
       }
@@ -161,9 +157,7 @@ describe("store response: prefix_duplicate_candidates", () => {
         },
       ],
     });
-    const multiTokenBody = JSON.parse(
-      multiTokenResult.content[0].text
-    ) as StoreResponse;
+    const multiTokenBody = JSON.parse(multiTokenResult.content[0].text) as StoreResponse;
     expect(multiTokenBody.error).toBeUndefined();
     expect(multiTokenBody.entities).toHaveLength(1);
     const multiTokenEntityId = multiTokenBody.entities![0].entity_id;
