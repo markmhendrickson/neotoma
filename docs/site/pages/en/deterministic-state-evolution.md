@@ -37,7 +37,7 @@ neotoma entities search --query "Ana Rivera" --entity-type contact
 Late-arriving observations are folded in deterministically. If the merge rule prefers stronger
 provenance or recency, it behaves identically on replay, which is required for
 <MdxI18nLink to="/reproducible-state-reconstruction" className="text-foreground underline hover:text-foreground">
-  reproducible state reconstruction
+  current entity state
 </MdxI18nLink>
 .
 
@@ -62,7 +62,7 @@ See
 </MdxI18nLink>
 ,
 <MdxI18nLink to="/replayable-timeline" className="text-foreground underline hover:text-foreground">
-  replayable timeline
+  timeline events
 </MdxI18nLink>
 , and
 <MdxI18nLink to="/architecture" className="text-foreground underline hover:text-foreground">

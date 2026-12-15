@@ -32,6 +32,6 @@ Inspectability depends on
 </MdxI18nLink>
 , and
 <MdxI18nLink to="/replayable-timeline" className="text-foreground underline hover:text-foreground">
-  replayable timeline
+  timeline events
 </MdxI18nLink>
 .

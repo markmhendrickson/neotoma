@@ -458,7 +458,7 @@ Load `docs/architecture/architectural_decisions.md` when:
 ### Architectural Principles
 - **Determinism:** Same input → same output, always
 - **Bounded convergence:** Agent-layer nondeterminism converges toward consistent entity graphs (see [`docs/architecture/bounded_convergence.md`](bounded_convergence.md))
-- **Immutability:** Truth never changes after storage
+- **Observation-based state:** Entity state is computed from observations
 - **[Provenance](../vocabulary/canonical_terms.md#provenance):** Every output traces to source
 - **[Entity Schema](../vocabulary/canonical_terms.md#entity-schema)-first:** All [extraction](../vocabulary/canonical_terms.md#extraction) derives from [entity schemas](../vocabulary/canonical_terms.md#entity-schema)
 - **[Entity](../vocabulary/canonical_terms.md#entity)-centric:** [Entities](../vocabulary/canonical_terms.md#entity) are primary unit of truth

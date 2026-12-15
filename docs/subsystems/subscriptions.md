@@ -31,7 +31,7 @@ All deliveries are bounded: subscriptions enforce per-user limits, webhook endpo
 
 ## Invariants
 
-1. **Subscriptions are entities.** Each subscription is a row in the `subscription` entity type (canonical_name_field: `subscription_id`). Updates flow through `correct` so history is preserved.
+1. **Subscriptions are entities.** Each subscription is a row in the `subscription` entity type (canonical_name_field: `subscription_id`). Updates flow through `correct`, which adds a new correction observation.
 2. **Filters are required.** A subscription with no `entity_types`, `entity_ids`, or `event_types` is rejected — there is no firehose mode.
 3. **Per-user cap.** `NEOTOMA_MAX_SUBSCRIPTIONS_PER_USER` (default 50) bounds active subscriptions per user.
 4. **HTTPS in production.** Webhook URLs MUST be HTTPS unless the host is `localhost` / `127.0.0.1`. The check is performed by `isWebhookUrlAllowed` and gates both initial registration and queued delivery.

@@ -1,6 +1,6 @@
 # Procurement & sourcing
 
-Procurement decisions involve multiple competing bids, internal approvals, and supplier evaluations that are difficult to reconstruct after the fact — yet auditors, regulators, and internal stakeholders regularly need to understand why a particular supplier was selected. Neotoma provides a full audit trail for bids, approvals, and supplier decisions by versioning every step of the procurement process as immutable observations with provenance. This enables procurement teams and AI agents to reconstruct the competitive landscape, approval chain, and evaluation criteria as recorded by any supplier selection.
+Procurement decisions involve competing bids, approvals, and supplier evaluations. Neotoma stores structured bids, approvals, and supplier decisions with provenance for current values, helping teams inspect the evidence used in a selection.
 
 ## Entity examples
 

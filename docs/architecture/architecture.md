@@ -234,7 +234,7 @@ Load it before a structural or cross-module change, when adding an MCP tool or R
 1. Writes reach snapshots only through observations and the reducer; no code path edits a snapshot directly.
 2. Reducers stay deterministic: the same observations and merge policies produce the same snapshot.
 3. Every snapshot field names the observation that set it.
-4. A correction adds an observation; it never edits an earlier one.
+4. A correction is added as a new observation; it doesn't overwrite the earlier one.
 5. User-scoped reads and writes filter on the authenticated `user_id`.
 6. Neotoma emits signals about completed writes; it does not act on them.
 7. Statements in this document describe shipped behaviour; anything planned goes in an issue or a plan, not here.

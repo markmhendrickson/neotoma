@@ -109,7 +109,7 @@ Applies to `neotoma@0.33.0`. Every entry has a tracking issue.
 
 **What you will observe.** `neotoma entities export` writes each entity's current fields. `neotoma snapshots export` adds a per-field provenance map (field to the observation ID that set it) and attribution summaries. The Markdown mirror writes entities, relationships, sources, and timeline days. None of them writes the observations themselves, so an export does not carry observation history, and importing it into an empty instance with `neotoma entities import` gives each entity one new observation. Earlier values and per-entity as-of reads do not survive the round trip.
 
-**Workaround.** To move or back up a record with its history, copy the data directory (the SQLite database and the source files) rather than exporting. One entity's full history can be read with `list_observations` or `GET /entities/{id}/observations`.
+**Workaround.** To copy the current stored data, copy the data directory (the SQLite database and the source files) rather than exporting. The current observations associated with an entity can be read with `list_observations` or `GET /entities/{id}/observations`.
 
 **Tracking.** [#2250](https://github.com/markmhendrickson/neotoma/issues/2250)
 

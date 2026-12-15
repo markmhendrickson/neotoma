@@ -5809,8 +5809,7 @@ paths:
                   description: |
                     ISO 8601 timestamp. Return only observations whose
                     observed_at is greater than or equal to this value.
-                    (Observations are immutable, so updated_since and
-                    created_since both filter observed_at.)
+                    Both updated_since and created_since filter observed_at.
                 created_since:
                   type: string
                   description: |
@@ -7108,7 +7107,7 @@ paths:
                 at:
                   type: string
                   description: >-
-                    Observation-time cutoff (ISO 8601). Reconstructs the snapshot from
+                    Observation-time cutoff (ISO 8601). Computes the snapshot from
                     observations whose `observed_at` ≤ this timestamp. Public `store`
                     and `correct` stamp `observed_at` with the server clock at write
                     time; callers cannot set it. For ordinary writes `at` therefore
@@ -7120,7 +7119,7 @@ paths:
                 at_ingested:
                   type: string
                   description: >-
-                    Ingestion-time cutoff (ISO 8601). Reconstructs the snapshot from
+                    Ingestion-time cutoff (ISO 8601). Computes the snapshot from
                     observations whose `created_at` (row-insertion time) ≤ this
                     timestamp. Public `store` and `correct` assign both timestamps
                     during the write, but they are not guaranteed to be identical:

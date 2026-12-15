@@ -14,7 +14,7 @@ resolution. In production this causes unpredictable agent behavior.
 ## Before vs after
 
 Before: both "office is in New York" and "office is in London" remain active with no canonical winner.
-After: merge rules choose one canonical value and preserve conflicting history for audit.
+After: merge rules choose one canonical value and compute current state from observations.
 
 ```bash
 # Store two conflicting facts
