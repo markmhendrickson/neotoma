@@ -154,13 +154,23 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
         delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
         const refusedKey = `listener-refused-${scenario.surface}-${scenario.shape}-${Date.now()}`;
         if (scenario.surface === "mcp") {
-          await expect(send(refusedKey)).rejects.toThrow("ERR_FILE_PATH_IS_SERVER_LOCAL");
+          await expect(send(refusedKey)).rejects.toMatchObject({
+            data: {
+              code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
+              hint: expect.stringContaining('source_storage "inline"'),
+            },
+          });
         } else {
           const response = (await send(refusedKey)) as Response;
           expect(response.status).toBe(400);
-          const error = (await response.json()) as { error_code: string; message: string };
+          const error = (await response.json()) as {
+            error_code: string;
+            message: string;
+            details: { hint: string };
+          };
           expect(error.error_code).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
           expect(error.message).toContain("file_content");
+          expect(error.details.hint).toContain('source_storage "inline"');
         }
         const { data: refusedSources, error: refusedSourcesError } = await db
           .from("sources")

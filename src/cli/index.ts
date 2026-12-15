@@ -15937,6 +15937,7 @@ program
   .option("--entities <json>", "Inline JSON array of entities (legacy structured store)")
   .option("--file <path>", "Path to JSON file containing entity array (legacy structured store)")
   .option("--file-path <path>", "Path to any file to store (unstructured pipeline)")
+  .option("--source-storage <mode>", "Source storage mode: inline or reference")
   .option("--file-content <content>", "Inline file content to store")
   .option("--user-id <id>", "User ID for the operation")
   .option(
@@ -16031,6 +16032,12 @@ program
     }
     const hasStructured = Array.isArray(entities) && (entities as unknown[]).length > 0;
     const hasUnstructured = Boolean(opts.filePath || opts.fileContent);
+    if (opts.sourceStorage && !["inline", "reference"].includes(opts.sourceStorage)) {
+      throw new Error("--source-storage must be inline or reference");
+    }
+    if (opts.sourceStorage && !opts.filePath) {
+      throw new Error("--source-storage requires --file-path");
+    }
 
     if (!hasStructured && !hasUnstructured) {
       throw new Error(
@@ -16051,6 +16058,7 @@ program
           file_path: resolvedPath,
           mime_type: inferMimeTypeForPath(resolvedPath),
           original_filename: originalFilename,
+          ...(opts.sourceStorage ? { source_storage: opts.sourceStorage } : {}),
         };
       } else {
         const fileBuffer = Buffer.from(opts.fileContent as string, "utf-8");
@@ -16118,16 +16126,32 @@ program
 
     const commit = !(opts.plan || opts.dryRun);
     const strict = Boolean(opts.strict);
-    const { data, error } = await api.POST("/store", {
-      body: {
-        ...structuredBody,
-        ...unstructuredBody,
-        user_id: opts.userId,
-        commit,
-        strict,
-      },
-    });
-    if (error) throw new Error(`Failed to store payload: ${JSON.stringify(error)}`);
+    const body = {
+      ...structuredBody,
+      ...unstructuredBody,
+      user_id: opts.userId,
+      commit,
+      strict,
+    };
+    let { data, error } = await api.POST("/store", { body });
+    if (errorCodeOf(error) === "ERR_FILE_PATH_IS_SERVER_LOCAL" && opts.filePath) {
+      if (opts.sourceStorage === "reference") {
+        throw new Error(`Failed to store payload: ${formatRequestError(error)}`);
+      }
+      const fileBytes = await fs.readFile(unstructuredBody.file_path as string);
+      const maxUploadBytes = Math.floor(10 * 1024 * 1024 * 0.72);
+      if (fileBytes.length > maxUploadBytes) {
+        throw new Error(`Failed to store payload: ${formatRequestError(error)}`);
+      }
+      const retryBody = {
+        ...body,
+        file_content: fileBytes.toString("base64"),
+        source_storage: "inline" as const,
+      };
+      delete (retryBody as Record<string, unknown>).file_path;
+      ({ data, error } = await api.POST("/store", { body: retryBody }));
+    }
+    if (error) throw new Error(`Failed to store payload: ${formatRequestError(error)}`);
     const storeResult = data as Record<string, unknown> | null;
 
     // Defensive guard (v0.5.1+): in commit mode, a zero-create response that

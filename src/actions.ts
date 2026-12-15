@@ -10379,6 +10379,13 @@ async function handleStorePost(
 
   try {
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
+    if (parsed.data.file_path && !isFilesystemLocalToCaller()) {
+      const error = buildFilePathServerLocalError(parsed.data.file_path);
+      return sendError(res, 400, error.code, error.message, {
+        ...error.details,
+        hint: error.hint,
+      });
+    }
     const { assertConditionalStoreRequest } = await import("./services/store_condition_request.js");
     assertConditionalStoreRequest(parsed.data);
     const hasEntities = Boolean(parsed.data.entities?.length);
@@ -10439,7 +10446,10 @@ async function handleStorePost(
         // path. Both transports now fail identically (#2325).
         if (!isFilesystemLocalToCaller()) {
           const serverLocal = buildFilePathServerLocalError(parsed.data.file_path as string);
-          sendError(res, 400, serverLocal.code, serverLocal.message, serverLocal.details);
+          sendError(res, 400, serverLocal.code, serverLocal.message, {
+            ...serverLocal.details,
+            hint: serverLocal.hint,
+          });
           return null;
         }
 
@@ -10584,7 +10594,10 @@ async function handleStorePost(
     // non-base64 `file_content` look like a server outage (#2325).
     if (error instanceof FileInputError) {
       logWarn("FileInputError:store", req, { code: error.code });
-      return sendError(res, 400, error.code, error.message, error.details);
+      return sendError(res, 400, error.code, error.message, {
+        ...error.details,
+        ...(error.hint ? { hint: error.hint } : {}),
+      });
     }
     const errCode =
       error && typeof error === "object" ? (error as { code?: string }).code : undefined;

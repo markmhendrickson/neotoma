@@ -45,12 +45,14 @@ export const ERR_FILE_CONTENT_NOT_BASE64 = "ERR_FILE_CONTENT_NOT_BASE64";
 export class FileInputError extends Error {
   public readonly code: string;
   public readonly details: Record<string, unknown>;
+  public readonly hint: string | undefined;
 
-  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
+  constructor(code: string, message: string, details: Record<string, unknown> = {}, hint?: string) {
     super(message);
     this.name = "FileInputError";
     this.code = code;
     this.details = details;
+    this.hint = hint;
   }
 }
 
@@ -76,8 +78,8 @@ export class FileInputError extends Error {
  */
 export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv()): boolean {
   const explicit = env.NEOTOMA_FILESYSTEM_LOCAL;
-  if (explicit !== undefined && explicit !== "") {
-    return !/^(0|false|no|off)$/i.test(explicit.trim());
+  if (explicit?.trim()) {
+    return /^(true|1|yes|on)$/i.test(explicit.trim());
   }
 
   if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_HTTP_HOST", env))) return false;
@@ -118,7 +120,8 @@ export function buildFilePathServerLocalError(filePath: string): FileInputError 
       `(${filePath}). Upload the bytes instead: POST /sources/upload (multipart/form-data), ` +
       `then pass the returned source_id to store() — or, for small files, inline them with ` +
       `file_content (base64) + mime_type.`,
-    { file_path: filePath }
+    { file_path: filePath },
+    'Send the file as file_content (base64) with mime_type and source_storage "inline", using the MCP store tool or POST /store.'
   );
 }
 
