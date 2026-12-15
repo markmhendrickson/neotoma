@@ -301,11 +301,11 @@ describe("connection guide contract", () => {
     }
     expect(
       readFileSync(join(root, "docs/guides/connections/claude-desktop.md"), "utf-8")
-    ).toContain("--install-scope user");
+    ).toContain("neotoma setup --tool claude-desktop");
     expect(CONNECTIONS.find((connection) => connection.id === "openclaw")?.kind).toBe("plugin");
     expect(setupCommandFor("openclaw")).toBeUndefined();
     expect(setupCommandFor("claude-desktop")).toBe(
-      "neotoma setup --tool claude-desktop --install-scope user"
+      "neotoma setup --tool claude-desktop"
     );
     expect(setupCommandFor("windsurf")).toBeUndefined();
   });

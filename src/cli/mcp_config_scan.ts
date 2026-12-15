@@ -2020,6 +2020,7 @@ export async function offerInstall(
   // merely because that client's file happens to be the only one already present.
   if (options?.harness === "codex" || options?.harness === "claude-desktop") {
     const scope = options.autoInstallScope ?? "project";
+    await ensureAAuthKeysForSignedTransport(selectedTransport, silent);
     const targets =
       options.harness === "codex"
         ? [
@@ -2051,10 +2052,13 @@ export async function offerInstall(
         await syncCodexUserConfig(installRoot, sessionPorts, selectedTransport, target);
         updatedPaths.push(target);
         written.push(
-          ...Object.keys(neotomaServerEntriesForTransport(installRoot, sessionPorts, selectedTransport))
+          ...Object.keys(
+            neotomaServerEntriesForTransport(installRoot, sessionPorts, selectedTransport)
+          )
             .filter(
               (server_key) =>
-                hasManagedBlock || options.rewriteExistingNeotoma ||
+                hasManagedBlock ||
+                options.rewriteExistingNeotoma ||
                 (server_key === "neotoma" ? !status.hasProd : !status.hasDev)
             )
             .map((server_key) => ({ server_key, transport: selectedTransport }))

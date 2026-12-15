@@ -133,11 +133,11 @@ export const CONNECTIONS: readonly Connection[] = [
     transport: "local stdio; remote connector configured in host",
     prerequisites:
       "Install and initialize Neotoma on the host machine; the local stdio binary must be on PATH.",
-    instruction: "neotoma setup --tool claude-desktop --install-scope user",
-    command: "neotoma setup --tool claude-desktop --install-scope user",
+    instruction: "neotoma setup --tool claude-desktop",
+    command: "neotoma setup --tool claude-desktop",
     verification:
       "Inspect claude_desktop_config.json and call retrieve_entities on a known entity.",
-    caveat: "Project scope may target Cursor config; use explicit user scope.",
+    caveat: "Signed HTTP presets create a local signing keypair when one is missing.",
     evidence: {
       releasePin: RELEASE_PIN,
       mainPin: MAIN_PIN,

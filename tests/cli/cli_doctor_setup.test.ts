@@ -6,7 +6,7 @@
  * exec the bundled CLI because these commands land before a release.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -216,6 +216,29 @@ describe("setup MCP target paths", () => {
     await fs.rm(cwd, { recursive: true, force: true });
     await fs.rm(home, { recursive: true, force: true });
   });
+
+  it.each(["codex", "claude-desktop"] as const)(
+    "creates a signing keypair when installing signed MCP preset for %s",
+    async (harness) => {
+      vi.resetModules();
+      const { offerInstall: install } = await import("../../src/cli/mcp_config_scan.ts");
+      const result = await install([], process.cwd(), {
+        cwd,
+        harness,
+        autoInstallScope: "project",
+        autoInstallEnv: "both",
+        mcpTransport: "a",
+        assumeYes: true,
+        silent: true,
+      });
+      expect(result.installed).toBe(true);
+      const keyDir = path.join(home, ".neotoma", "aauth");
+      const privateKey = JSON.parse(await fs.readFile(path.join(keyDir, "private.jwk"), "utf8"));
+      const publicKey = JSON.parse(await fs.readFile(path.join(keyDir, "public.jwk"), "utf8"));
+      expect(privateKey.kid).toBeTruthy();
+      expect(publicKey.kid).toBe(privateKey.kid);
+    }
+  );
 
   it.each(["project", "user", "both"] as const)(
     "writes Codex config in %s scope without creating Cursor config",
