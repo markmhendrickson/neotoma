@@ -98,7 +98,7 @@ describe("MCP store — source_storage:'reference' (agent-observable surface)", 
       })
     ).rejects.toMatchObject({
       code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
-      hint: expect.stringContaining("source_id"),
+      hint: expect.stringContaining("file_content"),
     });
     const { data: sources, error } = await db
       .from("sources")
@@ -137,7 +137,7 @@ describe("MCP store — source_storage:'reference' (agent-observable surface)", 
       code: -32602,
       data: {
         code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
-        hint: expect.stringContaining("source_id"),
+        hint: expect.stringContaining("file_content"),
       },
     });
   });

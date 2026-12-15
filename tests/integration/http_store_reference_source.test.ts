@@ -72,7 +72,7 @@ describe("POST /store — source_storage:'reference' (#1826 REST path)", () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
       error_code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
-      details: { hint: expect.stringContaining("source_id") },
+      details: { hint: expect.stringContaining("file_content") },
     });
   });
 

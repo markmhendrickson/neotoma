@@ -1,0 +1,5 @@
+{
+  "file_path": "package.json",
+  "idempotency_key": "legacy-overflow-file-path-remote",
+  "intake": { "mode": "overflow", "reason": "example" }
+}

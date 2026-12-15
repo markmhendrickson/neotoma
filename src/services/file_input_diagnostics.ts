@@ -1,4 +1,6 @@
 import { runtimeEnv } from "../config_embedded.js";
+import { isProductionEnvironment } from "../shared/environment.js";
+
 // File-input diagnostics for `store()` / `parse_file()` (#2325)
 //
 // `file_path` is resolved on the *server's* filesystem, never the caller's.
@@ -69,12 +71,10 @@ export class FileInputError extends Error {
  *      wants the honest error locally sets `false`.
  *   2. Otherwise: local when the process is *not* serving as a deployed
  *      instance. `NEOTOMA_BASE_URL` pointing at a non-loopback host, or
- *      `NODE_ENV=production`, both mean callers reach this server over a
- *      network and their `file_path` is meaningless here.
+ *      the shared production-environment determination both make `file_path`
+ *      remote from the caller.
  *
- * When in doubt this returns `true` (assume local). A false "remote" verdict
- * would reject a `file_path` that would have worked, which is worse than
- * continuing to attempt a read that then fails on its own merits.
+ * With no locality signal, this returns `true`.
  */
 export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv()): boolean {
   const explicit = env.NEOTOMA_FILESYSTEM_LOCAL;
@@ -98,7 +98,7 @@ export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv())
     }
   }
 
-  if (env.NODE_ENV === "production") return false;
+  if (isProductionEnvironment(env)) return false;
 
   return true;
 }

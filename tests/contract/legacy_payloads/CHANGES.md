@@ -4,6 +4,10 @@ One entry per payload whose declared `outcome` changed in a release. The release
 
 Format: one bullet per flip, keyed by the Neotoma version that introduced the new outcome. Name the fixture path and the before/after state.
 
+## v0.33.1
+
+- `v0.33.x/store_overflow_file_path_remote` records consistent `file_path` handling for overflow intake on a remote instance: `ERR_FILE_PATH_IS_SERVER_LOCAL` with a structured `file_content` hint.
+
 ## v0.33.0
 
 - No payload fixture flips: the new outcome needs a guest token, so `tests/security/guest_current_view_only.test.ts` and `tests/security/guest_entity_list_reads.test.ts` exercise it instead of the unauthenticated replay runner. `GET /entities/:id/observations` and `GET /entities/:id/relationships` now refuse every guest principal with `403 GUEST_TOKEN_SCOPE`; previously a guest whose link covered the record could read them when the type's access mode allowed it. A guest reads the record through `GET /entities/:id` or `GET /entities/:id/html`. The refusal carries no structured hint yet. Named in the v0.33.0 supplement's **Breaking changes** section.
