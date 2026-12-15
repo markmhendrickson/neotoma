@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { clearAuthToken, getRefreshToken, setAuthSession } from "../api/client";
+import { getRefreshToken, setAuthSession, setAuthToken } from "../api/client";
 import SettingsPage from "./settings";
 
 vi.mock("@/hooks/use_infra", () => ({
@@ -48,14 +48,25 @@ vi.stubGlobal("localStorage", {
 describe("Settings sign-out availability", () => {
   beforeEach(() => values.clear());
 
-  it("keeps Sign out reachable with a server session and no local tokens", () => {
+  it("offers Sign out for an Inspector OAuth session instead of Sign in", () => {
     setAuthSession({ access_token: "access", refresh_token: "refresh" });
-    clearAuthToken();
-    expect(getRefreshToken()).toBeNull();
+    expect(getRefreshToken()).toBe("refresh");
 
     const html = renderToStaticMarkup(createElement(SettingsPage));
-    expect(html).toContain("test-user");
     expect(html).toContain("Sign out");
+    expect(html).not.toContain("Sign in");
+  });
+
+  it("offers Sign in without an OAuth session even when a manual token exists", () => {
+    setAuthToken("manual");
+    const html = renderToStaticMarkup(createElement(SettingsPage));
     expect(html).toContain("Sign in");
+    expect(html).not.toContain("Sign out");
+  });
+
+  it("does not offer Sign out when no session exists", () => {
+    const html = renderToStaticMarkup(createElement(SettingsPage));
+    expect(html).toContain("Sign in");
+    expect(html).not.toContain("Sign out");
   });
 });

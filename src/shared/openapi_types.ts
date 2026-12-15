@@ -424,8 +424,8 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * End the OAuth key-session and clear its cookie
-     * @description Revokes the caller's OAuth key-session (set by key-auth or Google sign-in) on the server and clears the neotoma_oauth_key_session cookie. Idempotent: a request with no session, or an already-ended one, still receives the cleared cookie and the same response.
+     * End the OAuth session and clear its cookie
+     * @description Revokes the caller's OAuth connection when its bearer token is supplied, ends the caller's key-session, and clears the neotoma_oauth_key_session cookie. A request without a bearer token still ends the key-session.
      */
     post: operations["mcpOAuthSignOut"];
     delete?: never;
@@ -6082,7 +6082,10 @@ export interface operations {
   mcpOAuthSignOut: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Bearer access token for the OAuth connection to revoke */
+        Authorization?: string;
+      };
       path?: never;
       cookie?: never;
     };
@@ -6095,6 +6098,24 @@ export interface operations {
         };
         content: {
           "text/html": string;
+        };
+      };
+      /** @description Invalid OAuth access token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description OAuth connection could not be revoked */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

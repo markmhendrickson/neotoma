@@ -8,6 +8,7 @@ import {
   setApiUrl,
   clearApiUrl,
   getAuthToken,
+  getRefreshToken,
   setAuthToken,
   clearAuthToken,
   signOutKeySession,
@@ -108,6 +109,7 @@ export default function SettingsPage() {
   const savedApiUrl = getSavedApiUrl();
   const [apiUrl, setApiUrlLocal] = useState(savedApiUrl || "");
   const [token, setTokenLocal] = useState(getAuthToken() || "");
+  const [hasOAuthSession, setHasOAuthSession] = useState(Boolean(getRefreshToken()));
   const activeSandboxSession = readStoredSandboxSession();
   const [showAdvanced, setShowAdvanced] = useState(activeSandboxSession === null);
   const [signingIn, setSigningIn] = useState(false);
@@ -130,8 +132,10 @@ export default function SettingsPage() {
     }
     if (token) {
       setAuthToken(token);
+      setHasOAuthSession(false);
     } else {
       clearAuthToken();
+      setHasOAuthSession(false);
     }
     qc.invalidateQueries();
     toast.success(apiUrl.trim() ? "Connection override saved" : "Using default connection");
@@ -157,8 +161,10 @@ export default function SettingsPage() {
   async function handleSignOut() {
     setSigningOut(true);
     try {
+      const signedOutToken = getAuthToken();
       await signOutKeySession();
-      setTokenLocal("");
+      setHasOAuthSession(false);
+      setTokenLocal((current) => (current === signedOutToken ? "" : current));
       void qc.invalidateQueries();
       toast.success("Signed out");
     } catch {
@@ -258,7 +264,7 @@ export default function SettingsPage() {
                 point the app at a different Neotoma instance.
               </div>
             ) : null}
-            {isOAuthSignInSupported() ? (
+            {hasOAuthSession ? (
               <Button
                 variant="outline"
                 className="w-fit max-w-full shrink-0"
@@ -307,7 +313,7 @@ export default function SettingsPage() {
                       : `Default for the current Neotoma environment (${connectionEnvBadge}): ${defaultApiUrl}`}
                   </p>
                 </div>
-                {isOAuthSignInSupported() ? (
+                {isOAuthSignInSupported() && !hasOAuthSession ? (
                   <div className="min-w-0 space-y-2">
                     <Button
                       variant="default"

@@ -26,6 +26,7 @@ import {
   getRefreshToken,
   getTokenExpiresAt,
   setApiUrl,
+  setAuthToken,
   setAuthSession,
   signOutKeySession,
 } from "./client";
@@ -85,6 +86,14 @@ describe("Inspector OAuth token refresh (#2005)", () => {
       expect(getRefreshToken()).toBeNull();
       expect(getTokenExpiresAt()).toBeNull();
     });
+
+    it("a manually entered token replaces the OAuth session", () => {
+      setAuthSession({ access_token: "oauth", refresh_token: "refresh", expires_in: 3600 });
+      setAuthToken("manual");
+      expect(getAuthToken()).toBe("manual");
+      expect(getRefreshToken()).toBeNull();
+      expect(getTokenExpiresAt()).toBeNull();
+    });
   });
 
   describe("key-session sign out", () => {
@@ -98,6 +107,7 @@ describe("Inspector OAuth token refresh (#2005)", () => {
       expect(fetchMock).toHaveBeenCalledWith(`${API_BASE}/mcp/oauth/sign-out`, {
         method: "POST",
         credentials: "include",
+        headers: { Authorization: "Bearer acc-1" },
       });
       expect(getAuthToken()).toBeNull();
       expect(getRefreshToken()).toBeNull();
@@ -120,6 +130,15 @@ describe("Inspector OAuth token refresh (#2005)", () => {
       await expect(signOutKeySession()).rejects.toThrow("network error");
       expect(getAuthToken()).toBe("acc-1");
       expect(getRefreshToken()).toBe("ref-1");
+    });
+
+    it("does not sign out a manually entered token", async () => {
+      setAuthToken("manual");
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+      await expect(signOutKeySession()).rejects.toThrow("No Inspector OAuth session");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(getAuthToken()).toBe("manual");
     });
   });
 

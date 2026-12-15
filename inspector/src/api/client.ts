@@ -160,6 +160,8 @@ export function getAuthToken(): string | null {
 
 export function setAuthToken(token: string) {
   localStorage.setItem(getScopedStorageKey(AUTH_TOKEN_KEY_PREFIX), token);
+  localStorage.removeItem(getScopedStorageKey(REFRESH_TOKEN_KEY_PREFIX));
+  localStorage.removeItem(getScopedStorageKey(TOKEN_EXPIRES_AT_KEY_PREFIX));
 }
 
 export function getRefreshToken(): string | null {
@@ -185,7 +187,7 @@ export function setAuthSession(bundle: {
   refresh_token?: string;
   expires_in?: number;
 }) {
-  setAuthToken(bundle.access_token);
+  localStorage.setItem(getScopedStorageKey(AUTH_TOKEN_KEY_PREFIX), bundle.access_token);
   const refreshKey = getScopedStorageKey(REFRESH_TOKEN_KEY_PREFIX);
   const expiresKey = getScopedStorageKey(TOKEN_EXPIRES_AT_KEY_PREFIX);
   if (bundle.refresh_token) {
@@ -207,11 +209,18 @@ export function clearAuthToken() {
   localStorage.removeItem(LEGACY_AUTH_TOKEN_KEY);
 }
 
-/** End the browser's key-session before dropping the Inspector's OAuth tokens. */
+/** End the Inspector OAuth connection and key-session before clearing local tokens. */
 export async function signOutKeySession(): Promise<void> {
+  if (!getRefreshToken()) throw new Error("No Inspector OAuth session to sign out.");
+  if (getTokenExpiresAt() != null && Date.now() >= getTokenExpiresAt()! - TOKEN_EXPIRY_SKEW_MS) {
+    if (!(await refreshAccessTokenOnce())) throw new Error("Could not renew session for sign out.");
+  }
+  const token = getAuthToken();
+  if (!token) throw new Error("No Inspector OAuth access token to sign out.");
   const res = await fetch(`${requireApiBase()}/mcp/oauth/sign-out`, {
     method: "POST",
     credentials: "include",
+    headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {
     throw new Error(`Sign out failed (HTTP ${res.status}).`);

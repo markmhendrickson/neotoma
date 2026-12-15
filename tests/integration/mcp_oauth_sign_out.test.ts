@@ -56,7 +56,7 @@ async function request(
   app: { listen: (port: number) => Server },
   method: "GET" | "POST",
   urlPath: string,
-  opts: { cookie?: string; form?: Record<string, string> } = {}
+  opts: { cookie?: string; bearer?: string; form?: Record<string, string> } = {}
 ): Promise<Reply> {
   const server = app.listen(0);
   try {
@@ -66,6 +66,7 @@ async function request(
     }
     const headers: Record<string, string> = {};
     if (opts.cookie) headers.cookie = `${COOKIE}=${opts.cookie}`;
+    if (opts.bearer) headers.authorization = `Bearer ${opts.bearer}`;
     let body: string | undefined;
     if (opts.form) {
       headers["content-type"] = "application/x-www-form-urlencoded";
@@ -174,6 +175,49 @@ describe("OAuth key-session sign-out and failed sign-in", () => {
     // The old cookie value no longer works, even if a client keeps sending it.
     expect(sessions.isValid(token)).toBe(false);
     expect(await isSignedIn(app, token)).toBe(false);
+  });
+
+  it("sign-out also revokes the Inspector OAuth connection", async () => {
+    currentTempDir = path.join(process.cwd(), "tmp", `neotoma-signout-oauth-${Date.now()}`);
+    const { app } = await loadApp(currentTempDir);
+    const oauth = await import("../../src/services/mcp_oauth.js");
+    const localAuth = await import("../../src/services/local_auth.js");
+    await localAuth.createLocalAuthUser("inspector@example.com", "password123");
+    const user = await localAuth.getLocalAuthUserByEmail("inspector@example.com");
+    if (!user) throw new Error("Expected test user");
+    const { codeVerifier, codeChallenge } = oauth.generatePKCE();
+    const connectionId = "neotoma-inspector-test";
+    const auth = await oauth.createLocalAuthorizationRequest({
+      connectionId,
+      redirectUri: "http://localhost:4321/callback",
+      clientState: "test-state",
+      codeChallenge,
+    });
+    const callback = await oauth.completeLocalAuthorization(auth.state, user.id);
+    const token = await oauth.getTokenResponseForConnection(callback.code, codeVerifier);
+    const cookie = await signIn(app);
+
+    const reply = await request(app, "POST", "/mcp/oauth/sign-out", {
+      cookie,
+      bearer: token.access_token,
+    });
+    expect(reply.status).toBe(200);
+    expectCookieCleared(reply);
+    await expect(oauth.validateTokenAndGetConnectionId(token.access_token)).rejects.toThrow();
+    await expect(oauth.refreshAccessToken(token.refresh_token!)).rejects.toThrow();
+    expect(await isSignedIn(app, cookie)).toBe(false);
+  });
+
+  it("keeps the session when the bearer token is invalid", async () => {
+    currentTempDir = path.join(process.cwd(), "tmp", `neotoma-signout-invalid-${Date.now()}`);
+    const { app, sessions } = await loadApp(currentTempDir);
+    const cookie = await signIn(app);
+    const reply = await request(app, "POST", "/mcp/oauth/sign-out", {
+      cookie,
+      bearer: "invalid-token",
+    });
+    expect(reply.status).toBe(401);
+    expect(sessions.isValid(cookie)).toBe(true);
   });
 
   it("after sign-out, the authorize route re-prompts for credentials on the old cookie", async () => {
