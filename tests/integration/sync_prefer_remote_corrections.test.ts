@@ -217,6 +217,24 @@ describe("resolve_sync_conflict prefer_remote over local corrections (#2033)", (
     expect(snap.snapshot.last_write_field).toBe("L-remote");
     expect(snap.snapshot.priority_field).toBe("P-remote");
     expect(snap.snapshot.label).toBe(label);
+    expect(result.message).toMatch(/current schema projects those fields/);
+    expect(result.message).toMatch(/remain stored and associated with the entity/);
+    expect(result.message).not.toMatch(/preserve|immutable/i);
+  });
+
+  it("states both correction conditions in the source_priority message and does not claim both sides are preserved", async () => {
+    const { resolveSyncConflict } = await import("../../src/services/sync/conflict_resolver.js");
+    const entityId = await seedLocallyCorrected(`source-priority-${randomUUID()}`);
+    const result = await resolveSyncConflict({
+      userId: USER_ID,
+      entity_id: entityId,
+      strategy: "source_priority",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.message).toMatch(/current schema projects its field/);
+    expect(result.message).toMatch(/remains stored and associated with the entity/);
+    expect(result.message).not.toMatch(/both sides|preserve|immutable/i);
+    expect((await snapshot(entityId)).snapshot.last_write_field).toBe("L-local-correction");
   });
 
   it("keeps the remote value against a later ordinary write, and lets a later local correction replace it", async () => {
