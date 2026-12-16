@@ -409,10 +409,7 @@ ${options}
 
 export function renderLandingHtml(ctx: LandingHtmlContext): string {
   const copy = modeCopy(ctx.mode);
-  const robotsDirective =
-    ctx.mode !== "sandbox" && ctx.mode !== "local" && ctx.allowSearchIndexing
-      ? "index, follow"
-      : "noindex, nofollow";
+  const robotsDirective = ctx.allowSearchIndexing ? "index, follow" : "noindex, nofollow";
   const badges: string[] = [
     `<span class="badge"><strong>mode</strong> ${escapeHtml(ctx.mode)}</span>`,
     `<span class="badge"><strong>config</strong> ${escapeHtml(ctx.configEnvironment)}</span>`,

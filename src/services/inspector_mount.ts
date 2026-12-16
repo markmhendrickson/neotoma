@@ -167,6 +167,63 @@ function sendInspectorIndexHtml(
   return true;
 }
 
+/** Intercept HTML before any Inspector static handler can send its raw bytes. */
+function guardInspectorStaticHtml(
+  resolveDir: () => string,
+  env: NodeJS.ProcessEnv,
+  skin: ResolvedInspectorSkin | null,
+  buildStampPath?: string
+): express.RequestHandler {
+  return (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(req.url.split("?")[0] ?? "");
+    } catch {
+      res.sendStatus(400);
+      return;
+    }
+    if (decoded.includes("\0")) {
+      res.sendStatus(400);
+      return;
+    }
+    // Reject traversal before collapsing dot segments. The static root is never
+    // allowed to become a parent of the configured Inspector directory.
+    const segments = decoded.replace(/\\/g, "/").split("/");
+    let depth = 0;
+    for (const segment of segments) {
+      if (segment === "..") depth--;
+      else if (segment && segment !== ".") depth++;
+      if (depth < 0) {
+        res.sendStatus(404);
+        return;
+      }
+    }
+    const normalized = path.posix.normalize(`/${segments.join("/")}`).replace(/\/+$/, "") || "/";
+    if (!normalized.toLowerCase().endsWith(".html")) return next();
+    if (normalized.toLowerCase() !== "/index.html") {
+      res.sendStatus(404);
+      return;
+    }
+    const dir = resolveDir();
+    try {
+      const root = fs.realpathSync(dir);
+      const shell = fs.realpathSync(path.join(dir, "index.html"));
+      const relative = path.relative(root, shell);
+      if (relative.startsWith("..") || path.isAbsolute(relative)) {
+        res.sendStatus(404);
+        return;
+      }
+    } catch {
+      res.sendStatus(404);
+      return;
+    }
+    if (!sendInspectorIndexHtml(req, res, dir, env, skin, buildStampPath)) {
+      res.sendStatus(404);
+    }
+  };
+}
+
 /**
  * Fingerprint for `vite build --watch` output used by live-reload polling.
  *
@@ -317,6 +374,16 @@ export function installInspectorMount(
 
     const buildStampPath = `${basePath}/__live/build_stamp`.replace(/\/{2,}/g, "/");
 
+    app.use(
+      basePath,
+      guardInspectorStaticHtml(
+        () => inspectorLiveBuild ? resolveLiveInspectorStaticDir(staticDir) : staticDir,
+        env,
+        activeSkin,
+        inspectorLiveBuild ? buildStampPath : undefined
+      )
+    );
+
     app.get(`${basePath}/index.html`, (req, res, next) => {
       const activeDir = inspectorLiveBuild ? resolveLiveInspectorStaticDir(staticDir) : staticDir;
       if (
@@ -356,7 +423,13 @@ export function installInspectorMount(
           }
 
           const activeStaticDir = resolveLiveInspectorStaticDir(staticDir);
-          const requested = decodeURIComponent(req.path.replace(/^\/+/, ""));
+          let requested: string;
+          try {
+            requested = decodeURIComponent(req.path.replace(/^\/+/, ""));
+          } catch {
+            res.sendStatus(400);
+            return;
+          }
           const candidate = path.resolve(activeStaticDir, requested);
           const relative = path.relative(activeStaticDir, candidate);
           if (relative.startsWith("..") || path.isAbsolute(relative)) return next();
@@ -489,6 +562,11 @@ export function installInspectorRootStaticAssets(
   const inspectorLiveBuild = isInspectorLiveBuildEnabled(env);
   try {
     const activeSkin = resolveInspectorSkin(env);
+    app.use(guardInspectorStaticHtml(
+      () => inspectorLiveBuild ? resolveLiveInspectorStaticDir(bundledDir) : bundledDir,
+      env,
+      activeSkin
+    ));
     app.get("/index.html", (req, res, next) => {
       const activeDir = inspectorLiveBuild ? resolveLiveInspectorStaticDir(bundledDir) : bundledDir;
       if (!sendInspectorIndexHtml(req, res, activeDir, env, activeSkin)) next();

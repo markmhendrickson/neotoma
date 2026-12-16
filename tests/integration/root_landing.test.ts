@@ -59,10 +59,14 @@ describe("search indexing opt-in", () => {
     }
     expect(isSearchIndexingAllowed({ NEOTOMA_SANDBOX_MODE: "1" })).toBe(true);
   });
-  for (const [value, allowed] of [[undefined, false], ["unexpected", false], ["", false], ["ON", true]] as const) {
-    it(`serves ${String(value)} with indexing ${allowed ? "allowed" : "blocked"}`, async () => {
+  for (const [sandbox, value, allowed] of [
+    [false, undefined, false], [false, "unexpected", false], [false, "", false],
+    [false, "ON", true], [true, undefined, true], [true, "ON", true],
+  ] as const) {
+    it(`serves sandbox=${sandbox}, opt-in=${String(value)} with indexing ${allowed ? "allowed" : "blocked"}`, async () => {
       const env: NodeJS.ProcessEnv = {
-        NEOTOMA_ROOT_LANDING_MODE: "personal",
+        NEOTOMA_ROOT_LANDING_MODE: sandbox ? "sandbox" : "personal",
+        NEOTOMA_SANDBOX_MODE: sandbox ? "1" : undefined,
         NEOTOMA_ALLOW_SEARCH_INDEXING: value,
       };
       const app = makeApp(env);
