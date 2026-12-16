@@ -5339,7 +5339,19 @@ async function restAuthMiddleware(
     });
   }
 
-  const bearerToken = headerAuth.slice("Bearer ".length).trim();
+  // A signed Ed25519 header carries more than the token
+  // (`Bearer <key> Signature <sig> Created <ts> Nonce <nonce>`), so the key is
+  // the token after `Bearer`, not the rest of the header. Unsigned headers keep
+  // the whole remainder as the token, as before.
+  const {
+    bearerToken: signedBearerToken,
+    signature: ed25519Signature,
+    created: signatureCreated,
+    nonce: signatureNonce,
+  } = parseAuthHeader(headerAuth);
+  const bearerToken = ed25519Signature
+    ? signedBearerToken
+    : headerAuth.slice("Bearer ".length).trim();
 
   // Ed25519 bearer path.
   //
@@ -5366,12 +5378,6 @@ async function restAuthMiddleware(
   let sessionActorId: string | undefined;
   const registered = ensurePublicKeyRegistered(bearerToken);
   const registeredUserId = registered ? getUserIdFromBearerToken(bearerToken) : undefined;
-  const {
-    signature: ed25519Signature,
-    created: signatureCreated,
-    nonce: signatureNonce,
-  } = parseAuthHeader(headerAuth);
-
   if (registered && isBearerTokenValid(bearerToken) && registeredUserId && ed25519Signature) {
     // The signature must cover this method, path (with query), a timestamp
     // within the skew window, a nonce not yet used by this key, and the raw
