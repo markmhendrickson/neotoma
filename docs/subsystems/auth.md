@@ -133,7 +133,7 @@ neotoma-signed-request-v1\n<METHOD>\n<path with query>\n<Created>\n<Nonce>\n<raw
 
 - **Method and path binding.** `<METHOD>` is upper-cased. `<path with query>` is the request target exactly as the server receives it (`req.originalUrl`), with no normalisation: `/entities?limit=1`, `/entities?limit=5` and `/entities/` are three different targets. A proxy that rewrites the path breaks the signature. The body is the raw request body; it is empty when the request has none.
 - **Timestamp.** `Created` is whole Unix seconds. The server accepts it when `|now - Created| <= 60` (`SIGNED_REQUEST_MAX_SKEW_SECONDS`); exactly 60 seconds is accepted, 61 is refused.
-- **Nonce.** 16-128 characters of `[A-Za-z0-9_-]`; `createAuthHeader` uses 24 random bytes (32 characters). A nonce is single-use per key: the server records it until `Created + 60` and refuses it again until then. After that the timestamp check refuses any replay. The record (`src/services/signed_request_nonce_store.ts`) is in memory per server process, holds at most 100,000 live nonces, and refuses new nonces when full rather than evicting live ones.
+- **Nonce.** 16-128 characters of `[A-Za-z0-9_-]`; `createAuthHeader` uses 24 random bytes (32 characters). A nonce is single-use per key: the server records it until `Created + 60` and refuses it again until then. After that the timestamp check refuses any replay. The record (`src/services/signed_request_nonce_store.ts`) is in memory per server process. It holds at most 10,000 live nonces per key and 100,000 in total, and refuses new nonces at either limit rather than evicting live ones; the per-key limit keeps one key from using up the room other keys need.
 - **Order of checks.** Field format, then signature, then timestamp, then nonce. A nonce is recorded only for a valid, fresh signature.
 
 | Outcome | Status | `error_code` | `details.reason` |
@@ -142,7 +142,7 @@ neotoma-signed-request-v1\n<METHOD>\n<path with query>\n<Created>\n<Nonce>\n<raw
 | Signature does not cover this method, path, timestamp, nonce and body under this key | 403 | `AUTH_INVALID` | (none) |
 | Valid signature, `Created` outside the window | 401 | `AUTH_SIGNATURE_STALE` | `stale` |
 | Valid, fresh signature whose nonce this key already used | 401 | `AUTH_SIGNATURE_REPLAYED` | `replayed` |
-| Nonce record full | 503 + `Retry-After: 60` | `AUTH_SIGNATURE_UNVERIFIABLE` | `nonce_store_full` |
+| Nonce record full for this key, or in total | 503 + `Retry-After: 60` | `AUTH_SIGNATURE_UNVERIFIABLE` | `key_nonce_limit`, `nonce_store_full` |
 
 There is no setting to accept unsigned, body-only, or stale signatures. Known gaps: a replay sent to a different server process, or sent within 60 seconds after a restart, is not caught by the nonce record; the 60-second timestamp window still bounds it (see `docs/known_limitations.md`).
 

@@ -5429,15 +5429,17 @@ async function restAuthMiddleware(
         { reason: "replayed", hint: "Sign every request with a new nonce." }
       );
     }
-    if (nonceClaim === "store_full") {
-      logWarn("AuthNonceStoreFull", req);
+    if (nonceClaim === "key_full" || nonceClaim === "store_full") {
+      // Fail closed: a nonce that cannot be recorded is not accepted.
+      const reason = nonceClaim === "key_full" ? "key_nonce_limit" : "nonce_store_full";
+      logWarn("AuthNonceStoreFull", req, { reason });
       res.setHeader("Retry-After", String(SIGNED_REQUEST_MAX_SKEW_SECONDS));
       return sendError(
         res,
         503,
         "AUTH_SIGNATURE_UNVERIFIABLE",
         "Request signature could not be checked for reuse right now",
-        { reason: "nonce_store_full", retry_after_seconds: SIGNED_REQUEST_MAX_SKEW_SECONDS }
+        { reason, retry_after_seconds: SIGNED_REQUEST_MAX_SKEW_SECONDS }
       );
     }
 

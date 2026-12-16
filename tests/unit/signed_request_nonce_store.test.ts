@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
+  SIGNED_REQUEST_NONCE_MAX_PER_KEY,
   SIGNED_REQUEST_NONCE_STORE_MAX_ENTRIES,
   claimSignedRequestNonce,
   removeExpiredSignedRequestNonces,
@@ -40,16 +41,36 @@ describe("signed request nonce store", () => {
     expect(signedRequestNonceStoreSize()).toBe(0);
   });
 
-  it("refuses a new nonce when full of live entries, and recovers once they expire", () => {
-    for (let i = 0; i < SIGNED_REQUEST_NONCE_STORE_MAX_ENTRIES; i += 1) {
+  it("refuses a key's new nonce at its per-key limit without affecting other keys", () => {
+    for (let i = 0; i < SIGNED_REQUEST_NONCE_MAX_PER_KEY; i += 1) {
       claimSignedRequestNonce("key-a", `nonce-${i}`, NOW + 60, NOW);
     }
-    expect(claimSignedRequestNonce("key-a", "one-more", NOW + 60, NOW)).toBe("store_full");
-    // A replay of a live nonce is still reported as a replay when full.
+    expect(claimSignedRequestNonce("key-a", "one-more", NOW + 60, NOW)).toBe("key_full");
     expect(claimSignedRequestNonce("key-a", "nonce-0", NOW + 60, NOW)).toBe("replayed");
-    expect(signedRequestNonceStoreSize()).toBe(SIGNED_REQUEST_NONCE_STORE_MAX_ENTRIES);
+    expect(claimSignedRequestNonce("key-b", "nonce-0", NOW + 60, NOW)).toBe("accepted");
 
+    // Once the key's entries expire it is accepted again.
     expect(claimSignedRequestNonce("key-a", "one-more", NOW + 200, NOW + 61)).toBe("accepted");
+  });
+
+  it("refuses every new nonce when the whole store is full of live entries, then recovers", () => {
+    const keys = Math.ceil(
+      SIGNED_REQUEST_NONCE_STORE_MAX_ENTRIES / SIGNED_REQUEST_NONCE_MAX_PER_KEY
+    );
+    let added = 0;
+    for (let k = 0; k < keys; k += 1) {
+      for (let i = 0; i < SIGNED_REQUEST_NONCE_MAX_PER_KEY; i += 1) {
+        if (added >= SIGNED_REQUEST_NONCE_STORE_MAX_ENTRIES) break;
+        claimSignedRequestNonce(`key-${k}`, `nonce-${i}`, NOW + 60, NOW);
+        added += 1;
+      }
+    }
+    expect(signedRequestNonceStoreSize()).toBe(SIGNED_REQUEST_NONCE_STORE_MAX_ENTRIES);
+    expect(claimSignedRequestNonce("fresh-key", "nonce-x", NOW + 60, NOW)).toBe("store_full");
+    // A replay of a live nonce is still reported as a replay when full.
+    expect(claimSignedRequestNonce("key-0", "nonce-0", NOW + 60, NOW)).toBe("replayed");
+
+    expect(claimSignedRequestNonce("fresh-key", "nonce-x", NOW + 200, NOW + 61)).toBe("accepted");
     expect(signedRequestNonceStoreSize()).toBe(1);
   });
 });
