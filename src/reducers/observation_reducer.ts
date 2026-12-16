@@ -306,7 +306,7 @@ export class ObservationReducer {
 
     // Get unique fields from observations, projected through the active schema.
     // Only fields defined in the schema appear in the snapshot; observation data
-    // for removed fields is preserved but not surfaced until re-added.
+    // for removed fields is not deleted, but stays hidden until re-added.
     const schemaFields = new Set(Object.keys(schemaDef.fields));
     const allFields = new Set<string>();
     for (const obs of sortedObservations) {

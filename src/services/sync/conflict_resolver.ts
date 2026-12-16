@@ -181,7 +181,7 @@ export async function resolveSyncConflict(params: {
     return {
       ok: true,
       message:
-        "source_priority: immutable observations already preserve both sides, and replayed sync rows rank by their source priority, but a projected field held by a correction stored with the entity is not displaced by priority; use prefer_remote or correct to replace it.",
+        "source_priority: local state is kept and replayed sync rows rank by their source priority. A correction is not displaced by priority while the current schema projects its field and the correction remains stored and associated with the entity; use prefer_remote or correct to replace it.",
     };
   }
 
@@ -439,6 +439,6 @@ export async function resolveSyncConflict(params: {
     ...withheldReport,
     message:
       `prefer_remote: applied ${applied.length} differing field(s) from the remote snapshot as corrections: ${applied.join(", ")}. ` +
-      `While they remain stored and associated with the entity, they hold against later writes from this peer or any importer until corrected again.${withheldNote}`,
+      `They hold against later writes from this peer or any importer until corrected again, while the current schema projects those fields and the corrections remain stored and associated with the entity.${withheldNote}`,
   };
 }
