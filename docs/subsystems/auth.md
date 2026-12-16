@@ -117,6 +117,35 @@ Write-path records made under a signed-in session record the member who made the
 The **local single-user default** (`LOCAL_DEV_USER_ID`, no credentials) is a convenience for one-machine development, not the multi-user contract. Under authenticated access (OAuth, Bearer, or AAuth), the per-`user_id` scoping above is what governs who can read what.
 
 **Database-level RLS** (a Postgres `auth.uid()` policy) remains a possible future hardening layer that would enforce the same boundary *below* the application. It is defense-in-depth, not the current line of defense — the application-layer scoping above is the enforced contract today.
+## Ed25519 signed requests (REST)
+
+The REST auth middleware (`restAuthMiddleware` in `src/actions.ts`) accepts an Ed25519 public key as a Bearer token only when the key is pre-provisioned to a user and the request carries a signature. MCP and the CLI do not use this scheme. Header format:
+
+```
+Authorization: Bearer <base64url public key> Signature <base64url signature> Created <unix seconds> Nonce <nonce>
+```
+
+The signature covers these bytes (`buildSignedRequestMessage` in `src/crypto/auth.ts`):
+
+```
+neotoma-signed-request-v1\n<METHOD>\n<path with query>\n<Created>\n<Nonce>\n<raw body bytes>
+```
+
+- **Method and path binding.** `<METHOD>` is upper-cased. `<path with query>` is the request target exactly as the server receives it (`req.originalUrl`), with no normalisation: `/entities?limit=1`, `/entities?limit=5` and `/entities/` are three different targets. A proxy that rewrites the path breaks the signature. The body is the raw request body; it is empty when the request has none.
+- **Timestamp.** `Created` is whole Unix seconds. The server accepts it when `|now - Created| <= 60` (`SIGNED_REQUEST_MAX_SKEW_SECONDS`); exactly 60 seconds is accepted, 61 is refused.
+- **Nonce.** 16-128 characters of `[A-Za-z0-9_-]`; `createAuthHeader` uses 24 random bytes (32 characters). A nonce is single-use per key: the server records it until `Created + 60` and refuses it again until then. After that the timestamp check refuses any replay. The record (`src/services/signed_request_nonce_store.ts`) is in memory per server process, holds at most 100,000 live nonces, and refuses new nonces when full rather than evicting live ones.
+- **Order of checks.** Field format, then signature, then timestamp, then nonce. A nonce is recorded only for a valid, fresh signature.
+
+| Outcome | Status | `error_code` | `details.reason` |
+| --- | --- | --- | --- |
+| `Created` or `Nonce` absent or malformed, including the pre-#2214 header that carried only `Signature` | 401 | `AUTH_SIGNATURE_MALFORMED` | `created_missing`, `created_malformed`, `nonce_missing`, `nonce_malformed` |
+| Signature does not cover this method, path, timestamp, nonce and body under this key | 403 | `AUTH_INVALID` | (none) |
+| Valid signature, `Created` outside the window | 401 | `AUTH_SIGNATURE_STALE` | `stale` |
+| Valid, fresh signature whose nonce this key already used | 401 | `AUTH_SIGNATURE_REPLAYED` | `replayed` |
+| Nonce record full | 503 + `Retry-After: 60` | `AUTH_SIGNATURE_UNVERIFIABLE` | `nonce_store_full` |
+
+There is no setting to accept unsigned, body-only, or stale signatures. Known gaps: a replay sent to a different server process, or sent within 60 seconds after a restart, is not caught by the nonce record; the 60-second timestamp window still bounds it (see `docs/known_limitations.md`).
+
 ## AAuth (Agent Authentication) and the Trust-Tier Contract
 
 AAuth gives every write a cryptographically verifiable *agent identity* that is orthogonal to the human `user_id` above. Where `user_id` answers "whose data is this?", AAuth answers "which agent wrote it?". The two live side-by-side on every durable row.
@@ -478,8 +507,12 @@ The REST request log line also reads `auth_method=bearer_env_previous` instead o
 | Error Code | Meaning | HTTP Status |
 |------------|---------|-------------|
 | `AUTH_REQUIRED` | No token provided | 401 |
-| `AUTH_INVALID` | Invalid token | 401 |
+| `AUTH_INVALID` | Invalid token (403 for an Ed25519 request signature that does not verify) | 401 |
 | `AUTH_EXPIRED` | Token expired | 401 |
+| `AUTH_SIGNATURE_MALFORMED` | Ed25519 signed request lacks a usable `Created` or `Nonce` | 401 |
+| `AUTH_SIGNATURE_STALE` | Ed25519 signature timestamp outside the 60-second window | 401 |
+| `AUTH_SIGNATURE_REPLAYED` | Ed25519 signature nonce already used by this key | 401 |
+| `AUTH_SIGNATURE_UNVERIFIABLE` | Nonce record full; retry after `Retry-After` | 503 |
 | `FORBIDDEN` | Insufficient permissions | 403 |
 ## Agent Instructions
 Load when implementing auth logic, securing endpoints, or adding permissions.

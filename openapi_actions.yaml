@@ -28,8 +28,10 @@ components:
 
         - base64url-encoded Ed25519 public key (legacy encrypted responses)
 
-        Optional: Include request signature in Authorization header: "Bearer <public_key>
-        Signature <signature>"
+        An Ed25519 public key authenticates only with a request signature: "Bearer
+        <public_key> Signature <signature> Created <unix_seconds> Nonce <nonce>". The
+        signature covers the method, path with query, Created, Nonce and raw body. Created
+        must be within 60 seconds of the server clock and each Nonce is single-use per key.
 
         '
   schemas:

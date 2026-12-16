@@ -55,13 +55,18 @@ interface ErrorEnvelope {
 | `AUTH_INVALID`              | 401  | No     | Bearer token is invalid                                                                                                                                                                                |
 | `AUTH_EXPIRED`              | 401  | No     | Bearer token has expired                                                                                                                                                                               |
 | `AUTH_MALFORMED`            | 401  | No     | Bearer token format is invalid                                                                                                                                                                         |
+| `AUTH_SIGNATURE_MALFORMED` | 401  | No     | Ed25519 signed request lacks a usable `Created` timestamp or `Nonce` (includes the pre-#2214 body-only header); `details.reason` names the field |
+| `AUTH_SIGNATURE_STALE`     | 401  | No     | Ed25519 signature is valid but `Created` is more than 60 seconds from the server clock |
+| `AUTH_SIGNATURE_REPLAYED`  | 401  | No     | Ed25519 signature nonce was already used by this key inside the window |
+| `AUTH_SIGNATURE_UNVERIFIABLE` | 503  | Yes    | Nonce record is full; retry after the `Retry-After` interval |
 | `FORBIDDEN`                 | 403  | No     | Insufficient permissions (RLS policy violation)                                                                                                                                                        |
 | `OVERRIDE_POLICY_VIOLATION` | 403  | No     | Write to a policy-protected field on an `agent_definition` entity denied for the calling agent role (see `src/services/override_validation.ts`; details carry `field_name`, `agent_role`, `entity_id`) |
 
 **Common Causes:**
 
 - `AUTH_REQUIRED`: Missing `Authorization: Bearer <token>` header
-- `AUTH_INVALID`: Token doesn't match `ACTIONS_BEARER_TOKEN`
+- `AUTH_INVALID`: Token doesn't match `ACTIONS_BEARER_TOKEN`, or (403) an Ed25519 request signature does not cover this method, path, timestamp, nonce and body
+- `AUTH_SIGNATURE_*`: see `docs/subsystems/auth.md` § Ed25519 signed requests (REST)
 - `FORBIDDEN`: User doesn't have access to requested resource (RLS)
 
 ## Database Errors
