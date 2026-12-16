@@ -855,7 +855,7 @@ Load `docs/architecture/determinism.md` when:
 - Random UUID generation for IDs
 - Date.now() in business logic
 - Unsorted iteration over collections
-- LLM extraction without config logging, and reinterpretation adds new observations
+- LLM extraction without config logging, or reinterpretation that edits earlier observations instead of adding new ones
 - Nondeterministic ranking or sorting
 - Flaky tests left unfixed
 - Race conditions in concurrent code
