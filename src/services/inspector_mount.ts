@@ -377,7 +377,7 @@ export function installInspectorMount(
     app.use(
       basePath,
       guardInspectorStaticHtml(
-        () => inspectorLiveBuild ? resolveLiveInspectorStaticDir(staticDir) : staticDir,
+        () => (inspectorLiveBuild ? resolveLiveInspectorStaticDir(staticDir) : staticDir),
         env,
         activeSkin,
         inspectorLiveBuild ? buildStampPath : undefined
@@ -562,11 +562,13 @@ export function installInspectorRootStaticAssets(
   const inspectorLiveBuild = isInspectorLiveBuildEnabled(env);
   try {
     const activeSkin = resolveInspectorSkin(env);
-    app.use(guardInspectorStaticHtml(
-      () => inspectorLiveBuild ? resolveLiveInspectorStaticDir(bundledDir) : bundledDir,
-      env,
-      activeSkin
-    ));
+    app.use(
+      guardInspectorStaticHtml(
+        () => (inspectorLiveBuild ? resolveLiveInspectorStaticDir(bundledDir) : bundledDir),
+        env,
+        activeSkin
+      )
+    );
     app.get("/index.html", (req, res, next) => {
       const activeDir = inspectorLiveBuild ? resolveLiveInspectorStaticDir(bundledDir) : bundledDir;
       if (!sendInspectorIndexHtml(req, res, activeDir, env, activeSkin)) next();
