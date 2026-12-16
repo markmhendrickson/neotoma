@@ -26,7 +26,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { db } from "../../src/db.js";
 import { repointRelationshipObservations } from "../../src/services/observation_storage.js";
 import { createRelationshipObservations } from "../../src/services/interpretation.js";
-import { mergeEntities } from "../../src/services/entity_merge.js";
+import { mergeEntities, reverseEntityMerge } from "../../src/services/entity_merge.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import type { DbConnection } from "../../src/repositories/db/driver.js";
 
@@ -266,6 +266,92 @@ describe("mergeEntities() — round-trip integration (#1507 transaction wrap)", 
 
   afterEach(async () => {
     await cleanupE2eUser();
+  });
+
+  it("reverses observation ownership and deleted or repointed relationships exactly", async () => {
+    const [survivor, source, third] = ["ent_reverse_A", "ent_reverse_B", "ent_reverse_C"];
+    for (const id of [survivor, source, third]) await seedEntity(id);
+    for (const [entityId, suffix] of [[survivor, "a"], [source, "b"]] as const) {
+      for (let index = 0; index < 3; index++) {
+        const { error } = await db.from("observations").insert({
+          id: `obs_reverse_${suffix}_${index}`,
+          entity_id: entityId,
+          entity_type: "test_entity",
+          schema_version: "1",
+          observed_at: `2026-01-0${index + 1}T00:00:00.000Z`,
+          fields: { value: `${suffix}${index}` },
+          user_id: E2E_USER,
+        });
+        expect(error).toBeNull();
+      }
+    }
+    await createRelationshipObservations(
+      [
+        {
+          relationship_type: "REFERS_TO",
+          source_entity_id: survivor,
+          target_entity_id: third,
+          metadata: { side: "a" },
+        },
+        {
+          relationship_type: "REFERS_TO",
+          source_entity_id: source,
+          target_entity_id: third,
+          metadata: { side: "b" },
+        },
+        {
+          relationship_type: "related_to",
+          source_entity_id: survivor,
+          target_entity_id: source,
+          metadata: { side: "loop" },
+        },
+      ],
+      "src_reverse",
+      null,
+      E2E_USER,
+      50
+    );
+
+    for (const entityId of [survivor, source]) {
+      const { error } = await db.from("entity_snapshots").insert({
+        entity_id: entityId,
+        entity_type: "test_entity",
+        schema_version: "1",
+        snapshot: { label: entityId },
+        user_id: E2E_USER,
+      });
+      expect(error).toBeNull();
+    }
+
+    const readState = async () => {
+      const by = (key: string) => (a: Record<string, unknown>, b: Record<string, unknown>) =>
+        String(a[key]).localeCompare(String(b[key]));
+      return {
+        entities: (
+          await db.from("entities").select("id, merged_to_entity_id, merged_at").eq("user_id", E2E_USER)
+        ).data?.sort(by("id")),
+        observations: (await db.from("observations").select("id, entity_id").eq("user_id", E2E_USER))
+          .data?.sort(by("id")),
+        relationships: (await db.from("relationship_observations").select("*").eq("user_id", E2E_USER))
+          .data?.sort(by("id")),
+        entitySnapshots: (await db.from("entity_snapshots").select("*").eq("user_id", E2E_USER))
+          .data?.sort(by("entity_id")),
+        relationshipSnapshots: (
+          await db.from("relationship_snapshots").select("*").eq("user_id", E2E_USER)
+        ).data?.sort(by("relationship_key")),
+      };
+    };
+    const before = await readState();
+    expect(before.entitySnapshots).toHaveLength(2);
+    expect(before.relationshipSnapshots?.length).toBeGreaterThan(0);
+    const merged = await mergeEntities({
+      fromEntityId: source,
+      toEntityId: survivor,
+      userId: E2E_USER,
+      mergedBy: "test",
+    });
+    await reverseEntityMerge({ mergeId: merged.merge_id, userId: E2E_USER });
+    expect(await readState()).toEqual(before);
   });
 
   it("(a+b+f) survivor inherits edges, tombstone has zero edges, relationships_repointed returned", async () => {
