@@ -438,8 +438,8 @@ export class ObservationReducer {
       return null;
     }
 
-    // A correction is authoritative on its field until a later correction
-    // replaces it (#2033), whatever merge strategy the field declares and
+    // A correction is authoritative on a field projected by the current schema
+    // while stored with the entity, until a later correction replaces it (#2033), whatever merge strategy the field declares and
     // whatever source_priority or observation_source another write carries.
     // When any observation of this field is a correction, only corrections
     // take part in the strategy below, so no ordinary write can displace one

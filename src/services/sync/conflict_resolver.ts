@@ -3,8 +3,9 @@
  * and applies each field that differs from the local snapshot as a correction;
  * prefer_local is a no-op with guidance to use correct for field-level overrides.
  *
- * Why corrections (#2033): a correction wins on every field until a later correction
- * replaces it, so an ordinary write, even at priority 1000 with a "human" source kind,
+ * Why corrections (#2033): while the current schema projects the field and
+ * its observation remains stored and associated with the entity, a correction
+ * wins until a later correction replaces it, so an ordinary write, even at priority 1000 with a "human" source kind,
  * can no longer override a locally corrected field. prefer_remote expresses an explicit
  * operator decision that the remote value is right, so it is recorded as one.
  */
@@ -180,7 +181,7 @@ export async function resolveSyncConflict(params: {
     return {
       ok: true,
       message:
-        "source_priority: immutable observations already preserve both sides, and replayed sync rows rank by their source priority, but a field held by a correction is never displaced by priority; use prefer_remote or correct to replace it.",
+        "source_priority: immutable observations already preserve both sides, and replayed sync rows rank by their source priority, but a projected field held by a correction stored with the entity is not displaced by priority; use prefer_remote or correct to replace it.",
     };
   }
 
@@ -341,8 +342,8 @@ export async function resolveSyncConflict(params: {
     };
   }
 
-  // Apply the fields that differ as ONE correction transaction. A correction wins
-  // on every merge strategy (#2033), so this holds even where a local correction
+  // Apply the fields that differ as ONE correction transaction. A correction wins on every projected field
+  // while stored with the entity, across merge strategies (#2033), so this holds even where a local correction
   // already stands: the explicit remote preference is the later correction and
   // replaces it. The transaction runs the `correct` capability gate, applies all
   // fields or none, and verifies each requested value reached the snapshot.

@@ -155,9 +155,9 @@ Neotoma enforces a set of memory guarantees that cover deterministic state evolu
 
 ## Does the memory degrade or drift over time? {#does-the-memory-degrade-or-drift-over-time}
 
-No. Neotoma uses an append-only observation log with deterministic reducers. Nothing is overwritten or silently dropped. Facts stored six months ago are as retrievable and verifiable as facts stored today — with full version history and provenance intact. The memory compounds; it never decays.
+Neotoma keeps stored raw text, schema type, and extracted fields unchanged and computes snapshots with deterministic reducers. Merge and split can reassign observations, and maintenance can remove them. Check current observations and provenance when tracing an older fact.
 
-Platform memory (ChatGPT, Claude) can silently forget or overwrite facts over time. Retrieval systems lose relevance as embeddings age. File-based stores accumulate silent conflicts. Neotoma's architecture prevents all three failure modes: observations are immutable, snapshots are deterministically recomputed, and provenance traces every value to its source regardless of age.
+Platform memory (ChatGPT, Claude) can silently forget or overwrite facts over time. Retrieval systems lose relevance as embeddings age. File-based stores accumulate silent conflicts. Neotoma's architecture prevents all three failure modes: observations are immutable, snapshots are deterministically recomputed, and provenance traces each currently projected value to its observation and source, when present.
 
 [Memory guarantees](/memory-guarantees)
 
@@ -169,6 +169,6 @@ An entity is the canonical representation of a person, company, task, event, or 
 
 ## What is an observation in Neotoma? {#what-is-an-observation-in-neotoma}
 
-An observation is an immutable, timestamped fact about an entity. Observations are never modified or deleted. Reducers merge all observations about an entity into a single snapshot representing current truth.
+An observation is a timestamped fact whose stored content does not change. Merge and split can change its entity association; maintenance can remove it. Reducers merge the observations currently stored and associated with an entity into its snapshot.
 
 [Terminology](/terminology)

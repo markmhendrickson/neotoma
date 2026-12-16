@@ -51,7 +51,7 @@ Neotoma ships as an MCP server and REST API with drop-in hook packages (Claude C
 
 - Keep what agents learn from disappearing between sessions and tools.
 - Maintain one consistent version of each fact across every agent and host.
-- Correct a fact once and have the correction hold everywhere, permanently and traceably.
+- Correct a fact once and have its value hold across reads while the current schema projects its field and the correction remains stored and associated with the entity.
 - Inspect, replay, and audit what any agent stored and why.
 - Control, per agent, what can be written and to which types.
 - Keep all of this on hardware the person owns, with a clean exit path.

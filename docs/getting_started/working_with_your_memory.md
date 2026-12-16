@@ -23,7 +23,7 @@ You can store structured records directly or ingest files. Supported file format
 
 ## Correcting facts
 
-You never edit a stored value in place. A correction is a new, high-priority observation that wins when the snapshot is computed, while the prior value stays in history. Correct a field from the Inspector entity detail, or through the `correct` operation. Because corrections carry the highest priority, they hold across tools and sessions. The reducer that computes snapshots from observations is described in [the reducer](../subsystems/reducer.md).
+You never edit a stored value in place. A correction is a new correction observation that wins when the current schema projects the field and the observation remains stored and associated with the entity, while the prior observation stays in history if it remains stored and associated with the entity. Correct a field from the Inspector entity detail, or through the `correct` operation. While the current schema projects the field and the correction remains stored and associated with the entity, it holds against ordinary writes across tools and sessions. The reducer that computes snapshots from observations is described in [the reducer](../subsystems/reducer.md).
 
 ## Reconciling entities
 

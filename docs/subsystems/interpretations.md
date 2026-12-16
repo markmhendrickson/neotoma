@@ -163,7 +163,7 @@ Terminal states (`completed`, `failed`) MUST NOT be transitioned back to `pendin
 
 ### 5.1 Immutability Invariant
 
-Reinterpretation **always** creates a new interpretation and new [observations](../vocabulary/canonical_terms.md#observation). Existing observations remain bound to their original interpretation and are never modified.
+Reinterpretation **always** creates a new interpretation and new [observations](../vocabulary/canonical_terms.md#observation). Existing observations remain bound to their original interpretation; their stored content is never modified, though merge and split may reassign them and maintenance may remove them.
 
 ```
 Source A

@@ -59,15 +59,16 @@ Each redline names the commitment, cites the canonical invariant it protects,
 and states the move that would cross it. The mechanics of each invariant live in
 the cited document; this section does not restate them.
 
-### R1. No mutable writes anywhere in the substrate
+### R1. No mutation of stored observation content
 
 Protects immutability ([`philosophy.md`](philosophy.md) §5.4, MUST NOT #6). The
-moment Neotoma ships an interface allowing in-place updates to observations or
-entities, including as a "convenience mode," "fast path," or "developer
-ergonomic," append-only stops being a guarantee and becomes a preference.
-Corrections MUST be expressed as new observations that override prior ones with
-full provenance, never as overwrites. Customer requests for mutability for
-performance reasons are refused without exception.
+moment Neotoma ships an interface allowing in-place updates to stored raw text,
+schema type, or extracted fields, including as a "convenience mode," "fast path,"
+or "developer ergonomic," content immutability stops being a guarantee.
+Corrections MUST be expressed as new observations with full provenance, never
+as overwrites. Merge and split may reassign observations to another entity;
+maintenance may remove observations without editing their content. Customer
+requests to mutate stored content for performance are refused without exception.
 
 ### R2. No entity identity that is not content-derived
 

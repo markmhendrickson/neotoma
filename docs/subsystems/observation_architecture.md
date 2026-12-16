@@ -72,7 +72,7 @@ Observations are created during ingestion:
 |--------|----------|----------|
 | AI [interpretation](../vocabulary/canonical_terms.md#interpretation) | 0 | Automated [extraction](../vocabulary/canonical_terms.md#extraction) |
 | Unified `ingest` (structured) | 100 | Agent-provided facts |
-| `correct()` | 1000 | User corrections (always wins) |
+| `correct()` | 1000 | Correction precedence when the current schema projects the field and the observation remains stored and associated with the entity |
 **Example:**
 ```typescript
 const observation = {
@@ -372,17 +372,17 @@ Load `docs/subsystems/observation_architecture.md` when:
 - Debugging multi-source entity resolution
 - Integrating with event-sourcing foundation
 ### Constraints Agents Must Enforce
-1. **Store and correction MUST add observations without editing existing ones**; merge, split, and maintenance can move or remove stored observations as documented exceptions
+1. **Stored raw text, schema type, and extracted fields MUST NOT change on any path.** Store and correction add observations without editing existing content. Merge and split may change which entity an observation is associated with; maintenance may remove an observation without editing its content.
 2. **Snapshots MUST be computed by reducers** (not directly updated)
 3. **Provenance MUST be tracked** (every field traces to observation)
 4. **Schema version MUST be referenced** (for deterministic replay)
 ### Forbidden Patterns
-- ❌ Editing an existing observation during store or correction
+- ❌ Editing stored raw text, schema type, or extracted fields on any path
 - ❌ Direct snapshot updates (must use reducers)
 - ❌ Missing provenance tracking
 - ❌ Schema version mismatches
 ### Validation Checklist
-- [ ] Store and correction add [observations](../vocabulary/canonical_terms.md#observation) without editing existing ones; merge, split, and maintenance exceptions are respected
+- [ ] Stored raw text, schema type, and extracted fields remain unchanged; store and correction add observations, merge and split only reassign them, and maintenance may remove them
 - [ ] [Snapshots](../vocabulary/canonical_terms.md#snapshot) computed via [reducers](../vocabulary/canonical_terms.md#reducer) only
 - [ ] [Provenance](../vocabulary/canonical_terms.md#provenance) tracked for all [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) fields
 - [ ] [Entity schema](../vocabulary/canonical_terms.md#entity-schema) version referenced in [observations](../vocabulary/canonical_terms.md#observation)
