@@ -3,7 +3,7 @@ Neotoma v0.33.1 improves how files are sent to `store`.
 ## Highlights
 
 - **The CLI follows the server's `file_path` response.** `neotoma store --file-path`, `ingest`, `upload` and transcript import resend the file as `file_content` with its `mime_type` when the server asks for bytes. Reference storage and files too large to inline report the server's error and hint.
-- **Ed25519 signed REST requests cannot be replayed.** A signature now covers the method, path with query, a `Created` timestamp, a single-use `Nonce` and the raw body. The server refuses a timestamp more than 60 seconds from its clock (`AUTH_SIGNATURE_STALE`), a nonce the key already used (`AUTH_SIGNATURE_REPLAYED`) and a signature sent to another method or path (`AUTH_INVALID`). The check is always on. ([#2214](https://github.com/markmhendrickson/neotoma/issues/2214))
+- **Ed25519 signed REST requests have bounded replay protection.** A signature now covers the method, path with query, a `Created` timestamp, a `Nonce` and the raw body. The same server process refuses reuse of a nonce by the same key inside the 60-second timestamp window (`AUTH_SIGNATURE_REPLAYED`); another process or a restarted one relies on the timestamp window alone. The server refuses a timestamp outside that window (`AUTH_SIGNATURE_STALE`) and a signature sent to another method or path (`AUTH_INVALID`). The check is always on. ([#2214](https://github.com/markmhendrickson/neotoma/issues/2214))
 
 ## Breaking changes
 
@@ -11,4 +11,5 @@ Neotoma v0.33.1 improves how files are sent to `store`.
 
 ## Security hardening
 
-- Ed25519 request signatures are bound to a 60-second timestamp window, a single-use nonce per key, and the request method and path, closing the unbounded replay described in [#2214](https://github.com/markmhendrickson/neotoma/issues/2214). Used nonces are recorded in memory per process; a replay to another process or within 60 seconds of a restart is bounded only by the timestamp window (`docs/known_limitations.md`).
+- Ed25519 request signatures bind the request method and path to a 60-second timestamp window. The same server process refuses a nonce reused by the same key inside that window. Used nonces are recorded in memory per process; another process or a restarted one relies on the timestamp window alone (see [known limitations](../../../known_limitations.md)). This bounds the replay described in [#2214](https://github.com/markmhendrickson/neotoma/issues/2214).
+- The [v0.33.1 security review](security_review.md) records the signed-request review scope, checks, and residual risks.

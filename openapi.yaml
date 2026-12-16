@@ -24,8 +24,10 @@ components:
         An Ed25519 public key authenticates only with a request signature:
         "Bearer <public_key> Signature <signature> Created <unix_seconds> Nonce <nonce>".
         The signature covers the method, path with query, Created, Nonce and raw body.
-        Created must be within 60 seconds of the server clock and each Nonce is single-use
-        per key (401 AUTH_SIGNATURE_STALE, AUTH_SIGNATURE_REPLAYED, AUTH_SIGNATURE_MALFORMED;
+        Created must be within 60 seconds of the server clock. The same server process
+        refuses a Nonce reused by the same key inside that window; another process or a
+        restarted one relies on the timestamp window alone (401 AUTH_SIGNATURE_STALE,
+        AUTH_SIGNATURE_REPLAYED, AUTH_SIGNATURE_MALFORMED;
         403 AUTH_INVALID). See docs/subsystems/auth.md.
   responses:
     GuestTokenInvalid:
