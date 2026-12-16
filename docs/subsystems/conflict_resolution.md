@@ -35,11 +35,8 @@ implemented in `src/reducers/observation_reducer.ts`.
 **Winner:** The observation with the most recent `observed_at` timestamp.
 
 - Tie-breaker: `id ASC` (stable secondary sort when timestamps collide).
-- Exception: a **correction** (`correct()` and its siblings) outranks every ordinary write,
-  however recent, until a later correction replaces it, while its observation remains
-  stored and associated with the entity. Among corrections the latest wins by
-  `observed_at`, then `created_at`, then `id`, while its observation remains stored and
-  associated with the entity. See [reducer.md §3.6](reducer.md).
+- Exception: while the current schema projects the field and the correction remains stored and associated with the entity, a **correction** (`correct()` and its siblings) outranks every ordinary write, however recent, until a later correction replaces it. Among corrections the latest wins by
+  `observed_at`, then `created_at`, then `id`. See [reducer.md §3.6](reducer.md).
 - Implementation: `lastWriteWins()` in `src/reducers/observation_reducer.ts`.
 
 Use `last_write` for values that change over time and where the latest reading is the
@@ -149,9 +146,7 @@ This means:
 - **`--source-priority` / `source_priority` has no effect on auto-discovered schemas.**
   The reducer applies `last_write`, which ignores priority entirely and picks the most
   recent observation. No matter how high you set `source_priority`, the latest write wins.
-  The one exception is a correction: `correct()` is honoured on these fields too, and holds
-  until a later correction replaces it, while its observation remains stored and associated
-  with the entity (see [reducer.md §3.6](reducer.md)).
+  The one exception is a correction: `correct()` is honoured on these fields too, and holds while the current schema projects the field and the correction remains stored and associated with the entity, until a later correction replaces it (see [reducer.md §3.6](reducer.md)).
 - Fields you expect to resolve by priority, specificity, or accumulation will silently
   fall through to the most-recent-wins default.
 

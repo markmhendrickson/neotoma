@@ -175,9 +175,8 @@ they are explicitly recomputed. For a deliberate rollout, first call
 affected entity type and verify the returned counts and errors plus representative
 snapshot values and provenance. To roll back, revert the reducer before further
 bulk recomputation. If snapshots were already recomputed, recompute the affected
-types again after the rollback to restore the prior projection. Observations are
-immutable, so this changes which value is materialized without deleting source
-history.
+types again after the rollback to restore the prior projection. Recompute does not
+edit stored observation content; it changes which value is materialized.
 
 **Use Cases:**
 
@@ -283,7 +282,7 @@ non-null one (`createObservation` defaults it to `unspecified`). Some routes do 
 `source_id` and a caller-chosen priority (`POST /observations/create`), so the
 `observation_source`, not the `source_id`, is the guard; an integration test sends
 `source_priority: 1000` through that route and checks the stored row is not a correction.
-The append-only log is unchanged: each correction is still its own observation, and
+Storage is unchanged: each correction is still its own observation, and
 supersession happens in the reducer. `merge_array_by_key` is not affected; its keyed
 reconciliation is what `patch_array_item` relies on, so corrections there combine by key.
 Snapshots computed before this change keep the union until recomputed
@@ -392,8 +391,8 @@ contract. Originating ADR: `ent_4b41bb83a4faf4428a73bfc8` (Neotoma task entity) 
 
 ### 3.6 Corrections Win Until a Later Correction Replaces Them
 
-**Rule.** A correction is authoritative on its field until a later correction for the same
-field replaces it. No other write displaces it, however recent its `observed_at` and
+**Rule.** When the current schema projects the field and its observation remains stored and associated with the entity, a correction is authoritative on its
+field until a later correction for the same field replaces it. No other write displaces it, however recent its `observed_at` and
 whatever its `source_priority` or `observation_source`, and whatever merge rule the field
 declares. This holds on a `last_write` field (including every field of an auto-discovered
 schema, where `last_write` is the default) exactly as on `highest_priority`,
@@ -406,8 +405,8 @@ A deliberate authoritative override, if one is ever needed, is a feature of its 
 (#2666, a child of the authority work in #2081), not a side effect of `source_priority`
 ordering.
 
-**`correct` is now a stronger capability.** A correction can no longer be displaced by any
-later non-correction write, at any priority. That is the point, and it also means a field
+**`correct` is now a stronger capability.** When the current schema projects the field and its observation remains stored and associated with the entity, a
+correction can no longer be displaced by any later non-correction write, at any priority. That is the point, and it also means a field
 that has been corrected changes only through a later `correct`: importers and sync
 pipelines that `store` into it are not projected, and the store response does not say so
 (a `store_warnings` signal for a held field belongs with the contested-fields work, #951).
