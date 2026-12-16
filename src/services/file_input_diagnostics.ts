@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { runtimeEnv } from "../config_embedded.js";
 import { isLoopbackHost, resolveBindHostFromEnv } from "../shared/bind_host.js";
 import { isProductionEnvironment } from "../shared/environment.js";
@@ -71,7 +72,7 @@ export class FileInputError extends Error {
  *      machine we would otherwise judge remote sets `true`; an operator who
  *      wants the honest error locally sets `false`.
  *   2. An HTTP call whose connection did not arrive on this machine is remote.
- *   3. Otherwise: local unless a non-empty `NEOTOMA_BASE_URL` is set or the
+ *   3. Otherwise: local unless `NEOTOMA_BASE_URL` names a public address or the
  *      production environment says callers reach this server over a network.
  *   4. A call with no connection verdict (stdio, CLI) is also judged by where the
  *      WebSocket bridge or dev proxy is bound: beyond loopback means remote. A
@@ -103,7 +104,22 @@ export function isFilesystemLocalToCaller(
     if (!isLoopbackHost(resolveBindHostFromEnv("PROXY_HOST", env))) return false;
   }
 
-  if (env.NEOTOMA_BASE_URL?.trim()) return false;
+  const baseUrl = env.NEOTOMA_BASE_URL?.trim();
+  if (baseUrl) {
+    try {
+      const host = new URL(baseUrl).hostname.toLowerCase();
+      if (
+        host !== "localhost" &&
+        host !== "[::1]" &&
+        host !== "::1" &&
+        !(isIP(host) === 4 && host.startsWith("127."))
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
 
   if (isProductionEnvironment(env)) return false;
 

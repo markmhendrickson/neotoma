@@ -123,6 +123,7 @@ Use one `store` call with a batched `relationships` array when the linked entiti
 ### Store a file from a co-located MCP server (unstructured)
 
 Call `store` with `file_path` only when the request arrived on the **Neotoma server's** machine, or `NEOTOMA_FILESYSTEM_LOCAL=true` says caller and server share a filesystem. The path must exist on that filesystem. Otherwise `store` returns `ERR_FILE_PATH_IS_SERVER_LOCAL`; send `file_content` (base64) with `mime_type` instead.
+If a proxy on the same machine adds none of the forwarding headers, pair it with `NEOTOMA_FILESYSTEM_LOCAL=false` or a public `NEOTOMA_BASE_URL`.
 
 ```json
 {

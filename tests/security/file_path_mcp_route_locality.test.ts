@@ -144,6 +144,48 @@ describe("file_path over the /mcp route", () => {
     ["session", session],
   ] as const;
 
+  it("follows a loopback, public, or unparseable base URL", async () => {
+    const previous = process.env.NEOTOMA_BASE_URL;
+    try {
+      for (const [label, configuredUrl, local] of [
+        ["loopback", "http://localhost:3080", true],
+        ["public", "https://example.invalid", false],
+        ["unparseable", "not a URL", false],
+      ] as const) {
+        process.env.NEOTOMA_BASE_URL = configuredUrl;
+        const text = await stateless(storeArgs("file-only", `base-${label}`), {});
+        expect(text.includes(CODE), configuredUrl).toBe(!local);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.NEOTOMA_BASE_URL;
+      else process.env.NEOTOMA_BASE_URL = previous;
+    }
+  });
+
+  it("follows each forwarding header family and accepts an ordinary header", async () => {
+    for (const header of [
+      "forwarded",
+      "via",
+      "x-forwarded-port",
+      "x-envoy-external-address",
+      "x-original-uri",
+      "cf-ray",
+      "fly-client-ip",
+      "x-azure-clientip",
+      "x-amzn-trace-id",
+      "custom-client-ip",
+      "custom-connecting-ip",
+      "custom-real-ip",
+    ]) {
+      const text = await stateless(storeArgs("file-only", `header-${header}`), { [header]: "" });
+      expect(text, header).toContain(CODE);
+    }
+    const text = await stateless(storeArgs("file-only", "ordinary-header"), {
+      "x-request-id": "ordinary",
+    });
+    expect(text).not.toContain(CODE);
+  });
+
   for (const [transport, call] of transports) {
     for (const shape of ["file-only", "file+entities"] as const) {
       it(`${transport} ${shape}: a forwarded request is refused as server-local`, async () => {

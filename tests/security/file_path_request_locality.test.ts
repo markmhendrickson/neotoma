@@ -57,18 +57,40 @@ describe("requestArrivedOnThisMachine", () => {
       "fastly-client-ip",
       "x-cluster-client-ip",
       "x-original-forwarded-for",
+      "x-envoy-external-address",
+      "x-original-uri",
+      "cf-ray",
+      "fly-client-ip",
+      "x-azure-clientip",
+      "x-amzn-trace-id",
+      "custom-client-ip",
+      "custom-connecting-ip",
+      "custom-real-ip",
+      "X-Envoy-External-Address",
     ]) {
       expect(
         requestArrivedOnThisMachine(
           fakeRequest({
             local: "127.0.0.1",
             remote: "127.0.0.1",
-            headers: { [header]: "203.0.113.9" },
+            headers: { [header]: "" },
           })
         ),
         header
       ).toBe(false);
     }
+  });
+
+  it("accepts an ordinary header on a loopback connection", () => {
+    expect(
+      requestArrivedOnThisMachine(
+        fakeRequest({
+          local: "127.0.0.1",
+          remote: "127.0.0.1",
+          headers: { "content-type": "application/json" },
+        })
+      )
+    ).toBe(true);
   });
 
   it("refuses when either address is missing", () => {
@@ -89,12 +111,24 @@ describe("isFilesystemLocalToCaller with a connection verdict", () => {
     expect(isFilesystemLocalToCaller({}, true)).toBe(true);
   });
 
-  it("refuses any non-empty base URL without an explicit override", () => {
+  it("uses the base URL host when deciding where the caller is", () => {
     expect(isFilesystemLocalToCaller({ NEOTOMA_BASE_URL: "not a URL" }, true)).toBe(false);
     expect(isFilesystemLocalToCaller({ NEOTOMA_BASE_URL: "https://example.invalid" }, true)).toBe(
       false
     );
     expect(isFilesystemLocalToCaller({ NEOTOMA_BASE_URL: "http://localhost:3080" }, true)).toBe(
+      true
+    );
+    for (const baseUrl of ["http://127.0.0.1:3080", "http://127.3.4.5:3080", "http://[::1]:3080"]) {
+      expect(isFilesystemLocalToCaller({ NEOTOMA_BASE_URL: baseUrl }, true), baseUrl).toBe(true);
+    }
+    expect(
+      isFilesystemLocalToCaller(
+        { NEOTOMA_BASE_URL: "http://localhost:3080", NEOTOMA_ENV: "production" },
+        true
+      )
+    ).toBe(false);
+    expect(isFilesystemLocalToCaller({ NEOTOMA_BASE_URL: "https://localhost.example" }, true)).toBe(
       false
     );
   });
@@ -224,6 +258,48 @@ describe("REST store with file_path on a listener set up without tryListen", () 
 
   it("does not refuse a plain loopback request on that ground", async () => {
     const { body } = await postStore("127.0.0.1", port, { file_path: file });
+    expect(errorCode(body)).not.toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+  });
+
+  it("follows a loopback, public, or unparseable base URL", async () => {
+    const previous = process.env.NEOTOMA_BASE_URL;
+    try {
+      for (const [baseUrl, local] of [
+        ["http://localhost:3080", true],
+        ["https://example.invalid", false],
+        ["not a URL", false],
+      ] as const) {
+        process.env.NEOTOMA_BASE_URL = baseUrl;
+        const { body } = await postStore("127.0.0.1", port, { file_path: file });
+        expect(errorCode(body) === "ERR_FILE_PATH_IS_SERVER_LOCAL", baseUrl).toBe(!local);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.NEOTOMA_BASE_URL;
+      else process.env.NEOTOMA_BASE_URL = previous;
+    }
+  });
+
+  it("follows each forwarding header family and accepts an ordinary header", async () => {
+    for (const header of [
+      "forwarded",
+      "via",
+      "x-forwarded-port",
+      "x-envoy-external-address",
+      "x-original-uri",
+      "cf-ray",
+      "fly-client-ip",
+      "x-azure-clientip",
+      "x-amzn-trace-id",
+      "custom-client-ip",
+      "custom-connecting-ip",
+      "custom-real-ip",
+    ]) {
+      const { body } = await postStore("127.0.0.1", port, { file_path: file }, { [header]: "" });
+      expect(errorCode(body), header).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+    }
+    const { body } = await postStore("127.0.0.1", port, { file_path: file }, {
+      "x-request-id": "ordinary",
+    });
     expect(errorCode(body)).not.toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
   });
 

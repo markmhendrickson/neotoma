@@ -1565,11 +1565,30 @@ const FILE_PATH_FORWARDING_HEADERS = [
   "x-original-forwarded-for",
 ] as const;
 
+const FILE_PATH_FORWARDING_PREFIXES = [
+  "x-forwarded-",
+  "x-envoy-",
+  "x-original-",
+  "cf-",
+  "fly-",
+  "x-azure-",
+  "x-amzn-",
+] as const;
+
 /** Stricter file-path verdict at the HTTP boundary; reuses the auth loopback helper. */
 export function requestArrivedOnThisMachine(req: express.Request): boolean {
   if (!isLoopbackAddress(req.socket?.localAddress)) return false;
   if (!isLoopbackAddress(req.socket?.remoteAddress)) return false;
-  return FILE_PATH_FORWARDING_HEADERS.every((name) => req.headers[name] === undefined);
+  return Object.keys(req.headers).every((header) => {
+    const name = header.toLowerCase();
+    return (
+      !FILE_PATH_FORWARDING_HEADERS.includes(
+        name as (typeof FILE_PATH_FORWARDING_HEADERS)[number]
+      ) &&
+      !FILE_PATH_FORWARDING_PREFIXES.some((prefix) => name.startsWith(prefix)) &&
+      !["client-ip", "connecting-ip", "real-ip"].some((part) => name.includes(part))
+    );
+  });
 }
 
 /**
