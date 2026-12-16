@@ -240,7 +240,7 @@ Instructions are generated from sources via `scripts/setup_claude_instructions.s
 **4. Core constraints:**
 - State Layer boundaries (no strategy/execution logic)
 - Determinism (hash-based IDs, no randomness, stable sorting)
-- Immutability (observations/source never modified after creation)
+- Content immutability (stored raw text, schema type, and extracted fields do not change; merge and split may reassign observations, and maintenance may remove them)
 - Schema-first processing
 - Full constraint list in `.claude/CLAUDE.md`
 

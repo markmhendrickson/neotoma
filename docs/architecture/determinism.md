@@ -36,7 +36,7 @@ Not all Neotoma components are deterministic. The following table explicitly cla
 AI interpretation is **auditable but not replay-deterministic**:
 - `interpretations` table stores `interpretation_config` (model, version, parameters)
 - Multiple interpretations for the same source create NEW observations
-- Prior observations are never modified (immutability preserved)
+- Stored observation content is never modified; merge and split may reassign observations, and maintenance may remove them
 - Audit trail shows exactly how data was interpreted at each point in time
 **Implication:** Entity resolution may create duplicates. The `merge_entities()` capability exists to repair duplicates deterministically after the fact.
 ### 1.4 Idempotence vs Determinism: Key Distinction

@@ -77,7 +77,7 @@ CREATE TABLE observations (
 |--------|----------|----------|
 | AI interpretation | 0 | Automated extraction |
 | `ingest_structured()` | 100 | Agent-provided facts |
-| `correct()` | 1000 | User corrections (always wins) |
+| `correct()` | 1000 | Correction precedence when the current schema projects the field and the observation remains stored and associated with the entity |
 **Indexes:**
 ```sql
 CREATE INDEX idx_observations_entity ON observations(entity_id, observed_at DESC);

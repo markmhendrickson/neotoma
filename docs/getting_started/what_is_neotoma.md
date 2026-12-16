@@ -15,7 +15,7 @@ Neotoma is a memory layer for your AI agents. You run it on your own machine. Yo
 
 ## The problem it solves
 
-You use more than one AI agent: maybe Claude Code, Cursor, ChatGPT, and Codex. Each one starts every session knowing nothing. You re-explain the same context. Two agents store two versions of the same person. You correct a fact in one tool and it is wrong again in the next. Neotoma gives those agents one shared, consistent memory so the context carries over and corrections hold.
+You use more than one AI agent: maybe Claude Code, Cursor, ChatGPT, and Codex. Each one starts every session knowing nothing. You re-explain the same context. Two agents store two versions of the same person. You correct a fact in one tool and it is wrong again in the next. Neotoma gives those agents one shared, consistent memory so the context carries over and projected corrections hold while their observations remain stored with the entity.
 
 ## How it is different from chat memory and RAG
 
@@ -24,7 +24,7 @@ Most "AI memory" stores text and finds it again by similarity. That is useful fo
 Neotoma is a state layer. It records each fact as an immutable observation, resolves observations into entities (a person, a task, a transaction), and computes a current snapshot for each entity. Three things follow:
 
 - **Deterministic.** The same observations always produce the same snapshot. IDs are derived by hashing the inputs, so results are reproducible.
-- **Immutable and traceable.** Observations are append-only. Corrections add a new observation; they never erase the old one. Every field in a snapshot traces back to the observation, source, agent, and time that set it.
+- **Immutable and traceable.** Stored raw text, schema type, and extracted fields do not change. Corrections add observations; merge and split may reassign them, and maintenance may remove them. Every field in a snapshot traces back to the observation, source, agent, and time that set it.
 - **Yours.** Everything lives in a local SQLite file and local file storage under a directory you control. Nothing is used for training, and you can export it all.
 
 ## What it stores
