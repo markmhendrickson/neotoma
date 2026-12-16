@@ -100,7 +100,7 @@ These rules sit between subsystems. Each canonical doc covers its own surface; o
 5. Introduce a parallel user-id resolution path that bypasses `getAuthenticatedUserId`.
 6. Widen the `LOCAL_DEV_USER_ID` override surface without an explicit security review.
 7. Concatenate upgrade / hint text into error `message` strings when the envelope provides a structured `hint`, `details`, or `issues` field.
-8. Mutate sources or observations after creation. New information creates a new observation; corrections are new observations, not edits (`docs/subsystems/observation_architecture.md`).
+8. Edit stored source content or an existing observation during store or correction. Store and correction add observations without editing existing ones; merge, split, and maintenance can move or remove stored observations as documented exceptions (`docs/subsystems/observation_architecture.md`).
 9. Introduce nondeterminism into the data layer: no `Math.random()`, no `Date.now()` in ID derivation, no unstable iteration / sort keys, no wall-clock fallbacks in reducer output.
 10. Implement strategy or execution logic inside Neotoma (filter suggestions, agent orchestration, scheduled runs). Neotoma is the State Layer; upper layers read truth and write only through the prescribed ingestion / correction flows (`docs/foundation/layered_architecture.md`, `docs/NEOTOMA_MANIFEST.md`).
 11. Emit PII in any observable surface — logs, metric labels, event payloads, or error messages. Use IDs and redacted references (`docs/subsystems/privacy.md`, `docs/observability/logging.md`).
@@ -174,7 +174,7 @@ Load the canonical doc for the surface your change touches, not this rule, for s
 **Data-model subsystems**
 
 - `docs/subsystems/ingestion/ingestion.md` — transactional ingestion, idempotency, hash-based IDs.
-- `docs/subsystems/sources.md` + `docs/subsystems/observation_architecture.md` — source & observation immutability, reinterpretation semantics.
+- `docs/subsystems/sources.md` + `docs/subsystems/observation_architecture.md` — source content and observation lifecycle, reinterpretation semantics.
 - `docs/subsystems/reducer.md` — deterministic reducer, stable observation ordering, merge policies.
 - `docs/subsystems/relationships.md` — typed relationships, cycle prevention.
 - `docs/foundation/timeline_events.md` + `docs/subsystems/events.md` — event generation, immutability, no-PII.

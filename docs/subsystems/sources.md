@@ -37,7 +37,7 @@ Source → Interpretation → Observations → Entity Snapshots
 | Content-Addressed | Same bytes = same hash; deduplication per user |
 | Immutable [Source](../vocabulary/canonical_terms.md#source) | Raw content never modified after storage |
 | Versioned [Interpretation](../vocabulary/canonical_terms.md#interpretation) | Each [interpretation](../vocabulary/canonical_terms.md#interpretation) creates a new [interpretation](../vocabulary/canonical_terms.md#interpretation) record |
-| [Observation](../vocabulary/canonical_terms.md#observation) Immutability | Reinterpretation creates NEW [observations](../vocabulary/canonical_terms.md#observation); never modifies existing |
+| [Observation](../vocabulary/canonical_terms.md#observation) Lifecycle | Store and correction add [observations](../vocabulary/canonical_terms.md#observation) without editing existing ones; merge, split, and maintenance can move or remove stored observations as documented exceptions |
 | User Isolation | All tables user-scoped with RLS |
 | Auditability | [Interpretation](../vocabulary/canonical_terms.md#interpretation) config logged; can understand how data was [extracted](../vocabulary/canonical_terms.md#extraction) |
 
@@ -573,7 +573,9 @@ A structured `/store` or MCP `store` that carries an `idempotency_key` stamps
 `provenance.store_write` (`in_progress`, then `complete`) on the keyed source
 row. It is the only change to `provenance` after a source row is inserted, and
 it is bookkeeping about the ingest, not a fact about the world: the stored bytes
-and every observation stay immutable. Clients cannot send the marker; it is set
+are unchanged. Store and correction add observations without editing existing ones;
+merge, split, and maintenance can move or remove stored observations as documented
+exceptions. Clients cannot send the marker; it is set
 server-side only. See `docs/architecture/idempotence_pattern.md` § Store write
 completion.
 
