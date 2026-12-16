@@ -201,6 +201,23 @@ describe("schema lookup cache", () => {
     expect(fieldNames(after)).toEqual(["priority", "title"]);
   });
 
+  it("keeps active schema metadata after an incremental update", async () => {
+    await registerGlobal("1.0", "title");
+    await registry.updateMetadata(TYPE, { guest_access_policy: "read_only" });
+
+    await registry.updateSchemaIncremental({
+      entity_type: TYPE,
+      fields_to_add: [{ field_name: "priority", field_type: "string" }],
+      schema_version: "1.1",
+      activate: true,
+    });
+
+    const active = await registry.loadGlobalSchema(TYPE);
+    expect(active?.schema_version).toBe("1.1");
+    expect(active?.metadata?.guest_access_policy).toBe("read_only");
+    expect(active?.metadata?.icon).toEqual(metadata.icon);
+  });
+
   it("sees activate and deactivate", async () => {
     await registerGlobal("1.0", "title");
     await registry.register({
