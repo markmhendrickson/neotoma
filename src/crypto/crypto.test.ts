@@ -273,13 +273,12 @@ describe("Request Authentication", () => {
     expect(
       verifyRequest(target, { ...presented, created: String(NOW + 1) }, bearerToken, NOW)
     ).toEqual({ ok: false, reason: "signature_invalid" });
-    expect(
-      verifyRequest(target, { ...presented, nonce: `${nonce}x` }, bearerToken, NOW)
-    ).toEqual({ ok: false, reason: "signature_invalid" });
+    expect(verifyRequest(target, { ...presented, nonce: `${nonce}x` }, bearerToken, NOW)).toEqual({
+      ok: false,
+      reason: "signature_invalid",
+    });
     // Method comparison is case-insensitive: the server sees upper case.
-    expect(verifyRequest({ ...target, method: "post" }, presented, bearerToken, NOW).ok).toBe(
-      true
-    );
+    expect(verifyRequest({ ...target, method: "post" }, presented, bearerToken, NOW).ok).toBe(true);
   });
 
   it("accepts a timestamp exactly at the skew bound and rejects one second past it", async () => {

@@ -32,11 +32,7 @@ import {
   getUserIdFromBearerToken,
   isBearerTokenValid,
 } from "./services/public_key_registry.js";
-import {
-  SIGNED_REQUEST_MAX_SKEW_SECONDS,
-  parseAuthHeader,
-  verifyRequest,
-} from "./crypto/auth.js";
+import { SIGNED_REQUEST_MAX_SKEW_SECONDS, parseAuthHeader, verifyRequest } from "./crypto/auth.js";
 import { claimSignedRequestNonce } from "./services/signed_request_nonce_store.js";
 import { encryptResponseMiddleware } from "./middleware/encrypt_response.js";
 import { unknownFieldsGuard } from "./middleware/unknown_fields_guard.js";
