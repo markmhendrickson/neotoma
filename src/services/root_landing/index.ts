@@ -18,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type express from "express";
 import { config } from "../../config.js";
-import { isSandboxMode } from "../sandbox_mode.js";
+import { isSandboxMode, isSearchIndexingAllowed } from "../sandbox_mode.js";
 import {
   SANDBOX_PACKS as PACK_REGISTRY,
   DEFAULT_SANDBOX_PACK_ID,
@@ -54,6 +54,7 @@ const VALID_MODES: ReadonlySet<LandingMode> = new Set(["sandbox", "personal", "p
 
 export interface RootLandingContext {
   mode: LandingMode;
+  allowSearchIndexing: boolean;
   configEnvironment: string;
   base: string;
   mcpUrl: string;
@@ -308,6 +309,7 @@ export function buildLandingContext(
 
   return {
     mode,
+    allowSearchIndexing: isSearchIndexingAllowed(env),
     configEnvironment,
     base,
     mcpUrl,
@@ -379,7 +381,7 @@ export function buildRobotsTxt(
 ): string {
   const lines: string[] = [];
   lines.push("User-agent: *");
-  if (!isSandboxMode(env)) {
+  if (!isSearchIndexingAllowed(env)) {
     // Disallow blocks compliant crawlers from reading the noindex header or
     // meta tag. Keep both directives for already-linked URLs if requested.
     lines.push("Disallow: /");

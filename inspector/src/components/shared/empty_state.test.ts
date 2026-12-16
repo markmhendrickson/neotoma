@@ -97,7 +97,10 @@ describe("SignedOutHome", () => {
       ),
     );
     expect(html).toContain("https://example.test");
+    expect(html).toContain("This is a private Neotoma instance.");
     expect(html).toContain('href="/settings"');
+    expect(html).toContain('href="https://sandbox.neotoma.io"');
+    expect(html).toContain('href="https://neotoma.io/install"');
     expect(html).not.toContain("Could not load totals");
     expect(html).not.toContain("Pinned");
   });

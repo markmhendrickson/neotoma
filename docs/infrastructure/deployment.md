@@ -582,10 +582,11 @@ Two environment variables control its behavior; both are optional:
   Defaults to `https://neotoma.io`. Override only if you host a private
   documentation mirror for a managed deployment.
 
-The landing page also emits a mode-aware `GET /robots.txt`: `sandbox` and
-`local` disallow crawling; `personal` and `prod` allow crawling, disallow
-`/mcp` and `/sandbox/`, and advertise `{NEOTOMA_PUBLIC_DOCS_URL}/sitemap.xml`
-as the external sitemap.
+`GET /robots.txt` disallows crawling on private instances by default. Set
+`NEOTOMA_ALLOW_SEARCH_INDEXING=true` (also accepts `1`, `yes`, or `on`) to
+allow crawling without enabling sandbox mode. The public sandbox allows
+crawling, disallows `/mcp` and `/sandbox/`, and advertises
+`{NEOTOMA_PUBLIC_DOCS_URL}/sitemap.xml` as its external sitemap.
 
 ### DNS
 

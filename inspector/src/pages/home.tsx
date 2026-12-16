@@ -32,11 +32,15 @@ export function SignedOutHome({ server, again }: { server: string; again: boolea
   return (
     <EmptyState
       title={again ? "Sign in again" : "Sign in required"}
-      description={`Sign in to view ${server}. Use this server's sign-in method in Settings, or ask its operator for access.`}
+      description={`This is a private Neotoma instance. Sign in to view ${server}. Use this server's sign-in method in Settings, or ask its operator for access.`}
       actions={
-        <Button asChild size="sm">
-          <Link to="/settings">Sign in</Link>
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <Button asChild size="sm">
+            <Link to="/settings">Sign in</Link>
+          </Button>
+          <a href="https://sandbox.neotoma.io">Try the public demo</a>
+          <a href="https://neotoma.io/install">Install Neotoma</a>
+        </div>
       }
     />
   );

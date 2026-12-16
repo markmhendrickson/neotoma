@@ -13,6 +13,8 @@ import express from "express";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   installInspectorMount,
+  installInspectorRootStaticAssets,
+  installInspectorSpaShellEarly,
   resolveInspectorLandingUrl,
   resolveInspectorMount,
   resolveBundledInspectorDir,
@@ -40,6 +42,8 @@ function cleanEnv(overrides: Record<string, string | undefined> = {}): NodeJS.Pr
   delete env.NEOTOMA_INSPECTOR_BASE_PATH;
   delete env.NEOTOMA_INSPECTOR_BUNDLED_DISABLE;
   delete env.NEOTOMA_INSPECTOR_LIVE_BUILD;
+  delete env.NEOTOMA_SANDBOX_MODE;
+  delete env.NEOTOMA_ALLOW_SEARCH_INDEXING;
   return { ...env, ...overrides } as NodeJS.ProcessEnv;
 }
 
@@ -185,6 +189,10 @@ describe("injectInspectorRobotsMeta", () => {
     expect(injectInspectorRobotsMeta(FIXTURE_HTML, { NEOTOMA_SANDBOX_MODE: "1" })).toBe(
       FIXTURE_HTML,
     );
+    expect(injectInspectorRobotsMeta(FIXTURE_HTML, { NEOTOMA_ALLOW_SEARCH_INDEXING: "yes" })).toBe(FIXTURE_HTML);
+    expect(injectInspectorRobotsMeta(FIXTURE_HTML, { NEOTOMA_ALLOW_SEARCH_INDEXING: "unknown" })).toContain(
+      '<meta name="robots" content="noindex, nofollow">',
+    );
   });
 });
 
@@ -280,6 +288,32 @@ describe("installInspectorMount — integration", () => {
     expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
   });
 
+  it("injects crawler directives into direct legacy index.html", async () => {
+    tmpDir = path.join(process.cwd(), "tmp", "inspector-test-index-" + Date.now());
+    mkdirSync(tmpDir, { recursive: true });
+    writeFileSync(path.join(tmpDir, "index.html"), FIXTURE_HTML);
+    const app = express();
+    installInspectorMount(app, cleanEnv({ NEOTOMA_INSPECTOR_STATIC_DIR: tmpDir }), noopLogger());
+    const base = await listenApp(app);
+    const res = await fetch(`${base}/inspector/index.html`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(await res.text()).toContain('<meta name="robots" content="noindex, nofollow">');
+  });
+
+  it("injects crawler directives into legacy deep links", async () => {
+    tmpDir = path.join(process.cwd(), "tmp", "inspector-test-deep-robots-" + Date.now());
+    mkdirSync(tmpDir, { recursive: true });
+    writeFileSync(path.join(tmpDir, "index.html"), FIXTURE_HTML);
+    const app = express();
+    installInspectorMount(app, cleanEnv({ NEOTOMA_INSPECTOR_STATIC_DIR: tmpDir }), noopLogger());
+    const base = await listenApp(app);
+    const res = await fetch(`${base}/inspector/entities/123`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(await res.text()).toContain('<meta name="robots" content="noindex, nofollow">');
+  });
+
   it("keeps the public sandbox SPA indexable", async () => {
     tmpDir = path.join(process.cwd(), "tmp", "inspector-test-sandbox-" + Date.now());
     mkdirSync(tmpDir, { recursive: true });
@@ -295,6 +329,24 @@ describe("installInspectorMount — integration", () => {
     expect(res.status).toBe(200);
     expect(await res.text()).not.toContain('name="robots"');
     expect(res.headers.get("x-robots-tag")).toBeNull();
+  });
+
+  it("keeps opted-in private Inspector HTML indexable", async () => {
+    tmpDir = path.join(process.cwd(), "tmp", "inspector-test-indexing-" + Date.now());
+    mkdirSync(tmpDir, { recursive: true });
+    writeFileSync(path.join(tmpDir, "index.html"), FIXTURE_HTML);
+    const app = express();
+    installInspectorMount(app, cleanEnv({
+      NEOTOMA_INSPECTOR_STATIC_DIR: tmpDir,
+      NEOTOMA_ALLOW_SEARCH_INDEXING: "true",
+    }), noopLogger());
+    const base = await listenApp(app);
+    for (const pathname of ["/inspector/index.html", "/inspector/entities/123"]) {
+      const res = await fetch(base + pathname);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-robots-tag")).toBeNull();
+      expect(await res.text()).not.toContain('name="robots"');
+    }
   });
 
   it("redirects GET /inspector (no trailing slash) to /inspector/", async () => {
@@ -517,5 +569,36 @@ describe("installInspectorMount — integration", () => {
     const second = await fetch(`${base}/inspector`);
     expect(second.status).toBe(200);
     expect(await second.text()).toContain("<title>Inspector v2</title>");
+  });
+});
+
+describe("root Inspector static HTML", () => {
+  it("injects crawler directives into direct index.html and deep links", async () => {
+    const fixtureDir = path.join(process.cwd(), "dist", "inspector");
+    const fixturePath = path.join(fixtureDir, "index.html");
+    const createdFixture = !existsSync(fixturePath);
+    if (createdFixture) {
+      mkdirSync(fixtureDir, { recursive: true });
+      writeFileSync(fixturePath, FIXTURE_HTML);
+    }
+    const app = express();
+    const env = cleanEnv();
+    installInspectorRootStaticAssets(app, env, noopLogger());
+    installInspectorSpaShellEarly(app, env, noopLogger());
+    const server = await new Promise<Server>((resolve) => {
+      const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
+    });
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      for (const pathname of ["/index.html", "/entities/123"]) {
+        const res = await fetch(base + pathname, pathname === "/index.html" ? undefined : { headers: { Accept: "text/html" } });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+        expect(await res.text()).toContain('<meta name="robots" content="noindex, nofollow">');
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (createdFixture) rmSync(fixturePath);
+    }
   });
 });

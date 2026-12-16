@@ -11,7 +11,7 @@
 
 import { AddressInfo } from "node:net";
 import express from "express";
-import { privateInstanceRobotsMiddleware } from "../../src/services/sandbox_mode.js";
+import { isSearchIndexingAllowed, privateInstanceRobotsMiddleware } from "../../src/services/sandbox_mode.js";
 import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
 import {
   buildLandingContext,
@@ -27,12 +27,12 @@ import {
 
 type Server = ReturnType<express.Application["listen"]>;
 
-function makeApp(): express.Application {
+function makeApp(env: NodeJS.ProcessEnv = process.env): express.Application {
   const app = express();
   app.set("trust proxy", true);
-  app.use(privateInstanceRobotsMiddleware());
+  app.use(privateInstanceRobotsMiddleware(env));
   app.get("/", (req, res) => {
-    const ctx = buildLandingContext(req);
+    const ctx = buildLandingContext(req, env);
     if (wantsHtml(req.headers.accept)) {
       return res.type("html").send(buildRootLandingHtml(ctx));
     }
@@ -43,11 +43,46 @@ function makeApp(): express.Application {
     return res.type("application/json").json(buildRootLandingJson(ctx));
   });
   app.get("/robots.txt", (req, res) => {
-    const ctx = buildLandingContext(req);
-    return res.type("text/plain").send(buildRobotsTxt(ctx.publicDocsUrl));
+    const ctx = buildLandingContext(req, env);
+    return res.type("text/plain").send(buildRobotsTxt(ctx.publicDocsUrl, env));
   });
   return app;
 }
+
+describe("search indexing opt-in", () => {
+  it("accepts only explicit true values and leaves sandbox behavior intact", () => {
+    for (const value of ["true", "1", "yes", "on", " ON "]) {
+      expect(isSearchIndexingAllowed({ NEOTOMA_ALLOW_SEARCH_INDEXING: value })).toBe(true);
+    }
+    for (const value of [undefined, "", "unexpected", "false", "0"]) {
+      expect(isSearchIndexingAllowed({ NEOTOMA_ALLOW_SEARCH_INDEXING: value })).toBe(false);
+    }
+    expect(isSearchIndexingAllowed({ NEOTOMA_SANDBOX_MODE: "1" })).toBe(true);
+  });
+  for (const [value, allowed] of [[undefined, false], ["unexpected", false], ["", false], ["ON", true]] as const) {
+    it(`serves ${String(value)} with indexing ${allowed ? "allowed" : "blocked"}`, async () => {
+      const env: NodeJS.ProcessEnv = {
+        NEOTOMA_ROOT_LANDING_MODE: "personal",
+        NEOTOMA_ALLOW_SEARCH_INDEXING: value,
+      };
+      const app = makeApp(env);
+      const server = await new Promise<Server>((resolve) => {
+        const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
+      });
+      try {
+        const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const html = await fetch(base + "/", { headers: { Accept: "text/html" } });
+        expect(html.headers.get("x-robots-tag")).toBe(allowed ? null : "noindex, nofollow");
+        expect(await html.text()).toContain(`name="robots" content="${allowed ? "index, follow" : "noindex, nofollow"}"`);
+        const robots = await fetch(base + "/robots.txt");
+        expect(robots.headers.get("x-robots-tag")).toBe(allowed ? null : "noindex, nofollow");
+        expect(await robots.text()).toContain(allowed ? "Allow: /" : "Disallow: /");
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    });
+  }
+});
 
 describe("wantsHtml", () => {
   it("returns false without an Accept header", () => {

@@ -19,7 +19,7 @@ import {
   type ResolvedInspectorSkin,
 } from "./inspector_skin.js";
 import { runtimeEnv } from "../config_embedded.js";
-import { isSandboxMode, privateInstanceRobotsMiddleware } from "./sandbox_mode.js";
+import { isSearchIndexingAllowed, privateInstanceRobotsMiddleware } from "./sandbox_mode.js";
 
 const DEFAULT_BASE_PATH = "/inspector";
 
@@ -116,7 +116,7 @@ export function injectInspectorRobotsMeta(
   html: string,
   env: NodeJS.ProcessEnv = runtimeEnv()
 ): string {
-  if (isSandboxMode(env)) return html;
+  if (isSearchIndexingAllowed(env)) return html;
   const headIdx = html.indexOf("</head>");
   if (headIdx === -1) return html;
   const metaTag = '<meta name="robots" content="noindex, nofollow">';
@@ -142,6 +142,29 @@ export function readInspectorIndexHtml(dir: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Serve direct index.html requests through the same shell injection as SPA routes. */
+function sendInspectorIndexHtml(
+  req: express.Request,
+  res: express.Response,
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  skin: ResolvedInspectorSkin | null,
+  buildStampPath?: string
+): boolean {
+  const shell = readInspectorIndexHtml(dir);
+  if (!shell) return false;
+  const origin = `${req.protocol}://${req.get("host") || "localhost"}`;
+  let html = injectInspectorRobotsMeta(
+    injectInspectorSkin(injectInspectorApiBaseMeta(shell, origin), skin),
+    env
+  );
+  if (buildStampPath) html = appendInspectorLiveReloadScript(html, buildStampPath);
+  if (!isSearchIndexingAllowed(env)) res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  res.set("Cache-Control", "no-store");
+  res.type("text/html; charset=utf-8").send(html);
+  return true;
 }
 
 /**
@@ -293,6 +316,21 @@ export function installInspectorMount(
     // until the API restarts (broken chunks → HTML MIME errors).
 
     const buildStampPath = `${basePath}/__live/build_stamp`.replace(/\/{2,}/g, "/");
+
+    app.get(`${basePath}/index.html`, (req, res, next) => {
+      const activeDir = inspectorLiveBuild ? resolveLiveInspectorStaticDir(staticDir) : staticDir;
+      if (
+        !sendInspectorIndexHtml(
+          req,
+          res,
+          activeDir,
+          env,
+          activeSkin,
+          inspectorLiveBuild ? buildStampPath : undefined
+        )
+      )
+        next();
+    });
 
     if (inspectorLiveBuild) {
       app.get(buildStampPath, (_req, res) => {
@@ -450,6 +488,11 @@ export function installInspectorRootStaticAssets(
   }
   const inspectorLiveBuild = isInspectorLiveBuildEnabled(env);
   try {
+    const activeSkin = resolveInspectorSkin(env);
+    app.get("/index.html", (req, res, next) => {
+      const activeDir = inspectorLiveBuild ? resolveLiveInspectorStaticDir(bundledDir) : bundledDir;
+      if (!sendInspectorIndexHtml(req, res, activeDir, env, activeSkin)) next();
+    });
     app.use(
       expressStatic.static(bundledDir, {
         index: false,
@@ -662,7 +705,7 @@ function makeInspectorSpaShellMiddleware(
       injectInspectorSkin(injectInspectorApiBaseMeta(shell, origin), skin),
       env
     );
-    if (!isSandboxMode(env)) res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    if (!isSearchIndexingAllowed(env)) res.setHeader("X-Robots-Tag", "noindex, nofollow");
     res.setHeader("Vary", "Accept");
     res.setHeader("Cache-Control", "no-store");
     res.type("text/html; charset=utf-8").send(html);
