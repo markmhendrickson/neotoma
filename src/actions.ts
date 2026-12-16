@@ -560,7 +560,7 @@ app.use("/sources/upload", (req, res, next) => {
   const limit = maxUploadBytes();
   express.raw({ type: "multipart/form-data", limit: limit + 1024 * 1024 })(req, res, (error) => {
     if (error) {
-      if (res.destroyed || req.destroyed) return release();
+      if (res.destroyed) return release();
       if ((error as { type?: string }).type === "entity.too.large") {
         return sendError(
           res,
