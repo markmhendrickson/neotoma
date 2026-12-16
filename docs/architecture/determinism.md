@@ -237,7 +237,7 @@ const entities = await llm.extract(rawText);
 **Policy:** AI interpretation is **auditable but not replay-deterministic** (see Section 1.2-1.3).
 **Requirements for AI interpretation:**
 - Config logging: model, temperature, prompt_hash, code_version
-- Interpretations are not edited: reinterpretation creates NEW observations
+- Reinterpretation creates NEW observations and does not edit earlier ones
 - Never claim replay determinism
 - Entity resolution may create duplicates; `merge_entities()` repairs
 **Alternative (fully deterministic):**
@@ -699,7 +699,7 @@ Use this checklist when reviewing code:
 - [ ] All filesystem reads are sorted
 - [ ] All IDs are hash-based (not random)
 - [ ] All sorting has deterministic tiebreakers
-- [ ] LLM extraction (if used) has config logging and interpretations that are not edited
+- [ ] LLM extraction (if used) has config logging, and reinterpretation adds new observations
 - [ ] Tests are reproducible (run 100 times, all pass)
 - [ ] External API calls are isolated from core truth
 ## 9. Determinism and Performance
@@ -855,7 +855,7 @@ Load `docs/architecture/determinism.md` when:
 - Random UUID generation for IDs
 - Date.now() in business logic
 - Unsorted iteration over collections
-- LLM extraction without config logging and interpretations that are not edited
+- LLM extraction without config logging, and reinterpretation adds new observations
 - Nondeterministic ranking or sorting
 - Flaky tests left unfixed
 - Race conditions in concurrent code

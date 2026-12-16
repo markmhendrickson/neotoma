@@ -7,7 +7,7 @@ This document covers:
 - `interpretations` table structure and semantics
 - Content-addressed storage with SHA-256 hashing
 - Deduplication via `(user_id, content_hash)` uniqueness
-- [Interpretation](../vocabulary/canonical_terms.md#interpretation) records are not edited (reinterpretation creates NEW [observations](../vocabulary/canonical_terms.md#observation))
+- [Interpretation](../vocabulary/canonical_terms.md#interpretation) versioning (reinterpretation creates NEW [observations](../vocabulary/canonical_terms.md#observation) and does not edit earlier ones)
 - Storage and [interpretation](../vocabulary/canonical_terms.md#interpretation) quotas
 - Upload queue for resilient storage
 
