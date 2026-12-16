@@ -12,16 +12,16 @@ tags: [inspector, observations, sources]
 # Inspector — Observations and Sources
 
 The Observations and Sources screen (`/inspector/observations-and-sources`)
-exposes the immutable layer of the State Layer:
+exposes the stored records underneath entity snapshots:
 
-- **Observations** are append-only facts about an entity. Their stored content is never edited; corrections create new observations.
+- **Observations** are facts about an entity. Their stored content is not edited; corrections create new observations.
   Merge and split may change their entity association, and maintenance may remove them.
 - **Sources** are the records that produced observations — emails, file
-  imports, manual entries. Sources are also immutable; reinterpretation
+  imports, manual entries. Their stored content is not edited either; reinterpretation
   creates new observations against the same source.
 
 This screen makes the relationship between the two explicit so operators can
-audit how any field on any entity got its current value.
+see which stored observation set each current field on an entity.
 
 ## What you see
 

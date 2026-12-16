@@ -13,17 +13,17 @@ translation_status: canonical
 
 ## What is a deterministic state layer for AI agents? {#what-is-a-deterministic-state-layer-for-ai-agents}
 
-A deterministic state layer guarantees that the same observations always produce the same entity state. Neotoma uses observation histories with immutable content, hash-based entity IDs, and schema constraints to give agents versioned, reproducible, auditable memory that never silently mutates.
+A deterministic state layer guarantees that the same observations always produce the same entity state. Neotoma uses observations whose stored content is not edited, hash-based entity IDs, and schema constraints to give agents reproducible, inspectable memory in which a write adds an observation instead of overwriting an earlier one.
 
-Unlike retrieval memory (Mem0, Zep) or platform memory (Claude, ChatGPT), a deterministic state layer provides formal guarantees: versioned history, replayable timelines, auditable change logs, and reproducible state reconstruction from raw inputs alone.
+Unlike retrieval memory (Mem0, Zep) or platform memory (Claude, ChatGPT), a deterministic state layer gives agents field-level provenance and the same snapshot from the same stored observations.
 
 [Architecture](/architecture)
 
 ## How does Neotoma compare to Mem0 and Zep? {#how-does-neotoma-compare-to-mem0-and-zep}
 
-Mem0 and Zep use retrieval-augmented memory: vector embeddings, semantic search, and probabilistic matching. Neotoma uses deterministic state: content-immutable observations, schema-bound entities, and reducers that always produce the same snapshot from the same observations.
+Mem0 and Zep use retrieval-augmented memory: vector embeddings, semantic search, and probabilistic matching. Neotoma uses deterministic state: observations whose stored content is not edited, schema-bound entities, and reducers that always produce the same snapshot from the same observations.
 
-Retrieval memory is useful for context injection into prompts. Deterministic memory is necessary when you need to reconstruct the exact state of an entity as recorded by a past point in time, resolve multi-writer conflicts consistently, or prove provenance for audits.
+Retrieval memory is useful for context injection into prompts. Deterministic memory is necessary when you need to trace why an entity holds its current value, resolve multi-writer conflicts consistently, or prove provenance for audits.
 
 [Memory models comparison](/memory-models)
 
@@ -31,19 +31,19 @@ Retrieval memory is useful for context injection into prompts. Deterministic mem
 
 RAG memory stores text chunks and retrieves them by semantic similarity. Deterministic memory stores structured observations and composes entity state via reducers. RAG answers 'what is relevant?'; deterministic memory answers 'what was recorded?'
 
-RAG is optimized for prompt augmentation. Deterministic memory is optimized for state integrity: temporal queries, multi-writer consistency, schema validation, and reproducible reconstruction.
+RAG is optimized for prompt augmentation. Deterministic memory is optimized for state integrity: temporal queries, multi-writer consistency, schema validation, and reproducible snapshots.
 
 [Memory models](/memory-models)
 
 ## Why can't I just use markdown files for agent memory? {#why-can-t-i-just-use-markdown-files-for-agent-memory}
 
-Markdown files are maximally portable and human-editable, but they conflate observations with snapshots. When two agents write conflicting values, both edits land silently. There is no schema validation, no conflict detection, and no way to reconstruct entity state as recorded at a past moment. Git provides file-level versioning but not field-level provenance or deterministic merge logic.
+Markdown files are maximally portable and human-editable, but they conflate observations with snapshots. When two agents write conflicting values, both edits land silently. There is no schema validation, no conflict detection, and no record of which write set each current value. Git provides file-level versioning but not field-level provenance or deterministic merge logic.
 
 [Neotoma vs file-based memory](/neotoma-vs-files)
 
 ## How does Neotoma compare to tools that offer Git-like version control for agent memory? {#how-does-neotoma-compare-to-tools-that-offer-git-like-version-control-for-agent-memory}
 
-Those products usually version a shared context tree, rules pack, or prompt bundle so teams can sync what coding agents read. Neotoma is a structured state layer: observations with immutable content, schema-bound entities, reducers, and field-level provenance, with replay and diff on entity state across MCP-connected tools—not Git operations on a single vendor context package.
+Those products usually version a shared context tree, rules pack, or prompt bundle so teams can sync what coding agents read. Neotoma is a structured state layer: observations whose stored content is not edited, schema-bound entities, reducers, and field-level provenance, with replay and diff on entity state across MCP-connected tools—not Git operations on a single vendor context package.
 
 Git-style workflows address collaboration and drift for agent-facing files. Neotoma answers a different core question: what had been recorded by time T, from which source, and how did state change? The two can complement (synced context plus Neotoma as system of record) or substitute when you need cross-tool structured memory beyond one codebase context.
 
@@ -59,7 +59,7 @@ A relational database provides strong consistency and column types, but standard
 
 That is the normal starting point. Most developers begin with SQLite, JSON, markdown, or a custom MCP server, then discover they still need versioning, conflict detection, schema evolution, replayable history, and cross-tool consistency. Neotoma ships those guarantees as the state layer so you do not have to keep rebuilding them around every new agent workflow.
 
-The point is not that your current setup is wrong. It is that once agents write across sessions and tools, the missing guarantees become infrastructure work. Neotoma gives you the observation history, reducer model, provenance, and deterministic state reconstruction that homemade memory stacks usually grow toward.
+The point is not that your current setup is wrong. It is that once agents write across sessions and tools, the missing guarantees become infrastructure work. Neotoma gives you the observation history, reducer model, provenance, and deterministic snapshot computation that homemade memory stacks usually grow toward.
 
 [Memory guarantees](/memory-guarantees)
 
@@ -81,7 +81,7 @@ Think of platform memory as short-term context ("I prefer TypeScript") and Neoto
 
 Neotoma's determinism is a property of the data layer, not the agent layer. The LLM deciding which tool to call and what payload to send is stochastic - two runs may produce different observations. But everything below that boundary is deterministic: the same observations always produce the same entity snapshot, the same merge rules always resolve the same way, and the same inputs always generate the same IDs.
 
-The architecture targets bounded convergence rather than strict replay determinism. Canonicalization collapses syntactically different but semantically equivalent LLM outputs to the same observation hash. Immutability ensures stochastic variance accumulates as history rather than corrupting truth. Reducers arbitrate conflicts deterministically regardless of write order. And entity merge repairs duplicates created by divergent agent runs. The result: the system converges toward a consistent entity graph over time, even when individual agent decisions vary.
+The architecture targets bounded convergence rather than strict replay determinism. Canonicalization collapses syntactically different but semantically equivalent LLM outputs to the same observation hash. A write adds an observation instead of editing stored content, so stochastic variance shows up as additional observations rather than overwriting earlier ones. Reducers arbitrate conflicts deterministically regardless of write order. And entity merge repairs duplicates created by divergent agent runs. The result: the system converges toward a consistent entity graph over time, even when individual agent decisions vary.
 
 [Architecture](/architecture)
 
@@ -149,7 +149,7 @@ Yes. Neotoma is MIT-licensed and fully open source. The npm package, CLI, API se
 
 ## What are Neotoma's memory guarantees? {#what-are-neotoma-s-memory-guarantees}
 
-Neotoma enforces a set of memory guarantees that cover deterministic state evolution, versioned history, replayable timeline, auditable change log, schema constraints, silent mutation prevention, conflicting facts detection, false closure prevention, reproducible state reconstruction, human inspectability, zero-setup onboarding, semantic similarity search, and direct human editability.
+Neotoma documents a set of memory guarantees, each with its current status, covering deterministic state evolution, versioned history, replayable timeline, auditable change log, schema constraints, silent mutation prevention, conflicting facts detection, false closure prevention, reproducible state reconstruction, human inspectability, zero-setup onboarding, semantic similarity search, and direct human editability.
 
 [Memory guarantees](/memory-guarantees)
 
@@ -157,7 +157,7 @@ Neotoma enforces a set of memory guarantees that cover deterministic state evolu
 
 Neotoma keeps stored raw text, schema type, and extracted fields unchanged and computes snapshots with deterministic reducers. Merge and split can reassign observations, and maintenance can remove them. Check current observations and provenance when tracing an older fact.
 
-Platform memory (ChatGPT, Claude) can silently forget or overwrite facts over time. Retrieval systems lose relevance as embeddings age. File-based stores accumulate silent conflicts. Neotoma's architecture prevents all three failure modes: observations are immutable, snapshots are deterministically recomputed, and provenance traces each currently projected value to its observation and source, when present.
+Platform memory (ChatGPT, Claude) can silently forget or overwrite facts over time. Retrieval systems lose relevance as embeddings age. File-based stores accumulate silent conflicts. Neotoma addresses these differently: a write adds an observation without editing stored content, snapshots are recomputed deterministically, and provenance traces each currently projected value to its observation and source, when present.
 
 [Memory guarantees](/memory-guarantees)
 

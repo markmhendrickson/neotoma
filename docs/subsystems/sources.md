@@ -7,7 +7,7 @@ This document covers:
 - `interpretations` table structure and semantics
 - Content-addressed storage with SHA-256 hashing
 - Deduplication via `(user_id, content_hash)` uniqueness
-- [Interpretation](../vocabulary/canonical_terms.md#interpretation) immutability (reinterpretation creates NEW [observations](../vocabulary/canonical_terms.md#observation))
+- [Interpretation](../vocabulary/canonical_terms.md#interpretation) records are not edited (reinterpretation creates NEW [observations](../vocabulary/canonical_terms.md#observation))
 - Storage and [interpretation](../vocabulary/canonical_terms.md#interpretation) quotas
 - Upload queue for resilient storage
 
@@ -35,7 +35,7 @@ Source → Interpretation → Observations → Entity Snapshots
 | Principle | Description |
 |-----------|-------------|
 | Content-Addressed | Same bytes = same hash; deduplication per user |
-| Immutable [Source](../vocabulary/canonical_terms.md#source) | Raw content never modified after storage |
+| Unedited [Source](../vocabulary/canonical_terms.md#source) content | Raw content is not edited after storage |
 | Versioned [Interpretation](../vocabulary/canonical_terms.md#interpretation) | Each [interpretation](../vocabulary/canonical_terms.md#interpretation) creates a new [interpretation](../vocabulary/canonical_terms.md#interpretation) record |
 | [Observation](../vocabulary/canonical_terms.md#observation) Lifecycle | Store and correction add [observations](../vocabulary/canonical_terms.md#observation) without editing existing ones; merge, split, and maintenance can move or remove stored observations as documented exceptions |
 | User Isolation | All tables user-scoped with RLS |
@@ -49,7 +49,7 @@ Source → Interpretation → Observations → Entity Snapshots
 
 | Layer | What you send | What gets persisted |
 |-------|----------------|----------------------|
-| **Bytes → source** | `file_path` or (`file_content` + `mime_type`) | Immutable **sources** row (content-addressed per user) |
+| **Bytes → source** | `file_path` or (`file_content` + `mime_type`) | **sources** row whose content is not edited (content-addressed per user) |
 | **Structured facts → observations** | `entities` (+ `relationships`, `idempotency_key`, …) | **Observations** (and resolver output); may use a synthetic source when no file is attached |
 | **Combined (usual for attachments)** | `entities` **and** file fields in **one** `store` call | One round trip: artifact in **sources**, facts as **observations**, links batched in `relationships` |
 
@@ -205,9 +205,9 @@ The `interpretation_config` JSONB field stores all parameters needed to understa
 
 ## 5. Reinterpretation
 
-### 5.1 Immutability Invariant
+### 5.1 Stored-Content Invariant
 
-**Rule:** `reinterpret()` always creates a new [interpretation](../vocabulary/canonical_terms.md#interpretation) and new [observations](../vocabulary/canonical_terms.md#observation). Existing [observations](../vocabulary/canonical_terms.md#observation) remain unchanged and linked to their original [interpretation](../vocabulary/canonical_terms.md#interpretation).
+**Rule:** `reinterpret()` always creates a new [interpretation](../vocabulary/canonical_terms.md#interpretation) and new [observations](../vocabulary/canonical_terms.md#observation). The stored content of existing [observations](../vocabulary/canonical_terms.md#observation) is not edited, and they stay linked to their original [interpretation](../vocabulary/canonical_terms.md#interpretation); merge and split may reassign them, and maintenance may remove them.
 
 ```
 Source A

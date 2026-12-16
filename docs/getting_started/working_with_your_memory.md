@@ -15,7 +15,7 @@ This page explains the everyday loop: agents write facts, you inspect and correc
 
 ## What gets stored, and when
 
-Neotoma stores only what you or your agent explicitly write. There is no background scanning. The recommended agent behavior is store-first: an agent retrieves what it already knows, then stores the user's message and any facts implied by it, as immutable observations.
+Neotoma stores only what you or your agent explicitly write. There is no background scanning. The recommended agent behavior is store-first: an agent retrieves what it already knows, then stores the user's message and any facts implied by it, as observations whose stored content is not edited.
 
 A fact becomes an entity through a deterministic pipeline: a **source** (the raw input, stored once) yields **observations** (atomic facts), which resolve to an **entity**, whose **snapshot** is the current reduced state. See [what to store](../foundation/what_to_store.md) and [record types](../subsystems/record_types.md).
 

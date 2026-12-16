@@ -52,7 +52,7 @@ For each change type, follow the linked canonical doc. The matrix lists only the
 |-------------|---------------|-------------------------------|
 | Schema / entity-type behavior | `docs/foundation/schema_agnostic_design_rules.md` | `SchemaDefinition`, bootstrap, tests for seeded + unseeded paths |
 | Ingestion / store / correction path | `docs/subsystems/ingestion/ingestion.md` + `docs/architecture/idempotence_pattern.md` | `idempotency_key` enforcement; transactional write; hash-based IDs; `StoreStructuredResponse` parity (see OpenAPI flow) |
-| Source / observation lifecycle | `docs/subsystems/sources.md` + `docs/subsystems/observation_architecture.md` | No in-place mutation; reinterpretation = new observation; provenance chain preserved |
+| Source / observation lifecycle | `docs/subsystems/sources.md` + `docs/subsystems/observation_architecture.md` | No in-place edit of stored content; reinterpretation = new observation; each new observation records its provenance |
 | Reducer / merge / snapshot | `docs/subsystems/reducer.md` | Deterministic output; stable ordering `observed_at DESC, id ASC`; merge policies declared on schema |
 | Relationships | `docs/subsystems/relationships.md` | Typed edges only; no cycles in hierarchical types (`PART_OF`, `DEPENDS_ON`) |
 | Timeline / events | `docs/foundation/timeline_events.md` + `docs/subsystems/events.md` | Events from extracted dates; deterministic event IDs; no PII in payloads |

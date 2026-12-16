@@ -13,7 +13,7 @@ This document does NOT cover:
 ## 1. Core Schema Principles
 ### 1.1 Foundational Invariants
 These principles MUST be maintained across all schema changes:
-1. **Immutability:** Once written, truth never changes (exceptions: metadata like `updated_at`)
+1. **Stored content is not edited:** Once written, an observation's stored content does not change (exceptions: metadata like `updated_at`); merge and split may reassign observations, and maintenance may remove them
 2. **Provenance:** All data traces to source (file, timestamp, user)
 3. **Determinism:** Same input → same schema structure
 4. **Explainability:** All fields map to extraction source
@@ -96,7 +96,7 @@ CREATE POLICY "Service role full access" ON observations
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 ```
 **Notes:**
-- Observations are immutable once created
+- An observation's stored content is not edited after creation
 - Multiple observations can exist for the same entity from different sources
 - Reducers merge observations into entity snapshots deterministically
 - `source_id` and `interpretation_id` provide full provenance chain
@@ -302,7 +302,7 @@ CREATE POLICY "Service role full access" ON sources
 - Storage path convention: `sources/{user_id}/{content_hash}`
 - See [`docs/subsystems/sources.md`](./sources.md) for complete architecture
 ### 2.12 `interpretations` Table
-**Purpose:** Track versioned interpretation attempts. Enables audit trail of how raw content was interpreted and supports reinterpretation without losing history.
+**Purpose:** Track versioned interpretation attempts. Records how raw content was interpreted and supports reinterpretation without editing earlier observations.
 **Schema:**
 ```sql
 CREATE TABLE interpretations (
@@ -512,7 +512,7 @@ CREATE INDEX idx_relationship_observations_user ON relationship_observations(use
 
 **Notes:**
 - Multiple sources can create observations about the same relationship
-- Observations are immutable; corrections create new observations with higher priority
+- Stored observation content is not edited; corrections create new observations with higher priority
 - Unique constraint prevents duplicate observations from same source
 - See [`docs/subsystems/relationships.md`](./relationships.md) for observation patterns
 
@@ -786,7 +786,7 @@ WHERE entity_type = 'flight'
 Unknown fields and validation warnings are stored in the `raw_fragments` table. This is part of the **three-layer storage model** that preserves all [extracted](#extraction) data while maintaining [entity schema](#entity-schema) compliance in observation `fields`.
 
 **Three-Layer Storage Model:**
-- `raw_text`: Immutable original [extracted](#extraction) text ([stored](#storing) with [source](#source))
+- `raw_text`: Original [extracted](#extraction) text, not edited after storage ([stored](#storing) with [source](#source))
 - `fields`: [Entity schema](#entity-schema)-compliant fields only (deterministic, queryable) in [observations](#observation)
 - `raw_fragments`: Unknown fields, warnings, quality indicators (preservation layer)
 
@@ -1060,7 +1060,7 @@ Each [entity type](#entity-type) SHOULD include `schema_version` in observation 
 **Backward Compatibility:**
 - Old schema versions MUST remain readable
 - Application MUST handle missing fields gracefully
-- Observations are immutable - they keep their original `schema_version`
+- Stored observation content is not edited, so an observation keeps its original `schema_version`
 - Snapshots use the active schema and must handle missing fields from old observations
 **Example Version Migration:**
 ```typescript
