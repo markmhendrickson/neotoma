@@ -38,7 +38,8 @@ implemented in `src/reducers/observation_reducer.ts`.
 - Exception: a **correction** (`correct()` and its siblings) outranks every ordinary write,
   however recent, until a later correction replaces it, while its observation remains
   stored and associated with the entity. Among corrections the latest wins by
-  `observed_at`, then `created_at`, then `id`. See [reducer.md §3.6](reducer.md).
+  `observed_at`, then `created_at`, then `id`, while its observation remains stored and
+  associated with the entity. See [reducer.md §3.6](reducer.md).
 - Implementation: `lastWriteWins()` in `src/reducers/observation_reducer.ts`.
 
 Use `last_write` for values that change over time and where the latest reading is the
@@ -56,7 +57,8 @@ obs_b: { status: "complete", observed_at: "2026-01-02T09:00:00Z" }
 **Winner:** The observation with the highest numeric `source_priority`.
 
 - Exception: when the field has a correction, only corrections compete, so no write at any
-  `source_priority` (or ranked `observation_source`) displaces a correction
+  `source_priority` (or ranked `observation_source`) displaces a correction while its
+  observation remains stored and associated with the entity
   ([reducer.md §3.6](reducer.md)).
 - Primary sort: `source_priority DESC`.
 - Secondary sort (within the same priority tier): `observation_source` rank ASC (schema-configurable; sensors and workflow outputs rank above LLM summaries by default).
@@ -86,7 +88,8 @@ obs_b: { vendor_name: "Acme",     source_priority: 500 }
 - Primary sort: `specificity_score DESC`.
 - Secondary sort: `source_priority DESC` (when `tie_breaker: "source_priority"`) or `observation_source` rank ASC.
 - Tie-breaker: `observed_at DESC`.
-- Exception: when the field has a correction, only corrections compete
+- Exception: when the field has a correction, only corrections compete while its
+  observation remains stored and associated with the entity
   ([reducer.md §3.6](reducer.md)).
 - Implementation: `mostSpecific()` in `src/reducers/observation_reducer.ts`.
 
@@ -109,11 +112,13 @@ obs_b: { location: "Calle Mayor 1, Madrid", specificity_score: 85 }
   gating — see [reducer.md §3.4](reducer.md)).
 - `null` entries inside contributed arrays are dropped; they are not meaningful elements.
 - A correction fully **replaces** every other array contribution, whatever its
-  `source_priority`, rather than merging into it.
+  `source_priority`, rather than merging into it, while its observation remains stored
+  and associated with the entity.
 - A **later correction replaces an earlier one** (#2341): among corrections the latest
   (`observed_at`, then `created_at`, then `id`) is the only contribution, so a correction
-  can remove members an earlier correction added, and `[]` clears the field. Callers must
-  send the complete list. See [reducer.md §3.4](reducer.md).
+  can remove members an earlier correction added, and `[]` clears the field, while its
+  observation remains stored and associated with the entity. Callers must send the
+  complete list. See [reducer.md §3.4](reducer.md).
 
 Use `merge_array` for accumulative sets where every same-priority value is valid — tags,
 aliases, category labels, related IDs.
@@ -331,7 +336,7 @@ its value under the active merge strategy.
 Use `null` deliberately when you want to **clear** a field. A correction
 (`correct(entity_id, type, field, null)`) is the canonical way to do this. A `null`
 written at high `source_priority` will win under any strategy and remove the field from
-the snapshot.
+the snapshot while its observation remains stored and associated with the entity.
 
 ---
 
