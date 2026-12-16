@@ -3,6 +3,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Compass } from "lucide-react";
 import { EmptyState } from "./empty_state";
+import { MemoryRouter } from "react-router-dom";
+import { ApiHttpError } from "@/api/client";
+import { StatTotalsError } from "./stat_totals_grid";
+import { SignedOutHome } from "@/pages/home";
 
 /**
  * Smoke tests for the shared {@link EmptyState} primitive. We render to a
@@ -57,5 +61,55 @@ describe("EmptyState", () => {
     expect(html).toContain("Only the title");
     // No description means no <p> sibling for muted text body
     expect(html).not.toMatch(/text-sm text-muted-foreground[^"]*">[^<]/);
+  });
+});
+
+describe("StatTotalsError", () => {
+  it("offers sign in for an unauthenticated totals request", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(StatTotalsError, { error: new ApiHttpError(401, "Unauthorized") }),
+      ),
+    );
+    expect(html).toContain("Sign in required");
+    expect(html).toContain('href="/settings"');
+    expect(html).not.toContain("Could not load totals");
+  });
+
+  it("keeps the existing error for other failures", () => {
+    const html = renderToStaticMarkup(
+      createElement(StatTotalsError, { error: new ApiHttpError(500, "Server error") }),
+    );
+    expect(html).toContain("Could not load totals");
+    expect(html).toContain("Server error");
+  });
+});
+
+describe("SignedOutHome", () => {
+  it("shows the server and a working Settings link without totals or pinned panels", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(SignedOutHome, { server: "https://example.test", again: false }),
+      ),
+    );
+    expect(html).toContain("https://example.test");
+    expect(html).toContain('href="/settings"');
+    expect(html).not.toContain("Could not load totals");
+    expect(html).not.toContain("Pinned");
+  });
+
+  it("asks for sign-in again after an invalid session", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(SignedOutHome, { server: "https://example.test", again: true }),
+      ),
+    );
+    expect(html).toContain("Sign in again");
   });
 });

@@ -1,5 +1,9 @@
 import { useMe } from "@/hooks/use_infra";
-import { isApiUrlConfigured } from "@/api/client";
+import { ApiHttpError, getApiUrl, isApiUrlConfigured } from "@/api/client";
+import { useStats } from "@/hooks/use_stats";
+import { EmptyState } from "@/components/shared/empty_state";
+import { Button } from "@/components/ui/button";
+import { Link } from "react-router-dom";
 import { BundledDocsFooter } from "@/components/layout/bundled_docs_footer";
 import { PageShell } from "@/components/layout/page_shell";
 import { StatTotalsGrid } from "@/components/shared/stat_totals_grid";
@@ -24,23 +28,49 @@ import { SandboxPackPicker } from "@/components/home/sandbox_pack_picker";
  * is an operator surface for users who have already chosen to run Neotoma, not
  * a marketing site for first-time visitors.
  */
+export function SignedOutHome({ server, again }: { server: string; again: boolean }) {
+  return (
+    <EmptyState
+      title={again ? "Sign in again" : "Sign in required"}
+      description={`Sign in to view ${server}. Use this server's sign-in method in Settings, or ask its operator for access.`}
+      actions={
+        <Button asChild size="sm">
+          <Link to="/settings">Sign in</Link>
+        </Button>
+      }
+    />
+  );
+}
+
 export default function HomePage() {
   const me = useMe();
+  const stats = useStats();
   const mode = me.data?.sandbox_mode;
   const dataDir = me.data?.storage?.data_dir;
   const apiConfigured = isApiUrlConfigured();
   const showPinnedPanel = apiConfigured;
   const showOperatorStats = apiConfigured;
   const isSandbox = mode === "hosted_sandbox" || mode === "local_sandbox";
+  const authError = [me.error, stats.error].find(
+    (error): error is ApiHttpError => error instanceof ApiHttpError && error.status === 401
+  );
+  const signedOut = Boolean(authError);
 
   return (
     <div className="flex min-h-full flex-col">
       <PageShell>
         <div className="space-y-6">
           {isSandbox ? <SandboxPackPicker /> : null}
-          {showOperatorStats ? <StatTotalsGrid /> : null}
+          {signedOut ? (
+            <SignedOutHome
+              server={getApiUrl()}
+              again={authError?.message.includes("Sign in again") ?? false}
+            />
+          ) : showOperatorStats ? (
+            <StatTotalsGrid />
+          ) : null}
           <OrientationStrip mode={mode} dataDir={dataDir} />
-          {showPinnedPanel ? <PinnedDashboardPanel /> : null}
+          {showPinnedPanel && !signedOut ? <PinnedDashboardPanel /> : null}
         </div>
       </PageShell>
       <BundledDocsFooter />

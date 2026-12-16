@@ -264,6 +264,25 @@ describe("installInspectorMount — integration", () => {
     const body = await res.text();
     expect(body).toContain("neotoma-api-base");
     expect(body).toContain("127.0.0.1");
+    expect(body).toContain('<meta name="robots" content="noindex, nofollow">');
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  });
+
+  it("keeps the public sandbox SPA indexable", async () => {
+    tmpDir = path.join(process.cwd(), "tmp", "inspector-test-sandbox-" + Date.now());
+    mkdirSync(tmpDir, { recursive: true });
+    writeFileSync(path.join(tmpDir, "index.html"), FIXTURE_HTML);
+    const app = express();
+    installInspectorMount(
+      app,
+      cleanEnv({ NEOTOMA_INSPECTOR_STATIC_DIR: tmpDir, NEOTOMA_SANDBOX_MODE: "1" }),
+      noopLogger(),
+    );
+    const base = await listenApp(app);
+    const res = await fetch(`${base}/inspector/`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain('name="robots"');
+    expect(res.headers.get("x-robots-tag")).toBeNull();
   });
 
   it("redirects GET /inspector (no trailing slash) to /inspector/", async () => {

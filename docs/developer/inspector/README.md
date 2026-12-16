@@ -15,6 +15,8 @@ The Inspector is the local web UI for a running Neotoma server. It surfaces
 the same data the MCP tools, CLI, and HTTP API expose, but in a form that
 people can browse, search, and skim.
 
+Private instances send `X-Robots-Tag: noindex, nofollow`, add the same robots meta tag to the Inspector page, and disallow crawling in `robots.txt`; the public sandbox remains indexable.
+
 **Mount path.** When the inspector SPA is built and present on disk, the
 server serves it under `/inspector/`. The mount is wired in
 `src/services/inspector_mount.ts` and is gated on the presence of a built

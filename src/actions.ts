@@ -176,6 +176,7 @@ import {
   decidePostureReconciliation,
   extractBoundHost,
   isSandboxMode,
+  privateInstanceRobotsMiddleware,
   resolveForceMode,
   resolveRefusePolicy,
   resolveSandboxMode,
@@ -392,6 +393,7 @@ export function getResolvedServerMode(): NeotomaSandboxModeName | null {
 }
 
 export const app = express();
+app.use(privateInstanceRobotsMiddleware());
 const mcpLookupReceiptObserver = createMcpLookupReceiptObserver();
 if (mcpLookupReceiptObserver) app.use(mcpLookupReceiptObserver);
 // Trust proxy headers (required for express-rate-limit when X-Forwarded-For is present)
@@ -973,7 +975,7 @@ app.get("/robots.txt", (req, res) => {
   try {
     const ctx = buildLandingContext(req);
     res.setHeader("Cache-Control", "public, max-age=300");
-    return res.type("text/plain").send(buildRobotsTxt(ctx.mode, ctx.publicDocsUrl));
+    return res.type("text/plain").send(buildRobotsTxt(ctx.publicDocsUrl));
   } catch (err) {
     logger.error("[RootLanding] Failed to render robots.txt", { err });
     return res.status(500).type("text/plain").send("# error rendering robots.txt\n");

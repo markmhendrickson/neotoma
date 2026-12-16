@@ -19,6 +19,7 @@ import {
   type ResolvedInspectorSkin,
 } from "./inspector_skin.js";
 import { runtimeEnv } from "../config_embedded.js";
+import { isSandboxMode, privateInstanceRobotsMiddleware } from "./sandbox_mode.js";
 
 const DEFAULT_BASE_PATH = "/inspector";
 
@@ -108,6 +109,17 @@ export function injectInspectorApiBaseMeta(html: string, origin: string): string
   const metaTag = `<meta name="neotoma-api-base" content="${origin}">`;
   const headIdx = html.indexOf("</head>");
   if (headIdx === -1) return html;
+  return html.slice(0, headIdx) + metaTag + "\n" + html.slice(headIdx);
+}
+
+export function injectInspectorRobotsMeta(
+  html: string,
+  env: NodeJS.ProcessEnv = runtimeEnv()
+): string {
+  if (isSandboxMode(env)) return html;
+  const headIdx = html.indexOf("</head>");
+  if (headIdx === -1) return html;
+  const metaTag = '<meta name="robots" content="noindex, nofollow">';
   return html.slice(0, headIdx) + metaTag + "\n" + html.slice(headIdx);
 }
 
@@ -241,6 +253,7 @@ export function installInspectorMount(
   if (!staticDir) return;
 
   const activeSkin: ResolvedInspectorSkin | null = resolveInspectorSkin(env);
+  app.use(privateInstanceRobotsMiddleware(env));
   if (activeSkin) {
     logger.info(`[Inspector] Skin active: ${activeSkin.name} (from ${activeSkin.source_path})`);
   }
@@ -376,7 +389,10 @@ export function installInspectorMount(
           const latest = readInspectorIndexHtml(activeStaticDir);
           if (!latest) return next();
           const html = appendInspectorLiveReloadScript(
-            injectInspectorSkin(injectInspectorApiBaseMeta(latest, origin), activeSkin),
+            injectInspectorRobotsMeta(
+              injectInspectorSkin(injectInspectorApiBaseMeta(latest, origin), activeSkin),
+              env
+            ),
             buildStampPath
           );
           res.set("Content-Type", "text/html; charset=utf-8");
@@ -387,9 +403,9 @@ export function installInspectorMount(
 
         const latestShell = readInspectorIndexHtml(staticDir);
         if (!latestShell) return next();
-        const html = injectInspectorSkin(
-          injectInspectorApiBaseMeta(latestShell, origin),
-          activeSkin
+        const html = injectInspectorRobotsMeta(
+          injectInspectorSkin(injectInspectorApiBaseMeta(latestShell, origin), activeSkin),
+          env
         );
 
         res.set("Content-Type", "text/html; charset=utf-8");
@@ -629,7 +645,8 @@ export function acceptPrefersHtml(accept: string | undefined): boolean {
  */
 function makeInspectorSpaShellMiddleware(
   bundledDir: string,
-  skin: ResolvedInspectorSkin | null = null
+  skin: ResolvedInspectorSkin | null = null,
+  env: NodeJS.ProcessEnv = runtimeEnv()
 ): express.RequestHandler {
   return (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();
@@ -641,7 +658,11 @@ function makeInspectorSpaShellMiddleware(
     const proto = req.protocol;
     const host = req.get("host") || "localhost";
     const origin = `${proto}://${host}`;
-    const html = injectInspectorSkin(injectInspectorApiBaseMeta(shell, origin), skin);
+    const html = injectInspectorRobotsMeta(
+      injectInspectorSkin(injectInspectorApiBaseMeta(shell, origin), skin),
+      env
+    );
+    if (!isSandboxMode(env)) res.setHeader("X-Robots-Tag", "noindex, nofollow");
     res.setHeader("Vary", "Accept");
     res.setHeader("Cache-Control", "no-store");
     res.type("text/html; charset=utf-8").send(html);
@@ -672,7 +693,7 @@ export function installInspectorSpaShellEarly(
     return;
   }
   const activeSkin = resolveInspectorSkin(env);
-  app.use(makeInspectorSpaShellMiddleware(bundledDir, activeSkin));
+  app.use(makeInspectorSpaShellMiddleware(bundledDir, activeSkin, env));
   logger.info(
     "[Inspector] Early SPA-shell handler installed (browser HTML requests to SPA client routes serve shell before data routes)."
   );
@@ -691,7 +712,7 @@ export function installInspectorSpaFallback(
     return;
   }
   const activeSkin = resolveInspectorSkin(env);
-  app.use(makeInspectorSpaShellMiddleware(bundledDir, activeSkin));
+  app.use(makeInspectorSpaShellMiddleware(bundledDir, activeSkin, env));
   logger.info(`[Inspector] SPA fallback installed (HTML requests to non-API paths serve shell).`);
 }
 

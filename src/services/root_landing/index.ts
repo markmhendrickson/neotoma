@@ -373,17 +373,22 @@ export function buildRootLandingJson(ctx: RootLandingContext): Record<string, un
   };
 }
 
-export function buildRobotsTxt(mode: LandingMode, publicDocsUrl: string): string {
+export function buildRobotsTxt(
+  publicDocsUrl: string,
+  env: NodeJS.ProcessEnv = runtimeEnv()
+): string {
   const lines: string[] = [];
   lines.push("User-agent: *");
-  if (mode === "sandbox" || mode === "local") {
+  if (!isSandboxMode(env)) {
+    // Disallowed pages cannot show crawlers their noindex header; keep both
+    // controls so already-linked pages can still be deindexed when fetched.
     lines.push("Disallow: /");
   } else {
     lines.push("Allow: /");
     lines.push("Disallow: /mcp");
     lines.push("Disallow: /sandbox/");
   }
-  if (publicDocsUrl) {
+  if (publicDocsUrl && isSandboxMode(env)) {
     lines.push("");
     lines.push(`Sitemap: ${publicDocsUrl.replace(/\/+$/, "")}/sitemap.xml`);
   }
