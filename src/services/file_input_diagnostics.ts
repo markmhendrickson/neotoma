@@ -71,7 +71,7 @@ export class FileInputError extends Error {
  *      machine we would otherwise judge remote sets `true`; an operator who
  *      wants the honest error locally sets `false`.
  *   2. An HTTP call whose connection did not arrive on this machine is remote.
- *   3. Otherwise: local unless a non-loopback `NEOTOMA_BASE_URL` is set or the
+ *   3. Otherwise: local unless a non-empty `NEOTOMA_BASE_URL` is set or the
  *      production environment says callers reach this server over a network.
  *   4. A call with no connection verdict (stdio, CLI) is also judged by where the
  *      WebSocket bridge or dev proxy is bound: beyond loopback means remote. A
@@ -103,21 +103,7 @@ export function isFilesystemLocalToCaller(
     if (!isLoopbackHost(resolveBindHostFromEnv("PROXY_HOST", env))) return false;
   }
 
-  const baseUrl = env.NEOTOMA_BASE_URL?.trim();
-  if (baseUrl) {
-    try {
-      const host = new URL(baseUrl).hostname.toLowerCase();
-      const isLoopback =
-        host === "localhost" ||
-        host === "127.0.0.1" ||
-        host === "::1" ||
-        host === "[::1]" ||
-        host.endsWith(".localhost");
-      if (!isLoopback) return false;
-    } catch {
-      // An unparseable base URL tells us nothing; fall through.
-    }
-  }
+  if (env.NEOTOMA_BASE_URL?.trim()) return false;
 
   if (isProductionEnvironment(env)) return false;
 
@@ -127,15 +113,12 @@ export function isFilesystemLocalToCaller(
 /**
  * The error a remote caller gets for `file_path`.
  *
- * Names the cause (the parameter is server-local) rather than the symptom (a
- * missing file), and names the way out: inline the bytes with file_content.
+ * The message names the failure; the structured hint carries the remedy.
  */
 export function buildFilePathServerLocalError(filePath: string): FileInputError {
   return new FileInputError(
     ERR_FILE_PATH_IS_SERVER_LOCAL,
-    `${ERR_FILE_PATH_IS_SERVER_LOCAL}: 'file_path' is resolved on the server's filesystem, ` +
-      `not the caller's. This instance is remote, so it cannot read your local path ` +
-      `(${filePath}). Send the bytes instead: inline them with file_content (base64) + mime_type.`,
+    `${ERR_FILE_PATH_IS_SERVER_LOCAL}: 'file_path' cannot be read from this request because it resolves on the server's filesystem.`,
     { file_path: filePath },
     'Send the file as file_content (base64) with mime_type and source_storage "inline", using the MCP store tool or POST /store.'
   );

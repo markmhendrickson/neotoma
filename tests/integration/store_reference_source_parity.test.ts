@@ -165,6 +165,7 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
         const refusedKey = `listener-refused-${scenario.surface}-${scenario.shape}-${Date.now()}`;
         if (scenario.surface === "mcp") {
           await expect(send(refusedKey)).rejects.toMatchObject({
+            message: expect.not.stringContaining("file_content"),
             data: {
               code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
               hint: expect.stringContaining('source_storage "inline"'),
@@ -179,7 +180,8 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
             details: { hint: string };
           };
           expect(error.error_code).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
-          expect(error.message).toContain("file_content");
+          expect(error.message).not.toContain("file_content");
+          expect(error.details.hint).toContain("file_content");
           expect(error.details.hint).toContain('source_storage "inline"');
         }
         const { data: refusedSources, error: refusedSourcesError } = await db
@@ -190,10 +192,11 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
         expect(refusedSources ?? []).toHaveLength(0);
 
         for (const [label, baseUrl, explicit] of [
-          ["loopback", "http://localhost:3000", undefined],
+          ["no-base-url", undefined, undefined],
           ["explicit", "https://neotoma.example.com", "true"],
         ] as const) {
-          process.env.NEOTOMA_BASE_URL = baseUrl;
+          if (baseUrl === undefined) delete process.env.NEOTOMA_BASE_URL;
+          else process.env.NEOTOMA_BASE_URL = baseUrl;
           if (explicit === undefined) delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
           else process.env.NEOTOMA_FILESYSTEM_LOCAL = explicit;
           const idempotencyKey = `listener-${label}-${scenario.surface}-${scenario.shape}-${Date.now()}`;

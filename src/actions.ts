@@ -354,7 +354,7 @@ import {
 } from "./services/record_as_of.js";
 import { isProductionEnvironment } from "./shared/environment.js";
 import { isLoopbackHost, resolveBindHostFromEnv } from "./shared/bind_host.js";
-import { connectionLocality, requestArrivedOnThisMachine } from "./services/request_locality.js";
+import { connectionLocality } from "./services/request_locality.js";
 import {
   jsonAccessLog,
   resolveAccessLogFormat,
@@ -394,7 +394,7 @@ export function getResolvedServerMode(): NeotomaSandboxModeName | null {
 
 export const app = express();
 // First, so every handler and nested request scope below sees where the call came from.
-app.use(connectionLocality());
+app.use(connectionLocality(requestArrivedOnThisMachine));
 const mcpLookupReceiptObserver = createMcpLookupReceiptObserver();
 if (mcpLookupReceiptObserver) app.use(mcpLookupReceiptObserver);
 // Trust proxy headers (required for express-rate-limit when X-Forwarded-For is present)
@@ -1543,6 +1543,33 @@ function isLoopbackAddress(value: string | undefined): boolean {
   if (remote.startsWith("127.")) return true;
   if (remote.startsWith("::ffff:127.")) return true;
   return false;
+}
+
+/**
+ * Forwarding marks disqualify a file path even when a proxy connects over loopback.
+ * forwardedForValues parses only XFF and permits trusted hops for auth; file
+ * paths require the stricter verdict across all forwarding marks.
+ */
+const FILE_PATH_FORWARDING_HEADERS = [
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-real-ip",
+  "forwarded",
+  "via",
+  "cf-connecting-ip",
+  "true-client-ip",
+  "x-client-ip",
+  "fastly-client-ip",
+  "x-cluster-client-ip",
+  "x-original-forwarded-for",
+] as const;
+
+/** Stricter file-path verdict at the HTTP boundary; reuses the auth loopback helper. */
+export function requestArrivedOnThisMachine(req: express.Request): boolean {
+  if (!isLoopbackAddress(req.socket?.localAddress)) return false;
+  if (!isLoopbackAddress(req.socket?.remoteAddress)) return false;
+  return FILE_PATH_FORWARDING_HEADERS.every((name) => req.headers[name] === undefined);
 }
 
 /**

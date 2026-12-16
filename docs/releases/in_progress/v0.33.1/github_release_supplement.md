@@ -6,8 +6,8 @@ Neotoma v0.33.1 improves how files are sent to `store`.
 
 ## Breaking changes
 
-No breaking changes.
+- `store` now refuses `file_path` unless the request arrived on the server's own machine or `NEOTOMA_FILESYSTEM_LOCAL=true` declares a shared filesystem. The error is `ERR_FILE_PATH_IS_SERVER_LOCAL`; send `file_content` (base64) with `mime_type` instead.
 
 ## Security hardening
 
-No security-sensitive surfaces touched.
+- File path handling now applies one conservative request-locality verdict across REST and MCP store calls.

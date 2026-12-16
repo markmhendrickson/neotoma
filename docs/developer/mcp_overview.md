@@ -122,7 +122,7 @@ Use one `store` call with a batched `relationships` array when the linked entiti
 
 ### Store a file from a co-located MCP server (unstructured)
 
-Call `store` with `file_path` only when the path exists on the **Neotoma server's** filesystem. A local stdio server on the same machine can read this path. A remote HTTP server cannot read a file on the client machine; it rejects that request with `ERR_FILE_PATH_IS_SERVER_LOCAL`.
+Call `store` with `file_path` only when the request arrived on the **Neotoma server's** machine, or `NEOTOMA_FILESYSTEM_LOCAL=true` says caller and server share a filesystem. The path must exist on that filesystem. Otherwise `store` returns `ERR_FILE_PATH_IS_SERVER_LOCAL`; send `file_content` (base64) with `mime_type` instead.
 
 ```json
 {
@@ -135,7 +135,7 @@ Call `store` with `file_path` only when the path exists on the **Neotoma server'
 
 ### Store a file over remote HTTP MCP
 
-Call `store` with base64-encoded bytes in `file_content` and the matching `mime_type`. This payload works when the MCP client and Neotoma are on different machines; the example bytes decode to `Hello, Neotoma!` followed by a newline. For larger files, the REST multipart upload route `POST /sources/upload` is another remote transport; it is not an MCP tool.
+Call `store` with base64-encoded bytes in `file_content` and the matching `mime_type`. This payload works when the MCP client and Neotoma are on different machines; the example bytes decode to `Hello, Neotoma!` followed by a newline.
 
 ```json
 {

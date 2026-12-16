@@ -5,12 +5,9 @@ import os from "node:os";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app } from "../../src/actions.js";
+import { app, requestArrivedOnThisMachine } from "../../src/actions.js";
 import { NeotomaServer } from "../../src/server.js";
-import {
-  requestArrivedOnThisMachine,
-  runWithCallerOnThisMachine,
-} from "../../src/services/request_locality.js";
+import { runWithCallerOnThisMachine } from "../../src/services/request_locality.js";
 import { isFilesystemLocalToCaller } from "../../src/services/file_input_diagnostics.js";
 
 function fakeRequest(options: {
@@ -47,7 +44,20 @@ describe("requestArrivedOnThisMachine", () => {
   });
 
   it("refuses a request a proxy or tunnel marked as forwarded", () => {
-    for (const header of ["x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded", "via"]) {
+    for (const header of [
+      "x-forwarded-for",
+      "x-forwarded-host",
+      "x-forwarded-proto",
+      "x-real-ip",
+      "forwarded",
+      "via",
+      "cf-connecting-ip",
+      "true-client-ip",
+      "x-client-ip",
+      "fastly-client-ip",
+      "x-cluster-client-ip",
+      "x-original-forwarded-for",
+    ]) {
       expect(
         requestArrivedOnThisMachine(
           fakeRequest({
@@ -77,6 +87,16 @@ describe("isFilesystemLocalToCaller with a connection verdict", () => {
     expect(isFilesystemLocalToCaller({}, undefined)).toBe(true);
     expect(isFilesystemLocalToCaller({}, null)).toBe(true);
     expect(isFilesystemLocalToCaller({}, true)).toBe(true);
+  });
+
+  it("refuses any non-empty base URL without an explicit override", () => {
+    expect(isFilesystemLocalToCaller({ NEOTOMA_BASE_URL: "not a URL" }, true)).toBe(false);
+    expect(isFilesystemLocalToCaller({ NEOTOMA_BASE_URL: "https://example.invalid" }, true)).toBe(
+      false
+    );
+    expect(isFilesystemLocalToCaller({ NEOTOMA_BASE_URL: "http://localhost:3080" }, true)).toBe(
+      false
+    );
   });
 
   it("judges bridge and proxy bind settings only when there is no connection verdict", () => {
