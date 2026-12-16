@@ -11,6 +11,7 @@
 
 import { AddressInfo } from "node:net";
 import express from "express";
+import { isSearchIndexingAllowed, privateInstanceRobotsMiddleware } from "../../src/services/sandbox_mode.js";
 import { afterEach, beforeAll, afterAll, describe, expect, it } from "vitest";
 import {
   buildLandingContext,
@@ -26,11 +27,12 @@ import {
 
 type Server = ReturnType<express.Application["listen"]>;
 
-function makeApp(): express.Application {
+function makeApp(env: NodeJS.ProcessEnv = process.env): express.Application {
   const app = express();
   app.set("trust proxy", true);
+  app.use(privateInstanceRobotsMiddleware(env));
   app.get("/", (req, res) => {
-    const ctx = buildLandingContext(req);
+    const ctx = buildLandingContext(req, env);
     if (wantsHtml(req.headers.accept)) {
       return res.type("html").send(buildRootLandingHtml(ctx));
     }
@@ -41,11 +43,50 @@ function makeApp(): express.Application {
     return res.type("application/json").json(buildRootLandingJson(ctx));
   });
   app.get("/robots.txt", (req, res) => {
-    const ctx = buildLandingContext(req);
-    return res.type("text/plain").send(buildRobotsTxt(ctx.mode, ctx.publicDocsUrl));
+    const ctx = buildLandingContext(req, env);
+    return res.type("text/plain").send(buildRobotsTxt(ctx.publicDocsUrl, env));
   });
   return app;
 }
+
+describe("search indexing opt-in", () => {
+  it("accepts only explicit true values and leaves sandbox behavior intact", () => {
+    for (const value of ["true", "1", "yes", "on", " ON "]) {
+      expect(isSearchIndexingAllowed({ NEOTOMA_ALLOW_SEARCH_INDEXING: value })).toBe(true);
+    }
+    for (const value of [undefined, "", "unexpected", "false", "0"]) {
+      expect(isSearchIndexingAllowed({ NEOTOMA_ALLOW_SEARCH_INDEXING: value })).toBe(false);
+    }
+    expect(isSearchIndexingAllowed({ NEOTOMA_SANDBOX_MODE: "1" })).toBe(true);
+  });
+  for (const [sandbox, value, allowed] of [
+    [false, undefined, false], [false, "unexpected", false], [false, "", false],
+    [false, "ON", true], [true, undefined, true], [true, "ON", true],
+  ] as const) {
+    it(`serves sandbox=${sandbox}, opt-in=${String(value)} with indexing ${allowed ? "allowed" : "blocked"}`, async () => {
+      const env: NodeJS.ProcessEnv = {
+        NEOTOMA_ROOT_LANDING_MODE: sandbox ? "sandbox" : "personal",
+        NEOTOMA_SANDBOX_MODE: sandbox ? "1" : undefined,
+        NEOTOMA_ALLOW_SEARCH_INDEXING: value,
+      };
+      const app = makeApp(env);
+      const server = await new Promise<Server>((resolve) => {
+        const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
+      });
+      try {
+        const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const html = await fetch(base + "/", { headers: { Accept: "text/html" } });
+        expect(html.headers.get("x-robots-tag")).toBe(allowed ? null : "noindex, nofollow");
+        expect(await html.text()).toContain(`name="robots" content="${allowed ? "index, follow" : "noindex, nofollow"}"`);
+        const robots = await fetch(base + "/robots.txt");
+        expect(robots.headers.get("x-robots-tag")).toBe(allowed ? null : "noindex, nofollow");
+        expect(await robots.text()).toContain(allowed ? "Allow: /" : "Disallow: /");
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    });
+  }
+});
 
 describe("wantsHtml", () => {
   it("returns false without an Accept header", () => {
@@ -81,25 +122,17 @@ describe("wantsMarkdown", () => {
 });
 
 describe("buildRobotsTxt", () => {
-  it("disallows everything in sandbox mode", () => {
-    const txt = buildRobotsTxt("sandbox", "https://neotoma.io");
+  it("disallows everything outside sandbox mode", () => {
+    const txt = buildRobotsTxt("https://neotoma.io", {});
     expect(txt).toContain("Disallow: /");
     expect(txt).not.toMatch(/^Allow: \/$/m);
   });
-  it("disallows everything in local mode", () => {
-    const txt = buildRobotsTxt("local", "https://neotoma.io");
-    expect(txt).toContain("Disallow: /");
-  });
-  it("allows crawling in personal mode and references the sitemap", () => {
-    const txt = buildRobotsTxt("personal", "https://neotoma.io");
+  it("allows crawling in sandbox mode and references the sitemap", () => {
+    const txt = buildRobotsTxt("https://neotoma.io", { NEOTOMA_SANDBOX_MODE: "1" });
     expect(txt).toContain("Allow: /");
     expect(txt).toContain("Disallow: /mcp");
     expect(txt).toContain("Disallow: /sandbox/");
     expect(txt).toContain("Sitemap: https://neotoma.io/sitemap.xml");
-  });
-  it("allows crawling in prod mode and references the sitemap", () => {
-    const txt = buildRobotsTxt("prod", "https://neotoma.io");
-    expect(txt).toContain("Allow: /");
   });
 });
 
@@ -190,6 +223,7 @@ describe("root landing — content negotiation", () => {
     });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/text\/html/);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
     const body = await res.text();
     expect(body).toContain("<!doctype html>");
     expect(body).toContain("Neotoma");
@@ -252,7 +286,8 @@ describe("root landing — content negotiation", () => {
     expect(res.headers.get("content-type")).toMatch(/text\/plain/);
     const body = await res.text();
     expect(body).toContain("User-agent: *");
-    expect(body).toContain("Allow: /");
+    expect(body).toContain("Disallow: /");
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
   });
 });
 
@@ -265,6 +300,7 @@ describe("root landing — sandbox mode", () => {
     restoreEnv.NEOTOMA_ROOT_LANDING_MODE = process.env.NEOTOMA_ROOT_LANDING_MODE;
     restoreEnv.NEOTOMA_SANDBOX_MODE = process.env.NEOTOMA_SANDBOX_MODE;
     process.env.NEOTOMA_ROOT_LANDING_MODE = "sandbox";
+    process.env.NEOTOMA_SANDBOX_MODE = "1";
     await new Promise<void>((resolve) => {
       server = makeApp().listen(0, "127.0.0.1", () => resolve());
     });
@@ -291,11 +327,12 @@ describe("root landing — sandbox mode", () => {
     expect(body.endpoints.sandbox_report).toBe("/sandbox/report");
   });
 
-  it("/robots.txt disallows crawling in sandbox mode", async () => {
+  it("/robots.txt allows crawling in sandbox mode", async () => {
     const res = await fetch(baseUrl + "/robots.txt");
     const body = await res.text();
-    expect(body).toContain("Disallow: /");
-    expect(body).not.toMatch(/^Allow: \/$/m);
+    expect(body).toContain("Allow: /");
+    expect(body).not.toMatch(/^Disallow: \/$/m);
+    expect(res.headers.get("x-robots-tag")).toBeNull();
   });
 
   it("HTML response includes sandbox-specific warning banner", async () => {
@@ -303,6 +340,7 @@ describe("root landing — sandbox mode", () => {
       headers: { Accept: "text/html" },
     });
     const body = await res.text();
+    expect(res.headers.get("x-robots-tag")).toBeNull();
     expect(body).toMatch(/public/i);
     expect(body).toMatch(/Sunday/);
   });

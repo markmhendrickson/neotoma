@@ -19,6 +19,7 @@ import {
   type ResolvedInspectorSkin,
 } from "./inspector_skin.js";
 import { runtimeEnv } from "../config_embedded.js";
+import { isSearchIndexingAllowed, privateInstanceRobotsMiddleware } from "./sandbox_mode.js";
 
 const DEFAULT_BASE_PATH = "/inspector";
 
@@ -111,6 +112,17 @@ export function injectInspectorApiBaseMeta(html: string, origin: string): string
   return html.slice(0, headIdx) + metaTag + "\n" + html.slice(headIdx);
 }
 
+export function injectInspectorRobotsMeta(
+  html: string,
+  env: NodeJS.ProcessEnv = runtimeEnv()
+): string {
+  if (isSearchIndexingAllowed(env)) return html;
+  const headIdx = html.indexOf("</head>");
+  if (headIdx === -1) return html;
+  const metaTag = '<meta name="robots" content="noindex, nofollow">';
+  return html.slice(0, headIdx) + metaTag + "\n" + html.slice(headIdx);
+}
+
 /** `stampPath` must be the absolute path (e.g. `/inspector/__live/build_stamp`). */
 export function appendInspectorLiveReloadScript(html: string, stampPath: string): string {
   const headIdx = html.indexOf("</head>");
@@ -130,6 +142,86 @@ export function readInspectorIndexHtml(dir: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Serve direct index.html requests through the same shell injection as SPA routes. */
+function sendInspectorIndexHtml(
+  req: express.Request,
+  res: express.Response,
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  skin: ResolvedInspectorSkin | null,
+  buildStampPath?: string
+): boolean {
+  const shell = readInspectorIndexHtml(dir);
+  if (!shell) return false;
+  const origin = `${req.protocol}://${req.get("host") || "localhost"}`;
+  let html = injectInspectorRobotsMeta(
+    injectInspectorSkin(injectInspectorApiBaseMeta(shell, origin), skin),
+    env
+  );
+  if (buildStampPath) html = appendInspectorLiveReloadScript(html, buildStampPath);
+  if (!isSearchIndexingAllowed(env)) res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  res.set("Cache-Control", "no-store");
+  res.type("text/html; charset=utf-8").send(html);
+  return true;
+}
+
+/** Intercept HTML before any Inspector static handler can send its raw bytes. */
+function guardInspectorStaticHtml(
+  resolveDir: () => string,
+  env: NodeJS.ProcessEnv,
+  skin: ResolvedInspectorSkin | null,
+  buildStampPath?: string
+): express.RequestHandler {
+  return (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(req.url.split("?")[0] ?? "");
+    } catch {
+      res.sendStatus(400);
+      return;
+    }
+    if (decoded.includes("\0")) {
+      res.sendStatus(400);
+      return;
+    }
+    // Reject traversal before collapsing dot segments. The static root is never
+    // allowed to become a parent of the configured Inspector directory.
+    const segments = decoded.replace(/\\/g, "/").split("/");
+    let depth = 0;
+    for (const segment of segments) {
+      if (segment === "..") depth--;
+      else if (segment && segment !== ".") depth++;
+      if (depth < 0) {
+        res.sendStatus(404);
+        return;
+      }
+    }
+    const normalized = path.posix.normalize(`/${segments.join("/")}`).replace(/\/+$/, "") || "/";
+    if (!normalized.toLowerCase().endsWith(".html")) return next();
+    if (normalized.toLowerCase() !== "/index.html") {
+      res.sendStatus(404);
+      return;
+    }
+    const dir = resolveDir();
+    try {
+      const root = fs.realpathSync(dir);
+      const shell = fs.realpathSync(path.join(dir, "index.html"));
+      const relative = path.relative(root, shell);
+      if (relative.startsWith("..") || path.isAbsolute(relative)) {
+        res.sendStatus(404);
+        return;
+      }
+    } catch {
+      res.sendStatus(404);
+      return;
+    }
+    if (!sendInspectorIndexHtml(req, res, dir, env, skin, buildStampPath)) {
+      res.sendStatus(404);
+    }
+  };
 }
 
 /**
@@ -241,6 +333,7 @@ export function installInspectorMount(
   if (!staticDir) return;
 
   const activeSkin: ResolvedInspectorSkin | null = resolveInspectorSkin(env);
+  app.use(privateInstanceRobotsMiddleware(env));
   if (activeSkin) {
     logger.info(`[Inspector] Skin active: ${activeSkin.name} (from ${activeSkin.source_path})`);
   }
@@ -281,6 +374,31 @@ export function installInspectorMount(
 
     const buildStampPath = `${basePath}/__live/build_stamp`.replace(/\/{2,}/g, "/");
 
+    app.use(
+      basePath,
+      guardInspectorStaticHtml(
+        () => (inspectorLiveBuild ? resolveLiveInspectorStaticDir(staticDir) : staticDir),
+        env,
+        activeSkin,
+        inspectorLiveBuild ? buildStampPath : undefined
+      )
+    );
+
+    app.get(`${basePath}/index.html`, (req, res, next) => {
+      const activeDir = inspectorLiveBuild ? resolveLiveInspectorStaticDir(staticDir) : staticDir;
+      if (
+        !sendInspectorIndexHtml(
+          req,
+          res,
+          activeDir,
+          env,
+          activeSkin,
+          inspectorLiveBuild ? buildStampPath : undefined
+        )
+      )
+        next();
+    });
+
     if (inspectorLiveBuild) {
       app.get(buildStampPath, (_req, res) => {
         const activeStaticDir = inspectorLiveBuild
@@ -305,7 +423,13 @@ export function installInspectorMount(
           }
 
           const activeStaticDir = resolveLiveInspectorStaticDir(staticDir);
-          const requested = decodeURIComponent(req.path.replace(/^\/+/, ""));
+          let requested: string;
+          try {
+            requested = decodeURIComponent(req.path.replace(/^\/+/, ""));
+          } catch {
+            res.sendStatus(400);
+            return;
+          }
           const candidate = path.resolve(activeStaticDir, requested);
           const relative = path.relative(activeStaticDir, candidate);
           if (relative.startsWith("..") || path.isAbsolute(relative)) return next();
@@ -376,7 +500,10 @@ export function installInspectorMount(
           const latest = readInspectorIndexHtml(activeStaticDir);
           if (!latest) return next();
           const html = appendInspectorLiveReloadScript(
-            injectInspectorSkin(injectInspectorApiBaseMeta(latest, origin), activeSkin),
+            injectInspectorRobotsMeta(
+              injectInspectorSkin(injectInspectorApiBaseMeta(latest, origin), activeSkin),
+              env
+            ),
             buildStampPath
           );
           res.set("Content-Type", "text/html; charset=utf-8");
@@ -387,9 +514,9 @@ export function installInspectorMount(
 
         const latestShell = readInspectorIndexHtml(staticDir);
         if (!latestShell) return next();
-        const html = injectInspectorSkin(
-          injectInspectorApiBaseMeta(latestShell, origin),
-          activeSkin
+        const html = injectInspectorRobotsMeta(
+          injectInspectorSkin(injectInspectorApiBaseMeta(latestShell, origin), activeSkin),
+          env
         );
 
         res.set("Content-Type", "text/html; charset=utf-8");
@@ -434,6 +561,18 @@ export function installInspectorRootStaticAssets(
   }
   const inspectorLiveBuild = isInspectorLiveBuildEnabled(env);
   try {
+    const activeSkin = resolveInspectorSkin(env);
+    app.use(
+      guardInspectorStaticHtml(
+        () => (inspectorLiveBuild ? resolveLiveInspectorStaticDir(bundledDir) : bundledDir),
+        env,
+        activeSkin
+      )
+    );
+    app.get("/index.html", (req, res, next) => {
+      const activeDir = inspectorLiveBuild ? resolveLiveInspectorStaticDir(bundledDir) : bundledDir;
+      if (!sendInspectorIndexHtml(req, res, activeDir, env, activeSkin)) next();
+    });
     app.use(
       expressStatic.static(bundledDir, {
         index: false,
@@ -629,7 +768,8 @@ export function acceptPrefersHtml(accept: string | undefined): boolean {
  */
 function makeInspectorSpaShellMiddleware(
   bundledDir: string,
-  skin: ResolvedInspectorSkin | null = null
+  skin: ResolvedInspectorSkin | null = null,
+  env: NodeJS.ProcessEnv = runtimeEnv()
 ): express.RequestHandler {
   return (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") return next();
@@ -641,7 +781,11 @@ function makeInspectorSpaShellMiddleware(
     const proto = req.protocol;
     const host = req.get("host") || "localhost";
     const origin = `${proto}://${host}`;
-    const html = injectInspectorSkin(injectInspectorApiBaseMeta(shell, origin), skin);
+    const html = injectInspectorRobotsMeta(
+      injectInspectorSkin(injectInspectorApiBaseMeta(shell, origin), skin),
+      env
+    );
+    if (!isSearchIndexingAllowed(env)) res.setHeader("X-Robots-Tag", "noindex, nofollow");
     res.setHeader("Vary", "Accept");
     res.setHeader("Cache-Control", "no-store");
     res.type("text/html; charset=utf-8").send(html);
@@ -672,7 +816,7 @@ export function installInspectorSpaShellEarly(
     return;
   }
   const activeSkin = resolveInspectorSkin(env);
-  app.use(makeInspectorSpaShellMiddleware(bundledDir, activeSkin));
+  app.use(makeInspectorSpaShellMiddleware(bundledDir, activeSkin, env));
   logger.info(
     "[Inspector] Early SPA-shell handler installed (browser HTML requests to SPA client routes serve shell before data routes)."
   );
@@ -691,7 +835,7 @@ export function installInspectorSpaFallback(
     return;
   }
   const activeSkin = resolveInspectorSkin(env);
-  app.use(makeInspectorSpaShellMiddleware(bundledDir, activeSkin));
+  app.use(makeInspectorSpaShellMiddleware(bundledDir, activeSkin, env));
   logger.info(`[Inspector] SPA fallback installed (HTML requests to non-API paths serve shell).`);
 }
 

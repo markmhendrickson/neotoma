@@ -24,6 +24,23 @@ export function isSandboxMode(env: NodeJS.ProcessEnv = runtimeEnv()): boolean {
   return raw === "1" || raw === "true" || raw === "yes";
 }
 
+/** Indexing is an explicit operator opt-in, except for the public sandbox. */
+export function isSearchIndexingAllowed(env: NodeJS.ProcessEnv = runtimeEnv()): boolean {
+  if (isSandboxMode(env)) return true;
+  const raw = (env.NEOTOMA_ALLOW_SEARCH_INDEXING ?? "").toString().trim().toLowerCase();
+  return raw === "true" || raw === "1" || raw === "yes" || raw === "on";
+}
+
+/** Ask crawlers to avoid every response from a private Neotoma instance. */
+export function privateInstanceRobotsMiddleware(
+  env: NodeJS.ProcessEnv = runtimeEnv()
+): express.RequestHandler {
+  return (_req, res, next) => {
+    if (!isSearchIndexingAllowed(env)) res.setHeader("X-Robots-Tag", "noindex, nofollow");
+    next();
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Boot-time mode resolution (plan ent_b4958d038bd41e8694fe0aef, Phase 1).
 //

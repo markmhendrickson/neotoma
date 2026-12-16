@@ -153,7 +153,7 @@ for browsers, JSON for agents and `curl` — implemented in
 - Renders harness connect snippets pre-filled with the sandbox MCP URL.
 - Includes `sandbox_packs` and `sandbox_default_pack_id` in the JSON payload.
 - Includes `curl` examples for session creation in the Markdown payload.
-- Emits `robots.txt` with `Disallow: /`.
+- Emits an indexable `robots.txt` while private instances disallow crawling by default; `NEOTOMA_ALLOW_SEARCH_INDEXING=true` opts a private instance in without enabling sandbox mode.
 
 ## Sandbox-mode runtime behaviors
 
