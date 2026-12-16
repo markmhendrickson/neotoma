@@ -380,8 +380,8 @@ export function buildRobotsTxt(
   const lines: string[] = [];
   lines.push("User-agent: *");
   if (!isSandboxMode(env)) {
-    // Disallowed pages cannot show crawlers their noindex header; keep both
-    // controls so already-linked pages can still be deindexed when fetched.
+    // Disallow blocks compliant crawlers from reading the noindex header or
+    // meta tag. Keep both directives for already-linked URLs if requested.
     lines.push("Disallow: /");
   } else {
     lines.push("Allow: /");
