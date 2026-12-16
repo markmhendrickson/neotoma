@@ -1,8 +1,9 @@
 /**
  * What makes an observation a correction (issues #2033 and #2341).
  *
- * A correction is authoritative on its field until a later correction for the
- * same field replaces it, whatever merge rule the field declares (#2033), and
+ * A correction is authoritative on a field projected by the current schema
+ * while its observation remains stored and associated with the entity, until a
+ * later correction replaces it, whatever merge rule the field declares (#2033), and
  * on a merge_array field a later correction replaces the whole array (#2341).
  * To honour that, the reducer has to tell a correction from an ordinary write,
  * and it has to do so from the stored observation alone.
@@ -39,7 +40,7 @@
  * the merge_array_by_key exception.
  */
 export const CORRECTION_RULE_TEXT =
-  "A correction stays authoritative on its field, whatever the field's merge rule and whatever the priority or source kind of any other write, until a later correction replaces it; among corrections the later one wins by deterministic recency, and on a merge_array field it replaces the whole array (merge_array_by_key fields excepted: corrections combine by key).";
+  "A correction stays authoritative on its field when the current schema projects that field and its observation remains stored and associated with the entity, whatever the field's merge rule and whatever the priority or source kind of any other write, until a later correction replaces it; among corrections the later one wins by deterministic recency, and on a merge_array field it replaces the whole array (merge_array_by_key fields excepted: corrections combine by key).";
 
 /** `source_priority` of every correction. The highest tier any in-tree writer uses for field data. */
 export const CORRECTION_SOURCE_PRIORITY = 1000;
