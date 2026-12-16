@@ -303,7 +303,7 @@ export async function mintCliAgentTokenJwt(
 export interface CliSignedFetchOptions {
   method: string;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Uint8Array;
   signal?: AbortSignal;
   configOverride?: LoadedSignerConfig;
 }
@@ -333,7 +333,7 @@ export async function cliSignedFetch(
     return fetch(url, {
       method: options.method,
       headers: options.headers,
-      body: options.body,
+      body: options.body as BodyInit | undefined,
       signal: options.signal,
     });
   }
@@ -343,7 +343,7 @@ export async function cliSignedFetch(
   const response = (await signedFetchImpl(url, {
     method: options.method,
     headers: options.headers,
-    body: options.body,
+    body: options.body as BodyInit | undefined,
     signal: options.signal,
     signingKey: config.privateJwk as unknown as JsonWebKey,
     signatureKey: { type: "jwt", jwt },

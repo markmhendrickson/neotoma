@@ -994,6 +994,20 @@ describe("agent grants on operations-layer and upload flows", () => {
 
   // ------------------------------------------------------- unstructured upload
   describe("unstructured upload", () => {
+    it("REST multipart upload refuses the same asset type as /store without a source", async () => {
+      const content = `capflow multipart ${randomUUID()}`;
+      const form = new FormData();
+      form.append("file", new Blob([content], { type: "text/plain" }), "synthetic.txt");
+      const res = await fetch(`${baseUrl}/sources/upload`, {
+        method: "POST",
+        headers: { [GRANT_HEADER]: "retrieve-only", "Idempotency-Key": randomUUID() },
+        body: form,
+      });
+      expect(res.status).toBe(403);
+      expect(((await res.json()) as Record<string, unknown>).error_code).toBe("capability_denied");
+      expect(await sourceCount(content)).toBe(0);
+    });
+
     it("REST /store with a file refuses a retrieve-only grant and stores no source", async () => {
       const content = `capflow upload ${randomUUID()}`;
       const res = await post(

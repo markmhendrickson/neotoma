@@ -35,6 +35,7 @@ import { WIN_SHELL, shellOnWin } from "../shared/spawn_platform.js";
 import { parseCliCorrectedValue } from "./parse_cli_corrected_value.js";
 import { parseSchemaFields } from "./parse_schema_fields.js";
 import { postStoreWithByteFallback } from "./store_file_fallback.js";
+import { uploadSourceFile } from "./source_upload.js";
 import { getOpenApiOperationMapping } from "../shared/contract_mappings.js";
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
 import { getRecordDisplaySummary } from "../shared/record_display_summary.js";
@@ -15984,8 +15985,9 @@ program
     const outputMode = resolveOutputMode();
     const config = await readConfig();
     const token = await getCliToken();
+    const storeBaseUrl = await resolveBaseUrl(program.opts().baseUrl, config);
     const api = createApiClient({
-      baseUrl: await resolveBaseUrl(program.opts().baseUrl, config),
+      baseUrl: storeBaseUrl,
       token,
     });
 
@@ -16134,6 +16136,20 @@ program
       commit,
       strict,
     };
+    if (commit && !hasStructured && opts.filePath && !isLocalhostBaseUrl(storeBaseUrl) && opts.sourceStorage !== "reference") {
+      const filePath = unstructuredBody.file_path as string;
+      const bytes = await fs.readFile(filePath);
+      const result = await uploadSourceFile({
+        baseUrl: storeBaseUrl,
+        token,
+        bytes,
+        filename: path.basename(filePath),
+        mimeType: inferMimeTypeForPath(filePath),
+        idempotencyKey: opts.fileIdempotencyKey ?? opts.idempotencyKey,
+      });
+      writeOutput(result, outputMode);
+      return;
+    }
     const { data, error } = await postStoreWithByteFallback(
       (request) => api.POST("/store", { body: request as any }),
       body as Record<string, unknown>,
@@ -16560,8 +16576,21 @@ program
       // Default: send to API server.
       const config = await readConfig();
       const token = await getCliToken();
+      const uploadBaseUrl = await resolveBaseUrl(program.opts().baseUrl, config);
+      if (!isLocalhostBaseUrl(uploadBaseUrl)) {
+        const result = await uploadSourceFile({
+          baseUrl: uploadBaseUrl,
+          token,
+          bytes: fileBuffer,
+          filename: originalFilename,
+          mimeType,
+          idempotencyKey: opts.idempotencyKey,
+        });
+        writeOutput(result, outputMode);
+        return;
+      }
       const api = createApiClient({
-        baseUrl: await resolveBaseUrl(program.opts().baseUrl, config),
+        baseUrl: uploadBaseUrl,
         token,
       });
 

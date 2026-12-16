@@ -782,7 +782,7 @@ For chat persistence recipes, MCP and CLI use the same underlying store contract
 
 ### Upload
 
-- `neotoma upload <path>`: Store an unstructured file as a source. Neotoma does not extract fields from it; send extracted entities with `neotoma store` or `neotoma interpretations create`. Without `--local`, the CLI sends the file's path, so the API must run on the same machine.
+- `neotoma upload <path>`: Store an unstructured file as a source. Neotoma does not extract fields from it. Against a remote API, the CLI reads `max_upload_bytes` from `/server-info` and sends a multipart upload; against a local API it uses the local file path. The multipart route returns a source only and does not create an asset entity.
   - `--idempotency-key <key>`: Idempotency key (default: content hash).
   - `--mime-type <type>`: MIME type (default: inferred from extension).
   - `--local`: Store the file in-process without starting or connecting to the API server. Uses the same `.env`, database, and storage backend as the server. Requires `neotoma init` to have been run. Encryption-off only (local dev user) for MVP. Example: `neotoma upload --local invoice.pdf`.

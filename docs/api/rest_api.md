@@ -27,12 +27,19 @@ The REST API covers the same record operations as the MCP tools: storing, correc
 | Route | Operation ID | MCP tool |
 | --- | --- | --- |
 | `POST /store` | `store` | `store` |
+| `POST /sources/upload` | `uploadSource` | None (source only) |
 | `POST /correct` | `correct` | `correct` |
 | `POST /entities/query` | `queryEntities` | `retrieve_entities` |
 | `POST /get_entity_snapshot` | `getEntitySnapshot` | `retrieve_entity_snapshot` |
 | `POST /entities/merge` | `mergeEntities` | `merge_entities` |
 
-Call any operation by its ID from the CLI with `neotoma request --operation <operationId>` (see the [CLI reference](../developer/cli_reference.md#openapi-request)).
+Call JSON operations by their ID from the CLI with `neotoma request --operation <operationId>` (see the [CLI reference](../developer/cli_reference.md#openapi-request)). Use `neotoma upload` for multipart source uploads.
+
+## Multipart source uploads
+
+`GET /server-info` reports `max_upload_bytes` before a client sends a file. The default is 67108864 bytes (64 MiB); the server can set `NEOTOMA_MAX_UPLOAD_BYTES` to a positive integer number of bytes. `POST /sources/upload` accepts one multipart field named `file` and an optional `Idempotency-Key` header. It returns `source_id`, `content_hash`, `file_size`, `mime_type`, and `deduplicated`. A replay with the same key and bytes returns the same source. The MIME type is determined from recognized file signatures first, then the filename extension, falling back to `application/octet-stream`.
+
+The route requires the same authentication and file-type agent grant as a file `/store` request. Signed requests require a `Content-Digest` over the entire multipart body, covered by the HTTP signature. Files above the effective limit receive `UPLOAD_TOO_LARGE` with `details.max_upload_bytes` and a message saying resumable uploads are unavailable. The server reads one upload at a time; the request body and storage layer can each hold a copy in memory, so plan for roughly two to three times the configured limit during an upload. The route stores a source only; it does not create an asset entity or accept that source as input to `store`.
 
 ## Base URL
 

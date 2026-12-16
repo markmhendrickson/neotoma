@@ -719,6 +719,25 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/sources/upload": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Upload a source file
+     * @description Upload one multipart file without JSON base64 encoding. The effective file limit is available from GET /server-info as max_upload_bytes. A larger file is refused with UPLOAD_TOO_LARGE and the same limit in details. Files beyond the limit require a separate resumable upload capability.
+     */
+    post: operations["uploadSource"];
+    get?: never;
+    put?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/sources": {
     parameters: {
       query?: never;
@@ -5596,6 +5615,8 @@ export interface operations {
           "application/json": {
             /** @description Resolved NEOTOMA_ENV for this process (development or production). */
             neotoma_env?: string;
+            /** @description Effective maximum file size accepted by POST /sources/upload, in bytes. */
+            max_upload_bytes?: number;
           } & {
             [key: string]: unknown;
           };
@@ -7017,6 +7038,79 @@ export interface operations {
        *     owner's identity or fields.
        */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  uploadSource: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Stable key for replaying the same file. */
+        "Idempotency-Key"?: string;
+        /** @description Whole-request SHA-256 digest; required on signed uploads. */
+        "Content-Digest"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": {
+          file: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Stored source or idempotent replay. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            source_id: string;
+            content_hash?: string;
+            file_size?: number;
+            mime_type?: string;
+            deduplicated?: boolean;
+          };
+        };
+      };
+      /** @description Invalid multipart request, digest, or idempotency key. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Authentication required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Capability denied. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description File exceeds max_upload_bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };

@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **922**
-- Backend and repo Vitest files: **868**
+- Total automated test files: **923**
+- Backend and repo Vitest files: **869**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -72,7 +72,7 @@ flowchart TD
 | Vitest unit tests | 267 |
 | Vitest service tests | 69 |
 | Source-adjacent tests | 72 |
-| Vitest integration tests | 279 |
+| Vitest integration tests | 280 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
 | Vitest security tests | 28 |
@@ -539,7 +539,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (279):**
+**Files (280):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -763,6 +763,7 @@ flowchart TD
 - `tests/integration/snapshot_ingestion_cutoff.test.ts`
 - `tests/integration/snapshot_seam_callers.test.ts`
 - `tests/integration/source_content_download_filename.test.ts`
+- `tests/integration/source_upload.test.ts`
 - `tests/integration/ssrf_guard_cross_surface_parity.test.ts`
 - `tests/integration/standing_rules_cli_instructions_print.test.ts`
 - `tests/integration/standing_rules_cli_skipped_count.test.ts`

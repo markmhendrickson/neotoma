@@ -4132,6 +4132,9 @@ paths:
                   neotoma_env:
                     type: string
                     description: Resolved NEOTOMA_ENV for this process (development or production).
+                  max_upload_bytes:
+                    type: integer
+                    description: Effective maximum file size accepted by POST /sources/upload, in bytes.
 
   /mcp-interaction-instructions:
     get:
@@ -5643,6 +5646,67 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+
+  /sources/upload:
+    post:
+      summary: Upload a source file
+      description: Upload one multipart file without JSON base64 encoding. The effective file limit is available from GET /server-info as max_upload_bytes. A larger file is refused with UPLOAD_TOO_LARGE and the same limit in details. Files beyond the limit require a separate resumable upload capability.
+      operationId: uploadSource
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          schema: { type: string }
+          description: Stable key for replaying the same file.
+        - in: header
+          name: Content-Digest
+          schema: { type: string }
+          description: Whole-request SHA-256 digest; required on signed uploads.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              additionalProperties: false
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Stored source or idempotent replay.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [source_id]
+                properties:
+                  source_id: { type: string }
+                  content_hash: { type: string }
+                  file_size: { type: integer }
+                  mime_type: { type: string }
+                  deduplicated: { type: boolean }
+        "400":
+          description: Invalid multipart request, digest, or idempotency key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Capability denied.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "413":
+          description: File exceeds max_upload_bytes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /sources:
     get:

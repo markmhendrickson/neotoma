@@ -23,6 +23,12 @@ import fs from "fs";
 import path from "path";
 import { writeLocalHttpPortFile } from "./utils/local_http_port_file.js";
 import { buildContentDisposition } from "./utils/content_disposition.js";
+import {
+  maxUploadBytes,
+  parseUploadedFile,
+  SourceUploadError,
+  verifyUploadDigest,
+} from "./services/source_upload.js";
 import { WorkerDbAbortError } from "./repositories/worker/worker_file_database.js";
 import { peekCachedDb } from "./repositories/db/connection.js";
 import yaml from "js-yaml";
@@ -506,6 +512,11 @@ const corsOptions = {
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
   allowedHeaders: [
     "Content-Type",
+    "Content-Digest",
+    "Idempotency-Key",
+    "Signature",
+    "Signature-Input",
+    "Signature-Key",
     "Authorization",
     "X-Requested-With",
     "X-Connection-Id",
@@ -528,6 +539,43 @@ app.use(
     },
   })
 );
+// AAuth must see the exact binary request body. Limit concurrent in-memory
+// uploads because raw storage also reads the complete file into a Buffer.
+let activeUploadReads = 0;
+app.use("/sources/upload", (req, res, next) => {
+  if (req.method !== "POST") return next();
+  if (activeUploadReads >= 1) {
+    return sendError(res, 503, "UPLOAD_BUSY", "An upload is already in progress. Retry later.");
+  }
+  activeUploadReads++;
+  let released = false;
+  const release = () => {
+    if (!released) {
+      released = true;
+      activeUploadReads--;
+    }
+  };
+  res.once("finish", release);
+  res.once("close", release);
+  const limit = maxUploadBytes();
+  express.raw({ type: "multipart/form-data", limit: limit + 1024 * 1024 })(req, res, (error) => {
+    if (error) {
+      if (res.destroyed || req.destroyed) return release();
+      if ((error as { type?: string }).type === "entity.too.large") {
+        return sendError(
+          res,
+          413,
+          "UPLOAD_TOO_LARGE",
+          `File exceeds the upload limit of ${limit} bytes. Use a smaller file; resumable uploads are not available.`,
+          { max_upload_bytes: limit }
+        );
+      }
+      return sendError(res, 400, "INVALID_MULTIPART", "Could not read upload body.");
+    }
+    (req as express.Request & { rawBody?: Buffer }).rawBody = req.body as Buffer;
+    next();
+  });
+});
 // Per-request access log. `NEOTOMA_ACCESS_LOG` selects `json` (one structured
 // line per request, written on response finish so it sees the resolved user),
 // `dev` (morgan's compact format) or `off`. The default is `json` when the
@@ -1168,6 +1216,7 @@ app.get("/server-info", (req, res) => {
     neotoma_env: readNeotomaConfigEnvironment(),
     version: readPackageVersion(),
     git_sha: readGitSha(),
+    max_upload_bytes: maxUploadBytes(),
     endpoints: buildEndpointsMap(mode),
   });
 });
@@ -7766,6 +7815,67 @@ app.get("/admin/compliance/scorecard", async (req, res) => {
       "Failed to build compliance scorecard",
       "DB_QUERY_FAILED",
       "APIError:compliance_scorecard"
+    );
+  }
+});
+
+app.post("/sources/upload", writeRateLimit, async (req, res) => {
+  try {
+    const userId = await getAuthenticatedUserId(req);
+    if (res.destroyed) return;
+    const signed = Boolean(
+      req.header("signature") || req.header("signature-input") || req.header("signature-key")
+    );
+    if (
+      signed &&
+      (!getAAuthContextFromRequest(req) || !req.header("signature-input")?.includes('"content-digest"'))
+    ) {
+      return sendError(
+        res,
+        401,
+        "INVALID_SIGNATURE",
+        "Signed upload requires a verified signature covering Content-Digest."
+      );
+    }
+    const body = (req as express.Request & { rawBody?: Buffer }).rawBody;
+    if (!Buffer.isBuffer(body)) {
+      return sendError(res, 400, "INVALID_MULTIPART", "Upload requires a multipart file body.");
+    }
+    verifyUploadDigest(body, req.header("content-digest"), signed);
+    const file = parseUploadedFile(body, req.header("content-type") ?? "");
+    assertCurrentAgentMay("store", [assetEntityTypeForMimeType(file.mimeType)], {
+      guestCapable: true,
+    });
+    if (res.destroyed) return;
+    const key = req.header("idempotency-key")?.trim();
+    const stored = await storeRawContent({
+      userId,
+      fileBuffer: file.bytes,
+      mimeType: file.mimeType,
+      originalFilename: file.filename,
+      idempotencyKey: key,
+      provenance: { upload_method: "http_multipart", client: "http" },
+    });
+    return res.json({
+      source_id: stored.sourceId,
+      content_hash: stored.contentHash,
+      file_size: stored.fileSize,
+      mime_type: file.mimeType,
+      deduplicated: stored.deduplicated,
+    });
+  } catch (error) {
+    if (error instanceof SourceUploadError) {
+      return sendError(res, error.status, error.code, error.message, {
+        max_upload_bytes: maxUploadBytes(),
+      });
+    }
+    return handleApiError(
+      req,
+      res,
+      error,
+      "Failed to upload source",
+      "UPLOAD_FAILED",
+      "APIError:source_upload"
     );
   }
 });

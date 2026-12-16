@@ -42,8 +42,8 @@ export interface SignedFetchOptions {
   method: string;
   /** Optional headers; `content-type` is honoured when a body is present. */
   headers?: Record<string, string>;
-  /** Stringified request body (callers stringify JSON themselves). */
-  body?: string;
+  /** Request bytes; JSON callers stringify before passing a string. */
+  body?: string | Uint8Array;
   /** Abort signal forwarded to the underlying `fetch`. */
   signal?: AbortSignal;
   /**

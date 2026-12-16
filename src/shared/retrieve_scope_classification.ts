@@ -57,6 +57,7 @@ export const OPERATION_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   storageReadinessCheck: EX("storage readiness probe; returns no entity data"),
   getOpenApiSpec: EX("serves the API description"),
   getServerInfo: EX("server metadata"),
+  uploadSource: W("stores a source file"),
   getMcpInteractionInstructions: EX("instruction text"),
   mcpStreamableHttpPost: EX("MCP transport; each tool is classified on its own"),
   mcpOAuthInitiate: EX(AUTH_FLOW),
