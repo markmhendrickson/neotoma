@@ -32,7 +32,12 @@ import {
   getUserIdFromBearerToken,
   isBearerTokenValid,
 } from "./services/public_key_registry.js";
-import { verifyRequest, parseAuthHeader } from "./crypto/auth.js";
+import {
+  SIGNED_REQUEST_MAX_SKEW_SECONDS,
+  parseAuthHeader,
+  verifyRequest,
+} from "./crypto/auth.js";
+import { claimSignedRequestNonce } from "./services/signed_request_nonce_store.js";
 import { encryptResponseMiddleware } from "./middleware/encrypt_response.js";
 import { unknownFieldsGuard } from "./middleware/unknown_fields_guard.js";
 import {
@@ -5361,14 +5366,77 @@ async function restAuthMiddleware(
   let sessionActorId: string | undefined;
   const registered = ensurePublicKeyRegistered(bearerToken);
   const registeredUserId = registered ? getUserIdFromBearerToken(bearerToken) : undefined;
-  const { signature: ed25519Signature } = parseAuthHeader(headerAuth);
+  const {
+    signature: ed25519Signature,
+    created: signatureCreated,
+    nonce: signatureNonce,
+  } = parseAuthHeader(headerAuth);
 
   if (registered && isBearerTokenValid(bearerToken) && registeredUserId && ed25519Signature) {
-    // Signature is required and must verify over the exact request body.
-    const bodyString = typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? "");
-    if (!verifyRequest(bodyString, ed25519Signature, bearerToken)) {
-      logWarn("AuthInvalidSignature", req);
-      return sendError(res, 403, "AUTH_INVALID", "Invalid request signature");
+    // The signature must cover this method, path (with query), a timestamp
+    // within the skew window, a nonce not yet used by this key, and the raw
+    // body (#2214). A header without `Created` / `Nonce` (the pre-#2214
+    // shape) is refused.
+    const rawBody = (req as { rawBody?: Buffer }).rawBody;
+    const signedBody = rawBody ?? (typeof req.body === "string" ? req.body : "");
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const verification = verifyRequest(
+      { method: req.method, path: req.originalUrl, body: signedBody },
+      { signature: ed25519Signature, created: signatureCreated, nonce: signatureNonce },
+      bearerToken,
+      nowSeconds
+    );
+    if (!verification.ok) {
+      logWarn("AuthInvalidSignature", req, { reason: verification.reason });
+      if (verification.reason === "signature_invalid") {
+        return sendError(res, 403, "AUTH_INVALID", "Invalid request signature");
+      }
+      if (verification.reason === "stale") {
+        return sendError(
+          res,
+          401,
+          "AUTH_SIGNATURE_STALE",
+          "Request signature timestamp is outside the accepted window",
+          {
+            reason: "stale",
+            max_skew_seconds: SIGNED_REQUEST_MAX_SKEW_SECONDS,
+            hint: "Sign each request when it is sent, with a synchronised clock.",
+          }
+        );
+      }
+      return sendError(res, 401, "AUTH_SIGNATURE_MALFORMED", "Request signature is incomplete", {
+        reason: verification.reason,
+        hint:
+          "Send `Authorization: Bearer <key> Signature <sig> Created <unix seconds> Nonce <nonce>`, " +
+          "signing method, path, Created, Nonce and body (see docs/subsystems/auth.md).",
+      });
+    }
+    const nonceClaim = claimSignedRequestNonce(
+      bearerToken,
+      verification.nonce,
+      verification.created + SIGNED_REQUEST_MAX_SKEW_SECONDS,
+      nowSeconds
+    );
+    if (nonceClaim === "replayed") {
+      logWarn("AuthReplayedSignature", req);
+      return sendError(
+        res,
+        401,
+        "AUTH_SIGNATURE_REPLAYED",
+        "Request signature nonce was already used",
+        { reason: "replayed", hint: "Sign every request with a new nonce." }
+      );
+    }
+    if (nonceClaim === "store_full") {
+      logWarn("AuthNonceStoreFull", req);
+      res.setHeader("Retry-After", String(SIGNED_REQUEST_MAX_SKEW_SECONDS));
+      return sendError(
+        res,
+        503,
+        "AUTH_SIGNATURE_UNVERIFIABLE",
+        "Request signature could not be checked for reuse right now",
+        { reason: "nonce_store_full", retry_after_seconds: SIGNED_REQUEST_MAX_SKEW_SECONDS }
+      );
     }
 
     // Attach public key to request for encryption service
