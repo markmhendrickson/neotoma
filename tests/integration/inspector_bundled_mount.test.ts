@@ -17,6 +17,7 @@ import {
   resolveInspectorMount,
   resolveBundledInspectorDir,
   injectInspectorApiBaseMeta,
+  injectInspectorRobotsMeta,
   appendInspectorLiveReloadScript,
   computeInspectorBuildOutputStamp,
   isInspectorViteAssetUrlPath,
@@ -173,6 +174,17 @@ describe("injectInspectorApiBaseMeta", () => {
   it("returns unchanged HTML when </head> is missing", () => {
     const noHead = "<html><body>hi</body></html>";
     expect(injectInspectorApiBaseMeta(noHead, "http://x")).toBe(noHead);
+  });
+});
+
+describe("injectInspectorRobotsMeta", () => {
+  it("marks private Inspector HTML and leaves sandbox HTML indexable", () => {
+    expect(injectInspectorRobotsMeta(FIXTURE_HTML, {})).toContain(
+      '<meta name="robots" content="noindex, nofollow">',
+    );
+    expect(injectInspectorRobotsMeta(FIXTURE_HTML, { NEOTOMA_SANDBOX_MODE: "1" })).toBe(
+      FIXTURE_HTML,
+    );
   });
 });
 

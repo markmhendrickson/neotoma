@@ -184,6 +184,7 @@ describe("root landing — content negotiation", () => {
     });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/text\/html/);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
     const body = await res.text();
     expect(body).toContain("<!doctype html>");
     expect(body).toContain("Neotoma");
@@ -300,6 +301,7 @@ describe("root landing — sandbox mode", () => {
       headers: { Accept: "text/html" },
     });
     const body = await res.text();
+    expect(res.headers.get("x-robots-tag")).toBeNull();
     expect(body).toMatch(/public/i);
     expect(body).toMatch(/Sunday/);
   });
