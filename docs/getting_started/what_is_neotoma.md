@@ -15,7 +15,7 @@ Neotoma is a memory layer for your AI agents. You run it on your own machine. Yo
 
 ## The problem it solves
 
-You use more than one AI agent: maybe Claude Code, Cursor, ChatGPT, and Codex. Each one starts every session knowing nothing. You re-explain the same context. Two agents store two versions of the same person. You correct a fact in one tool and it is wrong again in the next. Neotoma gives those agents one shared, consistent memory so the context carries over and corrections hold.
+You use more than one AI agent: maybe Claude Code, Cursor, ChatGPT, and Codex. Each one starts every session knowing nothing. You re-explain the same context. Two agents store two versions of the same person. You correct a fact in one tool and it is wrong again in the next. Neotoma gives those agents one shared, consistent memory so the context carries over and projected corrections hold while their observations remain stored with the entity.
 
 ## How it is different from chat memory and RAG
 

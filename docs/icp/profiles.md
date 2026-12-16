@@ -258,7 +258,7 @@ Escape from experienced dependency. Not ideological sovereignty — the concrete
 
 **Escaping: Context janitor.** The human sync layer between Claude, Cursor, and ChatGPT — manually carrying context that the system keeps dropping.
 
-**Into: Operator with continuity.** The agent accumulates what it learns. Corrections hold. Tool switches preserve context. The role shifts from re-establishing context to acting on it.
+**Into: Operator with continuity.** The agent accumulates what it learns. Corrections hold while the current schema projects their fields and the observations remain stored with the entity. Tool switches preserve context. The role shifts from re-establishing context to acting on it.
 
 ## Unified Value Proposition
 
@@ -269,7 +269,7 @@ Across all three modes, Neotoma provides the same guarantees:
 - **Versioned history:** Every state change creates a new version; nothing is silently lost
 - **Replayable timeline:** Reconstruct any historical state from the observation log
 - **Cross-platform MCP:** One memory layer accessible from any agent or tool
-- **Append-only observation log:** Complete provenance trail for every state change
+- **Observation history:** Complete provenance trail for every state change
 - **Privacy-first:** Data stays local; no provider access
 
 ## A-ha Moments (By Mode)
@@ -313,7 +313,7 @@ Across all three modes, Neotoma provides the same guarantees:
 - **"How is this different from RAG memory?"** → RAG does context lookup; Neotoma enforces deterministic state evolution. Different guarantees.
 - **"How is this different from ChatGPT memory?"** → ChatGPT memory is tool-specific, non-deterministic, non-auditable; Neotoma is cross-tool, versioned, schema-bound
 - **"Another tool to manage"** → Runs as MCP server behind existing tools; no new UI required
-- **"Lock-in concerns"** → MIT license, open-source, portable append-only log
+- **"Lock-in concerns"** → MIT license, open-source, portable observation history
 - **"Setup complexity"** → `npx neotoma` install, MCP config in 5 minutes
 - **"Privacy concerns"** → Local-first, data stays on your machine
 
@@ -346,7 +346,7 @@ Across all three modes, Neotoma provides the same guarantees:
 - Deterministic state evolution (core guarantee)
 - Schema validation and entity resolution
 - Versioned history and replayable timeline
-- Append-only observation log with provenance
+- Observation history with content immutability and provenance
 - Local-first architecture (privacy, no cloud dependency)
 - CLI for inspection and management
 - Stable API interface
