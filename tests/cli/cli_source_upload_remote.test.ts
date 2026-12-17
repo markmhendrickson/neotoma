@@ -15,6 +15,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 type CliModule = { runCli: (argv: string[]) => Promise<void> };
 
 const BASE = "https://remote.neotoma.example";
+// A remote API reached through a local tunnel: loopback hostname, but the
+// server cannot read the caller's file paths.
+const TUNNEL = "http://127.0.0.1:18443";
 
 interface CapturedUpload {
   url: string;
@@ -22,8 +25,12 @@ interface CapturedUpload {
   body: Buffer;
 }
 
-async function withRemoteMock<T>(callback: (uploads: CapturedUpload[]) => Promise<T>): Promise<T> {
+async function withRemoteMock<T>(
+  callback: (uploads: CapturedUpload[], storeBodies: unknown[]) => Promise<T>,
+  maxUploadBytes = 1024 * 1024
+): Promise<T> {
   const uploads: CapturedUpload[] = [];
+  const storeBodies: unknown[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const json = (value: unknown) =>
@@ -31,7 +38,13 @@ async function withRemoteMock<T>(callback: (uploads: CapturedUpload[]) => Promis
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
-    if (url.endsWith("/server-info")) return json({ max_upload_bytes: 1024 * 1024 });
+    if (url.endsWith("/server-info")) return json({ max_upload_bytes: maxUploadBytes });
+    if (url.endsWith("/store")) {
+      const text =
+        input instanceof Request ? await input.clone().text() : String(init?.body ?? "{}");
+      storeBodies.push(JSON.parse(text || "{}"));
+      return json({ source_id: "src_path", entities_created: 0, observations_created: 0 });
+    }
     if (url.endsWith("/sources/upload")) {
       uploads.push({
         url,
@@ -51,7 +64,7 @@ async function withRemoteMock<T>(callback: (uploads: CapturedUpload[]) => Promis
   });
   vi.stubGlobal("fetch", fetchMock);
   try {
-    return await callback(uploads);
+    return await callback(uploads, storeBodies);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -163,6 +176,110 @@ describe("CLI remote source upload", () => {
           observations_created: 0,
         });
       });
+    });
+  });
+  async function runExpectingError(argv: string[]): Promise<string> {
+    vi.resetModules();
+    const { runCli } = (await import("../../src/cli/index.ts")) as CliModule;
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const writeErr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    try {
+      await runCli(["node", "cli", ...argv]);
+      return "";
+    } catch (error) {
+      return [
+        error instanceof Error ? error.message : String(error),
+        ...writeErr.mock.calls.map((call) => String(call[0])),
+      ].join("\n");
+    } finally {
+      write.mockRestore();
+      writeErr.mockRestore();
+      exit.mockRestore();
+    }
+  }
+
+  it("upload through a localhost URL sends the bytes by multipart, not a file path", async () => {
+    await withTempHome(async (home) => {
+      const file = path.join(home, "tunnel.txt");
+      await fs.writeFile(file, "hello world");
+      await withRemoteMock(async (uploads, storeBodies) => {
+        const output = await runAndCapture(["upload", file, "--base-url", TUNNEL, "--json"]);
+        expect(uploads).toHaveLength(1);
+        expect(uploads[0].url).toBe(`${TUNNEL}/sources/upload`);
+        expect(uploads[0].body.toString("latin1")).toContain("hello world");
+        expect(storeBodies).toEqual([]);
+        expect(output.source_id).toBe("src_remote");
+      });
+    });
+  });
+
+  it("store --file-path through a localhost URL sends the bytes and keeps the store shape", async () => {
+    await withTempHome(async (home) => {
+      const file = path.join(home, "tunnel_note.txt");
+      await fs.writeFile(file, "hello world");
+      await withRemoteMock(async (uploads, storeBodies) => {
+        const output = await runAndCapture([
+          "store",
+          "--file-path",
+          file,
+          "--base-url",
+          TUNNEL,
+          "--json",
+        ]);
+        expect(uploads).toHaveLength(1);
+        expect(uploads[0].body.toString("latin1")).toContain("hello world");
+        expect(storeBodies).toEqual([]);
+        const fields = Object.fromEntries(
+          Object.entries(output).filter(([key]) => !key.startsWith("_"))
+        );
+        expect(fields).toEqual({
+          source_id: "src_remote",
+          content_hash: "hash_remote",
+          file_size: 11,
+          deduplicated: false,
+          bytes_restored: false,
+          entities_created: 0,
+          observations_created: 0,
+        });
+      });
+    });
+  });
+
+  it("above the limit, a loopback URL keeps the file-path route", async () => {
+    await withTempHome(async (home) => {
+      const file = path.join(home, "big_local.txt");
+      await fs.writeFile(file, "x".repeat(64));
+      await withRemoteMock(async (uploads, storeBodies) => {
+        await runAndCapture(["store", "--file-path", file, "--base-url", TUNNEL, "--json"]);
+        expect(uploads).toEqual([]);
+        expect(storeBodies).toHaveLength(1);
+        expect(JSON.stringify(storeBodies[0])).toContain(JSON.stringify(file).slice(1, -1));
+      }, 16);
+    });
+  });
+
+  it("above the limit, a non-loopback URL is refused naming the limit, for store and upload", async () => {
+    await withTempHome(async (home) => {
+      const file = path.join(home, "big_remote.txt");
+      await fs.writeFile(file, "x".repeat(64));
+      await withRemoteMock(async (uploads, storeBodies) => {
+        const storeError = await runExpectingError([
+          "store",
+          "--file-path",
+          file,
+          "--base-url",
+          BASE,
+          "--json",
+        ]);
+        expect(storeError).toContain("File exceeds the upload limit of 16 bytes");
+        const uploadError = await runExpectingError(["upload", file, "--base-url", BASE, "--json"]);
+        expect(uploadError).toContain("File exceeds the upload limit of 16 bytes");
+        expect(uploads).toEqual([]);
+        expect(storeBodies).toEqual([]);
+      }, 16);
     });
   });
 });
