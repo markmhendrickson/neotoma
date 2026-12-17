@@ -272,7 +272,7 @@ describe("mergeEntities() — round-trip integration (#1507 transaction wrap)", 
     await cleanupE2eUser();
   });
 
-  it("reverses observation ownership and deleted or repointed relationships exactly", async () => {
+  it("reverses observation ownership and reconstructs affected snapshots", async () => {
     const [survivor, source, third] = ["ent_reverse_A", "ent_reverse_B", "ent_reverse_C"];
     for (const id of [survivor, source, third]) await seedEntity(id);
     for (const [entityId, suffix] of [[survivor, "a"], [source, "b"]] as const) {
@@ -678,7 +678,7 @@ describe("reverseEntityMerge() refusal and rollback", () => {
       user_id: E2E_USER,
     });
     expect(error).toBeNull();
-    await createRelationshipObservations(
+    const relationshipsCreated = await createRelationshipObservations(
       [
         { relationship_type: "REFERS_TO", source_entity_id: source, target_entity_id: third, metadata: { value: "source" } },
         { relationship_type: "related_to", source_entity_id: source, target_entity_id: survivor, metadata: { value: "deleted" } },
@@ -688,7 +688,10 @@ describe("reverseEntityMerge() refusal and rollback", () => {
       E2E_USER,
       50
     );
-    return mergeEntities({ fromEntityId: source, toEntityId: survivor, userId: E2E_USER, mergedBy: "test" });
+    expect(relationshipsCreated).toBe(2);
+    const merged = await mergeEntities({ fromEntityId: source, toEntityId: survivor, userId: E2E_USER, mergedBy: "test" });
+    expect(merged.relationships_repointed).toBe(1);
+    return merged;
   }
 
   async function state() {
@@ -812,13 +815,14 @@ describe("reverseEntityMerge() refusal and rollback", () => {
       user_id: E2E_USER,
     });
     expect(error).toBeNull();
-    await createRelationshipObservations(
+    const relationshipsCreated = await createRelationshipObservations(
       [{ relationship_type: "REFERS_TO", source_entity_id: survivor, target_entity_id: third, metadata: { value: "later" } }],
       "src_reverse_guard_later",
       null,
       E2E_USER,
       50
     );
+    expect(relationshipsCreated).toBe(1);
 
     await reverseEntityMerge({ mergeId: merged.merge_id, userId: E2E_USER });
 
