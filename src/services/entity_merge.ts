@@ -28,6 +28,10 @@ import { getDb } from "../repositories/db/connection.js";
 import { db } from "../db.js";
 import { emitEntityLifecycle, emitEntitySnapshotChange } from "../events/substrate_store_emit.js";
 import type { DbConnection } from "../repositories/db/driver.js";
+import {
+  recomputeEntitySnapshot,
+  recomputeRelationshipSnapshot,
+} from "../repositories/sqlite/local_db_adapter.js";
 
 export interface MergeEntitiesParams {
   fromEntityId: string;
@@ -65,13 +69,17 @@ async function restoreRow(tx: DbConnection, table: string, row: StoredRow): Prom
   if (!inverseTables.has(table)) throw new Error("Invalid inverse table");
   const columns = Object.keys(row).sort();
   if (columns.length === 0 || columns.some((column) => !/^[a-z_]+$/.test(column))) {
-    throw new Error("Malformed merge inverse row");
+    throw new MergeNotReversibleError("Merge inverse row is malformed");
   }
-  await tx
-    .prepare(
-      `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
-    )
-    .run(...columns.map((column) => row[column]));
+  try {
+    await tx
+      .prepare(
+        `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
+      )
+      .run(...columns.map((column) => row[column]));
+  } catch {
+    throw new MergeNotReversibleError("Merge inverse row conflicts with current state");
+  }
 }
 
 function parseInverse(
@@ -437,6 +445,7 @@ export async function reverseEntityMerge(params: {
         .run(merge.from_entity_id, id, merge.to_entity_id, userId);
       if (changed.changes !== 1) throw new MergeNotReversibleError("Moved observation changed");
     }
+    const touchedRelationshipKeys = new Set<string>();
     for (const id of inverse.repointed_ids) {
       const original = inverse.relationship_rows.find((row) => row.id === id)!;
       const expectedSource =
@@ -466,6 +475,7 @@ export async function reverseEntityMerge(params: {
       ) {
         throw new MergeNotReversibleError("Repointed relationship changed");
       }
+      touchedRelationshipKeys.add(current.relationship_key);
       const changed = await tx
         .prepare("DELETE FROM relationship_observations WHERE id = ? AND user_id = ?")
         .run(id, userId);
@@ -481,12 +491,7 @@ export async function reverseEntityMerge(params: {
     }
     for (const row of inverse.relationship_rows) {
       await restoreRow(tx, "relationship_observations", row);
-    }
-    for (const row of inverse.relationship_snapshots) {
-      await restoreRow(tx, "relationship_snapshots", row);
-    }
-    for (const row of inverse.entity_snapshots) {
-      await restoreRow(tx, "entity_snapshots", row);
+      touchedRelationshipKeys.add(row.relationship_key as string);
     }
     const restored = await tx
       .prepare(
@@ -495,6 +500,13 @@ export async function reverseEntityMerge(params: {
       )
       .run(merge.from_entity_id, userId, merge.to_entity_id);
     if (restored.changes !== 1) throw new MergeNotReversibleError("Merge state has changed");
+    // The captured snapshot rows predate any writes made after the merge.
+    // Rebuild every affected projection from its current observations instead.
+    await recomputeEntitySnapshot(sqliteDb, merge.to_entity_id);
+    await recomputeEntitySnapshot(sqliteDb, merge.from_entity_id);
+    for (const key of [...touchedRelationshipKeys].sort()) {
+      await recomputeRelationshipSnapshot(sqliteDb, key);
+    }
     const reversedAt = new Date().toISOString();
     const auditChange = await tx
       .prepare(
