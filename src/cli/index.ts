@@ -35,7 +35,7 @@ import { WIN_SHELL, shellOnWin } from "../shared/spawn_platform.js";
 import { parseCliCorrectedValue } from "./parse_cli_corrected_value.js";
 import { parseSchemaFields } from "./parse_schema_fields.js";
 import { postStoreWithByteFallback } from "./store_file_fallback.js";
-import { uploadSourceFile } from "./source_upload.js";
+import { uploadResultAsStoreResult, uploadSourceFile } from "./source_upload.js";
 import { getOpenApiOperationMapping } from "../shared/contract_mappings.js";
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
 import { getRecordDisplaySummary } from "../shared/record_display_summary.js";
@@ -16153,7 +16153,7 @@ program
         mimeType: inferMimeTypeForPath(filePath),
         idempotencyKey: opts.fileIdempotencyKey ?? opts.idempotencyKey,
       });
-      writeOutput(result, outputMode);
+      writeOutput(uploadResultAsStoreResult(result), outputMode);
       return;
     }
     const { data, error } = await postStoreWithByteFallback(

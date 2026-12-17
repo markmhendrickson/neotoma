@@ -47,3 +47,21 @@ export async function uploadSourceFile(options: {
   if (!response.ok) throw new Error(`Failed to upload file: ${JSON.stringify(result)}`);
   return result;
 }
+
+/**
+ * Present an upload result in the unstructured `/store` response shape, so a
+ * file-only `neotoma store --file-path` prints the same fields whether the
+ * bytes went to a local `/store` or a remote `/sources/upload`. An upload never
+ * extracts entities, as file-only `/store` does not.
+ */
+export function uploadResultAsStoreResult(upload: Record<string, unknown>): Record<string, unknown> {
+  return {
+    source_id: upload.source_id,
+    content_hash: upload.content_hash,
+    file_size: upload.file_size,
+    deduplicated: upload.deduplicated,
+    bytes_restored: upload.bytes_restored ?? false,
+    entities_created: 0,
+    observations_created: 0,
+  };
+}
