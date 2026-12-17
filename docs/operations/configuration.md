@@ -299,6 +299,7 @@ Writes and operations that return no entity data are not reads. A `PUT`, `PATCH`
 | `POST /sandbox/session/reset`                    | rest    | Sandbox session helper    |
 | `POST /sandbox/report`                           | rest    | Write                     |
 | `POST /github/webhook`                           | rest    | Inbound webhook write     |
+| `POST /sources/upload`                           | rest    | Write                     |
 
 <!-- read-log-non-reads:end -->
 
