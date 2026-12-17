@@ -86,6 +86,18 @@ afterEach(() => {
 });
 
 describe("Ed25519 signed requests on the REST surface (#2214)", () => {
+  it("keeps JSON parsing and raw-body signature verification on other routes", async () => {
+    const body = JSON.stringify({ limit: 1 });
+    const auth = createAuthHeader({ method: "POST", path: "/entities/query", body }, keyPair);
+    const accepted = await send("POST", "/entities/query", auth, body);
+    expect(accepted.status).toBe(200);
+    expect(Array.isArray(accepted.body.entities)).toBe(true);
+
+    const changed = await send("POST", "/entities/query", auth, JSON.stringify({ limit: 2 }));
+    expect(changed.status).toBe(403);
+    expect(changed.errorCode).toBe("AUTH_INVALID");
+  });
+
   it("accepts a freshly signed request and resolves the provisioned user", async () => {
     const auth = createAuthHeader({ method: "GET", path: "/me" }, keyPair);
     const sent = await send("GET", "/me", auth);

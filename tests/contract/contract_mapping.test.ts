@@ -103,6 +103,17 @@ describe("contract mappings", () => {
     });
   });
 
+  it("maps multipart source upload as HTTP-only infrastructure", () => {
+    const mapping = OPENAPI_OPERATION_MAPPINGS.find((entry) => entry.operationId === "uploadSource");
+    expect(mapping).toEqual({
+      operationId: "uploadSource",
+      method: "post",
+      path: "/sources/upload",
+      adapter: "infra",
+      notes: "Multipart source upload is HTTP-only; CLI upload uses /store.",
+    });
+  });
+
   it("ensures MCP tool mappings resolve to OpenAPI operationIds", () => {
     const operationIdSet = new Set(
       OPENAPI_OPERATION_MAPPINGS.map((mapping) => mapping.operationId)

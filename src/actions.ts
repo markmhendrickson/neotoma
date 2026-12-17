@@ -536,15 +536,18 @@ app.use(cors(corsOptions));
 // Capture raw body for AAuth HTTP Message Signature verification. The JSON
 // parser's `verify` hook runs before the body is consumed, so we can stash a
 // Buffer on `req.rawBody` without affecting downstream handlers that read
-// `req.body` as parsed JSON. See src/middleware/aauth_verify.ts.
-app.use(
-  express.json({
-    limit: "10mb",
-    verify: (req, _res, buf) => {
-      (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-    },
-  })
-);
+// `req.body` as parsed JSON. The upload route must reach authentication and
+// admission before any middleware reads its body. See src/middleware/aauth_verify.ts.
+const jsonBodyParser = express.json({
+  limit: "10mb",
+  verify: (req, _res, buf) => {
+    (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+  },
+});
+app.use((req, res, next) => {
+  if (req.method === "POST" && req.path === "/sources/upload") return next();
+  return jsonBodyParser(req, res, next);
+});
 // Per-request access log. `NEOTOMA_ACCESS_LOG` selects `json` (one structured
 // line per request, written on response finish so it sees the resolved user),
 // `dev` (morgan's compact format) or `off`. The default is `json` when the
@@ -5142,6 +5145,20 @@ async function restAuthMiddleware(
   }
 
   const headerAuth = (req.headers.authorization || req.headers.Authorization || "") as string;
+
+  if (
+    req.method === "POST" &&
+    req.path === "/sources/upload" &&
+    headerAuth.startsWith("Bearer ") &&
+    parseAuthHeader(headerAuth).signature
+  ) {
+    return sendError(
+      res,
+      401,
+      "AUTH_INVALID",
+      "Key-signed bearer authentication cannot protect upload bytes. Use a session or static bearer token, or an AAuth HTTP Message Signature covering Content-Digest."
+    );
+  }
 
   // Local mode: when storage is local and request is from localhost, no Bearer → default user.
   // In local_sandbox mode (_localSandboxActive) use the per-install fingerprinted principal

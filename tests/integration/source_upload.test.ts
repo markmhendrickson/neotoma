@@ -7,6 +7,12 @@ import { exportJWK, generateKeyPair } from "jose";
 import { app, canonicalAauthAuthority } from "../../src/actions.js";
 import { db } from "../../src/db.js";
 import { verifyUploadDigest } from "../../src/services/source_upload.js";
+import {
+  createAuthHeader,
+  deriveBearerToken,
+  generateEd25519KeyPair,
+} from "../../src/crypto/index.js";
+import { registerPublicKey } from "../../src/services/public_key_registry.js";
 
 describe("multipart source upload", () => {
   const server = createServer(app);
@@ -121,6 +127,76 @@ describe("multipart source upload", () => {
     expect(Buffer.from(await download.arrayBuffer()).equals(bytes)).toBe(true);
     const otherUser = await fetch(`${base}/sources/${id}/content?user_id=${randomUUID()}`);
     expect(otherUser.status).toBe(404);
+  });
+
+  it("accepts a file part with filename before name in Content-Disposition", async () => {
+    const bytes = Buffer.from(`filename first ${randomUUID()}`);
+    const boundary = "upload-order-test";
+    const body = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; filename="first.txt"; name="file"\r\nContent-Type: text/plain\r\n\r\n`
+      ),
+      bytes,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const response = await fetch(`${base}/sources/upload`, {
+      method: "POST",
+      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+      body,
+    });
+    expect(response.status).toBe(200);
+    const data = (await response.json()) as Record<string, unknown>;
+    sourceIds.push(data.source_id as string);
+    expect(data.content_hash).toBe(createHash("sha256").update(bytes).digest("hex"));
+    expect(await sourceRowsFor(bytes)).toHaveLength(1);
+  });
+
+  it("refuses an incomplete JSON upload before reading its body", async () => {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test port");
+    const socket = connect(address.port, "127.0.0.1");
+    let received = "";
+    socket.on("data", (chunk) => {
+      received += chunk.toString("latin1");
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once("error", reject);
+        socket.once("connect", () => {
+          socket.write(
+            "POST /sources/upload HTTP/1.1\r\nHost: localhost\r\n" +
+              "Content-Type: application/json\r\nContent-Length: 100000\r\n\r\n{"
+          );
+          resolve();
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(received).toMatch(/^HTTP\/1\.1 400 /);
+      expect(received).toContain("INVALID_MULTIPART");
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  it("refuses key-signed bearer uploads without storing bytes", async () => {
+    const keyPair = await generateEd25519KeyPair();
+    const me = (await (await fetch(`${base}/me`)).json()) as { user_id: string };
+    registerPublicKey(deriveBearerToken(keyPair.publicKey), me.user_id);
+    const bytes = Buffer.from(`key-signed upload ${randomUUID()}`);
+    const form = new FormData();
+    form.append("file", new Blob([bytes as BlobPart]), "signed-bearer.txt");
+    const response = await fetch(`${base}/sources/upload`, {
+      method: "POST",
+      headers: {
+        Authorization: createAuthHeader({ method: "POST", path: "/sources/upload" }, keyPair),
+      },
+      body: form,
+    });
+    expect(response.status).toBe(401);
+    const data = (await response.json()) as Record<string, unknown>;
+    expect(data.error_code).toBe("AUTH_INVALID");
+    expect(data.message).toMatch(/session or static bearer|AAuth/);
+    expect(await sourceRowsFor(bytes)).toEqual([]);
   });
 
   it("advertises a non-default limit and refuses an oversized file with that limit", async () => {

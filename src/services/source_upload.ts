@@ -111,9 +111,21 @@ export function parseUploadedFile(body: Buffer, contentType: string, limit: numb
     throw new SourceUploadError("INVALID_MULTIPART", "Invalid multipart file headers.");
   }
   const headerText = body.toString("utf8", opening.length, headerEnd);
-  const disposition =
-    /^content-disposition:\s*form-data;\s*name="file";\s*filename="([^"]*)"\s*$/im.exec(headerText);
-  if (!disposition) {
+  const disposition = /^content-disposition:\s*form-data((?:;[^\r\n]*)?)$/im.exec(headerText);
+  const parameters = new Map<string, string>();
+  for (const match of (disposition?.[1] ?? "").matchAll(
+    /(?:^|;)\s*([^=;\s]+)\s*=\s*"([^"]*)"\s*(?=;|$)/g
+  )) {
+    const name = match[1].toLowerCase();
+    if (parameters.has(name)) {
+      throw new SourceUploadError(
+        "INVALID_MULTIPART",
+        "Duplicate multipart disposition parameter."
+      );
+    }
+    parameters.set(name, match[2]);
+  }
+  if (parameters.get("name") !== "file" || !parameters.has("filename")) {
     throw new SourceUploadError("INVALID_MULTIPART", "Upload requires one file field named file.");
   }
   const start = headerEnd + 4;
@@ -135,7 +147,7 @@ export function parseUploadedFile(body: Buffer, contentType: string, limit: numb
       413
     );
   }
-  const filename = basename(disposition[1].replace(/\\/g, "/")) || "upload";
+  const filename = basename(parameters.get("filename")!.replace(/\\/g, "/")) || "upload";
   const bytes = body.subarray(start, end);
   // An explicit part type wins, as an explicit mime_type does on /store;
   // application/octet-stream is what clients send when they do not know.
