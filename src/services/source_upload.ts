@@ -22,7 +22,11 @@ export class SourceUploadError extends Error {
 }
 
 /** Verify the digest over the exact multipart bytes, before a source write. */
-export function verifyUploadDigest(body: Buffer, header: string | undefined, signed: boolean): void {
+export function verifyUploadDigest(
+  body: Buffer,
+  header: string | undefined,
+  signed: boolean
+): void {
   if (!header && !signed) return;
   const match = /^sha-256=:([A-Za-z0-9+/]{43}=):$/.exec(header ?? "");
   if (!match) {
@@ -58,7 +62,10 @@ export function parseUploadedFile(
   );
   const boundary = boundaryMatch?.[1] ?? boundaryMatch?.[2];
   if (!boundary || boundary.length > 200) {
-    throw new SourceUploadError("INVALID_MULTIPART", "Upload requires multipart/form-data with a boundary.");
+    throw new SourceUploadError(
+      "INVALID_MULTIPART",
+      "Upload requires multipart/form-data with a boundary."
+    );
   }
   const opening = Buffer.from(`--${boundary}\r\n`);
   const delimiter = Buffer.from(`\r\n--${boundary}`);
@@ -71,9 +78,7 @@ export function parseUploadedFile(
   }
   const headerText = body.toString("utf8", opening.length, headerEnd);
   const disposition =
-    /^content-disposition:\s*form-data;\s*name="file";\s*filename="([^"]*)"\s*$/im.exec(
-      headerText
-    );
+    /^content-disposition:\s*form-data;\s*name="file";\s*filename="([^"]*)"\s*$/im.exec(headerText);
   if (!disposition) {
     throw new SourceUploadError("INVALID_MULTIPART", "Upload requires one file field named file.");
   }

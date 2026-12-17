@@ -7828,7 +7828,8 @@ app.post("/sources/upload", writeRateLimit, async (req, res) => {
     );
     if (
       signed &&
-      (!getAAuthContextFromRequest(req) || !req.header("signature-input")?.includes('"content-digest"'))
+      (!getAAuthContextFromRequest(req) ||
+        !req.header("signature-input")?.includes('"content-digest"'))
     ) {
       return sendError(
         res,

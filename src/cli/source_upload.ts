@@ -19,10 +19,16 @@ export async function uploadSourceFile(options: {
     throw new Error("The server did not report a usable max_upload_bytes limit.");
   }
   if (options.bytes.length > limit) {
-    throw new Error(`File exceeds the upload limit of ${limit} bytes. Use a smaller file; resumable uploads are not available.`);
+    throw new Error(
+      `File exceeds the upload limit of ${limit} bytes. Use a smaller file; resumable uploads are not available.`
+    );
   }
   const form = new FormData();
-  form.append("file", new Blob([options.bytes as BlobPart], { type: options.mimeType }), options.filename);
+  form.append(
+    "file",
+    new Blob([options.bytes as BlobPart], { type: options.mimeType }),
+    options.filename
+  );
   const request = new Request(`${base}/sources/upload`, { method: "POST", body: form });
   const body = new Uint8Array(await request.arrayBuffer());
   const digest = createHash("sha256").update(body).digest("base64");

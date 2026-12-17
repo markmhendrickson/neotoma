@@ -16136,7 +16136,13 @@ program
       commit,
       strict,
     };
-    if (commit && !hasStructured && opts.filePath && !isLocalhostBaseUrl(storeBaseUrl) && opts.sourceStorage !== "reference") {
+    if (
+      commit &&
+      !hasStructured &&
+      opts.filePath &&
+      !isLocalhostBaseUrl(storeBaseUrl) &&
+      opts.sourceStorage !== "reference"
+    ) {
       const filePath = unstructuredBody.file_path as string;
       const bytes = await fs.readFile(filePath);
       const result = await uploadSourceFile({
