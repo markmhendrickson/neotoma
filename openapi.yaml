@@ -4141,7 +4141,8 @@ paths:
                     description: Resolved NEOTOMA_ENV for this process (development or production).
                   max_upload_bytes:
                     type: integer
-                    description: Effective maximum file size accepted by POST /sources/upload, in bytes.
+                    nullable: true
+                    description: Effective maximum file size accepted by POST /sources/upload, in bytes. Null when NEOTOMA_MAX_UPLOAD_BYTES is set but invalid, in which case uploads are refused with UPLOAD_LIMIT_INVALID.
 
   /mcp-interaction-instructions:
     get:
@@ -5692,10 +5693,13 @@ paths:
                   source_id: { type: string }
                   content_hash: { type: string }
                   file_size: { type: integer }
-                  mime_type: { type: string }
+                  mime_type:
+                    type: string
+                    description: The file part's own Content-Type when it is set and is not application/octet-stream; otherwise detected from the bytes or the filename extension.
                   deduplicated: { type: boolean }
+                  bytes_restored: { type: boolean }
         "400":
-          description: Invalid multipart request, digest, or idempotency key.
+          description: Invalid multipart request, digest, or idempotency key. A signed upload without a Content-Digest header is refused with INVALID_CONTENT_DIGEST before the body is read.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -5711,6 +5715,22 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "413":
           description: File exceeds max_upload_bytes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "503":
+          description: >-
+            UPLOAD_BUSY when another upload body is being read; the server holds
+            one upload at a time. Retry after the number of seconds in the
+            Retry-After header (also in details.retry_after_seconds); the
+            request was not stored and is safe to resend with the same
+            Idempotency-Key. UPLOAD_LIMIT_INVALID when the server's
+            NEOTOMA_MAX_UPLOAD_BYTES setting is invalid; retrying does not
+            help until the operator fixes or unsets it.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying; sent with UPLOAD_BUSY.
+              schema: { type: integer }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }

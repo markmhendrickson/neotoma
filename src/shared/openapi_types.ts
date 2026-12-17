@@ -5616,8 +5616,8 @@ export interface operations {
           "application/json": {
             /** @description Resolved NEOTOMA_ENV for this process (development or production). */
             neotoma_env?: string;
-            /** @description Effective maximum file size accepted by POST /sources/upload, in bytes. */
-            max_upload_bytes?: number;
+            /** @description Effective maximum file size accepted by POST /sources/upload, in bytes. Null when NEOTOMA_MAX_UPLOAD_BYTES is set but invalid, in which case uploads are refused with UPLOAD_LIMIT_INVALID. */
+            max_upload_bytes?: number | null;
           } & {
             [key: string]: unknown;
           };
@@ -7079,12 +7079,14 @@ export interface operations {
             source_id: string;
             content_hash?: string;
             file_size?: number;
+            /** @description The file part's own Content-Type when it is set and is not application/octet-stream; otherwise detected from the bytes or the filename extension. */
             mime_type?: string;
             deduplicated?: boolean;
+            bytes_restored?: boolean;
           };
         };
       };
-      /** @description Invalid multipart request, digest, or idempotency key. */
+      /** @description Invalid multipart request, digest, or idempotency key. A signed upload without a Content-Digest header is refused with INVALID_CONTENT_DIGEST before the body is read. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -7114,6 +7116,17 @@ export interface operations {
       /** @description File exceeds max_upload_bytes. */
       413: {
         headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description UPLOAD_BUSY when another upload body is being read; the server holds one upload at a time. Retry after the number of seconds in the Retry-After header (also in details.retry_after_seconds); the request was not stored and is safe to resend with the same Idempotency-Key. UPLOAD_LIMIT_INVALID when the server's NEOTOMA_MAX_UPLOAD_BYTES setting is invalid; retrying does not help until the operator fixes or unsets it. */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying; sent with UPLOAD_BUSY. */
+          "Retry-After"?: number;
           [name: string]: unknown;
         };
         content: {
