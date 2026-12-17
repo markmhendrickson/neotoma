@@ -4,13 +4,15 @@ This is a proposed design for history guarantee 4, not a description of a shippe
 
 ## Database rule
 
-Install `BEFORE UPDATE` and `BEFORE DELETE` triggers on `observations` in the SQLite schema setup at `src/repositories/sqlite/sqlite_client.ts`. Each trigger must abort unless the statement runs inside the single named **observation history maintenance path**. Ordinary store, correct, merge, split, repair, and direct SQL connections must be unable to mutate existing rows. Keep `INSERT` available for new observations and corrections. The existing lifecycle tuple trigger in `src/services/entity_lifecycle_storage.ts` protects only selected columns; it does not provide this rule.
+Normal stores and corrections create new observations, but the database does not currently enforce append-only history. Merge, split, maintenance, internal deletion routines, and encryption migration can reassign, remove, or rewrite stored observations. The proposed guard must cover every way an existing row can change, including an insert that resolves a uniqueness conflict by replacing that row.
 
-Implement the maintenance path as a dedicated internal transaction API, not a public request flag or a mutable table marker. A connection-local authorization check in the triggers may be enabled only for the duration of that transaction by trusted maintenance code. The writer transaction gate must exclude interleaving statements; rollback or process failure must clear authorization. Missing authorization, an unreadable authorization state, and unsupported driver behavior must abort the mutation. Do not drop triggers to perform maintenance. Prove the same behavior on every supported SQLite and libSQL backend before enabling the guard.
+Install `BEFORE UPDATE` and `BEFORE DELETE` triggers on `observations` in the SQLite schema setup at `src/repositories/sqlite/sqlite_client.ts`. Also guard `BEFORE INSERT` when the proposed row conflicts with an existing observation on `id` or any other uniqueness constraint capable of replacing an existing row: refuse that insert outside the single named **observation history maintenance path**. A new, nonconflicting `INSERT` remains available for stores and corrections. Do not rely on a delete trigger alone for `INSERT OR REPLACE` or `REPLACE`: SQLite invokes delete triggers for replacement only with recursive triggers enabled, and the current connection setup does not enable them. Keep the insert guard aligned with every future unique key on `observations`; a new uniqueness constraint must not create an unguarded replacement path. The existing lifecycle tuple trigger in `src/services/entity_lifecycle_storage.ts` protects only selected columns; it does not provide this rule.
+
+Implement the maintenance path as a dedicated internal transaction API, not a public request flag or a mutable table marker. A connection-local authorization check in all three triggers may be enabled only for the duration of that transaction by trusted maintenance code. The writer transaction gate must exclude interleaving statements; rollback or process failure must clear authorization. Missing authorization, an unreadable authorization state, and unsupported driver behavior must abort the mutation. Do not drop triggers to perform maintenance. Every write path and backend must use the same guarded connection contract: ordinary insert paths must not use replacement for `observations`; the generic upsert must use a non-replacing insert or an exact-replay no-op for that table, and maintenance must use the authorized transaction. Direct SQL and each supported SQLite and libSQL connection, including fresh and pooled connections, must receive the guard before accepting writes. If a backend cannot enforce the insert-conflict check and transaction-scoped authorization, do not enable or claim the guard on that backend; revise its design first.
 
 ## Current mutation inventory
 
-These are the production and operator-script paths found in code that **update or delete `observations`**, and therefore need migration to append-only semantics or the named maintenance path before the guard is installed:
+These are the known production and operator-script paths that can **update, delete, or replace `observations`**, and therefore need migration to append-only semantics or the named maintenance path before the guard is installed:
 
 | Path | Current mutation | Required disposition |
 | --- | --- | --- |
@@ -20,6 +22,8 @@ These are the production and operator-script paths found in code that **update o
 | `src/services/sandbox/sessions.ts` | Deletes an ephemeral user's observations | Route whole-session purge through maintenance. |
 | `src/services/schema_lag_repair.ts`, `scripts/audit_raw_fragments_schema_lag.ts` | Delete repair-run observations on rollback | Replace rollback with compensating observations where possible; use audited maintenance only when physical removal is required. |
 | `scripts/migrate/rename_agent_message_to_conversation_message.ts` | Rewrites `entity_type` | Make migration a bounded, audited maintenance operation before the guard is installed or under its maintenance path. |
+| `src/cli/commands/db.ts` | Encryption migration rewrites stored observation fields | Route migration through the named maintenance path, with readback and rollback checks. |
+| `src/repositories/sqlite/local_db_adapter.ts` | Generic `.upsert()` emits `INSERT OR REPLACE`, including for `observations` | Change the observation branch to a non-replacing insert or verified exact-replay no-op; reject conflicting content. Keep replacement behavior for other tables only where justified. |
 
 Test setup and cleanup also delete or alter observation rows (notably `tests/helpers/cleanup_helpers.ts`, `tests/helpers/test_schema_helpers.ts`, `playwright/tests/entity-detail.spec.ts`, and direct SQL fixtures). Adapt them to isolated database disposal or explicit test-only maintenance; tests that intentionally try direct mutation must assert refusal. Include all test files in the implementation consumer sweep.
 
@@ -31,9 +35,9 @@ Issue [#2792](https://github.com/markmhendrickson/neotoma/issues/2792) proposes 
 
 ## Build order: slices under 30 minutes each
 
-1. Inventory all update/delete call sites and tests again; capture baseline direct-SQL, merge, split, repair, erasure, and as-of behavior.
-2. Add the maintenance transaction API and fail-closed trigger tests for supported drivers, including rollback, restart, and concurrent writer cases; do not enable the trigger yet.
+1. Inventory all update, delete, and replacement call sites and tests again; capture baseline direct-SQL, generic upsert, merge, split, repair, encryption migration, erasure, and as-of behavior.
+2. Add the maintenance transaction API and fail-closed guard tests for every supported backend and connection type, including fresh, pooled, and direct SQL connections. For each, assert refusal of an unauthorized `UPDATE`, `DELETE`, and conflicting `INSERT OR REPLACE`/`REPLACE`, and verify the original row remains unchanged. Also test a permitted new insert, authorized maintenance, rollback, restart, and concurrent writer cases; do not enable the guard yet.
 3. Migrate merge and split ownership semantics, then repair and script paths, with effect tests for current and historical reads.
 4. Implement content-free removal events and complete erasure across content and derived stores; test interruption, readback, and backup policy.
 5. Implement #2792 compaction through the same maintenance path with exact-history parity tests and bounded live batches.
-6. Enable the database triggers after every writer and test fixture has been migrated; run the full contract and CI lanes, then update public guarantees only in the release that ships the behavior.
+6. Enable all three database triggers after every writer and test fixture has been migrated; rerun the update, delete, and replacement refusal matrix on every supported backend and connection, then run the full contract and CI lanes. Update public guarantees only in the release that ships the behavior.
