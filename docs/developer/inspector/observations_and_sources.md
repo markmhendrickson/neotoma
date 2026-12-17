@@ -14,7 +14,7 @@ tags: [inspector, observations, sources]
 The Observations and Sources screen (`/inspector/observations-and-sources`)
 exposes the stored records underneath entity snapshots:
 
-- **Observations** are facts about an entity. Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](../../subsystems/observation_architecture.md#24-observation-row-lifecycle).
+- **Observations** are facts about an entity. Normal writes and corrections do not edit stored content. Merge, split, maintenance, internal deletion routines and encryption migration can reassign, remove or rewrite stored observations.
 - **Sources** are the records that produced observations — emails, file
   imports, manual entries. Their stored content is not edited either; reinterpretation
   creates new observations against the same source.

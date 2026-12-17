@@ -13,7 +13,7 @@ translation_status: canonical
 
 ## What is a deterministic state layer for AI agents? {#what-is-a-deterministic-state-layer-for-ai-agents}
 
-A deterministic state layer guarantees that the same observations always produce the same entity state. Neotoma uses observations, hash-based entity IDs, and schema constraints to give agents reproducible, inspectable memory in which normal writes and corrections add observations without editing earlier content. [Lifecycle operations](../../../subsystems/observation_architecture.md#24-observation-row-lifecycle) can change retained rows.
+A deterministic state layer guarantees that the same observations always produce the same entity state. Neotoma uses observations, hash-based entity IDs, and schema constraints to give agents reproducible, inspectable memory in which normal writes and corrections add observations without editing earlier content. Merge, split, maintenance, internal deletion routines and encryption migration can reassign, remove or rewrite stored observations.
 
 Unlike retrieval memory (Mem0, Zep) or platform memory (Claude, ChatGPT), a deterministic state layer gives agents field-level provenance and the same snapshot from the same stored observations.
 
@@ -81,7 +81,7 @@ Think of platform memory as short-term context ("I prefer TypeScript") and Neoto
 
 Neotoma's determinism is a property of the data layer, not the agent layer. The LLM deciding which tool to call and what payload to send is stochastic - two runs may produce different observations. But everything below that boundary is deterministic: the same observations always produce the same entity snapshot, the same merge rules always resolve the same way, and the same inputs always generate the same IDs.
 
-The architecture targets bounded convergence rather than strict replay determinism. Canonicalization collapses syntactically different but semantically equivalent LLM outputs to the same observation hash. Normal writes and corrections add observations without editing stored content, so stochastic variance shows up as additional observations rather than overwriting earlier ones. [Lifecycle operations](../../../subsystems/observation_architecture.md#24-observation-row-lifecycle) can change retained rows. Reducers arbitrate conflicts deterministically regardless of write order. And entity merge repairs duplicates created by divergent agent runs. The result: the system converges toward a consistent entity graph over time, even when individual agent decisions vary.
+The architecture targets bounded convergence rather than strict replay determinism. Canonicalization collapses syntactically different but semantically equivalent LLM outputs to the same observation hash. Normal writes and corrections add observations without editing stored content, so stochastic variance shows up as additional observations rather than overwriting earlier ones. Merge, split, maintenance, internal deletion routines and encryption migration can reassign, remove or rewrite stored observations. Reducers arbitrate conflicts deterministically regardless of write order. And entity merge repairs duplicates created by divergent agent runs. The result: the system converges toward a consistent entity graph over time, even when individual agent decisions vary.
 
 [Architecture](/architecture)
 
@@ -155,7 +155,7 @@ Neotoma documents memory capabilities and their current status, including determ
 
 ## Does the memory degrade or drift over time? {#does-the-memory-degrade-or-drift-over-time}
 
-Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](../../../subsystems/observation_architecture.md#24-observation-row-lifecycle). Neotoma computes snapshots with deterministic reducers. Check current observations and provenance when tracing an older fact.
+Normal writes and corrections do not edit stored content. Merge, split, maintenance, internal deletion routines and encryption migration can reassign, remove or rewrite stored observations. Neotoma computes snapshots with deterministic reducers. Check current observations and provenance when tracing an older fact.
 
 Platform memory (ChatGPT, Claude) can silently forget or overwrite facts over time. Retrieval systems lose relevance as embeddings age. File-based stores accumulate silent conflicts. Neotoma addresses these differently: normal writes and corrections add observations without editing stored content, snapshots are recomputed deterministically, and provenance traces each currently projected value to its observation and source, when present.
 
@@ -169,6 +169,6 @@ An entity is the canonical representation of a person, company, task, event, or 
 
 ## What is an observation in Neotoma? {#what-is-an-observation-in-neotoma}
 
-An observation is a timestamped fact. Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](../../../subsystems/observation_architecture.md#24-observation-row-lifecycle). Reducers merge the observations currently stored and associated with an entity into its snapshot.
+An observation is a timestamped fact. Normal writes and corrections do not edit stored content. Merge, split, maintenance, internal deletion routines and encryption migration can reassign, remove or rewrite stored observations. Reducers merge the observations currently stored and associated with an entity into its snapshot.
 
 [Terminology](/terminology)
