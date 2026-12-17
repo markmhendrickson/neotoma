@@ -22,6 +22,21 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("copied connection guide locale", () => {
+  it.each(["en", "es"] as const)("shows the in-app path first for Claude Desktop in %s", async (locale) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <MemoryRouter initialEntries={[`/${locale}/`]}><LocaleProvider><ToolInstall showPermissionsPreflight /></LocaleProvider></MemoryRouter>
+    );
+    await user.click(screen.getByRole("combobox"));
+    await user.click(screen.getByRole("option", { name: "Claude Desktop" }));
+    const first = container.querySelector<HTMLElement>(".plan-tool-install > .site-snippet");
+    expect(first).toHaveTextContent(locale === "es" ? "conector Web personalizado" : "custom Web connector");
+    expect(first).toHaveTextContent("/mcp");
+    expect(first).not.toHaveTextContent(/npm install|neotoma setup|claude mcp list|restart/i);
+    expect(screen.getByRole("link", { name: /Claude Desktop/ })).toHaveAttribute(
+      "href", locale === "es" ? "/es/install/claude-desktop/" : "/install/claude-desktop/"
+    );
+  });
   for (const locale of ["en", "es"] as const) {
     it(`uses ${locale} guide paths for all hosts and copies the same text`, async () => {
       const writeText = vi.fn().mockResolvedValue(undefined);

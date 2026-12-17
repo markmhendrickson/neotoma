@@ -130,6 +130,7 @@ export function connectionGuideUrl(host: Connection, locale: "en" | "es" = "en")
 }
 /** The first step describes the selected connection path, not a universal local install. */
 export function connectionStepOneTitle(host: Connection): string {
+  if (host.id === "claude-desktop") return "Step 1 · Connect in Claude Desktop";
   if (host.kind === "setup") return `Step 1 · Install Neotoma for ${host.host}`;
   if (host.id === "openclaw") return "Step 1 · Install the OpenClaw plugin";
   if (host.kind === "plugin") return `Step 1 · Configure the ${host.host} plugin`;
@@ -145,6 +146,8 @@ export function connectionStepTwoTitle(_host: Connection): string {
 
 export function connectionCommands(host: Connection, locale: "en" | "es" = "en"): string {
   const guide = connectionGuideUrl(host, locale);
+  if (host.id === "claude-desktop")
+    return `In Claude Desktop, add a custom Web connector using your existing Neotoma HTTPS /mcp URL. Sign in in the app, then check the connection in a new chat. Follow ${guide} for numbered steps.`;
   if (host.kind === "setup" && host.tool) return installCommands(host.tool);
   if (host.id === "openclaw") return host.command ?? host.instruction;
   if (host.kind === "plugin" || host.kind === "sdk" || host.kind === "registry")

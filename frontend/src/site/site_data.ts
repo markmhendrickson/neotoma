@@ -633,7 +633,7 @@ neotoma setup --tool claude-code --yes   # or: --tool cursor | --tool codex | --
 neotoma hooks install --tool opencode --yes   # optional OpenCode lifecycle hooks`,
   agentInstallPrompt: `Read https://neotoma.io/install and carry me through the install-first Neotoma flow.
 
-Use \`neotoma\` commands for status and supported setup targets. If Neotoma is already installed, start with \`neotoma status --json\`; otherwise install it. Choose the exact connection guide for my host at https://neotoma.io/install/. Only Claude Code, Cursor, Codex and Claude Desktop have direct setup paths; use Claude Desktop user scope. OpenClaw's native plugin is its primary path. For manual hosts, SDKs and registries follow their guide instead of substituting a setup target.
+Choose the exact connection guide for my host at https://neotoma.io/install/. For Claude Desktop with an existing public HTTPS Neotoma /mcp URL, use the in-app custom connector path first; local CLI setup is optional. For agent harnesses needing local installation, use \`neotoma\` commands for status and supported setup targets. If Neotoma is already installed, start with \`neotoma status --json\`; otherwise install it. Claude Code, Cursor, Codex and Claude Desktop have local setup targets; Claude Desktop local setup needs user scope. OpenClaw's native plugin is its primary path. For manual hosts, SDKs and registries follow their guide instead of substituting a setup target.
 
 Avoid ad-hoc shell introspection or arbitrary repo scripts. Then store my first records and configure my current tool for ongoing use.`,
   postInstallCommands: `# Run API server (development)

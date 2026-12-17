@@ -347,7 +347,7 @@ export const TOPIC_DRAWINGS = {
       [0, 1],
       [1, 2],
     ],
-    "Claude Desktop's user-level server configuration connects the desktop client to Neotoma."
+    "A custom Web connector in Claude Desktop reaches an existing Neotoma MCP endpoint."
   ),
   guideChatgpt: drawing(
     [

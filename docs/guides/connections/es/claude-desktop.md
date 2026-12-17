@@ -1,29 +1,31 @@
 # Conectar Claude Desktop con Neotoma
 
-Claude Desktop carga servidores MCP locales desde su configuración de usuario. Para escribir en el destino de Desktop, la configuración de Neotoma necesita indicar expresamente el ámbito de usuario.
+Conecta Claude Desktop con una instancia remota de Neotoma desde los ajustes de conectores de la aplicación.
 
-Referencia publicada: v0.26.0 (`b6ae615`, 27 de octubre de 2026). La vía se examinó en el código `4779784` y en la documentación del proveedor el 24 de octubre de 2026; ese código está incluido en la versión publicada. La compatibilidad con la versión instalada del entorno y con Windows no se probó.
-
-**Vía:** configuración por CLI con ámbito de usuario para MCP stdio local.
+Se aplica a main. La vía remota se basa en la implementación OAuth MCP de Neotoma y la documentación de Anthropic consultada el 17 de diciembre de 2026; no se ha probado en una instalación real de Claude Desktop.
 
 ## Antes de conectar
 
-La configuración local instala una CLI, inicializa perfiles locales y puede escribir archivos MCP, de instrucciones y de permisos del entorno; hooks o skills opcionales pueden capturar eventos posteriores. Lee [qué cambia en tu sistema](../../../topics/es/install/system-changes.md) antes de ejecutar el comando.
+Necesitas la URL HTTPS `/mcp` de una instancia de Neotoma ya operativa y configurada para tu cuenta, por ejemplo `https://memory.example.com/mcp`. Pídesela a la persona que administra la instancia. El conector remoto de Claude se comunica desde la nube de Anthropic: una URL local, privada o con un puerto distinto del 443 no sirve. La conexión no instala ni inicia Neotoma.
 
-Sigue el [selector de conexión para personas](https://neotoma.io/es/install/) para instalar e inicializar Neotoma. El ejecutable `neotoma` debe estar en la misma máquina que ejecuta el entorno stdio local. Usa `neotoma status --json` para examinar el estado del lado de Neotoma. Una conexión remota necesita un endpoint HTTPS `/mcp` accesible y autenticado; stdio local no convierte un servicio en remoto. No guardes credenciales en archivos de proyecto compartidos.
+En planes Team y Enterprise, puede que un administrador de la organización tenga que añadir el conector primero. Consulta los [requisitos actuales de Anthropic](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
-## Configurar
+## Conectar desde Claude Desktop
 
-```bash
-neotoma setup --tool claude-desktop --install-scope user
-```
+1. Abre Claude Desktop y entra en **Customize → Connectors**. Selecciona **Add → Custom → Web** o **Add custom connector**, según la versión de la interfaz.
+2. Ponle el nombre **Neotoma** y pega la URL HTTPS completa, incluido `/mcp`. Selecciona **Continue**.
+3. Comprueba que el método de acceso es **OAuth** y elige **Automatic registration (DCR)** como cliente OAuth. Neotoma publica un endpoint de registro dinámico.
+4. Selecciona **Add** y luego **Connect** o **Sign in now**. Completa el inicio de sesión y la aprobación en el navegador; vuelve a Claude Desktop. No escribas contraseñas ni claves en el chat.
+5. Abre un chat nuevo, activa **Neotoma** en **+ → Connectors** y pide: «Usa la herramienta `get_authenticated_user` de Neotoma. ¿Tengo una conexión autenticada?». Continúa solo si la herramienta devuelve `authenticated: true` y un ID de usuario. Una respuesta sin llamada a la herramienta no verifica la conexión.
+6. Di: «Con mi aprobación, recuerda en Neotoma este dato de prueba: mi color de prueba es índigo». Comprueba que Claude usó `store`. Abre **otro chat nuevo**, activa Neotoma y pregunta: «¿Qué color de prueba te pedí recordar en Neotoma? Recupéralo de Neotoma». La respuesta debe ser **índigo** y proceder de una herramienta de consulta de Neotoma. Borra luego el dato si no quieres conservarlo.
 
-El ámbito de usuario explícito importa: la vía predeterminada de configuración del proyecto puede apuntar a `.cursor/mcp.json` en lugar de a la configuración de Desktop. Examina la configuración MCP real de Claude Desktop y reinicia la aplicación. Un conector remoto de Claude es otro flujo del entorno que necesita un endpoint autenticado y accesible; este comando stdio local no lo configura.
+Si falla la conexión, confirma la URL y la disponibilidad pública por HTTPS con quien administra la instancia. Si falla el inicio de sesión, vuelve a usar **Connect** y comunica el error; una página de navegador correcta no demuestra que la sesión MCP esté autenticada.
 
-## Verificar y recuperar
+## Alternativa local
 
-Examina `claude_desktop_config.json`, reinicia Desktop y llama a `retrieve_entities` para una entidad conocida. Si no se escribió el archivo, confirma `--install-scope user` y examina la salida de la CLI. Una consulta vacía no demuestra que el perfil de datos esté vacío; comprueba un caso conocido que debe dar resultado.
+Quien ya administra Neotoma en este ordenador puede seguir la vía stdio local. Requiere una terminal y reiniciar Claude Desktop; no forma parte de los pasos anteriores. Tras instalar e inicializar Neotoma según las [instrucciones de instalación](../../../install.md), ejecuta `neotoma setup --tool claude-desktop --install-scope user`. El ámbito de usuario evita que la configuración predeterminada del proyecto apunte a `.cursor/mcp.json`. Comprueba después la configuración de Desktop y consulta un registro conocido.
 
 ## Fuentes
 
-- [Guía rápida de MCP para Desktop](https://modelcontextprotocol.io/quickstart/user)
+- [Anthropic: Get started with custom connectors using remote MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+- [Anthropic: Use connectors to extend Claude's capabilities](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities)

@@ -130,20 +130,20 @@ export const CONNECTIONS: readonly Connection[] = [
     guide: "docs/guides/connections/claude-desktop.md",
     guideRoute: "/install/claude-desktop/",
     mode: "hybrid",
-    transport: "local stdio; remote connector configured in host",
+    transport: "remote HTTPS connector in Claude Desktop; local stdio alternative",
     prerequisites:
-      "Install and initialize Neotoma on the host machine; the local stdio binary must be on PATH.",
-    instruction: "neotoma setup --tool claude-desktop --install-scope user",
+      "Get the HTTPS /mcp URL of an existing Neotoma instance reachable from Anthropic's cloud.",
+    instruction: "Add Neotoma as a custom Web connector in Claude Desktop and sign in there.",
     command: "neotoma setup --tool claude-desktop --install-scope user",
     verification:
-      "Inspect claude_desktop_config.json and call retrieve_entities on a known entity.",
-    caveat: "Project scope may target Cursor config; use explicit user scope.",
+      "Call get_authenticated_user, then store a test fact and retrieve it in a new chat.",
+    caveat: "The local stdio setup command is a separate terminal-based alternative.",
     evidence: {
       releasePin: RELEASE_PIN,
       mainPin: MAIN_PIN,
-      repoPaths: "install.md; src/cli/mcp_config_scan.ts",
-      vendorUrl: "https://modelcontextprotocol.io/quickstart/user",
-      checkedOn: "2026-10-24",
+      repoPaths: "src/actions.ts; src/services/mcp_oauth.ts; docs/guides/connections/claude-desktop.md",
+      vendorUrl: "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+      checkedOn: "2026-12-17",
     },
   },
   {

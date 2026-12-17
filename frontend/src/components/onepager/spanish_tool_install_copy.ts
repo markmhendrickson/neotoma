@@ -2,7 +2,9 @@ import { type Connection } from "./onepager_copy";
 
 /** Spanish copy for the shared host picker and its exact operational branches. */
 export function spanishToolCopy(host: Connection) {
-  const mode = host.kind === "setup"
+  const mode = host.id === "claude-desktop"
+    ? "En Claude Desktop, añade un conector Web personalizado con la URL HTTPS /mcp de una instancia de Neotoma existente y completa el inicio de sesión dentro de la aplicación."
+    : host.kind === "setup"
     ? "He elegido la vía de instalación compatible para una instancia que administro."
     : host.kind === "registry"
       ? "He elegido registrar un punto de acceso autenticado existente; el registro por sí solo no prueba que un cliente esté conectado."
@@ -24,7 +26,7 @@ export function spanishToolCopy(host: Connection) {
   return {
     mode,
     activation,
-    stepOne: host.kind === "setup" ? `Paso 1 · Instalar Neotoma para ${host.host}` : host.kind === "plugin" ? `Paso 1 · Configurar el complemento de ${host.host}` : host.kind === "registry" ? `Paso 1 · Registrar el punto de acceso de ${host.host}` : `Paso 1 · Conectar ${host.host}`,
+    stepOne: host.id === "claude-desktop" ? "Paso 1 · Conectar en Claude Desktop" : host.kind === "setup" ? `Paso 1 · Instalar Neotoma para ${host.host}` : host.kind === "plugin" ? `Paso 1 · Configurar el complemento de ${host.host}` : host.kind === "registry" ? `Paso 1 · Registrar el punto de acceso de ${host.host}` : `Paso 1 · Conectar ${host.host}`,
     stepTwo: "Paso 2 · Empieza tu primer flujo de trabajo",
   };
 }

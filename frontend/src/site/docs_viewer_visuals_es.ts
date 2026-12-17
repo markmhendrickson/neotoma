@@ -26,7 +26,7 @@ export const SPANISH_VIEWER_VISUAL_TEXT: Readonly<Record<string, { alt: string; 
   "install-cursor": { alt: "La configuración de Cursor dirige sus herramientas a un servidor.", caption: "La configuración de proyecto o usuario de Cursor identifica el servidor de Neotoma al que llaman sus herramientas." },
   "install-codex": { alt: "Codex CLI lee una entrada de servidor configurada.", caption: "Codex CLI lee entradas de servidor configuradas; la autenticación remota es otro paso propio del entorno." },
   "install-openclaw": { alt: "Un plugin de OpenClaw ocupa una vía distinta de la configuración MCP.", caption: "El plugin nativo de OpenClaw se instala por separado de las capas opcionales de configuración de Neotoma." },
-  "install-claude-desktop": { alt: "Una configuración de usuario conecta Desktop con Neotoma.", caption: "La configuración de servidor de usuario de Claude Desktop conecta el cliente de escritorio con Neotoma." },
+  "install-claude-desktop": { alt: "Un conector Web conecta Desktop con Neotoma.", caption: "Un conector Web personalizado en Claude Desktop llega a una instancia MCP existente de Neotoma." },
   "install-chatgpt": { alt: "ChatGPT llega a un endpoint HTTPS autenticado.", caption: "ChatGPT necesita un endpoint MCP HTTPS accesible y autenticado, no un registro stdio local." },
   "install-windsurf": { alt: "Un archivo de configuración de Windsurf lleva al servidor MCP.", caption: "Comprueba la versión instalada de Windsurf y su formato real de configuración antes de probar la vía MCP." },
   "install-continue": { alt: "Un archivo YAML o JSON conecta Continue con herramientas.", caption: "Continue puede usar su configuración YAML o JSON de servidores MCP; verifica las herramientas en el modo Agent." },

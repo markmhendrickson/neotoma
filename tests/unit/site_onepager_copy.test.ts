@@ -302,6 +302,13 @@ describe("connection guide contract", () => {
     expect(
       readFileSync(join(root, "docs/guides/connections/claude-desktop.md"), "utf-8")
     ).toContain("--install-scope user");
+    const desktopGuide = readFileSync(join(root, "docs/guides/connections/claude-desktop.md"), "utf-8");
+    const inAppSteps = desktopGuide.split("## Connect in Claude Desktop")[1]?.split("## Local alternative")[0];
+    expect(inAppSteps).toContain("get_authenticated_user");
+    expect(inAppSteps).toContain("another new chat");
+    expect(inAppSteps).not.toMatch(/open a terminal|neotoma setup|claude mcp list|restart the app/i);
+    expect(connectionCommands(CONNECTIONS.find((connection) => connection.id === "claude-desktop")!))
+      .toContain("custom Web connector");
     expect(CONNECTIONS.find((connection) => connection.id === "openclaw")?.kind).toBe("plugin");
     expect(setupCommandFor("openclaw")).toBeUndefined();
     expect(setupCommandFor("claude-desktop")).toBe(
