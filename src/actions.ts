@@ -23,6 +23,14 @@ import fs from "fs";
 import path from "path";
 import { writeLocalHttpPortFile } from "./utils/local_http_port_file.js";
 import { buildContentDisposition } from "./utils/content_disposition.js";
+import {
+  maxUploadBytes,
+  parseUploadedFile,
+  requireUploadLimit,
+  SourceUploadError,
+  verifyUploadDigest,
+  uploadReadTimeoutMs,
+} from "./services/source_upload.js";
 import { WorkerDbAbortError } from "./repositories/worker/worker_file_database.js";
 import { peekCachedDb } from "./repositories/db/connection.js";
 import yaml from "js-yaml";
@@ -39,6 +47,7 @@ import { unknownFieldsGuard } from "./middleware/unknown_fields_guard.js";
 import {
   aauthVerify,
   getAAuthContextFromRequest,
+  getAAuthCoveredComponents,
   getAttributionDecisionFromRequest,
 } from "./middleware/aauth_verify.js";
 import { attributionContext } from "./middleware/attribution_context.js";
@@ -509,6 +518,11 @@ const corsOptions = {
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
   allowedHeaders: [
     "Content-Type",
+    "Content-Digest",
+    "Idempotency-Key",
+    "Signature",
+    "Signature-Input",
+    "Signature-Key",
     "Authorization",
     "X-Requested-With",
     "X-Connection-Id",
@@ -522,15 +536,18 @@ app.use(cors(corsOptions));
 // Capture raw body for AAuth HTTP Message Signature verification. The JSON
 // parser's `verify` hook runs before the body is consumed, so we can stash a
 // Buffer on `req.rawBody` without affecting downstream handlers that read
-// `req.body` as parsed JSON. See src/middleware/aauth_verify.ts.
-app.use(
-  express.json({
-    limit: "10mb",
-    verify: (req, _res, buf) => {
-      (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-    },
-  })
-);
+// `req.body` as parsed JSON. The upload route must reach authentication and
+// admission before any middleware reads its body. See src/middleware/aauth_verify.ts.
+const jsonBodyParser = express.json({
+  limit: "10mb",
+  verify: (req, _res, buf) => {
+    (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+  },
+});
+app.use((req, res, next) => {
+  if (req.method === "POST" && req.path === "/sources/upload") return next();
+  return jsonBodyParser(req, res, next);
+});
 // Per-request access log. `NEOTOMA_ACCESS_LOG` selects `json` (one structured
 // line per request, written on response finish so it sees the resolved user),
 // `dev` (morgan's compact format) or `off`. The default is `json` when the
@@ -1171,6 +1188,7 @@ app.get("/server-info", (req, res) => {
     neotoma_env: readNeotomaConfigEnvironment(),
     version: readPackageVersion(),
     git_sha: readGitSha(),
+    max_upload_bytes: maxUploadBytes(),
     endpoints: buildEndpointsMap(mode),
   });
 });
@@ -5128,6 +5146,20 @@ async function restAuthMiddleware(
 
   const headerAuth = (req.headers.authorization || req.headers.Authorization || "") as string;
 
+  if (
+    req.method === "POST" &&
+    req.path === "/sources/upload" &&
+    headerAuth.startsWith("Bearer ") &&
+    parseAuthHeader(headerAuth).signature
+  ) {
+    return sendError(
+      res,
+      401,
+      "AUTH_INVALID",
+      "Key-signed bearer authentication cannot protect upload bytes. Use a session or static bearer token, or an AAuth HTTP Message Signature covering Content-Digest."
+    );
+  }
+
   // Local mode: when storage is local and request is from localhost, no Bearer → default user.
   // In local_sandbox mode (_localSandboxActive) use the per-install fingerprinted principal
   // instead of the shared nil-UUID LOCAL_DEV_USER_ID so different installs resolve to
@@ -7843,6 +7875,175 @@ app.get("/admin/compliance/scorecard", async (req, res) => {
     );
   }
 });
+
+// POST /sources/upload runs in three steps so that nothing about the body is
+// touched until the caller is admitted: the write rate limit, then
+// header-only admission (authentication, signature shape, a valid configured
+// limit), then the single upload slot and the binary body read. AAuth
+// verification earlier in the chain sees no body here, so it checks the
+// signed headers only; the whole-body Content-Digest check runs after the
+// read, in the handler.
+type SourceUploadRequest = express.Request & { rawBody?: Buffer; sourceUploadUserId?: string };
+
+function sendSourceUploadError(req: express.Request, res: express.Response, error: unknown) {
+  if (error instanceof SourceUploadError) {
+    return sendError(res, error.status, error.code, error.message, {
+      max_upload_bytes: maxUploadBytes(),
+    });
+  }
+  return handleApiError(
+    req,
+    res,
+    error,
+    "Failed to upload source",
+    "UPLOAD_FAILED",
+    "APIError:source_upload"
+  );
+}
+
+async function admitSourceUpload(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  try {
+    const userId = await getAuthenticatedUserId(req);
+    if (res.destroyed) return;
+    const signed = Boolean(
+      req.header("signature") || req.header("signature-input") || req.header("signature-key")
+    );
+    if (signed && !req.header("content-digest")) {
+      return sendError(
+        res,
+        400,
+        "INVALID_CONTENT_DIGEST",
+        "A signed upload requires a valid whole-request Content-Digest."
+      );
+    }
+    if (signed && !getAAuthCoveredComponents(req).includes("content-digest")) {
+      return sendError(
+        res,
+        401,
+        "INVALID_SIGNATURE",
+        "Signed upload requires a verified signature covering Content-Digest."
+      );
+    }
+    requireUploadLimit();
+    (req as SourceUploadRequest).sourceUploadUserId = userId;
+    return next();
+  } catch (error) {
+    return sendSourceUploadError(req, res, error);
+  }
+}
+
+// Raw storage reads the complete file into a Buffer, so admitted upload bodies
+// are capped: one at a time for the whole server, with a read deadline, so one
+// caller cannot keep every other caller out indefinitely.
+const MAX_CONCURRENT_UPLOADS = 1;
+const activeUploadUsers = new Set<string>();
+const UPLOAD_BUSY_RETRY_AFTER_SECONDS = 5;
+
+function readSourceUploadBody(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  let limit: number;
+  try {
+    limit = requireUploadLimit();
+  } catch (error) {
+    return sendSourceUploadError(req, res, error);
+  }
+  const userId = (req as SourceUploadRequest).sourceUploadUserId!;
+  if (activeUploadUsers.size >= MAX_CONCURRENT_UPLOADS) {
+    res.setHeader("Retry-After", String(UPLOAD_BUSY_RETRY_AFTER_SECONDS));
+    return sendError(res, 503, "UPLOAD_BUSY", "An upload is already in progress. Retry later.", {
+      retry_after_seconds: UPLOAD_BUSY_RETRY_AFTER_SECONDS,
+    });
+  }
+  activeUploadUsers.add(userId);
+  let released = false;
+  const release = () => {
+    if (!released) {
+      released = true;
+      activeUploadUsers.delete(userId);
+    }
+  };
+  const deadline = setTimeout(() => {
+    res.setHeader("Connection", "close");
+    res.once("finish", () => req.destroy());
+    sendError(res, 408, "UPLOAD_TIMEOUT", "The upload body did not arrive in time. Retry it.", {
+      timeout_ms: uploadReadTimeoutMs(),
+    });
+    release();
+  }, uploadReadTimeoutMs());
+  res.once("close", () => clearTimeout(deadline));
+  res.once("finish", release);
+  res.once("close", release);
+  express.raw({ type: "multipart/form-data", limit: limit + 1024 * 1024 })(req, res, (error) => {
+    clearTimeout(deadline);
+    if (res.headersSent) return release();
+    if (error) {
+      if (res.destroyed) return release();
+      if ((error as { type?: string }).type === "entity.too.large") {
+        return sendError(
+          res,
+          413,
+          "UPLOAD_TOO_LARGE",
+          `File exceeds the upload limit of ${limit} bytes. Use a smaller file; resumable uploads are not available.`,
+          { max_upload_bytes: limit }
+        );
+      }
+      return sendError(res, 400, "INVALID_MULTIPART", "Could not read upload body.");
+    }
+    (req as SourceUploadRequest).rawBody = req.body as Buffer;
+    next();
+  });
+}
+
+app.post(
+  "/sources/upload",
+  writeRateLimit,
+  admitSourceUpload,
+  readSourceUploadBody,
+  async (req, res) => {
+    try {
+      const userId = (req as SourceUploadRequest).sourceUploadUserId!;
+      const signed = Boolean(
+        req.header("signature") || req.header("signature-input") || req.header("signature-key")
+      );
+      const body = (req as SourceUploadRequest).rawBody;
+      if (!Buffer.isBuffer(body)) {
+        return sendError(res, 400, "INVALID_MULTIPART", "Upload requires a multipart file body.");
+      }
+      verifyUploadDigest(body, req.header("content-digest"), signed);
+      const file = parseUploadedFile(body, req.header("content-type") ?? "", requireUploadLimit());
+      assertCurrentAgentMay("store", [assetEntityTypeForMimeType(file.mimeType)], {
+        guestCapable: true,
+      });
+      if (res.destroyed) return;
+      const key = req.header("idempotency-key")?.trim();
+      const stored = await storeRawContent({
+        userId,
+        fileBuffer: file.bytes,
+        mimeType: file.mimeType,
+        originalFilename: file.filename,
+        idempotencyKey: key,
+        provenance: { upload_method: "http_multipart", client: "http" },
+      });
+      return res.json({
+        source_id: stored.sourceId,
+        content_hash: stored.contentHash,
+        file_size: stored.fileSize,
+        mime_type: file.mimeType,
+        deduplicated: stored.deduplicated,
+        bytes_restored: stored.bytesRestored,
+      });
+    } catch (error) {
+      return sendSourceUploadError(req, res, error);
+    }
+  }
+);
 
 // GET /api/sources - Get source list (FU-301)
 app.get("/sources", async (req, res) => {

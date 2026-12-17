@@ -135,7 +135,7 @@ Call `store` with `file_path` only when the path exists on the **Neotoma server'
 
 ### Store a file over remote HTTP MCP
 
-Call `store` with base64-encoded bytes in `file_content` and the matching `mime_type`. This payload works when the MCP client and Neotoma are on different machines; the example bytes decode to `Hello, Neotoma!` followed by a newline. For larger files, the REST multipart upload route `POST /sources/upload` is another remote transport; it is not an MCP tool.
+Call `store` with base64-encoded bytes in `file_content` and the matching `mime_type`. This payload works when the MCP client and Neotoma are on different machines; the example bytes decode to `Hello, Neotoma!` followed by a newline. For larger files, the REST multipart upload route `POST /sources/upload` retains a source but does not create an asset entity or let `store` consume its `source_id`. It is not an MCP tool. Read `max_upload_bytes` from `GET /server-info` before uploading.
 
 ```json
 {

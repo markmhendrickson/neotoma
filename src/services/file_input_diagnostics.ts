@@ -113,8 +113,8 @@ export function buildFilePathServerLocalError(filePath: string): FileInputError 
     ERR_FILE_PATH_IS_SERVER_LOCAL,
     `${ERR_FILE_PATH_IS_SERVER_LOCAL}: 'file_path' is resolved on the server's filesystem, ` +
       `not the caller's. This instance is remote, so it cannot read your local path ` +
-      `(${filePath}). Upload the bytes instead: POST /sources/upload (multipart/form-data), ` +
-      `then pass the returned source_id to store() — or, for small files, inline them with ` +
+      `(${filePath}). To retain the file as a source, upload its bytes with POST /sources/upload ` +
+      `(multipart/form-data). For a store() call, inline a small file with ` +
       `file_content (base64) + mime_type.`,
     { file_path: filePath }
   );

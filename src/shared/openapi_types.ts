@@ -719,6 +719,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/sources/upload": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Upload a source file
+     * @description Upload one multipart file without JSON base64 encoding. The effective file limit is available from GET /server-info as max_upload_bytes. A larger file is refused with UPLOAD_TOO_LARGE and the same limit in details. Files beyond the limit require a separate resumable upload capability.
+     */
+    post: operations["uploadSource"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/sources": {
     parameters: {
       query?: never;
@@ -5596,6 +5616,8 @@ export interface operations {
           "application/json": {
             /** @description Resolved NEOTOMA_ENV for this process (development or production). */
             neotoma_env?: string;
+            /** @description Effective maximum file size accepted by POST /sources/upload, in bytes. Null when NEOTOMA_MAX_UPLOAD_BYTES is set but invalid, in which case uploads are refused with UPLOAD_LIMIT_INVALID. */
+            max_upload_bytes?: number | null;
           } & {
             [key: string]: unknown;
           };
@@ -7020,6 +7042,105 @@ export interface operations {
        */
       409: {
         headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  uploadSource: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Stable key for replaying the same file. */
+        "Idempotency-Key"?: string;
+        /** @description Whole-request SHA-256 digest; required on signed uploads. */
+        "Content-Digest"?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": {
+          /** Format: binary */
+          file: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Stored source or idempotent replay. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            source_id: string;
+            content_hash?: string;
+            file_size?: number;
+            /** @description The file part's own Content-Type when it is set and is not application/octet-stream; otherwise detected from the bytes or the filename extension. */
+            mime_type?: string;
+            deduplicated?: boolean;
+            bytes_restored?: boolean;
+          };
+        };
+      };
+      /** @description Invalid multipart request, digest, or idempotency key. A signed upload without a Content-Digest header is refused with INVALID_CONTENT_DIGEST before the body is read. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Authentication required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Capability denied. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /**
+       * @description UPLOAD_TIMEOUT: the upload body did not arrive within the server's
+       *     read deadline (two minutes by default). Nothing was stored.
+       */
+      408: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description File exceeds max_upload_bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description UPLOAD_BUSY when the server is already reading another upload (one at a time). Retry after the number of seconds in the Retry-After header (also in details.retry_after_seconds); the request was not stored and is safe to resend with the same Idempotency-Key. UPLOAD_LIMIT_INVALID when the server's NEOTOMA_MAX_UPLOAD_BYTES setting is invalid; retrying does not help until the operator fixes or unsets it. */
+      503: {
+        headers: {
+          /** @description Seconds to wait before retrying; sent with UPLOAD_BUSY. */
+          "Retry-After"?: number;
           [name: string]: unknown;
         };
         content: {

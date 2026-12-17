@@ -103,7 +103,9 @@ import {
 // a repair only after retrieving the content (+217 chars). Raised 200 more chars.
 // Store-reply relationship outcomes: the existing rule now says to report a write done
 // only when `complete` is true (+203 chars after condensing). Both rules together: raised to 153,800.
-const FULL_BLOCK_MAX_CHARS = 153_800;
+// Multipart source upload route: one condensed rule line so agents do not treat an
+// uploaded source as stored entities (+~210 chars). Raised 200 chars to 154,000.
+const FULL_BLOCK_MAX_CHARS = 154_000;
 
 /**
  * Ceiling for the compact payload served when NEOTOMA_MCP_COMPACT_INSTRUCTIONS=1.

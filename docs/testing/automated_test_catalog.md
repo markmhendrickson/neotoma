@@ -61,18 +61,18 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **925**
-- Backend and repo Vitest files: **871**
+- Total automated test files: **927**
+- Backend and repo Vitest files: **873**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 268 |
+| Vitest unit tests | 269 |
 | Vitest service tests | 69 |
 | Source-adjacent tests | 72 |
-| Vitest integration tests | 280 |
+| Vitest integration tests | 281 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
 | Vitest security tests | 29 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (268):**
+**Files (269):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -351,6 +351,7 @@ flowchart TD
 - `tests/unit/skill_deprecation.test.ts`
 - `tests/unit/snapshot_incremental_correction.test.ts`
 - `tests/unit/source_priority_ignored_warning.test.ts`
+- `tests/unit/source_upload_instructions.test.ts`
 - `tests/unit/spa_path.test.ts`
 - `tests/unit/sqlite_connection_pragmas.test.ts`
 - `tests/unit/sqlite_driver_pragma.test.ts`
@@ -540,7 +541,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (280):**
+**Files (281):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -764,6 +765,7 @@ flowchart TD
 - `tests/integration/snapshot_ingestion_cutoff.test.ts`
 - `tests/integration/snapshot_seam_callers.test.ts`
 - `tests/integration/source_content_download_filename.test.ts`
+- `tests/integration/source_upload.test.ts`
 - `tests/integration/ssrf_guard_cross_surface_parity.test.ts`
 - `tests/integration/standing_rules_cli_instructions_print.test.ts`
 - `tests/integration/standing_rules_cli_skipped_count.test.ts`

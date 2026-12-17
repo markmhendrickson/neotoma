@@ -27,12 +27,19 @@ The REST API covers the same record operations as the MCP tools: storing, correc
 | Route | Operation ID | MCP tool |
 | --- | --- | --- |
 | `POST /store` | `store` | `store` |
+| `POST /sources/upload` | `uploadSource` | None (source only) |
 | `POST /correct` | `correct` | `correct` |
 | `POST /entities/query` | `queryEntities` | `retrieve_entities` |
 | `POST /get_entity_snapshot` | `getEntitySnapshot` | `retrieve_entity_snapshot` |
 | `POST /entities/merge` | `mergeEntities` | `merge_entities` |
 
-Call any operation by its ID from the CLI with `neotoma request --operation <operationId>` (see the [CLI reference](../developer/cli_reference.md#openapi-request)).
+Call JSON operations by their ID from the CLI with `neotoma request --operation <operationId>` (see the [CLI reference](../developer/cli_reference.md#openapi-request)). Multipart source uploads (`POST /sources/upload`) have no CLI command yet.
+
+## Multipart source uploads
+
+`GET /server-info` reports `max_upload_bytes` before a client sends a file. The default is 67108864 bytes (64 MiB); the server can set `NEOTOMA_MAX_UPLOAD_BYTES` to a positive integer number of bytes. A set but invalid value (not a positive integer) does not fall back to the default: `max_upload_bytes` is `null`, the server logs a warning, and uploads are refused with 503 `UPLOAD_LIMIT_INVALID` until the value is fixed or unset. `POST /sources/upload` accepts one multipart field named `file` and an optional `Idempotency-Key` header. It returns `source_id`, `content_hash`, `file_size`, `mime_type`, `deduplicated`, and `bytes_restored`. A replay with the same key and bytes returns the same source. The MIME type is the file part's own `Content-Type` when it is set and is not `application/octet-stream`; otherwise it is determined from recognized file signatures, then the filename extension, falling back to `application/octet-stream`.
+
+The route requires the same authentication and file-type agent grant as a file `/store` request. Use a session bearer, a static bearer, or an AAuth HTTP Message Signature that covers `Content-Digest`; local no-bearer authentication also applies where configured. The Ed25519 key-signed bearer form is refused with 401 `AUTH_INVALID` and a message naming the supported forms because its signature is checked before the multipart body can be read. Signed AAuth requests require a `Content-Digest` over the entire multipart body, covered by the HTTP signature. Files above the effective limit receive `UPLOAD_TOO_LARGE` with `details.max_upload_bytes` and a message saying resumable uploads are unavailable. Authentication, the write rate limit and the signature checks run before the body is read; a refused request never occupies the upload slot. A signed request without a `Content-Digest` header receives 400 `INVALID_CONTENT_DIGEST`, and one whose signature does not cover `content-digest` receives 401 `INVALID_SIGNATURE`. The server reads one upload body at a time, and a body that does not arrive within two minutes (`NEOTOMA_UPLOAD_READ_TIMEOUT_MS`) receives 408 `UPLOAD_TIMEOUT`; an upload arriving while another is being read receives 503 `UPLOAD_BUSY` with a `Retry-After` header (seconds, also in `details.retry_after_seconds`) and can be resent with the same `Idempotency-Key`; the request body and storage layer can each hold a copy in memory, so plan for roughly two to three times the configured limit. The route stores a source only; it does not create an asset entity or accept that source as input to `store`.
 
 ## Base URL
 

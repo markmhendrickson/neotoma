@@ -79,6 +79,13 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     notes: "Server info is infrastructure only.",
   },
   {
+    operationId: "uploadSource",
+    method: "post",
+    path: "/sources/upload",
+    adapter: "infra",
+    notes: "Multipart source upload is HTTP-only; CLI upload uses /store.",
+  },
+  {
     operationId: "getMcpInteractionInstructions",
     method: "get",
     path: "/mcp-interaction-instructions",
