@@ -16,7 +16,7 @@ let lastInvalidLimitLogged: string | undefined;
  */
 export function maxUploadBytes(): number | null {
   const raw = runtimeEnv().NEOTOMA_MAX_UPLOAD_BYTES;
-  if (raw === undefined || raw.trim() === "") return DEFAULT_MAX_UPLOAD_BYTES;
+  if (raw === undefined) return DEFAULT_MAX_UPLOAD_BYTES;
   const value = /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
   if (Number.isSafeInteger(value) && value > 0) return value;
   if (lastInvalidLimitLogged !== raw) {
@@ -26,6 +26,14 @@ export function maxUploadBytes(): number | null {
     );
   }
   return null;
+}
+
+const DEFAULT_UPLOAD_READ_TIMEOUT_MS = 120_000;
+
+/** How long one upload body may take to arrive; an unusable value keeps the default. */
+export function uploadReadTimeoutMs(): number {
+  const value = Number(runtimeEnv().NEOTOMA_UPLOAD_READ_TIMEOUT_MS);
+  return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_UPLOAD_READ_TIMEOUT_MS;
 }
 
 export class SourceUploadError extends Error {

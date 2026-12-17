@@ -5555,6 +5555,9 @@ paths:
               schema:
                 type: object
                 properties:
+                  merge_id:
+                    type: string
+                    description: Identifier of the merge audit record used to reverse this merge.
                   observations_moved:
                     type: integer
                   relationships_repointed:
@@ -5718,10 +5721,17 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "408":
+          description: |
+            UPLOAD_TIMEOUT: the upload body did not arrive within the server's
+            read deadline (two minutes by default). Nothing was stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "503":
           description: >-
-            UPLOAD_BUSY when another upload body is being read; the server holds
-            one upload at a time. Retry after the number of seconds in the
+            UPLOAD_BUSY when this user already has an upload in progress, or the
+            server is reading its maximum of two. Retry after the number of seconds in the
             Retry-After header (also in details.retry_after_seconds); the
             request was not stored and is safe to resend with the same
             Idempotency-Key. UPLOAD_LIMIT_INVALID when the server's

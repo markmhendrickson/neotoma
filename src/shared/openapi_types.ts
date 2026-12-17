@@ -6950,6 +6950,8 @@ export interface operations {
         };
         content: {
           "application/json": {
+            /** @description Identifier of the merge audit record used to reverse this merge. */
+            merge_id?: string;
             observations_moved?: number;
             /** @description Number of relationship_observations rows repointed from the merged-away entity to the survivor. Self-loops and duplicates already present on the survivor are deleted and not counted here. */
             relationships_repointed?: number;
@@ -7113,6 +7115,18 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      /**
+       * @description UPLOAD_TIMEOUT: the upload body did not arrive within the server's
+       *     read deadline (two minutes by default). Nothing was stored.
+       */
+      408: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
       /** @description File exceeds max_upload_bytes. */
       413: {
         headers: {
@@ -7122,7 +7136,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
-      /** @description UPLOAD_BUSY when another upload body is being read; the server holds one upload at a time. Retry after the number of seconds in the Retry-After header (also in details.retry_after_seconds); the request was not stored and is safe to resend with the same Idempotency-Key. UPLOAD_LIMIT_INVALID when the server's NEOTOMA_MAX_UPLOAD_BYTES setting is invalid; retrying does not help until the operator fixes or unsets it. */
+      /** @description UPLOAD_BUSY when this user already has an upload in progress, or the server is reading its maximum of two. Retry after the number of seconds in the Retry-After header (also in details.retry_after_seconds); the request was not stored and is safe to resend with the same Idempotency-Key. UPLOAD_LIMIT_INVALID when the server's NEOTOMA_MAX_UPLOAD_BYTES setting is invalid; retrying does not help until the operator fixes or unsets it. */
       503: {
         headers: {
           /** @description Seconds to wait before retrying; sent with UPLOAD_BUSY. */

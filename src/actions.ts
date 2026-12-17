@@ -29,6 +29,7 @@ import {
   requireUploadLimit,
   SourceUploadError,
   verifyUploadDigest,
+  uploadReadTimeoutMs,
 } from "./services/source_upload.js";
 import { WorkerDbAbortError } from "./repositories/worker/worker_file_database.js";
 import { peekCachedDb } from "./repositories/db/connection.js";
@@ -7918,9 +7919,11 @@ async function admitSourceUpload(
   }
 }
 
-// Raw storage reads the complete file into a Buffer, so only one admitted
-// upload body is held in memory at a time.
-let activeUploadReads = 0;
+// Raw storage reads the complete file into a Buffer, so admitted upload bodies
+// are capped: two at once, never two for the same user, each with a read
+// deadline, so one caller cannot keep every other caller out.
+const MAX_CONCURRENT_UPLOADS = 2;
+const activeUploadUsers = new Set<string>();
 const UPLOAD_BUSY_RETRY_AFTER_SECONDS = 5;
 
 function readSourceUploadBody(
@@ -7934,23 +7937,35 @@ function readSourceUploadBody(
   } catch (error) {
     return sendSourceUploadError(req, res, error);
   }
-  if (activeUploadReads >= 1) {
+  const userId = (req as SourceUploadRequest).sourceUploadUserId!;
+  if (activeUploadUsers.has(userId) || activeUploadUsers.size >= MAX_CONCURRENT_UPLOADS) {
     res.setHeader("Retry-After", String(UPLOAD_BUSY_RETRY_AFTER_SECONDS));
     return sendError(res, 503, "UPLOAD_BUSY", "An upload is already in progress. Retry later.", {
       retry_after_seconds: UPLOAD_BUSY_RETRY_AFTER_SECONDS,
     });
   }
-  activeUploadReads++;
+  activeUploadUsers.add(userId);
   let released = false;
   const release = () => {
     if (!released) {
       released = true;
-      activeUploadReads--;
+      activeUploadUsers.delete(userId);
     }
   };
+  const deadline = setTimeout(() => {
+    res.setHeader("Connection", "close");
+    res.once("finish", () => req.destroy());
+    sendError(res, 408, "UPLOAD_TIMEOUT", "The upload body did not arrive in time. Retry it.", {
+      timeout_ms: uploadReadTimeoutMs(),
+    });
+    release();
+  }, uploadReadTimeoutMs());
+  res.once("close", () => clearTimeout(deadline));
   res.once("finish", release);
   res.once("close", release);
   express.raw({ type: "multipart/form-data", limit: limit + 1024 * 1024 })(req, res, (error) => {
+    clearTimeout(deadline);
+    if (res.headersSent) return release();
     if (error) {
       if (res.destroyed) return release();
       if ((error as { type?: string }).type === "entity.too.large") {

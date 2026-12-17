@@ -7,7 +7,6 @@ import { exportJWK, generateKeyPair } from "jose";
 import { app, canonicalAauthAuthority } from "../../src/actions.js";
 import { db } from "../../src/db.js";
 import { verifyUploadDigest } from "../../src/services/source_upload.js";
-import { uploadResultAsStoreResult } from "../../src/cli/source_upload.js";
 
 describe("multipart source upload", () => {
   const server = createServer(app);
@@ -231,9 +230,29 @@ describe("multipart source upload", () => {
     }
   });
 
+  it("cuts off a stalled upload at the read deadline and frees the slot", async () => {
+    process.env.NEOTOMA_UPLOAD_READ_TIMEOUT_MS = "500";
+    try {
+      const stalled = await stalledUpload();
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        expect(stalled.response()).toContain("408");
+        expect(stalled.response()).toContain("UPLOAD_TIMEOUT");
+      } finally {
+        stalled.socket.destroy();
+      }
+      delete process.env.NEOTOMA_UPLOAD_READ_TIMEOUT_MS;
+      const after = await upload(Buffer.from(`after timeout ${randomUUID()}`), "after.txt");
+      expect(after.response.status).toBe(200);
+      sourceIds.push(after.data.source_id as string);
+    } finally {
+      delete process.env.NEOTOMA_UPLOAD_READ_TIMEOUT_MS;
+    }
+  });
+
   it("refuses uploads when NEOTOMA_MAX_UPLOAD_BYTES is set but invalid", async () => {
     try {
-      for (const value of ["abc", "0", "-5", "1e3", "12.5"]) {
+      for (const value of ["", "  ", "abc", "0", "-5", "1e3", "12.5"]) {
         process.env.NEOTOMA_MAX_UPLOAD_BYTES = value;
         const info = (await (await fetch(`${base}/server-info`)).json()) as Record<string, unknown>;
         expect(info.max_upload_bytes).toBeNull();
@@ -279,28 +298,6 @@ describe("multipart source upload", () => {
     expect(untyped.response.status).toBe(200);
     expect(untyped.data.mime_type).not.toBe("application/octet-stream");
     sourceIds.push(untyped.data.source_id as string);
-  });
-
-  it("a remote file-only store prints the same fields as a local file-only /store", async () => {
-    const local = await fetch(`${base}/store`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        file_content: Buffer.from(`local store ${randomUUID()}`).toString("base64"),
-        mime_type: "text/plain",
-        original_filename: "local.txt",
-        idempotency_key: randomUUID(),
-      }),
-    });
-    expect(local.status).toBe(200);
-    const localResult = (await local.json()) as Record<string, unknown>;
-    sourceIds.push(localResult.source_id as string);
-    const remote = await upload(Buffer.from(`remote store ${randomUUID()}`), "remote.txt");
-    expect(remote.response.status).toBe(200);
-    sourceIds.push(remote.data.source_id as string);
-    const remoteResult = uploadResultAsStoreResult(remote.data);
-    expect(Object.keys(remoteResult).sort()).toEqual(Object.keys(localResult).sort());
-    expect(typeof remoteResult.bytes_restored).toBe("boolean");
   });
 
   it("refuses a signed upload whose Signature-Input omits content-digest, writing no source", async () => {

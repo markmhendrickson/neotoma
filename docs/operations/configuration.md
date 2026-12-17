@@ -362,6 +362,8 @@ Example (synthetic values, shown indented; the written line is a single line):
 | `NEOTOMA_ALLOW_SEARCH_INDEXING`      | Explicitly allow search indexing for a private instance with `true`, `1`, `yes`, or `on` (case-insensitive). Default off; blank and unrecognized values stay off. The public sandbox keeps its existing crawler policy. |
 | `NEOTOMA_REFUSE_MODE`                 | `warn` or `enforce` when a no-auth, non-loopback topology is detected                                                                                                                                              |
 | `NEOTOMA_ENFORCE_AGENT_RETRIEVE`      | `1` enforces the `retrieve` grant scope on entity reads; `audit` only logs what `1` would refuse or narrow. See [Agent grants: retrieve scope](../subsystems/auth.md#agent-grants-retrieve-scope).                 |
+| `NEOTOMA_MAX_UPLOAD_BYTES`            | Largest file accepted by `POST /sources/upload`. Default 64 MiB; a set value that is not a positive integer (blank included) refuses uploads. |
+| `NEOTOMA_UPLOAD_READ_TIMEOUT_MS`      | How long one upload body may take to arrive before 408. Default 120000; an unusable value keeps the default. |
 
 ### Trusted OAuth callback URLs
 

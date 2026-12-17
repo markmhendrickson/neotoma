@@ -434,6 +434,8 @@ CREATE TABLE entity_merges (
   merged_by TEXT NOT NULL,
   observations_rewritten INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT NOW(),
+  inverse_payload TEXT,
+  reversed_at TIMESTAMPTZ,
   CONSTRAINT entity_merges_no_self_merge CHECK (from_entity_id <> to_entity_id)
 );
 ```
@@ -453,6 +455,7 @@ CREATE POLICY "Service role full access" ON entity_merges
 ```
 **Notes:**
 - `from_entity_id` and `to_entity_id` are TEXT (matching `entities.id` type)
+- `inverse_payload` holds the recorded inverse for a reversible merge; `reversed_at` is set when its reversal commits.
 - Unique constraint on `(user_id, from_entity_id)` prevents merge chains
 - Merge rewrites observations, not the original entity record
 - See [`docs/subsystems/entity_merge.md`](./entity_merge.md) for merge semantics

@@ -244,16 +244,9 @@ async function sendSigned(
   sourceHeaders.forEach((value, key) => {
     headers[key] = value;
   });
-  let body: string | Uint8Array | undefined =
-    typeof init?.body === "string"
-      ? init.body
-      : init?.body instanceof Uint8Array
-        ? init.body
-        : undefined;
+  let body = typeof init?.body === "string" ? init.body : undefined;
   if (body === undefined && request && method !== "GET" && method !== "HEAD") {
-    body = request.headers.get("content-type")?.startsWith("multipart/")
-      ? new Uint8Array(await request.clone().arrayBuffer())
-      : await request.clone().text();
+    body = await request.clone().text();
   }
   try {
     if (opts.requireCliAAuth) {

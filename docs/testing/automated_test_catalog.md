@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **927**
-- Backend and repo Vitest files: **873**
+- Total automated test files: **926**
+- Backend and repo Vitest files: **872**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -73,7 +73,7 @@ flowchart TD
 | Vitest service tests | 69 |
 | Source-adjacent tests | 72 |
 | Vitest integration tests | 281 |
-| Vitest CLI tests | 101 |
+| Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
 | Vitest security tests | 29 |
 | Vitest subscription tests | 7 |
@@ -828,7 +828,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/cli`
 **Requirements:** Basic `.env`; some tests provision temp config homes automatically.
-**Files (101):**
+**Files (100):**
 - `tests/cli/api_client_offline_fallback.test.ts`
 - `tests/cli/backup_verify.test.ts`
 - `tests/cli/cli_aauth_bearer.test.ts`
@@ -876,7 +876,6 @@ flowchart TD
 - `tests/cli/cli_session_startup_ux.test.ts`
 - `tests/cli/cli_smoke.test.ts`
 - `tests/cli/cli_source_commands.test.ts`
-- `tests/cli/cli_source_upload_remote.test.ts`
 - `tests/cli/cli_stats_commands.test.ts`
 - `tests/cli/cli_status_doctor_alias.test.ts`
 - `tests/cli/cli_store_commands.test.ts`

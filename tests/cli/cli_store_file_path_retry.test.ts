@@ -21,12 +21,6 @@ describe("CLI store file_path handling", () => {
     await writeFile(file, "file bytes to store");
     const requests: Record<string, unknown>[] = [];
     const server = createServer(async (req, res) => {
-      // No advertised upload limit, so a loopback URL keeps the file_path
-      // route this suite exercises.
-      if (req.url === "/server-info") {
-        res.statusCode = 404;
-        return res.end("{}");
-      }
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
