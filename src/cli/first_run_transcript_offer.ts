@@ -135,7 +135,6 @@ export async function runFirstRunTranscriptOffer(options: FirstRunOfferOptions):
             entity_type: "conversation",
             conversation_id: conversation.id,
             title: conversation.title,
-            source_platform: conversation.source,
             reported_message_count: conversation.messages.length,
             data_origin: {
               kind: "file",

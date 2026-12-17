@@ -99,6 +99,47 @@ describe("first run transcript offer", () => {
     expect(output.join(" ")).toContain("Stored 1 record");
   });
 
+  it("offers a conversation title when the sample has no explicit labels", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "neotoma-first-run-"));
+    tempDirs.push(dir);
+    const file = path.join(dir, "conversations.json");
+    await fs.writeFile(
+      file,
+      JSON.stringify([
+        {
+          id: "ordinary",
+          title: "A useful planning chat",
+          mapping: {
+            a: {
+              message: {
+                create_time: 1,
+                author: { role: "user" },
+                content: { parts: ["Let's plan the next release"] },
+              },
+            },
+          },
+        },
+      ])
+    );
+    const answers = ["c", file, "1"];
+    const stored: Record<string, unknown>[][] = [];
+    await runFirstRunTranscriptOffer({
+      ask: async () => answers.shift() ?? "",
+      write: () => undefined,
+      store: async (entities) => {
+        stored.push(entities);
+        return ["ent_conversation"];
+      },
+      readBack: async () => true,
+      homeDir: dir,
+    });
+    expect(stored[0]![0]).toMatchObject({
+      entity_type: "conversation",
+      title: "A useful planning chat",
+      data_origin: { kind: "file", locator: file, part: "conversation=ordinary" },
+    });
+  });
+
   it("does not offer a prompt for --yes, non-TTY, JSON, or failed setup", () => {
     const base = { stdinTty: true, stdoutTty: true, succeeded: true };
     expect(shouldOfferTranscriptPreview(base)).toBe(true);
