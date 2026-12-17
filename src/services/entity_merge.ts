@@ -463,9 +463,7 @@ export async function reverseEntityMerge(params: {
           ? merge.to_entity_id
           : original.target_entity_id;
       const current = (await tx
-        .prepare(
-          "SELECT * FROM relationship_observations WHERE id = ? AND user_id = ?"
-        )
+        .prepare("SELECT * FROM relationship_observations WHERE id = ? AND user_id = ?")
         .get(id, userId)) as StoredRow | undefined;
       const expected = {
         ...original,
