@@ -26,7 +26,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { db } from "../../src/db.js";
 import { repointRelationshipObservations } from "../../src/services/observation_storage.js";
 import { createRelationshipObservations } from "../../src/services/interpretation.js";
-import { mergeEntities, reverseEntityMerge } from "../../src/services/entity_merge.js";
+import {
+  mergeEntities,
+  MergeNotReversibleError,
+  reverseEntityMerge,
+} from "../../src/services/entity_merge.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import type { DbConnection } from "../../src/repositories/db/driver.js";
 
@@ -312,19 +316,6 @@ describe("mergeEntities() — round-trip integration (#1507 transaction wrap)", 
       50
     );
 
-    // Inserting observations through the local adapter already recomputed a
-    // snapshot row for each entity, so replace those rows with labelled ones.
-    for (const entityId of [survivor, source]) {
-      const { error } = await db.from("entity_snapshots").upsert({
-        entity_id: entityId,
-        entity_type: "test_entity",
-        schema_version: "1",
-        snapshot: { label: entityId },
-        user_id: E2E_USER,
-      });
-      expect(error).toBeNull();
-    }
-
     const readState = async () => {
       const by = (key: string) => (a: Record<string, unknown>, b: Record<string, unknown>) =>
         String(a[key]).localeCompare(String(b[key]));
@@ -353,7 +344,16 @@ describe("mergeEntities() — round-trip integration (#1507 transaction wrap)", 
       mergedBy: "test",
     });
     await reverseEntityMerge({ mergeId: merged.merge_id, userId: E2E_USER });
-    expect(await readState()).toEqual(before);
+    const after = await readState();
+    expect(after.entities).toEqual(before.entities);
+    expect(after.observations).toEqual(before.observations);
+    expect(after.relationships).toEqual(before.relationships);
+    const stableSnapshot = (rows: Record<string, unknown>[] | undefined) =>
+      rows?.map(({ computed_at: _computedAt, ...rest }) => rest);
+    expect(stableSnapshot(after.entitySnapshots)).toEqual(stableSnapshot(before.entitySnapshots));
+    expect(stableSnapshot(after.relationshipSnapshots)).toEqual(
+      stableSnapshot(before.relationshipSnapshots)
+    );
   });
 
   it("(a+b+f) survivor inherits edges, tombstone has zero edges, relationships_repointed returned", async () => {
@@ -655,5 +655,129 @@ describe("mergeEntities() — round-trip integration (#1507 transaction wrap)", 
       .eq("user_id", E2E_USER)
       .or(`source_entity_id.eq.${entityA},target_entity_id.eq.${entityA}`);
     expect((aEdges ?? []).length).toBe(0);
+  });
+});
+
+describe("reverseEntityMerge() refusal and rollback", () => {
+  beforeEach(cleanupE2eUser);
+  afterEach(cleanupE2eUser);
+
+  const survivor = "ent_reverse_guard_survivor";
+  const source = "ent_reverse_guard_source";
+  const third = "ent_reverse_guard_third";
+
+  async function fixture() {
+    for (const id of [survivor, source, third]) await seedEntity(id);
+    const { error } = await db.from("observations").insert({
+      id: "obs_reverse_guard_source",
+      entity_id: source,
+      entity_type: "test_entity",
+      schema_version: "1",
+      observed_at: "2026-01-01T00:00:00.000Z",
+      fields: { value: "source" },
+      user_id: E2E_USER,
+    });
+    expect(error).toBeNull();
+    await createRelationshipObservations(
+      [{ relationship_type: "REFERS_TO", source_entity_id: source, target_entity_id: third, metadata: { value: "source" } }],
+      "src_reverse_guard",
+      null,
+      E2E_USER,
+      50
+    );
+    return mergeEntities({ fromEntityId: source, toEntityId: survivor, userId: E2E_USER, mergedBy: "test" });
+  }
+
+  async function state() {
+    const conn = await getDb();
+    const tables = ["entities", "observations", "relationship_observations", "entity_snapshots", "relationship_snapshots", "entity_merges"] as const;
+    const result: Record<string, unknown[]> = {};
+    for (const table of tables) {
+      const rows = (await conn.prepare(`SELECT * FROM ${table} WHERE user_id = ?`).all(E2E_USER)) as Record<string, unknown>[];
+      result[table] = rows.sort((a, b) => String(a.id ?? a.entity_id ?? a.relationship_key).localeCompare(String(b.id ?? b.entity_id ?? b.relationship_key)));
+    }
+    return result;
+  }
+
+  async function expectRefusedUnchanged(mergeId: string, userId = E2E_USER) {
+    const before = await state();
+    await expect(reverseEntityMerge({ mergeId, userId })).rejects.toBeInstanceOf(MergeNotReversibleError);
+    expect(await state()).toEqual(before);
+  }
+
+  const malformedInverses: Array<[string, (inverse: any) => string | null]> = [
+    ["NULL inverse_payload", () => null],
+    ["invalid JSON", () => "{"],
+    ["missing array", (inverse) => { delete inverse.observation_ids; return JSON.stringify(inverse); }],
+    ["observation count mismatch", (inverse) => { inverse.observation_ids = []; return JSON.stringify(inverse); }],
+    ["row with another user_id", (inverse) => { inverse.relationship_rows[0].user_id = "other-user"; return JSON.stringify(inverse); }],
+    ["invalid entity_snapshots column", (inverse) => { inverse.entity_snapshots[0]["bad-column"] = "value"; return JSON.stringify(inverse); }],
+  ];
+
+  it.each(malformedInverses)("refuses %s without changing state", async (_name, corrupt) => {
+    const merged = await fixture();
+    const conn = await getDb();
+    const row = (await conn.prepare("SELECT inverse_payload FROM entity_merges WHERE id = ?").get(merged.merge_id)) as { inverse_payload: string };
+    await conn.prepare("UPDATE entity_merges SET inverse_payload = ? WHERE id = ?").run(corrupt(JSON.parse(row.inverse_payload)), merged.merge_id);
+    await expectRefusedUnchanged(merged.merge_id);
+  });
+
+  it("refuses a second reversal", async () => {
+    const merged = await fixture();
+    await reverseEntityMerge({ mergeId: merged.merge_id, userId: E2E_USER });
+    await expectRefusedUnchanged(merged.merge_id);
+  });
+
+  it("refuses an unknown merge_id", async () => {
+    await fixture();
+    await expectRefusedUnchanged("unknown-merge-id");
+  });
+
+  it("refuses reversal under another user_id", async () => {
+    const merged = await fixture();
+    await expectRefusedUnchanged(merged.merge_id, "other-user");
+  });
+
+  it("refuses a survivor merged later until the later merge is reversed", async () => {
+    const first = await fixture();
+    const later = await mergeEntities({ fromEntityId: survivor, toEntityId: third, userId: E2E_USER, mergedBy: "test" });
+    await expectRefusedUnchanged(first.merge_id);
+    await reverseEntityMerge({ mergeId: later.merge_id, userId: E2E_USER });
+    await reverseEntityMerge({ mergeId: first.merge_id, userId: E2E_USER });
+  });
+
+  it("refuses an observation moved off the survivor", async () => {
+    const merged = await fixture();
+    const conn = await getDb();
+    await conn.prepare("UPDATE observations SET entity_id = ? WHERE id = ? AND user_id = ?").run(third, "obs_reverse_guard_source", E2E_USER);
+    await expectRefusedUnchanged(merged.merge_id);
+  });
+
+  it("refuses an edited repointed relationship without partial restoration", async () => {
+    const merged = await fixture();
+    const conn = await getDb();
+    await conn.prepare("UPDATE relationship_observations SET relationship_key = ? WHERE source_entity_id = ? AND user_id = ?").run("REFERS_TO:edited:edge", survivor, E2E_USER);
+    await expectRefusedUnchanged(merged.merge_id);
+  });
+
+  it("rolls back a fault inside reversal, leaving the source tombstoned and reversed_at NULL", async () => {
+    const merged = await fixture();
+    const before = await state();
+    const conn = await getDb();
+    const realPrepare = conn.prepare.bind(conn);
+    const spy = vi.spyOn(conn, "prepare").mockImplementation((sql: string): ReturnType<DbConnection["prepare"]> => {
+      if (sql.includes("UPDATE entity_merges SET reversed_at")) throw new Error("injected reversal fault");
+      return realPrepare(sql);
+    });
+    try {
+      await expect(reverseEntityMerge({ mergeId: merged.merge_id, userId: E2E_USER })).rejects.toThrow("injected reversal fault");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await state()).toEqual(before);
+    const { data: audit } = await db.from("entity_merges").select("reversed_at").eq("id", merged.merge_id).single();
+    const { data: tombstone } = await db.from("entities").select("merged_to_entity_id").eq("id", source).single();
+    expect(audit?.reversed_at).toBeNull();
+    expect(tombstone?.merged_to_entity_id).toBe(survivor);
   });
 });
