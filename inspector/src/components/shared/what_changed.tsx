@@ -24,11 +24,11 @@ function changedFields(
     const winnerId = provenance[field];
     if (typeof winnerId !== "string") return [];
     const winner = ordered.find((observation) => observation.id === winnerId);
-    if (!winner || !Object.hasOwn(winner.fields ?? {}, field)) return [];
+    if (!winner || !Object.prototype.hasOwnProperty.call(winner.fields ?? {}, field)) return [];
     const current = snapshot[field];
     const winnerIndex = ordered.indexOf(winner);
     const previous = ordered.slice(winnerIndex + 1).find((observation) =>
-      Object.hasOwn(observation.fields ?? {}, field) &&
+      Object.prototype.hasOwnProperty.call(observation.fields ?? {}, field) &&
       JSON.stringify(observation.fields[field]) !== JSON.stringify(current),
     );
     if (!previous) return [];

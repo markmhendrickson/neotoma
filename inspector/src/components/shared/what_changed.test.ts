@@ -13,13 +13,14 @@ const observations: Observation[] = [
 describe("WhatChanged", () => {
   it("puts the current date, earlier date, and changing source together for presentation", () => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, null,
-      createElement(WhatChanged, {
+      createElement("div", { style: { width: 1280, height: 720 } }, createElement(WhatChanged, {
         snapshot: { follow_up_date: "2026-06-20" },
         provenance: { follow_up_date: "obs_later" },
         observations,
         entityType: "follow_up",
-      }),
+      })),
     ));
+    expect(html).toContain('style="width:1280px;height:720px"');
     expect(html).toContain("2026-06-20");
     expect(html).toContain("2026-06-15");
     expect(html).toContain('href="/sources/src_email"');
