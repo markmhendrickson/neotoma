@@ -107,7 +107,7 @@ Entities are not strictly immutable — but they are tightly constrained:
 
 - `id`, `entity_type`, `user_id` are **immutable** after insert.
 - `canonical_name`, `aliases`, `metadata`, `first_seen_at`, `last_seen_at` are **observation-driven**. The reducer updates them when new observations arrive; agents and clients do NOT freely overwrite these fields.
-- `merged_to_entity_id` and `merged_at` are written **only** by the merge path. They are set once per entity and never cleared.
+- `merged_to_entity_id` and `merged_at` are set by merge and cleared when that merge is reversed.
 
 In practice, the entity row is much smaller than the snapshot. Anything that looks like "current truth" — the resolved address, the latest balance, the live relationship status — lives in [`entity_snapshots`](./entity_snapshots.md), not on `entities`.
 
@@ -115,10 +115,10 @@ In practice, the entity row is much smaller than the snapshot. Anything that loo
 
 When `merge_entities(from_id, to_id)` runs:
 
-1. Observations whose `entity_id` is `from_id` are rewritten to `to_id` (an immutable rewrite — the original observation is replaced, not edited in place; see [`entity_merge.md`](./entity_merge.md)).
+1. Observations whose `entity_id` is `from_id` are rewritten to `to_id`; reversal can move the recorded rows back (see [`entity_merge.md`](./entity_merge.md)).
 2. `from` entity row stays in `entities` with `merged_to_entity_id = to_id` and `merged_at = NOW()`.
 3. `from` snapshot is deleted from `entity_snapshots`; `to` snapshot is recomputed from the now-larger observation set.
-4. An immutable row is appended to `entity_merges` recording the operation.
+4. A row is inserted into `entity_merges` recording the operation and its inverse. Reversal sets its `reversed_at` column.
 
 **Query implication.** Most application queries should filter merged entities out:
 

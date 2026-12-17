@@ -44,10 +44,13 @@ CREATE TABLE entity_merges (
   merged_by TEXT NOT NULL,
   observations_rewritten INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT NOW(),
+  inverse_payload TEXT,
+  reversed_at TIMESTAMPTZ,
   CONSTRAINT entity_merges_no_self_merge CHECK (from_entity_id <> to_entity_id)
 );
 ```
 **Note:** `from_entity_id` and `to_entity_id` are TEXT to match `entities.id` type.
+`inverse_payload` records the observation IDs and relationship rows needed for reversal, plus pre-merge snapshots for validation. A merge without an inverse cannot be reversed. `reversed_at` is set when reversal commits. Reversal recomputes affected snapshots from their current observations, including writes made after the merge.
 ### 2.2 Indexes
 ```sql
 CREATE UNIQUE INDEX idx_entity_merges_from_unique ON entity_merges(user_id, from_entity_id);
