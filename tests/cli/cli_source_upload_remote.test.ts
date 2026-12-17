@@ -22,9 +22,7 @@ interface CapturedUpload {
   body: Buffer;
 }
 
-async function withRemoteMock<T>(
-  callback: (uploads: CapturedUpload[]) => Promise<T>
-): Promise<T> {
+async function withRemoteMock<T>(callback: (uploads: CapturedUpload[]) => Promise<T>): Promise<T> {
   const uploads: CapturedUpload[] = [];
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

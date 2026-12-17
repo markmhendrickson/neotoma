@@ -82,11 +82,7 @@ export interface UploadedFile {
 }
 
 /** Parse one FormData file part without copying its payload into another buffer. */
-export function parseUploadedFile(
-  body: Buffer,
-  contentType: string,
-  limit: number
-): UploadedFile {
+export function parseUploadedFile(body: Buffer, contentType: string, limit: number): UploadedFile {
   const boundaryMatch = /^multipart\/form-data\s*;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(
     contentType
   );

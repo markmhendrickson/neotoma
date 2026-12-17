@@ -108,7 +108,11 @@ describe("multipart source upload", () => {
     sourceIds.push(id);
     const second = await upload(bytes, "café.bin", key);
     expect(second.data.source_id).toBe(id);
-    const { data: row } = await db.from("sources").select("original_filename, file_size").eq("id", id).single();
+    const { data: row } = await db
+      .from("sources")
+      .select("original_filename, file_size")
+      .eq("id", id)
+      .single();
     expect(row?.original_filename).toBe("café.bin");
     expect(row?.file_size).toBe(bytes.length);
     const download = await fetch(`${base}/sources/${id}/content`);
@@ -136,7 +140,9 @@ describe("multipart source upload", () => {
   it("rejects an altered signed body before storage", () => {
     const body = Buffer.from("synthetic multipart bytes");
     const digest = `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
-    expect(() => verifyUploadDigest(Buffer.from("altered multipart bytes"), digest, true)).toThrow("does not match");
+    expect(() => verifyUploadDigest(Buffer.from("altered multipart bytes"), digest, true)).toThrow(
+      "does not match"
+    );
   });
 
   it("rejects a wrong whole-request digest without creating a source", async () => {
@@ -179,7 +185,9 @@ describe("multipart source upload", () => {
       const socket = connect(address.port, "127.0.0.1");
       socket.once("error", reject);
       socket.once("connect", () => {
-        socket.write("POST /sources/upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 100000\r\n\r\n--x\r\n");
+        socket.write(
+          "POST /sources/upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 100000\r\n\r\n--x\r\n"
+        );
         socket.destroy();
         resolve();
       });
@@ -299,7 +307,8 @@ describe("multipart source upload", () => {
       "Content-Digest": "sha-256=:{digest}:",
       "Signature-Input": 'sig1=("@method" "@authority" "@path" "signature-key");created=1',
       Signature: `sig1=:${Buffer.alloc(64).toString("base64")}:`,
-      "Signature-Key": 'sig1=hwk;kty="OKP";crv="Ed25519";x="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"',
+      "Signature-Key":
+        'sig1=hwk;kty="OKP";crv="Ed25519";x="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"',
     });
     expect(result.response.status).toBe(401);
     expect(result.data.error_code).toBe("INVALID_SIGNATURE");
@@ -312,7 +321,8 @@ describe("multipart source upload", () => {
       "Signature-Input":
         'sig1=("@method" "@authority" "@path" "content-digest" "signature-key");created=1',
       Signature: `sig1=:${Buffer.alloc(64).toString("base64")}:`,
-      "Signature-Key": 'sig1=hwk;kty="OKP";crv="Ed25519";x="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"',
+      "Signature-Key":
+        'sig1=hwk;kty="OKP";crv="Ed25519";x="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"',
     });
     expect(result.response.status).toBe(400);
     expect(result.data.error_code).toBe("INVALID_CONTENT_DIGEST");

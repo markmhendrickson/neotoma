@@ -54,7 +54,9 @@ export async function uploadSourceFile(options: {
  * bytes went to a local `/store` or a remote `/sources/upload`. An upload never
  * extracts entities, as file-only `/store` does not.
  */
-export function uploadResultAsStoreResult(upload: Record<string, unknown>): Record<string, unknown> {
+export function uploadResultAsStoreResult(
+  upload: Record<string, unknown>
+): Record<string, unknown> {
   return {
     source_id: upload.source_id,
     content_hash: upload.content_hash,
