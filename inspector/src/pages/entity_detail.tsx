@@ -58,6 +58,7 @@ import {
 import { EntityDetailActionsMenu } from "@/components/shared/entity_detail_actions_menu";
 import { ChevronDown, FileText, Network } from "lucide-react";
 import { SourceInlinePreview } from "@/components/shared/source_inline_preview";
+import { WhatChanged, latestWriteChanges } from "@/components/shared/what_changed";
 import {
   sourceDisplaySummary,
   sourceDisplayTitle,
@@ -79,6 +80,11 @@ export default function EntityDetailPage() {
   const e = entity.data;
   const schemaQuery = useSchemaByType(e?.entity_type);
   const schema = schemaQuery.data ?? null;
+  const comparisonObservations = observationsForSources.data;
+  const changes = schemaQuery.isSuccess && schema && comparisonObservations &&
+    comparisonObservations.total === comparisonObservations.observations.length
+    ? latestWriteChanges(e?.snapshot ?? {}, schema, comparisonObservations.observations)
+    : [];
 
   const deleteMut = useDeleteEntity();
   const restoreMut = useRestoreEntity();
@@ -282,6 +288,11 @@ export default function EntityDetailPage() {
           ) : null}
         </div>
       </EntityOverviewCard>
+
+      {schemaQuery.isError ? (
+        <p className="text-xs text-muted-foreground">Could not load schema for change comparison.</p>
+      ) : null}
+      <WhatChanged changes={changes} entityId={entityId} />
 
       <section className="space-y-4">
         <h2 className="text-lg font-semibold">Relationships</h2>
