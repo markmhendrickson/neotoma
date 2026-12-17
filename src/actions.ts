@@ -46,6 +46,7 @@ import { unknownFieldsGuard } from "./middleware/unknown_fields_guard.js";
 import {
   aauthVerify,
   getAAuthContextFromRequest,
+  getAAuthCoveredComponents,
   getAttributionDecisionFromRequest,
 } from "./middleware/aauth_verify.js";
 import { attributionContext } from "./middleware/attribution_context.js";
@@ -7901,11 +7902,7 @@ async function admitSourceUpload(
         "A signed upload requires a valid whole-request Content-Digest."
       );
     }
-    if (
-      signed &&
-      (!getAAuthContextFromRequest(req) ||
-        !req.header("signature-input")?.includes('"content-digest"'))
-    ) {
+    if (signed && !getAAuthCoveredComponents(req).includes("content-digest")) {
       return sendError(
         res,
         401,

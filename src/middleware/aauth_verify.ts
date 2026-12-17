@@ -556,6 +556,8 @@ export function aauthVerify(options: AAuthVerifyOptions) {
       }
 
       (req as Request & { aauth?: AAuthRequestContext }).aauth = ctx;
+      (req as Request & { aauthCoveredComponents?: string[] }).aauthCoveredComponents =
+        coveredComponentsForLabel(req.headers["signature-input"], result.label);
 
       // Tier resolution cascade (docs/subsystems/aauth_attestation.md):
       //   1. verified attestation envelope -> hardware
@@ -659,6 +661,38 @@ export const ATTRIBUTION_DECISION_EVENT = "attribution_decision" as const;
 // Also expose a helper callers can reuse when they want to push a decision
 // into their own diagnostic pipeline without re-deriving fields.
 export type { ClientNameNormalisationReason } from "../crypto/agent_identity.js";
+
+/**
+ * Components covered by the verified signature: the Signature-Input entry
+ * whose label is the one the verifier checked. Returns an empty list when
+ * the header is absent, malformed, or has no entry for that label, so a
+ * caller requiring a component fails closed.
+ */
+export function coveredComponentsForLabel(
+  header: string | string[] | undefined,
+  label: string | undefined
+): string[] {
+  if (!label || header === undefined) return [];
+  const value = Array.isArray(header) ? header.join(",") : header;
+  for (const part of value.split(",")) {
+    const match = part.trim().match(/^([^=]+)=\(([^)]*)\)/);
+    if (!match || match[1].trim() !== label) continue;
+    return match[2]
+      .split(/\s+/)
+      .map((c) => c.replace(/"/g, ""))
+      .filter((c) => c);
+  }
+  return [];
+}
+
+/**
+ * Components covered by the signature {@link aauthVerify} verified on this
+ * request. Empty when the request is unsigned or failed verification.
+ */
+export function getAAuthCoveredComponents(req: Request): string[] {
+  if (!getAAuthContextFromRequest(req)) return [];
+  return (req as Request & { aauthCoveredComponents?: string[] }).aauthCoveredComponents ?? [];
+}
 
 /**
  * Fetch the AAuth context stamped on a request by {@link aauthVerify}.

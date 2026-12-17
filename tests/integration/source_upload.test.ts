@@ -2,7 +2,9 @@ import { createServer } from "node:http";
 import { connect } from "node:net";
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { app } from "../../src/actions.js";
+import { fetch as httpsigFetch } from "@hellocoop/httpsig";
+import { exportJWK, generateKeyPair } from "jose";
+import { app, canonicalAauthAuthority } from "../../src/actions.js";
 import { db } from "../../src/db.js";
 import { verifyUploadDigest } from "../../src/services/source_upload.js";
 import { uploadResultAsStoreResult } from "../../src/cli/source_upload.js";
@@ -324,6 +326,103 @@ describe("multipart source upload", () => {
       "Signature-Key":
         'sig1=hwk;kty="OKP";crv="Ed25519";x="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"',
     });
+    expect(result.response.status).toBe(400);
+    expect(result.data.error_code).toBe("INVALID_CONTENT_DIGEST");
+    expect(await sourceRowsFor(bytes)).toEqual([]);
+  });
+  /**
+   * Sign a multipart upload with a real Ed25519 key through the same
+   * `@hellocoop/httpsig` signer the CLI and proxy use. The signature's
+   * @authority is the server's canonical AAuth authority; the request itself
+   * goes to the test server.
+   */
+  async function realSignedUpload(
+    bytes: Buffer,
+    components: string[],
+    options: { dropContentDigest?: boolean; extraSignatureInput?: string } = {}
+  ) {
+    const { privateKey } = await generateKeyPair("EdDSA", { crv: "Ed25519", extractable: true });
+    const signingKey = (await exportJWK(privateKey)) as JsonWebKey;
+    const form = new FormData();
+    form.append("file", new Blob([bytes as BlobPart]), "signed.txt");
+    const request = new Request(`${base}/sources/upload`, { method: "POST", body: form });
+    const body = Buffer.from(await request.arrayBuffer());
+    const contentType = request.headers.get("content-type")!;
+    const signed = (await httpsigFetch(`http://${canonicalAauthAuthority()}/sources/upload`, {
+      method: "POST",
+      headers: { "Content-Type": contentType },
+      body,
+      signingKey,
+      signatureKey: { type: "hwk" },
+      label: "aasig",
+      components,
+      dryRun: true,
+    })) as unknown as { headers: Headers };
+    const headers: Record<string, string> = {};
+    signed.headers.forEach((value, key) => {
+      headers[key] = value;
+    });
+    // The signer adds Content-Digest only when it is a covered component, so
+    // send a correct one regardless; coverage is then the only difference.
+    headers["content-digest"] ??= `sha-256=:${createHash("sha256").update(body).digest("base64")}:`;
+    if (options.dropContentDigest) delete headers["content-digest"];
+    if (options.extraSignatureInput) {
+      headers["signature-input"] = `${headers["signature-input"]}, ${options.extraSignatureInput}`;
+    }
+    const response = await fetch(`${base}/sources/upload`, { method: "POST", headers, body });
+    const data = (await response.json()) as Record<string, unknown>;
+    if (typeof data.source_id === "string") sourceIds.push(data.source_id);
+    return { response, data };
+  }
+
+  it("admits a validly signed upload whose signature covers content-digest", async () => {
+    const bytes = Buffer.from(`really signed with digest ${randomUUID()}`);
+    const result = await realSignedUpload(bytes, [
+      "@method",
+      "@authority",
+      "@path",
+      "content-type",
+      "content-digest",
+      "signature-key",
+    ]);
+    expect(result.response.status).toBe(200);
+    expect(result.data.content_hash).toBe(createHash("sha256").update(bytes).digest("hex"));
+    expect(await sourceRowsFor(bytes)).toHaveLength(1);
+  });
+
+  it("refuses a validly signed upload whose signature does not cover content-digest, writing no source", async () => {
+    const bytes = Buffer.from(`really signed without digest coverage ${randomUUID()}`);
+    const result = await realSignedUpload(bytes, [
+      "@method",
+      "@authority",
+      "@path",
+      "content-type",
+      "signature-key",
+    ]);
+    expect(result.response.status).toBe(401);
+    expect(result.data.error_code).toBe("INVALID_SIGNATURE");
+    expect(await sourceRowsFor(bytes)).toEqual([]);
+  });
+
+  it("refuses when only an unverified Signature-Input entry names content-digest", async () => {
+    const bytes = Buffer.from(`digest named by another label ${randomUUID()}`);
+    const result = await realSignedUpload(
+      bytes,
+      ["@method", "@authority", "@path", "content-type", "signature-key"],
+      { extraSignatureInput: 'decoy=("content-digest");created=1' }
+    );
+    expect(result.response.status).toBe(401);
+    expect(result.data.error_code).toBe("INVALID_SIGNATURE");
+    expect(await sourceRowsFor(bytes)).toEqual([]);
+  });
+
+  it("refuses a validly signed upload sent without a Content-Digest header", async () => {
+    const bytes = Buffer.from(`really signed without digest header ${randomUUID()}`);
+    const result = await realSignedUpload(
+      bytes,
+      ["@method", "@authority", "@path", "content-type", "signature-key"],
+      { dropContentDigest: true }
+    );
     expect(result.response.status).toBe(400);
     expect(result.data.error_code).toBe("INVALID_CONTENT_DIGEST");
     expect(await sourceRowsFor(bytes)).toEqual([]);
