@@ -7136,7 +7136,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
-      /** @description UPLOAD_BUSY when this user already has an upload in progress, or the server is reading its maximum of two. Retry after the number of seconds in the Retry-After header (also in details.retry_after_seconds); the request was not stored and is safe to resend with the same Idempotency-Key. UPLOAD_LIMIT_INVALID when the server's NEOTOMA_MAX_UPLOAD_BYTES setting is invalid; retrying does not help until the operator fixes or unsets it. */
+      /** @description UPLOAD_BUSY when the server is already reading another upload (one at a time). Retry after the number of seconds in the Retry-After header (also in details.retry_after_seconds); the request was not stored and is safe to resend with the same Idempotency-Key. UPLOAD_LIMIT_INVALID when the server's NEOTOMA_MAX_UPLOAD_BYTES setting is invalid; retrying does not help until the operator fixes or unsets it. */
       503: {
         headers: {
           /** @description Seconds to wait before retrying; sent with UPLOAD_BUSY. */

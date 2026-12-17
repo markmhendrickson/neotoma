@@ -151,6 +151,37 @@ describe("multipart source upload", () => {
     expect(await sourceRowsFor(bytes)).toHaveLength(1);
   });
 
+  it.each([
+    ["token values", "form-data; name=file; filename=token.txt", "token.txt"],
+    [
+      "space before the first parameter",
+      "form-data ; name=file; filename=spaced.txt",
+      "spaced.txt",
+    ],
+    ["an escaped quote", 'form-data; name="file"; filename="a\\"b.txt"', 'a"b.txt'],
+  ])("accepts a Content-Disposition with %s", async (_label, disposition, filename) => {
+    const bytes = Buffer.from(`disposition ${randomUUID()}`);
+    const boundary = "upload-token-test";
+    const body = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: ${disposition}\r\nContent-Type: text/plain\r\n\r\n`
+      ),
+      bytes,
+      Buffer.from(`\r\n--${boundary}--\r\n`),
+    ]);
+    const response = await fetch(`${base}/sources/upload`, {
+      method: "POST",
+      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+      body,
+    });
+    expect(response.status).toBe(200);
+    const data = (await response.json()) as Record<string, unknown>;
+    sourceIds.push(data.source_id as string);
+    expect(data.original_filename ?? filename).toBe(filename);
+    const rows = await sourceRowsFor(bytes);
+    expect(rows).toHaveLength(1);
+  });
+
   it("refuses an incomplete JSON upload before reading its body", async () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing test port");

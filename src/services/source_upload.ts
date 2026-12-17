@@ -111,10 +111,12 @@ export function parseUploadedFile(body: Buffer, contentType: string, limit: numb
     throw new SourceUploadError("INVALID_MULTIPART", "Invalid multipart file headers.");
   }
   const headerText = body.toString("utf8", opening.length, headerEnd);
-  const disposition = /^content-disposition:\s*form-data((?:;[^\r\n]*)?)$/im.exec(headerText);
+  const disposition = /^content-disposition:\s*form-data\s*((?:;[^\r\n]*)?)$/im.exec(headerText);
   const parameters = new Map<string, string>();
+  // Each value is a token or a quoted string (RFC 2183). Inside quotes only \"
+  // is an escape: a backslash elsewhere is part of a Windows-style filename.
   for (const match of (disposition?.[1] ?? "").matchAll(
-    /(?:^|;)\s*([^=;\s]+)\s*=\s*"([^"]*)"\s*(?=;|$)/g
+    /(?:^|;)\s*([^=;\s]+)\s*=\s*(?:"((?:\\"|[^"])*)"|([^;\s"]+))\s*(?=;|$)/g
   )) {
     const name = match[1].toLowerCase();
     if (parameters.has(name)) {
@@ -123,7 +125,7 @@ export function parseUploadedFile(body: Buffer, contentType: string, limit: numb
         "Duplicate multipart disposition parameter."
       );
     }
-    parameters.set(name, match[2]);
+    parameters.set(name, match[2]?.replace(/\\"/g, '"') ?? match[3]);
   }
   if (parameters.get("name") !== "file" || !parameters.has("filename")) {
     throw new SourceUploadError("INVALID_MULTIPART", "Upload requires one file field named file.");

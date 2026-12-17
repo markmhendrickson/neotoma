@@ -7937,9 +7937,9 @@ async function admitSourceUpload(
 }
 
 // Raw storage reads the complete file into a Buffer, so admitted upload bodies
-// are capped: two at once, never two for the same user, each with a read
-// deadline, so one caller cannot keep every other caller out.
-const MAX_CONCURRENT_UPLOADS = 2;
+// are capped: one at a time for the whole server, with a read deadline, so one
+// caller cannot keep every other caller out indefinitely.
+const MAX_CONCURRENT_UPLOADS = 1;
 const activeUploadUsers = new Set<string>();
 const UPLOAD_BUSY_RETRY_AFTER_SECONDS = 5;
 
@@ -7955,7 +7955,7 @@ function readSourceUploadBody(
     return sendSourceUploadError(req, res, error);
   }
   const userId = (req as SourceUploadRequest).sourceUploadUserId!;
-  if (activeUploadUsers.has(userId) || activeUploadUsers.size >= MAX_CONCURRENT_UPLOADS) {
+  if (activeUploadUsers.size >= MAX_CONCURRENT_UPLOADS) {
     res.setHeader("Retry-After", String(UPLOAD_BUSY_RETRY_AFTER_SECONDS));
     return sendError(res, 503, "UPLOAD_BUSY", "An upload is already in progress. Retry later.", {
       retry_after_seconds: UPLOAD_BUSY_RETRY_AFTER_SECONDS,
