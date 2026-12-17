@@ -17,9 +17,9 @@ import { type Connection, setupCommandFor } from "../../../../src/shared/harness
 export { CONNECTIONS, CONNECTIONS_SETUP } from "../../../../src/shared/harness_connections";
 export type { Connection } from "../../../../src/shared/harness_connections";
 
-/** Published npm dist-tag checked for this site revision; update only after a product release. */
+/** Version built into the site when npm is unavailable. */
 export const PUBLISHED_PACKAGE_VERSION = REPO_VERSION;
-const PUBLISHED_INSTALL = `npm install -g neotoma@${PUBLISHED_PACKAGE_VERSION}\nneotoma init`;
+const PUBLISHED_INSTALL = `npm install -g neotoma\nneotoma init`;
 
 export const FIGURE_LEGEND: readonly string[] = [
   "Two sources say different things about one invoice: the PDF says due October 22nd, a later email says October 29th.",

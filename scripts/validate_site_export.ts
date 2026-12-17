@@ -41,7 +41,6 @@ import { pageText, scanHtml, validateDocsViewerExport } from "./docs_viewer/vali
 import { headMetaText, jsonLdBlocks } from "./site_html";
 import { socialCardSourceProblems, socialImageProblems } from "./social_image_validation";
 import { llmsLinkProblems } from "./llms_links";
-import { REPO_VERSION } from "../frontend/src/site/site_data";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -766,7 +765,7 @@ if (fs.existsSync(installHtmlForSelectedFlow)) {
   const html = fs.readFileSync(installHtmlForSelectedFlow, "utf-8");
   const blocks = jsonLdBlocks(html);
   const effectsLink = html.indexOf('href="/install/system-changes/"');
-  const firstCommand = html.indexOf(`npm install -g neotoma@${REPO_VERSION}`);
+  const firstCommand = html.indexOf(`npm install -g neotoma`);
   if (
     blocks.some((block) => block.includes('"HowTo"')) ||
     !blocks.some((block) => block.includes('"WebPage"')) ||
@@ -794,13 +793,12 @@ for (const filePath of collectHtmlFiles(siteDir)) {
       .map((step: { text?: string }) => step.text ?? "")
       .join(" ");
     if (
-      (text.includes("npm install -g neotoma") &&
-        !text.includes(`npm install -g neotoma@${REPO_VERSION}`)) ||
+      text.includes("npm install -g neotoma@") ||
       text.includes("setup --tool openclaw") ||
       (entry.name === "How to connect Neotoma to Claude Desktop" &&
         !text.includes("neotoma setup --tool claude-desktop --install-scope user"))
     ) {
-      fail(`${path.relative(siteDir, filePath)} has unsupported or unpinned HowTo instructions`);
+      fail(`${path.relative(siteDir, filePath)} has unsupported or version-pinned HowTo instructions`);
       servedPageFailures++;
     }
   }

@@ -1,3 +1,4 @@
+import { REPO_VERSION } from "../../frontend/src/site/site_data";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -134,7 +135,7 @@ describe("seo_metadata", () => {
     const app = resolveSeoMetadata("/").jsonLd.find(
       (entry) => entry["@type"] === "SoftwareApplication"
     );
-    expect(app?.softwareVersion).toBe("0.33.0");
+    expect(app?.softwareVersion).toBe(REPO_VERSION);
   });
 
   it("builds sitemap with expected canonical URLs", () => {
