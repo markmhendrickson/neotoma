@@ -55,10 +55,11 @@ test.describe("Inspector entity detail", () => {
     });
 
     await page.goto(`${inspectorSpaUrl}entities/ent_follow_up_example`);
-    await expect(page.getByText("What changed", { exact: true })).toBeVisible();
-    await expect(page.getByText("Follow up date", { exact: true })).toBeVisible();
-    await expect(page.getByText("2026-02-19").first()).toBeVisible();
-    await expect(page.getByText("2026-02-12").first()).toBeVisible();
+    const card = page.getByText("What changed", { exact: true }).locator("..").locator("..");
+    await expect(card).toBeVisible();
+    await expect(card.getByText("Follow up date", { exact: true })).toBeVisible();
+    await expect(card.getByText("2026-02-19")).toBeVisible();
+    await expect(card.getByText("2026-02-12")).toBeVisible();
     const screenshot = testInfo.outputPath("what-changed-follow-up-1280x720.png");
     await page.screenshot({ path: screenshot });
     await testInfo.attach("synthetic follow-up date 1280x720", { path: screenshot, contentType: "image/png" });
