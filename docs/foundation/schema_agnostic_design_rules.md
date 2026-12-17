@@ -27,6 +27,7 @@ Before adding a per-type branch, check whether the behavior can be expressed as
 a declaration on the `SchemaDefinition`:
 
 - `canonical_name_fields` — identity composition
+- `date_only_identity_digest` — content digest for an opted-in date-only composite identity
 - `temporal_fields` — timeline emission rules
 - `reference_fields` — field → entity relationship resolution
 - `aliases` — duplicate-type equivalence hints

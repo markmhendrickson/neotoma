@@ -9264,7 +9264,7 @@ async function storeStructuredForApiUnguarded(params: StructuredStoreApiParams) 
         });
       } catch (err) {
         if (err instanceof CanonicalNameUnresolvedError) {
-          const hint = buildAttributesHint(err.seenFields);
+          const hint = err.hint ?? buildAttributesHint(err.seenFields);
           issues.push({
             observation_index,
             entity_type,
