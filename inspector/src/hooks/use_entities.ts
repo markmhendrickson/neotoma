@@ -9,7 +9,7 @@ import {
   getFieldProvenance,
   listPotentialDuplicates,
 } from "@/api/endpoints/entities";
-import type { EntitiesQueryParams } from "@/types/api";
+import type { EntitiesQueryParams, Observation } from "@/types/api";
 
 export function useEntitiesQuery(params: EntitiesQueryParams) {
   return useQuery({
@@ -35,6 +35,29 @@ export function useEntityObservations(
   return useQuery({
     queryKey: ["entity-observations", id, options?.limit ?? null, options?.offset ?? null],
     queryFn: ({ signal }) => getEntityObservations(id!, { ...options, signal }),
+    enabled: isApiUrlConfigured() && !!id,
+  });
+}
+
+/** Load every page before comparing field values so older changes are not hidden by a preview limit. */
+export function useAllEntityObservations(id: string | undefined) {
+  return useQuery({
+    queryKey: ["entity-observations-all", id],
+    queryFn: async ({ signal }) => {
+      const all: Observation[] = [];
+      const pageSize = 100;
+      for (let offset = 0; ; offset += pageSize) {
+        const page = await getEntityObservations(id!, { limit: pageSize, offset, signal });
+        if (page.observations.length === 0 && offset < page.total) {
+          throw new Error("Observation history ended before all pages were loaded");
+        }
+        all.push(...page.observations);
+        if (all.length >= page.total) return all;
+        if (page.observations.length < pageSize) {
+          throw new Error("Observation history ended before all pages were loaded");
+        }
+      }
+    },
     enabled: isApiUrlConfigured() && !!id,
   });
 }
