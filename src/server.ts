@@ -9390,6 +9390,7 @@ export class NeotomaServer {
       });
 
       return this.buildTextResponse({
+        merge_id: result.merge_id,
         from_entity_id: parsed.from_entity_id,
         to_entity_id: parsed.to_entity_id,
         observations_moved: result.observations_moved,

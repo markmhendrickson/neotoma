@@ -86,7 +86,7 @@ export function mergeEntities(
   mergeReason?: string,
   fetch?: FetchOptions,
 ) {
-  return post<{ observations_moved: number; merged_at: string }>(
+  return post<{ merge_id: string; observations_moved: number; merged_at: string }>(
     "/entities/merge",
     {
       from_entity_id: fromEntityId,
