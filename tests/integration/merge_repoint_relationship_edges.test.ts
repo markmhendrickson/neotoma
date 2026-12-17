@@ -312,8 +312,10 @@ describe("mergeEntities() — round-trip integration (#1507 transaction wrap)", 
       50
     );
 
+    // Inserting observations through the local adapter already recomputed a
+    // snapshot row for each entity, so replace those rows with labelled ones.
     for (const entityId of [survivor, source]) {
-      const { error } = await db.from("entity_snapshots").insert({
+      const { error } = await db.from("entity_snapshots").upsert({
         entity_id: entityId,
         entity_type: "test_entity",
         schema_version: "1",

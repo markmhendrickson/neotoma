@@ -393,13 +393,15 @@ export async function reverseEntityMerge(params: {
   const reversed = await sqliteDb.transaction(async (tx) => {
     const merge = (await tx
       .prepare("SELECT * FROM entity_merges WHERE id = ? AND user_id = ?")
-      .get(mergeId, userId)) as {
-      from_entity_id: string;
-      to_entity_id: string;
-      inverse_payload: string | null;
-      reversed_at: string | null;
-      observations_rewritten: number;
-    } | undefined;
+      .get(mergeId, userId)) as
+      | {
+          from_entity_id: string;
+          to_entity_id: string;
+          inverse_payload: string | null;
+          reversed_at: string | null;
+          observations_rewritten: number;
+        }
+      | undefined;
     if (!merge) throw new MergeNotReversibleError("Merge not found");
     if (merge.reversed_at) throw new MergeNotReversibleError("Merge already reversed");
     const inverse = parseInverse(
@@ -416,9 +418,11 @@ export async function reverseEntityMerge(params: {
     if (!source || source.merged_to_entity_id !== merge.to_entity_id) {
       throw new MergeNotReversibleError("Merge state has changed");
     }
-    const laterMerge = await tx.prepare(
-      "SELECT id FROM entity_merges WHERE from_entity_id = ? AND user_id = ? AND reversed_at IS NULL LIMIT 1"
-    ).get(merge.to_entity_id, userId);
+    const laterMerge = await tx
+      .prepare(
+        "SELECT id FROM entity_merges WHERE from_entity_id = ? AND user_id = ? AND reversed_at IS NULL LIMIT 1"
+      )
+      .get(merge.to_entity_id, userId);
     if (laterMerge) throw new MergeNotReversibleError("Merge target was subsequently merged");
     const target = (await tx
       .prepare("SELECT entity_type FROM entities WHERE id = ? AND user_id = ?")
@@ -426,9 +430,11 @@ export async function reverseEntityMerge(params: {
     if (!target) throw new MergeNotReversibleError("Merge target is missing");
 
     for (const id of inverse.observation_ids) {
-      const changed = await tx.prepare(
-        "UPDATE observations SET entity_id = ? WHERE id = ? AND entity_id = ? AND user_id = ?"
-      ).run(merge.from_entity_id, id, merge.to_entity_id, userId);
+      const changed = await tx
+        .prepare(
+          "UPDATE observations SET entity_id = ? WHERE id = ? AND entity_id = ? AND user_id = ?"
+        )
+        .run(merge.from_entity_id, id, merge.to_entity_id, userId);
       if (changed.changes !== 1) throw new MergeNotReversibleError("Moved observation changed");
     }
     for (const id of inverse.repointed_ids) {
@@ -445,29 +451,32 @@ export async function reverseEntityMerge(params: {
         .prepare(
           "SELECT relationship_key, source_entity_id, target_entity_id FROM relationship_observations WHERE id = ? AND user_id = ?"
         )
-        .get(id, userId)) as {
-        relationship_key: string;
-        source_entity_id: string;
-        target_entity_id: string;
-      } | undefined;
+        .get(id, userId)) as
+        | {
+            relationship_key: string;
+            source_entity_id: string;
+            target_entity_id: string;
+          }
+        | undefined;
       if (
         current?.source_entity_id !== expectedSource ||
         current?.target_entity_id !== expectedTarget ||
-        current?.relationship_key !== `${original.relationship_type}:${expectedSource}:${expectedTarget}`
+        current?.relationship_key !==
+          `${original.relationship_type}:${expectedSource}:${expectedTarget}`
       ) {
         throw new MergeNotReversibleError("Repointed relationship changed");
       }
-      const changed = await tx.prepare(
-        "DELETE FROM relationship_observations WHERE id = ? AND user_id = ?"
-      ).run(id, userId);
+      const changed = await tx
+        .prepare("DELETE FROM relationship_observations WHERE id = ? AND user_id = ?")
+        .run(id, userId);
       if (changed.changes !== 1) {
         throw new MergeNotReversibleError("Repointed relationship changed");
       }
     }
     for (const id of inverse.deleted_ids) {
-      const existing = await tx.prepare(
-        "SELECT id FROM relationship_observations WHERE id = ? AND user_id = ?"
-      ).get(id, userId);
+      const existing = await tx
+        .prepare("SELECT id FROM relationship_observations WHERE id = ? AND user_id = ?")
+        .get(id, userId);
       if (existing) throw new MergeNotReversibleError("Deleted relationship id was reused");
     }
     for (const row of inverse.relationship_rows) {
@@ -479,15 +488,19 @@ export async function reverseEntityMerge(params: {
     for (const row of inverse.entity_snapshots) {
       await restoreRow(tx, "entity_snapshots", row);
     }
-    const restored = await tx.prepare(
-      `UPDATE entities SET merged_to_entity_id = NULL, merged_at = NULL
+    const restored = await tx
+      .prepare(
+        `UPDATE entities SET merged_to_entity_id = NULL, merged_at = NULL
        WHERE id = ? AND user_id = ? AND merged_to_entity_id = ?`
-    ).run(merge.from_entity_id, userId, merge.to_entity_id);
+      )
+      .run(merge.from_entity_id, userId, merge.to_entity_id);
     if (restored.changes !== 1) throw new MergeNotReversibleError("Merge state has changed");
     const reversedAt = new Date().toISOString();
-    const auditChange = await tx.prepare(
-      "UPDATE entity_merges SET reversed_at = ? WHERE id = ? AND user_id = ? AND reversed_at IS NULL"
-    ).run(reversedAt, mergeId, userId);
+    const auditChange = await tx
+      .prepare(
+        "UPDATE entity_merges SET reversed_at = ? WHERE id = ? AND user_id = ? AND reversed_at IS NULL"
+      )
+      .run(reversedAt, mergeId, userId);
     if (auditChange.changes !== 1) {
       throw new MergeNotReversibleError("Merge reversal was not recorded");
     }
