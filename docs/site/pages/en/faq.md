@@ -13,17 +13,17 @@ translation_status: canonical
 
 ## What is a deterministic state layer for AI agents? {#what-is-a-deterministic-state-layer-for-ai-agents}
 
-A deterministic state layer guarantees that the same observations always produce the same entity state. Neotoma uses append-only observation logs, hash-based entity IDs, and schema constraints to give agents versioned, reproducible, auditable memory that never silently mutates.
+A deterministic state layer guarantees that the same observations always produce the same entity state. Neotoma uses observations, hash-based entity IDs, and schema constraints to give agents reproducible, inspectable memory in which normal writes and corrections add observations without editing earlier content. [Lifecycle operations](../../../subsystems/observation_architecture.md#24-observation-row-lifecycle) can change retained rows.
 
-Unlike retrieval memory (Mem0, Zep) or platform memory (Claude, ChatGPT), a deterministic state layer provides formal guarantees: versioned history, replayable timelines, auditable change logs, and reproducible state reconstruction from raw inputs alone.
+Unlike retrieval memory (Mem0, Zep) or platform memory (Claude, ChatGPT), a deterministic state layer gives agents field-level provenance and the same snapshot from the same stored observations.
 
 [Architecture](/architecture)
 
 ## How does Neotoma compare to Mem0 and Zep? {#how-does-neotoma-compare-to-mem0-and-zep}
 
-Mem0 and Zep use retrieval-augmented memory: vector embeddings, semantic search, and probabilistic matching. Neotoma uses deterministic state: append-only logs, schema-bound entities, and reducers that always produce the same snapshot from the same observations.
+Mem0 and Zep use retrieval-augmented memory: vector embeddings, semantic search, and probabilistic matching. Neotoma uses deterministic state: observations, schema-bound entities, and reducers that always produce the same snapshot from the same observations.
 
-Retrieval memory is useful for context injection into prompts. Deterministic memory is necessary when you need to reconstruct the exact state of an entity as recorded by a past point in time, resolve multi-writer conflicts consistently, or prove provenance for audits.
+Retrieval memory is useful for context injection into prompts. Deterministic memory is necessary when you need to trace why an entity holds its current value, resolve multi-writer conflicts consistently, or prove provenance for audits.
 
 [Memory models comparison](/memory-models)
 
@@ -31,19 +31,19 @@ Retrieval memory is useful for context injection into prompts. Deterministic mem
 
 RAG memory stores text chunks and retrieves them by semantic similarity. Deterministic memory stores structured observations and composes entity state via reducers. RAG answers 'what is relevant?'; deterministic memory answers 'what was recorded?'
 
-RAG is optimized for prompt augmentation. Deterministic memory is optimized for state integrity: temporal queries, multi-writer consistency, schema validation, and reproducible reconstruction.
+RAG is optimized for prompt augmentation. Deterministic memory is optimized for state integrity: temporal queries, multi-writer consistency, schema validation, and reproducible snapshots.
 
 [Memory models](/memory-models)
 
 ## Why can't I just use markdown files for agent memory? {#why-can-t-i-just-use-markdown-files-for-agent-memory}
 
-Markdown files are maximally portable and human-editable, but they conflate observations with snapshots. When two agents write conflicting values, both edits land silently. There is no schema validation, no conflict detection, and no way to reconstruct entity state as recorded at a past moment. Git provides file-level versioning but not field-level provenance or deterministic merge logic.
+Markdown files are maximally portable and human-editable, but they conflate observations with snapshots. When two agents write conflicting values, both edits land silently. There is no schema validation, no conflict detection, and no record of which write set each current value. Git provides file-level versioning but not field-level provenance or deterministic merge logic.
 
 [Neotoma vs file-based memory](/neotoma-vs-files)
 
 ## How does Neotoma compare to tools that offer Git-like version control for agent memory? {#how-does-neotoma-compare-to-tools-that-offer-git-like-version-control-for-agent-memory}
 
-Those products usually version a shared context tree, rules pack, or prompt bundle so teams can sync what coding agents read. Neotoma is a structured state layer: append-only observations, schema-bound entities, reducers, and field-level provenance, with replay and diff on entity state across MCP-connected tools—not Git operations on a single vendor context package.
+Those products usually version a shared context tree, rules pack, or prompt bundle so teams can sync what coding agents read. Neotoma stores structured observations, schema-bound entities, and field-level provenance. An as-of read can reconstruct one entity's state from observations still stored and associated with it.
 
 Git-style workflows address collaboration and drift for agent-facing files. Neotoma answers a different core question: what had been recorded by time T, from which source, and how did state change? The two can complement (synced context plus Neotoma as system of record) or substitute when you need cross-tool structured memory beyond one codebase context.
 
@@ -51,21 +51,21 @@ Git-style workflows address collaboration and drift for agent-facing files. Neot
 
 ## Why can't I just use SQLite or Postgres for agent memory? {#why-can-t-i-just-use-sqlite-or-postgres-for-agent-memory}
 
-A relational database provides strong consistency and column types, but standard CRUD (UPDATE in place) overwrites previous state. Without an observation log, reducers, and provenance tracking layered on top, you get last-write-wins semantics with no audit trail, no conflict detection, and no ability to reconstruct historical entity state. Neotoma uses a database as its storage backend but adds the architecture that delivers memory guarantees.
+A relational database provides strong consistency and column types, but standard CRUD (UPDATE in place) overwrites previous state. Without an observation log, reducers, and provenance tracking layered on top, you get last-write-wins semantics without field-level history. Neotoma adds those mechanisms, so an as-of read can reconstruct one entity's state from observations that remain stored and associated with it.
 
 [Neotoma vs database memory](/neotoma-vs-database)
 
 ## I'm already building my own memory system. Why would I use Neotoma? {#i-m-already-building-my-own-memory-system-why-would-i-use-neotoma}
 
-That is the normal starting point. Most developers begin with SQLite, JSON, markdown, or a custom MCP server, then discover they still need versioning, conflict detection, schema evolution, replayable history, and cross-tool consistency. Neotoma ships those guarantees as the state layer so you do not have to keep rebuilding them around every new agent workflow.
+That is the normal starting point. Developers using SQLite, JSON, markdown, or a custom MCP server may need versioning, conflict detection, schema evolution, and cross-tool consistency. Neotoma provides observations, reducers, and provenance for current state; as-of reads are per entity and depend on observations still stored and associated with it.
 
-The point is not that your current setup is wrong. It is that once agents write across sessions and tools, the missing guarantees become infrastructure work. Neotoma gives you the append-only history, reducer model, provenance, and deterministic state reconstruction that homemade memory stacks usually grow toward.
+Once agents write across sessions and tools, reconciling their records becomes infrastructure work. Neotoma gives you reducers, provenance, and deterministic snapshot computation from the observations that remain stored.
 
 [Memory guarantees](/memory-guarantees)
 
 ## What does Neotoma add on top of a database? {#what-does-neotoma-add-on-top-of-a-database}
 
-Neotoma adds an append-only observation log, deterministic reducers, a schema registry with write-time validation, field-level provenance tracking, content-addressed entity identity, and idempotent observation handling. The database stores the data; these architectural patterns deliver the guarantees.
+Neotoma adds stored observations, deterministic reducers, a schema registry with write-time validation, field-level provenance tracking, content-addressed entity identity, and idempotent observation handling. Maintenance may remove observations, so stored history is not permanent.
 
 [Architecture](/architecture)
 
@@ -81,7 +81,7 @@ Think of platform memory as short-term context ("I prefer TypeScript") and Neoto
 
 Neotoma's determinism is a property of the data layer, not the agent layer. The LLM deciding which tool to call and what payload to send is stochastic - two runs may produce different observations. But everything below that boundary is deterministic: the same observations always produce the same entity snapshot, the same merge rules always resolve the same way, and the same inputs always generate the same IDs.
 
-The architecture targets bounded convergence rather than strict replay determinism. Canonicalization collapses syntactically different but semantically equivalent LLM outputs to the same observation hash. Immutability ensures stochastic variance accumulates as history rather than corrupting truth. Reducers arbitrate conflicts deterministically regardless of write order. And entity merge repairs duplicates created by divergent agent runs. The result: the system converges toward a consistent entity graph over time, even when individual agent decisions vary.
+The architecture targets bounded convergence rather than strict replay determinism. Canonicalization collapses syntactically different but semantically equivalent LLM outputs to the same observation hash. Normal writes and corrections add observations without editing stored content, so stochastic variance shows up as additional observations rather than overwriting earlier ones. [Lifecycle operations](../../../subsystems/observation_architecture.md#24-observation-row-lifecycle) can change retained rows. Reducers arbitrate conflicts deterministically regardless of write order. And entity merge repairs duplicates created by divergent agent runs. The result: the system converges toward a consistent entity graph over time, even when individual agent decisions vary.
 
 [Architecture](/architecture)
 
@@ -97,7 +97,7 @@ This is a deliberate design choice: the agent has the context to know what matte
 
 Nothing is silently dropped. You do not need to define a schema before storing. Your agent can store any entity with a descriptive type and whatever fields the data implies; Neotoma infers and evolves schemas automatically. Fields that the active schema does not yet recognize land in a raw_fragments layer so the raw value is preserved alongside the validated snapshot.
 
-Schemas are versioned and additive by default. The first time your agent stores a `workout` or a `lease_payment` or anything else, Neotoma registers a schema from the data and bumps a minor version. Adding fields later triggers another minor version (e.g. 1.0.0 → 1.1.0); breaking changes like removing or retyping a field require a major version bump (1.x → 2.0). Old observations keep their original version and remain readable. As patterns mature, raw_fragments are promoted into the validated schema automatically. See the schemas overview and versioning guides for the mechanics.
+Schemas are versioned and additive by default. The first time your agent stores a `workout` or a `lease_payment` or anything else, Neotoma registers a schema from the data and bumps a minor version. Adding fields later triggers another minor version (e.g. 1.0.0 → 1.1.0); breaking changes like removing or retyping a field require a major version bump (1.x → 2.0). Observations keep their original version while they remain stored. As patterns mature, raw_fragments are promoted into the validated schema automatically. See the schemas overview and versioning guides for the mechanics.
 
 [Schema versioning & evolution](/schemas/versioning)
 
@@ -121,7 +121,7 @@ Priority 1 (day one): conversations, contacts, tasks, decisions - lowest frictio
 
 No. Neotoma is a deterministic state layer — infrastructure for agents that accumulate structured state across sessions and tools. It is not a note-taking app, journaling tool, or conversational thought-partner. If your workflow is one-off brainstorming or freeform note capture, a tool built for that (Obsidian, Notion, Apple Notes) is a better fit.
 
-Neotoma stores structured entities with schema validation, versioned history, and cross-tool consistency. That architecture is overhead for casual note-taking but essential when agents need reproducible, auditable state that compounds over time.
+Neotoma stores structured entities with schema validation, field-level provenance, and cross-tool consistency. That architecture is overhead for casual note-taking but useful when agents need reproducible current state.
 
 [Architecture](/architecture)
 
@@ -149,15 +149,15 @@ Yes. Neotoma is MIT-licensed and fully open source. The npm package, CLI, API se
 
 ## What are Neotoma's memory guarantees? {#what-are-neotoma-s-memory-guarantees}
 
-Neotoma enforces a set of memory guarantees that cover deterministic state evolution, versioned history, replayable timeline, auditable change log, schema constraints, silent mutation prevention, conflicting facts detection, false closure prevention, reproducible state reconstruction, human inspectability, zero-setup onboarding, semantic similarity search, and direct human editability.
+Neotoma documents memory capabilities and their current status, including deterministic state evolution, per-entity as-of reads from retained observations, schema constraints, conflict handling, provenance, semantic similarity search, and direct human editability.
 
 [Memory guarantees](/memory-guarantees)
 
 ## Does the memory degrade or drift over time? {#does-the-memory-degrade-or-drift-over-time}
 
-No. Neotoma uses an append-only observation log with deterministic reducers. Nothing is overwritten or silently dropped. Facts stored six months ago are as retrievable and verifiable as facts stored today — with full version history and provenance intact. The memory compounds; it never decays.
+Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](../../../subsystems/observation_architecture.md#24-observation-row-lifecycle). Neotoma computes snapshots with deterministic reducers. Check current observations and provenance when tracing an older fact.
 
-Platform memory (ChatGPT, Claude) can silently forget or overwrite facts over time. Retrieval systems lose relevance as embeddings age. File-based stores accumulate silent conflicts. Neotoma's architecture prevents all three failure modes: observations are immutable, snapshots are deterministically recomputed, and provenance traces every value to its source regardless of age.
+Platform memory (ChatGPT, Claude) can silently forget or overwrite facts over time. Retrieval systems lose relevance as embeddings age. File-based stores accumulate silent conflicts. Neotoma addresses these differently: normal writes and corrections add observations without editing stored content, snapshots are recomputed deterministically, and provenance traces each currently projected value to its observation and source, when present.
 
 [Memory guarantees](/memory-guarantees)
 
@@ -169,6 +169,6 @@ An entity is the canonical representation of a person, company, task, event, or 
 
 ## What is an observation in Neotoma? {#what-is-an-observation-in-neotoma}
 
-An observation is an immutable, timestamped fact about an entity. Observations are never modified or deleted. Reducers merge all observations about an entity into a single snapshot representing current truth.
+An observation is a timestamped fact. Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](../../../subsystems/observation_architecture.md#24-observation-row-lifecycle). Reducers merge the observations currently stored and associated with an entity into its snapshot.
 
 [Terminology](/terminology)
