@@ -30,19 +30,20 @@ function serverHost(apiUrl: string): string {
 /** Uses only public server metadata and the browser's configured API target. */
 export function ServerIdentity() {
   const serverInfo = useServerInfo();
-  const host = serverHost(serverInfo.data?.apiBase || getApiUrl());
+  const host = serverHost(getApiUrl());
+  const mode = serverInfo.isFetching || serverInfo.isError ? undefined : serverInfo.data?.server_mode;
 
   return (
     <div
       role="status"
-      aria-label={`Server: ${host}, ${instanceLabel(serverInfo.data?.server_mode)}`}
+      aria-label={`Server: ${host}, ${instanceLabel(mode)}`}
       className="flex min-w-0 max-w-48 shrink items-center gap-1 text-xs text-muted-foreground"
     >
       <span className="truncate font-mono" title={host}>
         {host}
       </span>
       <span aria-hidden="true">·</span>
-      <span className="shrink-0 font-medium">{instanceLabel(serverInfo.data?.server_mode)}</span>
+      <span className="shrink-0 font-medium">{instanceLabel(mode)}</span>
     </div>
   );
 }

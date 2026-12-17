@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { isApiUrlConfigured } from "@/api/client";
+import { useSyncExternalStore } from "react";
+import { getApiUrl, isApiUrlConfigured, subscribeApiTarget } from "@/api/client";
 import { healthCheck, getServerInfo, getMe, healthCheckSnapshots } from "@/api/endpoints/infra";
 import { getSession } from "@/api/endpoints/session";
 
@@ -13,11 +14,11 @@ export function useHealthCheck() {
 }
 
 export function useServerInfo() {
+  const apiTarget = useSyncExternalStore(subscribeApiTarget, getApiUrl, () => "");
   return useQuery({
-    queryKey: ["server-info"],
-    queryFn: ({ signal }) => getServerInfo({ signal }),
-    placeholderData: keepPreviousData,
-    enabled: isApiUrlConfigured(),
+    queryKey: ["server-info", apiTarget],
+    queryFn: ({ signal }) => getServerInfo(apiTarget, { signal }),
+    enabled: Boolean(apiTarget.trim()),
   });
 }
 

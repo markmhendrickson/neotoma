@@ -10,6 +10,11 @@ import { SignedOutHome } from "@/pages/home";
 import { Header } from "@/components/layout/header";
 import type { ServerMode } from "@/types/api";
 
+vi.mock("@/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/client")>()),
+  getApiUrl: () => "https://records.example.test",
+}));
+
 let serverMode: ServerMode = "local";
 let sessionSignedIn = false;
 vi.mock("@/hooks/use_infra", () => ({

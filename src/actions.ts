@@ -1156,25 +1156,31 @@ app.get("/.well-known/aauth-resource.json", (_req, res) => {
 // Extended to include version, git_sha, and endpoints map so the Inspector
 // Settings page can surface "This instance" and "Endpoints" info without
 // requiring auth.
-app.get("/server-info", (req, res) => {
-  const httpPortEnv = runtimeEnv().NEOTOMA_HTTP_PORT || runtimeEnv().HTTP_PORT;
-  const httpPort = httpPortEnv ? parseInt(httpPortEnv, 10) : config.httpPort || 3080;
-  const mcpBase =
-    runtimeEnv().NEOTOMA_MCP_PROXY_URL || runtimeEnv().MCP_PROXY_URL || config.apiBase;
-  const base = mcpBase.replace(/\/$/, "");
-  const mcpUrl = base.endsWith("/mcp") ? base : `${base}/mcp`;
-  const mode = resolveLandingMode(req);
-  res.json({
-    httpPort,
-    apiBase: config.apiBase,
-    mcpUrl,
-    neotoma_env: readNeotomaConfigEnvironment(),
-    ...(_resolvedServerMode ? { server_mode: _resolvedServerMode } : {}),
-    version: readPackageVersion(),
-    git_sha: readGitSha(),
-    endpoints: buildEndpointsMap(mode),
-  });
-});
+export function createServerInfoHandler(
+  resolvedMode: () => NeotomaSandboxModeName | null
+): express.RequestHandler {
+  return (req, res) => {
+    const httpPortEnv = runtimeEnv().NEOTOMA_HTTP_PORT || runtimeEnv().HTTP_PORT;
+    const httpPort = httpPortEnv ? parseInt(httpPortEnv, 10) : config.httpPort || 3080;
+    const mcpBase =
+      runtimeEnv().NEOTOMA_MCP_PROXY_URL || runtimeEnv().MCP_PROXY_URL || config.apiBase;
+    const base = mcpBase.replace(/\/$/, "");
+    const mcpUrl = base.endsWith("/mcp") ? base : `${base}/mcp`;
+    const mode = resolveLandingMode(req);
+    const serverMode = resolvedMode();
+    res.json({
+      httpPort,
+      apiBase: config.apiBase,
+      mcpUrl,
+      neotoma_env: readNeotomaConfigEnvironment(),
+      ...(serverMode ? { server_mode: serverMode } : {}),
+      version: readPackageVersion(),
+      git_sha: readGitSha(),
+      endpoints: buildEndpointsMap(mode),
+    });
+  };
+}
+app.get("/server-info", createServerInfoHandler(getResolvedServerMode));
 
 /**
  * Response header on GET /mcp-interaction-instructions naming the composition
