@@ -1543,6 +1543,7 @@ describe("agent grants on entity lifecycle and schema governance entry points", 
         "ops-all"
       );
       expect(res.status).toBe(200);
+      expect(res.body.merge_id).toEqual(expect.any(String));
       expect(await mergedInto(from)).toBe(to);
     });
 
@@ -1563,11 +1564,12 @@ describe("agent grants on entity lifecycle and schema governance entry points", 
     it("MCP merge_entities merges for a grant that names merge", async () => {
       const from = await seedContact("mrg-mcp-ok-a");
       const to = await seedContact("mrg-mcp-ok-b");
-      await tool(
+      const result = await tool(
         "mergeEntities",
         { from_entity_id: from, to_entity_id: to, merge_reason: "capcov" },
         "ops-all"
       );
+      expect(JSON.parse(result.content[0]!.text).merge_id).toEqual(expect.any(String));
       expect(await mergedInto(from)).toBe(to);
     });
   });

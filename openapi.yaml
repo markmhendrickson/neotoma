@@ -5551,6 +5551,9 @@ paths:
               schema:
                 type: object
                 properties:
+                  merge_id:
+                    type: string
+                    description: Identifier of the merge audit record used to reverse this merge.
                   observations_moved:
                     type: integer
                   relationships_repointed:

@@ -27,6 +27,11 @@ import crypto from "crypto";
 import { getDb } from "../repositories/db/connection.js";
 import { db } from "../db.js";
 import { emitEntityLifecycle, emitEntitySnapshotChange } from "../events/substrate_store_emit.js";
+import type { DbConnection } from "../repositories/db/driver.js";
+import {
+  recomputeEntitySnapshot,
+  recomputeRelationshipSnapshot,
+} from "../repositories/sqlite/local_db_adapter.js";
 
 export interface MergeEntitiesParams {
   fromEntityId: string;
@@ -37,9 +42,102 @@ export interface MergeEntitiesParams {
 }
 
 export interface MergeResult {
+  merge_id: string;
   observations_moved: number;
   relationships_repointed: number;
   merged_at: string;
+}
+
+type StoredRow = Record<string, string | number | null>;
+
+interface MergeInverse {
+  observation_ids: string[];
+  relationship_rows: StoredRow[];
+  repointed_ids: string[];
+  deleted_ids: string[];
+  entity_snapshots: StoredRow[];
+  relationship_snapshots: StoredRow[];
+}
+
+const inverseTables = new Set([
+  "relationship_observations",
+  "entity_snapshots",
+  "relationship_snapshots",
+]);
+
+async function restoreRow(tx: DbConnection, table: string, row: StoredRow): Promise<void> {
+  if (!inverseTables.has(table)) throw new Error("Invalid inverse table");
+  const columns = Object.keys(row).sort();
+  if (columns.length === 0 || columns.some((column) => !/^[a-z_]+$/.test(column))) {
+    throw new MergeNotReversibleError("Merge inverse row is malformed");
+  }
+  try {
+    await tx
+      .prepare(
+        `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
+      )
+      .run(...columns.map((column) => row[column]));
+  } catch {
+    throw new MergeNotReversibleError("Merge inverse row conflicts with current state");
+  }
+}
+
+function parseInverse(
+  value: string | null,
+  userId: string,
+  fromEntityId: string,
+  observationsRewritten: number
+): MergeInverse {
+  if (!value) throw new MergeNotReversibleError("Merge has no recorded inverse");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new MergeNotReversibleError("Merge inverse is malformed");
+  }
+  const inverse = parsed as Partial<MergeInverse> | null;
+  if (
+    !inverse ||
+    !Array.isArray(inverse.observation_ids) ||
+    !Array.isArray(inverse.relationship_rows) ||
+    !Array.isArray(inverse.repointed_ids) ||
+    !Array.isArray(inverse.deleted_ids) ||
+    !Array.isArray(inverse.entity_snapshots) ||
+    !Array.isArray(inverse.relationship_snapshots) ||
+    inverse.observation_ids.length !== observationsRewritten ||
+    !inverse.observation_ids.every((id) => typeof id === "string") ||
+    !inverse.repointed_ids.every((id) => typeof id === "string") ||
+    !inverse.deleted_ids.every((id) => typeof id === "string") ||
+    ![
+      ...inverse.relationship_rows,
+      ...inverse.entity_snapshots,
+      ...inverse.relationship_snapshots,
+    ].every(
+      (row) =>
+        row &&
+        typeof row === "object" &&
+        row.user_id === userId &&
+        Object.keys(row).every((column) => /^[a-z_]+$/.test(column))
+    ) ||
+    !inverse.relationship_rows.every(
+      (row) =>
+        typeof row.id === "string" &&
+        (row.source_entity_id === fromEntityId || row.target_entity_id === fromEntityId)
+    ) ||
+    new Set(inverse.observation_ids).size !== inverse.observation_ids.length ||
+    new Set(inverse.relationship_rows.map((row) => row.id)).size !==
+      inverse.relationship_rows.length ||
+    new Set([...inverse.repointed_ids, ...inverse.deleted_ids]).size !==
+      inverse.relationship_rows.length ||
+    !inverse.relationship_rows.every(
+      (row) =>
+        inverse.repointed_ids!.includes(row.id as string) ||
+        inverse.deleted_ids!.includes(row.id as string)
+    )
+  ) {
+    throw new MergeNotReversibleError("Merge inverse is malformed");
+  }
+  return inverse as MergeInverse;
 }
 
 export async function mergeEntities(params: MergeEntitiesParams): Promise<MergeResult> {
@@ -87,9 +185,23 @@ export async function mergeEntities(params: MergeEntitiesParams): Promise<MergeR
 
   const sqliteDb = await getDb();
   const merged_at = new Date().toISOString();
+  const merge_id = crypto.randomUUID();
 
   const result = await sqliteDb.transaction(
     async (tx): Promise<{ observations_moved: number; relationships_repointed: number }> => {
+      // Capture the complete preimage in the same transaction as the rewrite.
+      const observationRows = (await tx
+        .prepare("SELECT id FROM observations WHERE entity_id = ? AND user_id = ? ORDER BY id")
+        .all(fromEntityId, userId)) as Array<{ id: string }>;
+      const entitySnapshots = (await tx
+        .prepare("SELECT * FROM entity_snapshots WHERE entity_id = ? AND user_id = ?")
+        .all(fromEntityId, userId)) as StoredRow[];
+      const relationshipSnapshots = (await tx
+        .prepare(
+          `SELECT * FROM relationship_snapshots WHERE user_id = ?
+         AND (source_entity_id = ? OR target_entity_id = ?) ORDER BY relationship_key`
+        )
+        .all(userId, fromEntityId, fromEntityId)) as StoredRow[];
       // 1. Rewrite observation entity_id (observations table)
       const obsResult = await tx
         .prepare(
@@ -99,6 +211,9 @@ export async function mergeEntities(params: MergeEntitiesParams): Promise<MergeR
         )
         .run(toEntityId, fromEntityId, userId);
       const observations_moved = obsResult.changes ?? 0;
+      if (observations_moved !== observationRows.length) {
+        throw new Error("Merge observation rewrite did not match captured inverse");
+      }
 
       // 2. Fetch relationship_observations rows that reference fromEntityId
       type RelRow = {
@@ -108,14 +223,14 @@ export async function mergeEntities(params: MergeEntitiesParams): Promise<MergeR
         source_entity_id: string;
         target_entity_id: string;
         canonical_hash: string | null;
-      };
+      } & StoredRow;
       const fromRows = (await tx
         .prepare(
-          `SELECT id, relationship_key, relationship_type,
-                  source_entity_id, target_entity_id, canonical_hash
+          `SELECT *
            FROM relationship_observations
            WHERE user_id = ?
-             AND (source_entity_id = ? OR target_entity_id = ?)`
+             AND (source_entity_id = ? OR target_entity_id = ?)
+           ORDER BY id`
         )
         .all(userId, fromEntityId, fromEntityId)) as RelRow[];
 
@@ -168,6 +283,15 @@ export async function mergeEntities(params: MergeEntitiesParams): Promise<MergeR
         survivorKeys.add(dedupKey);
         repointed.push({ id: row.id, newRelationshipKey, newSourceEntityId, newTargetEntityId });
       }
+
+      const inverse: MergeInverse = {
+        observation_ids: observationRows.map((row) => row.id),
+        relationship_rows: fromRows,
+        repointed_ids: repointed.map((row) => row.id),
+        deleted_ids: idsToDelete,
+        entity_snapshots: entitySnapshots,
+        relationship_snapshots: relationshipSnapshots,
+      };
 
       // 4. Delete self-loops and duplicates
       if (idsToDelete.length > 0) {
@@ -222,18 +346,19 @@ export async function mergeEntities(params: MergeEntitiesParams): Promise<MergeR
       await tx
         .prepare(
           `INSERT INTO entity_merges
-             (id, user_id, from_entity_id, to_entity_id, reason, merged_by, observations_rewritten, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+             (id, user_id, from_entity_id, to_entity_id, reason, merged_by, observations_rewritten, created_at, inverse_payload)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
-          crypto.randomUUID(),
+          merge_id,
           userId,
           fromEntityId,
           toEntityId,
           mergeReason ?? null,
           mergedBy,
           observations_moved,
-          merged_at
+          merged_at,
+          JSON.stringify(inverse)
         );
 
       // 9. Delete entity_snapshots for the merged-away entity
@@ -267,7 +392,155 @@ export async function mergeEntities(params: MergeEntitiesParams): Promise<MergeR
     timestamp: merged_at,
   });
 
-  return { ...result, merged_at };
+  return { ...result, merge_id, merged_at };
+}
+
+export class MergeNotReversibleError extends Error {}
+
+/** Restore exactly the rows captured by one merge, refusing legacy or stale records. */
+export async function reverseEntityMerge(params: {
+  mergeId: string;
+  userId: string;
+}): Promise<void> {
+  const { mergeId, userId } = params;
+  const sqliteDb = await getDb();
+  const reversed = await sqliteDb.transaction(async (tx) => {
+    const merge = (await tx
+      .prepare("SELECT * FROM entity_merges WHERE id = ? AND user_id = ?")
+      .get(mergeId, userId)) as
+      | {
+          from_entity_id: string;
+          to_entity_id: string;
+          inverse_payload: string | null;
+          reversed_at: string | null;
+          observations_rewritten: number;
+        }
+      | undefined;
+    if (!merge) throw new MergeNotReversibleError("Merge not found");
+    if (merge.reversed_at) throw new MergeNotReversibleError("Merge already reversed");
+    const inverse = parseInverse(
+      merge.inverse_payload,
+      userId,
+      merge.from_entity_id,
+      merge.observations_rewritten
+    );
+    const source = (await tx
+      .prepare("SELECT merged_to_entity_id, entity_type FROM entities WHERE id = ? AND user_id = ?")
+      .get(merge.from_entity_id, userId)) as
+      | { merged_to_entity_id: string | null; entity_type: string }
+      | undefined;
+    if (!source || source.merged_to_entity_id !== merge.to_entity_id) {
+      throw new MergeNotReversibleError("Merge state has changed");
+    }
+    const laterMerge = await tx
+      .prepare(
+        "SELECT id FROM entity_merges WHERE from_entity_id = ? AND user_id = ? AND reversed_at IS NULL LIMIT 1"
+      )
+      .get(merge.to_entity_id, userId);
+    if (laterMerge) throw new MergeNotReversibleError("Merge target was subsequently merged");
+    const target = (await tx
+      .prepare("SELECT entity_type FROM entities WHERE id = ? AND user_id = ?")
+      .get(merge.to_entity_id, userId)) as { entity_type: string } | undefined;
+    if (!target) throw new MergeNotReversibleError("Merge target is missing");
+
+    for (const id of inverse.observation_ids) {
+      const changed = await tx
+        .prepare(
+          "UPDATE observations SET entity_id = ? WHERE id = ? AND entity_id = ? AND user_id = ?"
+        )
+        .run(merge.from_entity_id, id, merge.to_entity_id, userId);
+      if (changed.changes !== 1) throw new MergeNotReversibleError("Moved observation changed");
+    }
+    const touchedRelationshipKeys = new Set<string>();
+    for (const id of inverse.repointed_ids) {
+      const original = inverse.relationship_rows.find((row) => row.id === id)!;
+      const expectedSource =
+        original.source_entity_id === merge.from_entity_id
+          ? merge.to_entity_id
+          : original.source_entity_id;
+      const expectedTarget =
+        original.target_entity_id === merge.from_entity_id
+          ? merge.to_entity_id
+          : original.target_entity_id;
+      const current = (await tx
+        .prepare("SELECT * FROM relationship_observations WHERE id = ? AND user_id = ?")
+        .get(id, userId)) as StoredRow | undefined;
+      const expected = {
+        ...original,
+        source_entity_id: expectedSource,
+        target_entity_id: expectedTarget,
+        relationship_key: `${original.relationship_type}:${expectedSource}:${expectedTarget}`,
+      };
+      if (
+        !current ||
+        Object.keys(current).length !== Object.keys(expected).length ||
+        Object.entries(expected).some(([column, value]) => current[column] !== value)
+      ) {
+        throw new MergeNotReversibleError("Repointed relationship changed");
+      }
+      touchedRelationshipKeys.add(current.relationship_key as string);
+      const changed = await tx
+        .prepare("DELETE FROM relationship_observations WHERE id = ? AND user_id = ?")
+        .run(id, userId);
+      if (changed.changes !== 1) {
+        throw new MergeNotReversibleError("Repointed relationship changed");
+      }
+    }
+    for (const id of inverse.deleted_ids) {
+      const existing = await tx
+        .prepare("SELECT id FROM relationship_observations WHERE id = ? AND user_id = ?")
+        .get(id, userId);
+      if (existing) throw new MergeNotReversibleError("Deleted relationship id was reused");
+    }
+    for (const row of inverse.relationship_rows) {
+      await restoreRow(tx, "relationship_observations", row);
+      touchedRelationshipKeys.add(row.relationship_key as string);
+    }
+    const restored = await tx
+      .prepare(
+        `UPDATE entities SET merged_to_entity_id = NULL, merged_at = NULL
+       WHERE id = ? AND user_id = ? AND merged_to_entity_id = ?`
+      )
+      .run(merge.from_entity_id, userId, merge.to_entity_id);
+    if (restored.changes !== 1) throw new MergeNotReversibleError("Merge state has changed");
+    // The captured snapshot rows predate any writes made after the merge.
+    // Rebuild every affected projection from its current observations instead.
+    await recomputeEntitySnapshot(sqliteDb, merge.to_entity_id);
+    await recomputeEntitySnapshot(sqliteDb, merge.from_entity_id);
+    for (const key of [...touchedRelationshipKeys].sort()) {
+      await recomputeRelationshipSnapshot(sqliteDb, key);
+    }
+    const reversedAt = new Date().toISOString();
+    const auditChange = await tx
+      .prepare(
+        "UPDATE entity_merges SET reversed_at = ? WHERE id = ? AND user_id = ? AND reversed_at IS NULL"
+      )
+      .run(reversedAt, mergeId, userId);
+    if (auditChange.changes !== 1) {
+      throw new MergeNotReversibleError("Merge reversal was not recorded");
+    }
+    return {
+      sourceId: merge.from_entity_id,
+      targetId: merge.to_entity_id,
+      sourceType: source.entity_type,
+      targetType: target.entity_type,
+      reversedAt,
+    };
+  });
+  emitEntityLifecycle({
+    user_id: userId,
+    entity_id: reversed.sourceId,
+    entity_type: reversed.sourceType,
+    event_type: "entity.restored",
+    timestamp: reversed.reversedAt,
+  });
+  emitEntitySnapshotChange({
+    user_id: userId,
+    entity_id: reversed.targetId,
+    entity_type: reversed.targetType,
+    event_type: "entity.updated",
+    timestamp: reversed.reversedAt,
+  });
 }
 
 export class EntityNotFoundError extends Error {

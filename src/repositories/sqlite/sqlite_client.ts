@@ -198,7 +198,9 @@ const SCHEMA_STATEMENTS = [
     reason TEXT,
     merged_by TEXT,
     observations_rewritten INTEGER,
-    created_at TEXT
+    created_at TEXT,
+    inverse_payload TEXT,
+    reversed_at TEXT
   )`,
   // R5: symmetric audit table for split_entity. Mirrors entity_merges exactly
   // (user_id + idempotency_key unique index) so over-merges can be surgically
@@ -677,6 +679,8 @@ export async function ensureSchema(database: DbDatabase): Promise<void> {
     }
 
     // Add columns if missing (existing DBs created before these columns existed)
+    await addColumnIfMissing(db, "entity_merges", "inverse_payload", "TEXT");
+    await addColumnIfMissing(db, "entity_merges", "reversed_at", "TEXT");
     await addColumnIfMissing(db, "sources", "source_type", "TEXT");
     await addColumnIfMissing(db, "sources", "original_filename", "TEXT");
     await addColumnIfMissing(db, "sources", "mime_type", "TEXT");

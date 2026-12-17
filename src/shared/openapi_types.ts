@@ -6928,6 +6928,8 @@ export interface operations {
         };
         content: {
           "application/json": {
+            /** @description Identifier of the merge audit record used to reverse this merge. */
+            merge_id?: string;
             observations_moved?: number;
             /** @description Number of relationship_observations rows repointed from the merged-away entity to the survivor. Self-loops and duplicates already present on the survivor are deleted and not counted here. */
             relationships_repointed?: number;

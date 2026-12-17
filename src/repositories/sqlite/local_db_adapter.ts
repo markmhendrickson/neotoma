@@ -626,7 +626,7 @@ export async function refreshEntitySearchText(db: DbConnection, entityId: string
  * raw handle this layer has. See that module's header for why the split is
  * structural rather than duplication.
  */
-async function recomputeEntitySnapshot(db: DbDatabase, entityId: string): Promise<void> {
+export async function recomputeEntitySnapshot(db: DbDatabase, entityId: string): Promise<void> {
   const { ObservationReducer } = await import("../../reducers/observation_reducer.js");
   const reducer = new ObservationReducer();
 
@@ -680,7 +680,7 @@ async function recomputeEntitySnapshot(db: DbDatabase, entityId: string): Promis
   await refreshEntitySearchText(db, entityId);
 }
 
-async function recomputeRelationshipSnapshot(
+export async function recomputeRelationshipSnapshot(
   db: DbDatabase,
   relationshipKey: string
 ): Promise<void> {
