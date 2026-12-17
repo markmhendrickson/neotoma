@@ -2743,10 +2743,12 @@ async function offerFirstRunTranscriptPreview(options: {
             `Could not store approved records: ${terminalSafeValue(formatRequestError(error))}`
           );
         }
-        const result = data as {
-          structured?: { entities?: Array<{ entity_id?: string }> };
-          unstructured?: { source_id?: string };
-        } | undefined;
+        const result = data as
+          | {
+              structured?: { entities?: Array<{ entity_id?: string }> };
+              unstructured?: { source_id?: string };
+            }
+          | undefined;
         return {
           entityIds: (result?.structured?.entities ?? [])
             .map((entity) => entity.entity_id)

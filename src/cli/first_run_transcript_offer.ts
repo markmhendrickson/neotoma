@@ -98,7 +98,7 @@ export interface FirstRunOfferOptions {
 
 /** Treat parsed text and file paths as a single terminal line when displayed. */
 export function terminalSafeValue(value: string): string {
-  return value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+  return value.replace(/\p{Cc}/gu, " ");
 }
 
 export function transcriptStoreBody(
