@@ -23,7 +23,7 @@ If the connector cannot reach the server, confirm the URL with its operator and 
 
 ## Local alternative for an existing Neotoma installation
 
-The local stdio path is for people who already manage Neotoma on the same computer. It requires a terminal and a Claude Desktop restart, so it is not part of the in-app path above. After installing and initializing Neotoma using the [agent installation instructions](../../../install.md), run `neotoma setup --tool claude-desktop --install-scope user`. The user scope matters: the default project setup path can target `.cursor/mcp.json` instead of Claude Desktop. Inspect the resulting Desktop configuration and verify a known record after restarting the app.
+The local stdio path is for people who already manage Neotoma on the same computer. It requires a terminal and a Claude Desktop restart, so it is not part of the in-app path above. After installing and initializing Neotoma using the [human installation guide](https://neotoma.io/install/), run `neotoma setup --tool claude-desktop --install-scope user`. The user scope matters: the default project setup path can target `.cursor/mcp.json` instead of Claude Desktop. Inspect the resulting Desktop configuration and verify a known record after restarting the app.
 
 ## Sources
 

@@ -23,7 +23,7 @@ Si falla la conexión, confirma la URL y la disponibilidad pública por HTTPS co
 
 ## Alternativa local
 
-Quien ya administra Neotoma en este ordenador puede seguir la vía stdio local. Requiere una terminal y reiniciar Claude Desktop; no forma parte de los pasos anteriores. Tras instalar e inicializar Neotoma según las [instrucciones de instalación](../../../install.md), ejecuta `neotoma setup --tool claude-desktop --install-scope user`. El ámbito de usuario evita que la configuración predeterminada del proyecto apunte a `.cursor/mcp.json`. Comprueba después la configuración de Desktop y consulta un registro conocido.
+Quien ya administra Neotoma en este ordenador puede seguir la vía stdio local. Requiere una terminal y reiniciar Claude Desktop; no forma parte de los pasos anteriores. Tras instalar e inicializar Neotoma según la [guía de instalación para personas](https://neotoma.io/es/install/), ejecuta `neotoma setup --tool claude-desktop --install-scope user`. El ámbito de usuario evita que la configuración predeterminada del proyecto apunte a `.cursor/mcp.json`. Comprueba después la configuración de Desktop y consulta un registro conocido.
 
 ## Fuentes
 
