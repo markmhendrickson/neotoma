@@ -12,6 +12,54 @@ import { isInspectorDistBuilt } from "../../utils/inspector_e2e.js";
 test.skip(!isInspectorDistBuilt(), "Inspector SPA not built; run npm run build:inspector");
 
 test.describe("Inspector entity detail", () => {
+  test("shows a synthetic follow-up date change at 1280x720", async ({ page, inspectorSpaUrl }, testInfo) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.addInitScript(() => {
+      for (const key of [
+        "neotoma_inspector_auth_token_dev", "neotoma_inspector_auth_token_prod",
+        "neotoma_inspector_api_url_dev", "neotoma_inspector_api_url_prod",
+      ]) localStorage.removeItem(key);
+    });
+
+    await page.route("**/*", async (route) => {
+      const { pathname } = new URL(route.request().url());
+      const response = pathname.endsWith("/entities/ent_follow_up_example")
+        ? { entity_id: "ent_follow_up_example", entity_type: "follow_up",
+            snapshot: { title: "Synthetic follow-up", follow_up_date: "2026-02-19" } }
+        : pathname.endsWith("/entities/ent_follow_up_example/observations")
+          ? { total: 2, limit: 100, offset: 0, observations: [
+              { id: "obs_first", entity_id: "ent_follow_up_example", entity_type: "follow_up",
+                observed_at: "2026-02-01T12:00:00Z", fields: { follow_up_date: "2026-02-12" }, source_id: "src_first" },
+              { id: "obs_second", entity_id: "ent_follow_up_example", entity_type: "follow_up",
+                observed_at: "2026-02-02T12:00:00Z", fields: { follow_up_date: "2026-02-19" }, source_id: "src_second" },
+            ] }
+          : pathname.endsWith("/entities/ent_follow_up_example/relationships")
+            ? { relationships: [], total: 0 }
+            : pathname.endsWith("/schemas/follow_up")
+              ? { entity_type: "follow_up", schema_definition: { fields: {
+                  title: { type: "string" }, follow_up_date: { type: "date" },
+                } }, reducer_config: { merge_policies: { follow_up_date: { strategy: "last_write" } } } }
+              : pathname.endsWith("/timeline")
+                ? { events: [], total: 0, limit: 3, offset: 0 }
+                : pathname.endsWith("/agents/grants")
+                  ? { grants: [], total: 0 }
+                  : pathname.endsWith("/sources/src_second") || pathname.endsWith("/sources/src_first")
+                    ? { id: pathname.split("/").pop(), source_type: "synthetic" }
+                    : null;
+      if (response) await route.fulfill({ json: response });
+      else await route.continue();
+    });
+
+    await page.goto(`${inspectorSpaUrl}entities/ent_follow_up_example`);
+    await expect(page.getByText("What changed", { exact: true })).toBeVisible();
+    await expect(page.getByText("Follow up date", { exact: true })).toBeVisible();
+    await expect(page.getByText("2026-02-19").first()).toBeVisible();
+    await expect(page.getByText("2026-02-12").first()).toBeVisible();
+    const screenshot = testInfo.outputPath("what-changed-follow-up-1280x720.png");
+    await page.screenshot({ path: screenshot });
+    await testInfo.attach("synthetic follow-up date 1280x720", { path: screenshot, contentType: "image/png" });
+  });
+
   test("shows seeded note title and summary from snapshot", async ({
     page,
     bearerToken,
