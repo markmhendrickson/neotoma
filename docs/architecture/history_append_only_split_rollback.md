@@ -2,7 +2,7 @@
 
 This note specifies how entity splits and schema-lag repair rollback can change effective state while retaining every observation row.
 
-Applies to a proposed change after main; the current implementation still updates or deletes observation rows. Related: #2340 and #2329.
+Applies to a proposed change after main. Today normal writes and corrections do not edit stored observation content, but merge, split, maintenance, internal deletion routines and encryption migration can reassign, remove or rewrite stored observations, and the database does not enforce append-only. This note changes only split and repair rollback; it does not add database enforcement. Related: #2340 and #2329.
 
 ## Scope and current write paths
 
@@ -14,22 +14,34 @@ Applies to a proposed change after main; the current implementation still update
 
 Add one append-only, user-scoped attachment-event table keyed by a deterministic event id. Each row names `observation_id`, `user_id`, `operation_id`, `operation_kind`, `attached_entity_id` (nullable), and a committed action order. The observation's original `entity_id` is its initial attachment. A split appends one `move` event per selected observation, attaching it to the target; the source loses that attachment. A repair rollback appends one `detach` event per observation carrying the exact repair `run_id`, with a null target. Do not copy fact fields into the event or edit the original observation. The existing `entity_splits` row remains the operation receipt; a rollback receipt keyed by `run_id` must make retries return the same effective result. Derive event ids from operation kind, operation id, and observation id; enforce uniqueness so retries cannot duplicate effects. Validate target ownership and preserve source, interpretation, and original observation provenance.
 
-Resolve the latest committed attachment event for each observation at the requested action cutoff, falling back to its original `entity_id` when no event exists. Order events by committed action order and a stable event-id tie break, never by wall-clock time alone. Reject an incomplete or conflicting operation rather than reducing a partial set. Commit events and receipt atomically; recompute both split snapshots or the affected rollback snapshots after commit, and make a failed recompute retryable from the receipt. Existing rows already moved or deleted before migration cannot yield their former membership from current data alone: backfill only known current attachment, retain legacy audit evidence, and do not claim reconstructed earlier membership.
+Resolve the latest committed attachment event for each observation, falling back to its original `entity_id` when no event exists. Resolution always uses the current event log; no read input selects an earlier attachment state (see As-of semantics). Order events by committed action order and a stable event-id tie break, never by wall-clock time alone. Reject an incomplete or conflicting operation rather than reducing a partial set. Commit events and receipt atomically; recompute both split snapshots or the affected rollback snapshots after commit, and make a failed recompute retryable from the receipt. Existing rows already moved or deleted before migration cannot yield their former membership from current data alone: backfill only known current attachment, retain legacy audit evidence, and do not claim reconstructed earlier membership.
 
 ## Read changes
 
 - Extend `src/services/attachment_resolution.ts:resolveAttachedObservations` and `resolveOwnedObservations` (#2340) with event resolution for split difference, target union, and rollback exclusion. Keep merge alias resolution and its cycle/depth checks. Snapshot recomputation in `src/services/snapshot_computation.ts:recomputeSnapshot` already uses this seam.
 - Apply identical attachment rules in `src/services/attachment_resolution_sqlite.ts` and the raw-handle snapshot reads in `src/repositories/sqlite/local_db_adapter.ts:recomputeEntitySnapshot` and `src/cli/index.ts:recomputeMergedDbSnapshots`.
-- Audit direct observation readers, including `src/actions.ts` `/list_observations`, `/observations`, and as-of retrieval, plus `src/services/observation_storage.ts:hasObservationsForEntity`. Decide explicitly whether each returns physical history or effective membership; entity-scoped current and as-of reads must resolve attachment at the matching cutoff. Paginate **after** resolving membership so counts and pages agree. Preserve tenant filters and observation-id provenance in responses.
+- Audit direct observation readers, including `src/actions.ts` `/list_observations`, `/observations`, and as-of retrieval, plus `src/services/observation_storage.ts:hasObservationsForEntity`. Decide explicitly whether each returns physical history or effective membership; entity-scoped current and as-of reads must resolve current attachment, then apply their existing timestamp filters. Paginate **after** resolving membership so counts and pages agree. Preserve tenant filters and observation-id provenance in responses.
+
+## As-of semantics
+
+Keep the current meaning of `at` and `at_ingested`. They filter observations on `observed_at` and `created_at` over the observations **currently** associated with the entity, as `openapi.yaml` and `src/tool_definitions.ts` already document. After this change, "currently associated" means current effective membership from the event log. Attachment events are not filtered by `at` or `at_ingested`.
+
+Consequences:
+
+- An as-of read for a time before a split does not show the pre-split membership. Moved observations appear under the target at every cutoff that admits their timestamps, and no longer appear under the source.
+- An as-of read for a time before a repair rollback does not show the detached repair observations.
+- Pre-action membership is visible only through physical history (the retained observation rows plus the attachment events), not through entity-scoped as-of reads.
+
+An action cutoff, a read input that selects attachment state at an earlier committed action, is out of scope. Adding one needs a new declared input with REST, MCP and CLI parity (`openapi.yaml`, `src/tool_definitions.ts`, `src/shared/contract_mappings.ts`, `src/cli/index.ts`, `docs/developer/cli_reference.md`) and its own design note.
 
 ## Required effect test
 
-In an integration test, save full `observations` rows before a two-observation split and before rolling back one repair run. Run each operation, then compare the saved rows by id byte-for-byte with the same physical rows afterward; assert the repair row still exists. Separately assert source/target snapshots, entity-scoped lists, and as-of reads show the pre-action membership before the cutoff and the new membership after it. Retry each operation and assert no extra event rows; inject a receipt/event write failure and assert neither effective membership nor original rows change. Exercise both service and exposed REST/MCP split shapes, and the CLI rollback command.
+In an integration test, save full `observations` rows before a two-observation split and before rolling back one repair run. Run each operation, then compare the saved rows by id byte-for-byte with the same physical rows afterward; assert the repair row still exists. Separately assert source/target snapshots, entity-scoped lists, and `at`/`at_ingested` reads show the post-action membership: after the split, an `at` cutoff earlier than the split still returns the moved observations under the target and not under the source; after the rollback, an `at` cutoff earlier than the rollback excludes the detached repair observations. Assert pre-action membership only through the physical history read and the attachment events. Retry each operation and assert no extra event rows; inject a receipt/event write failure and assert neither effective membership nor original rows change. Exercise both service and exposed REST/MCP split shapes, and the CLI rollback command.
 
 ## Build order
 
 1. **Under 30 minutes:** Add the attachment-event schema, deterministic ids, receipt boundary, and migration/backfill tests; leave existing writers unchanged.
-2. **Under 30 minutes:** Implement event-aware resolution in both service and raw SQLite seams, with cutoff, tenancy, malformed-event, and pagination tests. Switch snapshot and entity-scoped readers; keep physical-history reads explicit.
+2. **Under 30 minutes:** Implement event-aware resolution in both service and raw SQLite seams, with as-of (current-association), tenancy, malformed-event, and pagination tests. Switch snapshot and entity-scoped readers; keep physical-history reads explicit.
 3. **Under 30 minutes:** Change `splitEntity` to append events and receipt atomically, remove its observation update, then add unchanged-row and effective-result tests on service, REST, and MCP.
 4. **Under 30 minutes:** Change `rollbackRun` to append detach events and a retryable receipt, remove deletion, then test unchanged rows, CLI effect, partial-write failure, and replay.
 5. **Under 30 minutes:** Move merge's `rewriteObservationEntityId` path onto the same attachment mechanism, reconcile historical/read documentation and generated contracts, and run the targeted regression and validation checks before the PR.
