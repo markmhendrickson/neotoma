@@ -79,7 +79,7 @@ function earlierValue(
     !winnerTime ||
     fieldDefinition?.converters ||
     (ordered.length > 2 && ordered.some((observation) => observation.source_priority === undefined)) ||
-    ordered.some((observation, index) => index > 0 && observation.observed_at === ordered[index - 1].observed_at)
+    ordered.some((observation, index) => index > 0 && observation.observed_at === ordered[index - 1]?.observed_at)
   ) return { found: false };
   const earlier = ordered.filter((observation) => (observation.observed_at ?? "") < winnerTime);
   if (!earlier.length) return { found: false };
