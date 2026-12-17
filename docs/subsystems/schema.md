@@ -791,7 +791,7 @@ Unknown fields and validation warnings are stored in the `raw_fragments` table. 
 - `raw_fragments`: Unknown fields, warnings, quality indicators (preservation layer)
 
 **Purpose:**
-- Preserve all extracted data (zero data loss)
+- Retain unknown extracted fields in `raw_fragments` while their records remain stored
 - Maintain schema compliance in `fields` for deterministic queries
 - Provide extraction quality metrics for debugging and schema evolution
 - Enable future automatic schema expansion based on patterns in `unknown_fields`

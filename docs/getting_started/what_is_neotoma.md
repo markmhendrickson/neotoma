@@ -11,7 +11,7 @@ tags: [overview, orientation, getting-started]
 
 # What Neotoma Is
 
-Neotoma is a memory layer for your AI agents. You run it on your own machine. Your agents store facts in it once, and read them back across every tool and session. You own the data and can inspect every change.
+Neotoma is a memory layer for your AI agents. You run it on your own machine. Your agents store facts and read the current state across connected tools and sessions. You own the local data and can inspect observations that remain stored.
 
 ## The problem it solves
 
@@ -25,7 +25,7 @@ Neotoma is a state layer. It records each fact as an observation whose stored co
 
 - **Deterministic.** The same observations always produce the same snapshot. IDs are derived by hashing the inputs, so results are reproducible.
 - **Corrected by addition, and traceable.** Stored raw text, schema type, and extracted fields are not edited. Corrections add observations; merge and split may reassign observations, and maintenance may remove them. Each current field in a snapshot names the observation that set it, and that observation names its source when it has one.
-- **Yours.** Everything lives in a local SQLite file and local file storage under a directory you control. Nothing is used for training, and you can export it all.
+- **Yours.** In single-user mode, data lives in local SQLite and file storage under a directory you control. Nothing is used for training. Snapshot export carries current entity state and provenance references, not observation history.
 
 ## What it stores
 
@@ -36,7 +36,7 @@ Any typed record: contacts, tasks, transactions, contracts, decisions, events, a
 You reach the same memory four ways, all backed by one contract:
 
 - **Your AI agents** call it through the MCP protocol (the main path).
-- **The Inspector** is a bundled web app for browsing and managing everything. See [Using the Inspector](using_the_inspector.md).
+- **The Inspector** is a bundled web app for browsing current records and retained observations. See [Using the Inspector](using_the_inspector.md).
 - **The CLI** (`neotoma`) is for setup, scripting, and direct access.
 - **The REST API** is for building your own applications on top.
 

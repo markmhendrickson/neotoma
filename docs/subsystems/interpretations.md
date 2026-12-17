@@ -33,10 +33,10 @@ Source → Interpretation → Observations → Entity Snapshots
 
 It exists as a first-class record (rather than a hidden run log) so the system can:
 
-1. **Audit how data was extracted.** Every observation links to the interpretation that produced it; every interpretation logs its model, prompt, and schema version.
+1. **Audit how data was extracted.** Observations produced by an interpretation link to it; corrections and structured writes may have no interpretation. An interpretation records its model, prompt, and schema version when those are available.
 2. **Reinterpret without rewriting history.** A new interpretation creates new observations alongside the old; nothing about the prior extraction is mutated.
 3. **Track extraction quality over time.** `confidence`, `unknown_field_count`, and `extraction_completeness` make it possible to compare runs on the same source.
-4. **Bound non-determinism explicitly.** Neotoma does not promise that two runs of the same model on the same bytes produce identical outputs — it promises that whichever output happened is durably recorded with the config that produced it.
+4. **Bound non-determinism explicitly.** Neotoma does not promise that two runs of the same model on the same bytes produce identical outputs. While retained, the output links to the config that produced it.
 
 Structured ingestion (**`store`** with an `entities` array) does not require an interpretation by default: the source is already structured, observations are written directly, and the `observations.interpretation_id` is `NULL`. Interpretations are produced only by explicit AI/parser/agent-authored extraction passes. Agents can opt in by supplying `interpretation` on **`store`**, or by calling `create_interpretation` for a post-hoc extraction against an existing source.
 
@@ -128,7 +128,7 @@ The same config can produce different outputs across runs because:
 - Network conditions and tokenisation can shift sampling at temperature `> 0`.
 - Tools/agents the extractor calls may themselves be non-deterministic.
 
-What Neotoma guarantees is that whichever output happened is permanently linked to the config that produced it, so audits can answer "why was this field set this way?" — not "give me the same result again."
+While the observation and interpretation remain stored, their link to the interpretation config helps answer "why was this field set this way?" It does not guarantee that rerunning the config gives the same result.
 
 For the broader determinism doctrine see [`docs/subsystems/sources.md §4`](./sources.md) and [`docs/architecture/determinism.md`](../architecture/determinism.md).
 

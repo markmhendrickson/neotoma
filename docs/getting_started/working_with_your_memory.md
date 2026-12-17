@@ -1,6 +1,6 @@
 ---
 title: Working with Your Memory
-summary: How facts get stored, how to correct and reconcile them, how to search, and how to export everything.
+summary: How facts get stored, how to correct and reconcile them, how to search, and how to export current state.
 category: getting_started
 audience: user
 visibility: public
@@ -11,7 +11,7 @@ tags: [store, correct, merge, search, export, usage]
 
 # Working with Your Memory
 
-This page explains the everyday loop: agents write facts, you inspect and correct them, you search, and you can export everything. It links to the deeper subsystem docs where you want the full detail.
+This page explains the everyday loop: agents write facts, you inspect and correct them, you search, and you can export current state. It links to the deeper subsystem docs where you want the full detail.
 
 ## What gets stored, and when
 
@@ -27,9 +27,9 @@ You never edit a stored value in place. A correction is a new correction observa
 
 ## Reconciling entities
 
-When two records turn out to be the same thing, **merge** them: observations and relationships move onto one entity, with an audit record. When one record should become two, **split** it by a rule (for example, by source or date). Both operations are transactional and reversible to inspect. The Inspector surfaces likely duplicates. See [entity merge](../subsystems/entity_merge.md).
+When two records turn out to be the same thing, **merge** them: observations and relationships move onto one entity, with an audit record. When one record should become two, **split** it by a rule (for example, by source or date). Split reassigns matching observations and records an audit entry. The Inspector surfaces likely duplicates. See [entity merge](../subsystems/entity_merge.md).
 
-To remove something, **soft-delete** it (reversible, audited) or run a GDPR-style deletion for stronger removal. See [deletion](../subsystems/deletion.md).
+To remove something through the public lifecycle tools, **soft-delete** it and restore it if needed. No supported public path completes hard erasure. See [deletion](../subsystems/deletion.md).
 
 ## Searching and retrieving
 
@@ -37,17 +37,17 @@ You can find entities by identifier (name, email, and similar), resolve identity
 
 ## Relationships and timeline
 
-Connect entities with typed relationships (for example `PART_OF`, `DEPENDS_ON`, `REFERS_TO`). Date fields automatically emit timeline events, giving you a replayable history across types. See [relationships](../subsystems/relationships.md) and [timeline events](../subsystems/timeline_events.md).
+Connect entities with typed relationships (for example `PART_OF`, `DEPENDS_ON`, `REFERS_TO`). Date fields can emit timeline events. History queries depend on observations that remain stored and associated with each entity. See [relationships](../subsystems/relationships.md) and [timeline events](../subsystems/timeline_events.md).
 
 ## Exporting and owning your data
 
 Your data is portable. You can produce:
 
 - A bounded `MEMORY.md` summary suitable for handing to an agent.
-- A JSON snapshot export with full provenance and attribution metadata.
-- A complete canonical Markdown mirror of every entity, relationship, source, and timeline day, which is deterministic and git-trackable.
+- A JSON snapshot export of current entity state with per-field observation IDs and attribution summaries; it does not include observation rows.
+- A canonical Markdown mirror of current entities, relationships, sources, and timeline days, which can be tracked in git when enabled.
 
-See the [canonical Markdown mirror](../subsystems/markdown_mirror.md). Combined with local storage, this means you can leave at any time with everything.
+See the [canonical Markdown mirror](../subsystems/markdown_mirror.md). These outputs do not include observation rows or a full observation history.
 
 ## Privacy and trust
 

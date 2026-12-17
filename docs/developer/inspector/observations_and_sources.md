@@ -1,6 +1,6 @@
 ---
 title: Inspector — Observations and Sources
-summary: View every observation against an entity and trace it back to the originating source record.
+summary: View retained observations against an entity and inspect their available provenance.
 category: development
 subcategory: ui
 order: 30
@@ -28,7 +28,7 @@ see which stored observation set each current field on an entity.
 - **Observation log.** Filterable by entity, source, observed-at range. Each
   row shows the entity, field path, observed value, and source.
 - **Source detail.** Per-source view including the raw payload (if surfaced
-  by the source's parser), every observation it produced, and provenance
+  by the source's parser), observations that remain stored, and provenance
   metadata (parser, config hash, timestamp).
 - **Reinterpretation history.** When a single source has produced multiple
   observation generations, the screen surfaces the chain so you can see how
@@ -37,8 +37,8 @@ see which stored observation set each current field on an entity.
 ## Why this matters
 
 Per `docs/foundation/observation_architecture.md` and
-`docs/architecture/idempotence_pattern.md`, every entity field traces back
-through one or more observations to one or more sources. This screen is the
+`docs/architecture/idempotence_pattern.md`, each current entity field names
+the observation that set it; an observation may have no source. This screen is the
 view a human uses to verify that the State Layer's truth claims are sound.
 
 ## Related

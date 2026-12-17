@@ -43,7 +43,7 @@ Markdown files are maximally portable and human-editable, but they conflate obse
 
 ## How does Neotoma compare to tools that offer Git-like version control for agent memory? {#how-does-neotoma-compare-to-tools-that-offer-git-like-version-control-for-agent-memory}
 
-Those products usually version a shared context tree, rules pack, or prompt bundle so teams can sync what coding agents read. Neotoma is a structured state layer: observations whose stored content is not edited, schema-bound entities, reducers, and field-level provenance, with replay and diff on entity state across MCP-connected tools—not Git operations on a single vendor context package.
+Those products usually version a shared context tree, rules pack, or prompt bundle so teams can sync what coding agents read. Neotoma stores structured observations, schema-bound entities, and field-level provenance. An as-of read can reconstruct one entity's state from observations still stored and associated with it.
 
 Git-style workflows address collaboration and drift for agent-facing files. Neotoma answers a different core question: what had been recorded by time T, from which source, and how did state change? The two can complement (synced context plus Neotoma as system of record) or substitute when you need cross-tool structured memory beyond one codebase context.
 
@@ -51,21 +51,21 @@ Git-style workflows address collaboration and drift for agent-facing files. Neot
 
 ## Why can't I just use SQLite or Postgres for agent memory? {#why-can-t-i-just-use-sqlite-or-postgres-for-agent-memory}
 
-A relational database provides strong consistency and column types, but standard CRUD (UPDATE in place) overwrites previous state. Without an observation log, reducers, and provenance tracking layered on top, you get last-write-wins semantics with no audit trail, no conflict detection, and no ability to reconstruct historical entity state. Neotoma uses a database as its storage backend but adds the architecture that delivers memory guarantees.
+A relational database provides strong consistency and column types, but standard CRUD (UPDATE in place) overwrites previous state. Without an observation log, reducers, and provenance tracking layered on top, you get last-write-wins semantics without field-level history. Neotoma adds those mechanisms, so an as-of read can reconstruct one entity's state from observations that remain stored and associated with it.
 
 [Neotoma vs database memory](/neotoma-vs-database)
 
 ## I'm already building my own memory system. Why would I use Neotoma? {#i-m-already-building-my-own-memory-system-why-would-i-use-neotoma}
 
-That is the normal starting point. Most developers begin with SQLite, JSON, markdown, or a custom MCP server, then discover they still need versioning, conflict detection, schema evolution, replayable history, and cross-tool consistency. Neotoma ships those guarantees as the state layer so you do not have to keep rebuilding them around every new agent workflow.
+That is the normal starting point. Developers using SQLite, JSON, markdown, or a custom MCP server may need versioning, conflict detection, schema evolution, and cross-tool consistency. Neotoma provides observations, reducers, and provenance for current state; as-of reads are per entity and depend on observations still stored and associated with it.
 
-The point is not that your current setup is wrong. It is that once agents write across sessions and tools, the missing guarantees become infrastructure work. Neotoma gives you the observation history, reducer model, provenance, and deterministic snapshot computation that homemade memory stacks usually grow toward.
+Once agents write across sessions and tools, reconciling their records becomes infrastructure work. Neotoma gives you reducers, provenance, and deterministic snapshot computation from the observations that remain stored.
 
 [Memory guarantees](/memory-guarantees)
 
 ## What does Neotoma add on top of a database? {#what-does-neotoma-add-on-top-of-a-database}
 
-Neotoma adds an observation history, deterministic reducers, a schema registry with write-time validation, field-level provenance tracking, content-addressed entity identity, and idempotent observation handling. The database stores the data; these architectural patterns deliver the guarantees.
+Neotoma adds stored observations, deterministic reducers, a schema registry with write-time validation, field-level provenance tracking, content-addressed entity identity, and idempotent observation handling. Maintenance may remove observations, so stored history is not permanent.
 
 [Architecture](/architecture)
 
@@ -97,7 +97,7 @@ This is a deliberate design choice: the agent has the context to know what matte
 
 Nothing is silently dropped. You do not need to define a schema before storing. Your agent can store any entity with a descriptive type and whatever fields the data implies; Neotoma infers and evolves schemas automatically. Fields that the active schema does not yet recognize land in a raw_fragments layer so the raw value is preserved alongside the validated snapshot.
 
-Schemas are versioned and additive by default. The first time your agent stores a `workout` or a `lease_payment` or anything else, Neotoma registers a schema from the data and bumps a minor version. Adding fields later triggers another minor version (e.g. 1.0.0 → 1.1.0); breaking changes like removing or retyping a field require a major version bump (1.x → 2.0). Old observations keep their original version and remain readable. As patterns mature, raw_fragments are promoted into the validated schema automatically. See the schemas overview and versioning guides for the mechanics.
+Schemas are versioned and additive by default. The first time your agent stores a `workout` or a `lease_payment` or anything else, Neotoma registers a schema from the data and bumps a minor version. Adding fields later triggers another minor version (e.g. 1.0.0 → 1.1.0); breaking changes like removing or retyping a field require a major version bump (1.x → 2.0). Observations keep their original version while they remain stored. As patterns mature, raw_fragments are promoted into the validated schema automatically. See the schemas overview and versioning guides for the mechanics.
 
 [Schema versioning & evolution](/schemas/versioning)
 
@@ -121,7 +121,7 @@ Priority 1 (day one): conversations, contacts, tasks, decisions - lowest frictio
 
 No. Neotoma is a deterministic state layer — infrastructure for agents that accumulate structured state across sessions and tools. It is not a note-taking app, journaling tool, or conversational thought-partner. If your workflow is one-off brainstorming or freeform note capture, a tool built for that (Obsidian, Notion, Apple Notes) is a better fit.
 
-Neotoma stores structured entities with schema validation, versioned history, and cross-tool consistency. That architecture is overhead for casual note-taking but essential when agents need reproducible, auditable state that compounds over time.
+Neotoma stores structured entities with schema validation, field-level provenance, and cross-tool consistency. That architecture is overhead for casual note-taking but useful when agents need reproducible current state.
 
 [Architecture](/architecture)
 
@@ -149,7 +149,7 @@ Yes. Neotoma is MIT-licensed and fully open source. The npm package, CLI, API se
 
 ## What are Neotoma's memory guarantees? {#what-are-neotoma-s-memory-guarantees}
 
-Neotoma documents a set of memory guarantees, each with its current status, covering deterministic state evolution, versioned history, replayable timeline, auditable change log, schema constraints, silent mutation prevention, conflicting facts detection, false closure prevention, reproducible state reconstruction, human inspectability, zero-setup onboarding, semantic similarity search, and direct human editability.
+Neotoma documents memory capabilities and their current status, including deterministic state evolution, per-entity as-of reads from retained observations, schema constraints, conflict handling, provenance, semantic similarity search, and direct human editability.
 
 [Memory guarantees](/memory-guarantees)
 
