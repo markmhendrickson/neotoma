@@ -46,10 +46,68 @@ describe("WhatChanged", () => {
       snapshot: { follow_up_date: "2026-06-20" }, provenance: { follow_up_date: "obs_later" }, observations,
       mergePolicies: { follow_up_date: { strategy: "merge_array_by_key", key_field: "id" } },
     })));
-    expect(html).not.toContain(">Earlier</span>");
-    expect(html).toContain("Earlier value cannot be verified from this record");
-    expect(html).toContain("2026-06-20");
+    expect(html).not.toContain("What changed");
+    expect(html).not.toContain("Earlier value cannot be verified from this record");
+  });
+  it("renders no card for a field written only once", () => {
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(WhatChanged, {
+      snapshot: { follow_up_date: "2026-06-15" }, provenance: { follow_up_date: "obs_first" },
+      observations: [observations[1]],
+    })));
+    expect(html).toBe("");
+  });
+
+  it("renders no card when repeated writes leave the effective value unchanged", () => {
+    const history = [observations[0], { ...observations[1], fields: { follow_up_date: "2026-06-20" } }];
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(WhatChanged, {
+      snapshot: { follow_up_date: "2026-06-20" }, provenance: { follow_up_date: "obs_later" }, observations: history,
+    })));
+    expect(html).toBe("");
+  });
+
+  it("attributes A-B-B to the first B write", () => {
+    const history: Observation[] = [
+      { ...observations[0], id: "obs_repeat", observed_at: "2026-06-13T10:00:00Z", source_id: "src_repeat", source: "Repeated email" },
+      observations[0], observations[1],
+    ];
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(WhatChanged, {
+      snapshot: { follow_up_date: "2026-06-20" }, provenance: { follow_up_date: "obs_repeat" }, observations: history,
+    })));
+    expect(html).toContain("2026-06-15");
     expect(html).toContain('href="/sources/src_email"');
+    expect(html).not.toContain('href="/sources/src_repeat"');
+    expect(html).not.toContain("2026-06-13");
+  });
+
+  it.each(["highest_priority", "most_specific"])("keeps %s attribution on the first effective B", (strategy) => {
+    const history: Observation[] = [
+      { ...observations[0], id: "obs_repeat", observed_at: "2026-06-13T10:00:00Z", source_id: "src_repeat", fields: { status: "B" }, source_priority: 2, specificity_score: 2 },
+      { ...observations[0], id: "obs_b", fields: { status: "B" }, source_priority: 2, specificity_score: 2 },
+      { ...observations[1], id: "obs_a", fields: { status: "A" }, source_priority: 1, specificity_score: 1 },
+    ];
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(WhatChanged, {
+      snapshot: { status: "B" }, provenance: { status: "obs_repeat" }, observations: history,
+      mergePolicies: { status: { strategy } },
+    })));
+    expect(html).toContain(">A<");
+    expect(html).toContain('href="/sources/src_email"');
+    expect(html).not.toContain('href="/sources/src_repeat"');
+  });
+
+  it("keeps array attribution on the last effective array transition", () => {
+    const history: Observation[] = [
+      { ...observations[0], id: "obs_repeat", observed_at: "2026-06-13T10:00:00Z", source_id: "src_repeat", fields: { tags: ["b"] }, source_priority: 0 },
+      { ...observations[0], id: "obs_b", fields: { tags: ["b"] }, source_priority: 0 },
+      { ...observations[1], id: "obs_a", fields: { tags: ["a"] }, source_priority: 0 },
+    ];
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(WhatChanged, {
+      snapshot: { tags: ["b", "a"] }, provenance: { tags: "obs_repeat,obs_b,obs_a" }, observations: history,
+      mergePolicies: { tags: { strategy: "merge_array" } },
+    })));
+    expect(html).toContain("What changed");
+    expect(html).toContain('href="/sources/src_email"');
+    expect(html).not.toContain('href="/sources/src_repeat"');
+    expect(html).not.toContain("2026-06-13");
   });
   it("puts the current date, earlier date, and changing source together for presentation", () => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, null,
