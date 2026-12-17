@@ -2702,9 +2702,8 @@ async function offerFirstRunTranscriptPreview(options: {
   succeeded: boolean;
   outputMode: OutputMode;
 }): Promise<void> {
-  const { runFirstRunTranscriptOffer, shouldOfferTranscriptPreview } = await import(
-    "./first_run_transcript_offer.js"
-  );
+  const { runFirstRunTranscriptOffer, shouldOfferTranscriptPreview } =
+    await import("./first_run_transcript_offer.js");
   if (
     !shouldOfferTranscriptPreview({
       stdinTty: Boolean(process.stdin.isTTY),
@@ -2735,7 +2734,8 @@ async function offerFirstRunTranscriptPreview(options: {
         const { data, error } = await api.POST("/store", {
           body: { entities, idempotency_key: idempotencyKey, observation_source: "import" } as any,
         });
-        if (error) throw new Error(`Could not store approved records: ${formatRequestError(error)}`);
+        if (error)
+          throw new Error(`Could not store approved records: ${formatRequestError(error)}`);
         const stored = (data as { entities?: Array<{ entity_id?: string }> } | undefined)?.entities;
         return (stored ?? [])
           .map((entity) => entity.entity_id)

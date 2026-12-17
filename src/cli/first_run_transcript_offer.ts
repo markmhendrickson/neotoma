@@ -73,11 +73,11 @@ export function shouldOfferTranscriptPreview(options: {
 }): boolean {
   return Boolean(
     options.stdinTty &&
-      options.stdoutTty &&
-      !options.yes &&
-      !options.dryRun &&
-      !options.json &&
-      options.succeeded
+    options.stdoutTty &&
+    !options.yes &&
+    !options.dryRun &&
+    !options.json &&
+    options.succeeded
   );
 }
 
@@ -174,7 +174,10 @@ export async function runFirstRunTranscriptOffer(options: FirstRunOfferOptions):
   const approved = indexes.map((index) => candidates[index]!);
   const digest = createHash("sha256")
     .update(
-      JSON.stringify({ file: preview.contentHash, records: approved.map((record) => record.entity) })
+      JSON.stringify({
+        file: preview.contentHash,
+        records: approved.map((record) => record.entity),
+      })
     )
     .digest("hex");
   const entityIds = await options.store(
