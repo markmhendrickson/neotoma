@@ -8,8 +8,10 @@ import {
   setApiUrl,
   clearApiUrl,
   getAuthToken,
+  getRefreshToken,
   setAuthToken,
   clearAuthToken,
+  signOutKeySession,
 } from "@/api/client";
 import { useHealthCheck, useServerInfo, useMe, useHealthCheckSnapshots } from "@/hooks/use_infra";
 import { PageShell } from "@/components/layout/page_shell";
@@ -34,7 +36,7 @@ import { areDestructiveActionsHidden, isApiUrlOverrideDisabled } from "@/lib/san
 import { readStoredSandboxSession } from "@/lib/sandbox_session";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { Circle, LogIn, RefreshCw } from "lucide-react";
+import { Circle, LogIn, LogOut, RefreshCw } from "lucide-react";
 import { showBackgroundQueryRefresh, showInitialQuerySkeleton } from "@/lib/query_loading";
 import { QueryRefreshIndicator } from "@/components/shared/query_refresh_indicator";
 import { InspectorThemeToggle } from "@/components/shared/inspector_theme_toggle";
@@ -107,9 +109,11 @@ export default function SettingsPage() {
   const savedApiUrl = getSavedApiUrl();
   const [apiUrl, setApiUrlLocal] = useState(savedApiUrl || "");
   const [token, setTokenLocal] = useState(getAuthToken() || "");
+  const [hasOAuthSession, setHasOAuthSession] = useState(Boolean(getRefreshToken()));
   const activeSandboxSession = readStoredSandboxSession();
   const [showAdvanced, setShowAdvanced] = useState(activeSandboxSession === null);
   const [signingIn, setSigningIn] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const health = useHealthCheck();
   const serverInfo = useServerInfo();
@@ -127,10 +131,11 @@ export default function SettingsPage() {
       clearApiUrl();
     }
     if (token) {
-      setAuthToken(token);
+      if (token !== getAuthToken()) setAuthToken(token);
     } else {
       clearAuthToken();
     }
+    setHasOAuthSession(Boolean(getRefreshToken()));
     qc.invalidateQueries();
     toast.success(apiUrl.trim() ? "Connection override saved" : "Using default connection");
   }
@@ -149,6 +154,22 @@ export default function SettingsPage() {
     } catch (err) {
       setSigningIn(false);
       toast.error(err instanceof Error ? err.message : "Could not start sign-in");
+    }
+  }
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    try {
+      const signedOutToken = getAuthToken();
+      await signOutKeySession();
+      setHasOAuthSession(false);
+      setTokenLocal((current) => (current === signedOutToken ? "" : current));
+      void qc.invalidateQueries();
+      toast.success("Signed out");
+    } catch {
+      toast.error("Could not sign out. Try again.");
+    } finally {
+      setSigningOut(false);
     }
   }
 
@@ -242,6 +263,17 @@ export default function SettingsPage() {
                 point the app at a different Neotoma instance.
               </div>
             ) : null}
+            {hasOAuthSession ? (
+              <Button
+                variant="outline"
+                className="w-fit max-w-full shrink-0"
+                onClick={handleSignOut}
+                disabled={signingOut}
+              >
+                <LogOut className="h-4 w-4" />
+                {signingOut ? "Signing out…" : "Sign out"}
+              </Button>
+            ) : null}
             {activeSandboxSession && !showAdvanced ? (
               <div className="flex min-w-0 flex-col gap-2">
                 <Button
@@ -280,7 +312,7 @@ export default function SettingsPage() {
                       : `Default for the current Neotoma environment (${connectionEnvBadge}): ${defaultApiUrl}`}
                   </p>
                 </div>
-                {isOAuthSignInSupported() ? (
+                {isOAuthSignInSupported() && !hasOAuthSession ? (
                   <div className="min-w-0 space-y-2">
                     <Button
                       variant="default"
@@ -309,8 +341,7 @@ export default function SettingsPage() {
                     disabled={isApiUrlOverrideDisabled()}
                   />
                   <p className="mt-2 min-w-0 break-words text-xs text-muted-foreground">
-                    Power-user / break-glass path. Use Sign in above unless you need to paste a
-                    token directly.
+                    Paste a bearer token here if you need to use a separate credential.
                   </p>
                 </div>
                 <div className="flex min-w-0 flex-col gap-2">
