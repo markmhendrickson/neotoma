@@ -7,6 +7,7 @@ export interface TranscriptCandidate {
   label: "person" | "project" | "decision" | "conversation";
   value: string;
   source: string;
+  excerpt: string;
   entity: Record<string, unknown>;
 }
 
@@ -19,13 +20,13 @@ export function extractTranscriptCandidates(
     for (const [messageIndex, message] of conversation.messages.entries()) {
       // Only explicit user statements become records. Assistant output can be mistaken.
       if (message.role !== "user") continue;
-      for (const line of message.content.split(/\r?\n/)) {
+      for (const [lineIndex, line] of message.content.split(/\r?\n/).entries()) {
         const match = /^\s*(Person|Project|Decision):\s*(.+?)\s*$/i.exec(line);
         if (!match) continue;
         const label = match[1]!.toLowerCase() as TranscriptCandidate["label"];
         const value = match[2]!.trim();
         if (!value || value.length > 300) continue;
-        const part = `conversation=${conversation.id};message=${messageIndex}`;
+        const part = `conversation=${conversation.id};message=${messageIndex};line=${lineIndex}`;
         const origin = { kind: "file", locator: filePath, part };
         const entity =
           label === "person"
@@ -46,7 +47,7 @@ export function extractTranscriptCandidates(
               : {
                   entity_type: "note",
                   schema_version: "1.0",
-                  title: `Decision: ${conversation.id}:${messageIndex}`,
+                  title: `Decision: ${conversation.id}:${messageIndex}:${lineIndex}`,
                   content: value,
                   source: conversation.source,
                   import_source_file: filePath,
@@ -54,6 +55,7 @@ export function extractTranscriptCandidates(
         candidates.push({
           label,
           value,
+          excerpt: line.trim(),
           source: `${path.basename(filePath)} / ${conversation.title} / message ${messageIndex + 1}`,
           entity: { ...entity, data_origin: origin },
         });
@@ -84,9 +86,36 @@ export function shouldOfferTranscriptPreview(options: {
 export interface FirstRunOfferOptions {
   ask: (question: string) => Promise<string>;
   write: (text: string) => void;
-  store: (entities: Record<string, unknown>[], idempotencyKey: string) => Promise<string[]>;
+  store: (
+    entities: Record<string, unknown>[],
+    excerptText: string,
+    idempotencyKey: string
+  ) => Promise<{ entityIds: string[]; sourceId: string }>;
   readBack: (entityId: string, record: TranscriptCandidate) => Promise<boolean>;
+  readSource: (sourceId: string, excerptText: string) => Promise<boolean>;
   homeDir: string;
+}
+
+/** Treat parsed text and file paths as a single terminal line when displayed. */
+export function terminalSafeValue(value: string): string {
+  return value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+}
+
+export function transcriptStoreBody(
+  entities: Record<string, unknown>[],
+  excerptText: string,
+  idempotencyKey: string
+): Record<string, unknown> {
+  return {
+    entities,
+    idempotency_key: idempotencyKey,
+    file_idempotency_key: `${idempotencyKey}-excerpts`,
+    file_content: Buffer.from(excerptText, "utf8").toString("base64"),
+    mime_type: "text/plain",
+    original_filename: "selected-transcript-excerpts.txt",
+    interpretation: { source_ref: "unstructured" },
+    observation_source: "import",
+  };
 }
 
 /** An optional, bounded preview; no API call occurs before record selection. */
@@ -113,7 +142,7 @@ export async function runFirstRunTranscriptOffer(options: FirstRunOfferOptions):
     }
     options.write(`Local assistant history: ${files.length} file(s) found.\n`);
     for (const [index, file] of files.slice(0, 10).entries()) {
-      options.write(`${index + 1}. ${file}\n`);
+      options.write(`${index + 1}. ${terminalSafeValue(file)}\n`);
     }
     const selected = Number((await options.ask("File number to preview [Enter=skip]: ")).trim());
     if (!Number.isInteger(selected) || selected < 1 || selected > Math.min(files.length, 10)) {
@@ -130,6 +159,7 @@ export async function runFirstRunTranscriptOffer(options: FirstRunOfferOptions):
       : preview.conversations.map((conversation) => ({
           label: "conversation" as const,
           value: conversation.title,
+          excerpt: conversation.title,
           source: `${path.basename(preview.filePath)} / ${conversation.title}`,
           entity: {
             entity_type: "conversation",
@@ -145,7 +175,7 @@ export async function runFirstRunTranscriptOffer(options: FirstRunOfferOptions):
         }))
   ).slice(0, 12);
   options.write(
-    `Preview: ${preview.conversations.length} conversation(s) from ${path.basename(preview.filePath)}. Nothing stored.\n`
+    `Preview: ${preview.conversations.length} conversation(s) from ${terminalSafeValue(path.basename(preview.filePath))}. Nothing stored.\n`
   );
   if (candidates.length === 0) {
     options.write("No conversation records found in this sample. Nothing stored.\n");
@@ -153,9 +183,11 @@ export async function runFirstRunTranscriptOffer(options: FirstRunOfferOptions):
   }
   for (const [index, candidate] of candidates.entries()) {
     options.write(
-      `${index + 1}. ${candidate.label}: ${candidate.value} (source: ${candidate.source})\n`
+      `${index + 1}. ${candidate.label}: ${terminalSafeValue(candidate.value)} ` +
+        `(source: ${terminalSafeValue(candidate.source)})\n`
     );
   }
+  options.write("Selected records and their supporting excerpts will be stored together.\n");
   const selection = (
     await options.ask("Store which records? [numbers separated by commas, all, Enter=skip]: ")
   ).trim();
@@ -172,6 +204,7 @@ export async function runFirstRunTranscriptOffer(options: FirstRunOfferOptions):
     return;
   }
   const approved = indexes.map((index) => candidates[index]!);
+  const excerptText = approved.map((record) => record.excerpt).join("\n");
   const digest = createHash("sha256")
     .update(
       JSON.stringify({
@@ -180,20 +213,25 @@ export async function runFirstRunTranscriptOffer(options: FirstRunOfferOptions):
       })
     )
     .digest("hex");
-  const entityIds = await options.store(
+  const { entityIds, sourceId } = await options.store(
     approved.map((record) => record.entity),
+    excerptText,
     `first-run-preview-${digest}`
   );
-  if (entityIds.length !== approved.length) {
+  if (entityIds.length !== approved.length || !sourceId) {
     throw new Error("Store did not confirm every approved record");
+  }
+  if (!(await options.readSource(sourceId, excerptText))) {
+    throw new Error("Stored supporting excerpts could not be verified");
   }
   for (const [index, entityId] of entityIds.entries()) {
     if (!(await options.readBack(entityId, approved[index]!))) {
-      throw new Error(`Stored record ${entityId} could not be verified`);
+      throw new Error(`Stored record ${terminalSafeValue(entityId)} could not be verified`);
     }
   }
   options.write(
-    `Stored ${entityIds.length} record(s): ${approved.map((record) => `${record.label} ${record.value}`).join("; ")}.\n`
+    `Stored ${entityIds.length} record(s) with supporting excerpts: ` +
+      `${approved.map((record) => `${record.label} ${terminalSafeValue(record.value)}`).join("; ")}.\n`
   );
   options.write(
     'In a new chat, ask your assistant: "What decisions and projects have I imported into Neotoma?"\n'

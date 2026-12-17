@@ -2702,8 +2702,12 @@ async function offerFirstRunTranscriptPreview(options: {
   succeeded: boolean;
   outputMode: OutputMode;
 }): Promise<void> {
-  const { runFirstRunTranscriptOffer, shouldOfferTranscriptPreview } =
-    await import("./first_run_transcript_offer.js");
+  const {
+    runFirstRunTranscriptOffer,
+    shouldOfferTranscriptPreview,
+    terminalSafeValue,
+    transcriptStoreBody,
+  } = await import("./first_run_transcript_offer.js");
   if (
     !shouldOfferTranscriptPreview({
       stdinTty: Boolean(process.stdin.isTTY),
@@ -2726,20 +2730,43 @@ async function offerFirstRunTranscriptPreview(options: {
       ask: askQuestion,
       write: (line) => process.stdout.write(line),
       homeDir: os.homedir(),
-      store: async (entities, idempotencyKey) => {
+      store: async (entities, excerptText, idempotencyKey) => {
         const api = createApiClient({
           baseUrl: await resolveBaseUrl(program.opts().baseUrl, await readConfig()),
           token: await getCliToken(),
         });
         const { data, error } = await api.POST("/store", {
-          body: { entities, idempotency_key: idempotencyKey, observation_source: "import" } as any,
+          body: transcriptStoreBody(entities, excerptText, idempotencyKey) as any,
         });
-        if (error)
-          throw new Error(`Could not store approved records: ${formatRequestError(error)}`);
-        const stored = (data as { entities?: Array<{ entity_id?: string }> } | undefined)?.entities;
-        return (stored ?? [])
-          .map((entity) => entity.entity_id)
-          .filter((id): id is string => Boolean(id));
+        if (error) {
+          throw new Error(
+            `Could not store approved records: ${terminalSafeValue(formatRequestError(error))}`
+          );
+        }
+        const result = data as {
+          structured?: { entities?: Array<{ entity_id?: string }> };
+          unstructured?: { source_id?: string };
+        } | undefined;
+        return {
+          entityIds: (result?.structured?.entities ?? [])
+            .map((entity) => entity.entity_id)
+            .filter((id): id is string => Boolean(id)),
+          sourceId: result?.unstructured?.source_id ?? "",
+        };
+      },
+      readSource: async (sourceId, excerptText) => {
+        const api = createApiClient({
+          baseUrl: await resolveBaseUrl(program.opts().baseUrl, await readConfig()),
+          token: await getCliToken(),
+        });
+        const { downloadSourceBytes } = await import("./instance_skills_client.js");
+        try {
+          return (await downloadSourceBytes(api, sourceId)).equals(
+            Buffer.from(excerptText, "utf8")
+          );
+        } catch {
+          return false;
+        }
       },
       readBack: async (entityId, record) => {
         const api = createApiClient({
@@ -2762,7 +2789,9 @@ async function offerFirstRunTranscriptPreview(options: {
     });
   } catch (error) {
     if (!(error instanceof InitAbortError)) {
-      process.stderr.write(`Transcript preview ended: ${(error as Error).message}\n`);
+      process.stderr.write(
+        `Transcript preview ended: ${terminalSafeValue((error as Error).message)}\n`
+      );
     }
   }
 }
