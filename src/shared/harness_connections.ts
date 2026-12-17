@@ -141,8 +141,10 @@ export const CONNECTIONS: readonly Connection[] = [
     evidence: {
       releasePin: RELEASE_PIN,
       mainPin: MAIN_PIN,
-      repoPaths: "src/actions.ts; src/services/mcp_oauth.ts; docs/guides/connections/claude-desktop.md",
-      vendorUrl: "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+      repoPaths:
+        "src/actions.ts; src/services/mcp_oauth.ts; docs/guides/connections/claude-desktop.md",
+      vendorUrl:
+        "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
       checkedOn: "2026-12-17",
     },
   },
