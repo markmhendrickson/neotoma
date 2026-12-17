@@ -780,4 +780,43 @@ describe("reverseEntityMerge() refusal and rollback", () => {
     expect(audit?.reversed_at).toBeNull();
     expect(tombstone?.merged_to_entity_id).toBe(survivor);
   });
+
+  it("keeps later survivor observations while recomputing both entity and relationship snapshots", async () => {
+    const merged = await fixture();
+    const { error } = await db.from("observations").insert({
+      id: "obs_reverse_guard_later",
+      entity_id: survivor,
+      entity_type: "test_entity",
+      schema_version: "1",
+      observed_at: "2026-01-02T00:00:00.000Z",
+      fields: { value: "later" },
+      user_id: E2E_USER,
+    });
+    expect(error).toBeNull();
+    await createRelationshipObservations(
+      [{ relationship_type: "REFERS_TO", source_entity_id: survivor, target_entity_id: third, metadata: { value: "later" } }],
+      "src_reverse_guard_later",
+      null,
+      E2E_USER,
+      50
+    );
+
+    await reverseEntityMerge({ mergeId: merged.merge_id, userId: E2E_USER });
+
+    const { data: observations } = await db.from("observations").select("id, entity_id").eq("user_id", E2E_USER);
+    expect(observations).toContainEqual({ id: "obs_reverse_guard_source", entity_id: source });
+    expect(observations).toContainEqual({ id: "obs_reverse_guard_later", entity_id: survivor });
+
+    for (const [entityId, expectedValue] of [[source, "source"], [survivor, "later"]] as const) {
+      const { data: row } = await db.from("entity_snapshots").select("snapshot, observation_count").eq("entity_id", entityId).eq("user_id", E2E_USER).single();
+      expect(row?.observation_count).toBe(1);
+      expect(row?.snapshot).toMatchObject({ value: expectedValue });
+    }
+    for (const [entityId, expectedValue] of [[source, "source"], [survivor, "later"]] as const) {
+      const key = `REFERS_TO:${entityId}:${third}`;
+      const { data: row } = await db.from("relationship_snapshots").select("snapshot, observation_count").eq("relationship_key", key).eq("user_id", E2E_USER).single();
+      expect(row?.observation_count).toBe(1);
+      expect(row?.snapshot).toMatchObject({ value: expectedValue });
+    }
+  });
 });

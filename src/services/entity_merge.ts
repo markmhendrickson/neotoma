@@ -112,7 +112,13 @@ function parseInverse(
       ...inverse.relationship_rows,
       ...inverse.entity_snapshots,
       ...inverse.relationship_snapshots,
-    ].every((row) => row && typeof row === "object" && row.user_id === userId) ||
+    ].every(
+      (row) =>
+        row &&
+        typeof row === "object" &&
+        row.user_id === userId &&
+        Object.keys(row).every((column) => /^[a-z_]+$/.test(column))
+    ) ||
     !inverse.relationship_rows.every(
       (row) =>
         typeof row.id === "string" &&
