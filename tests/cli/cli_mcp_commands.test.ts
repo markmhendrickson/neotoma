@@ -899,7 +899,7 @@ describe("CLI MCP and instruction commands", () => {
         },
         {
           path: `${process.env.HOME ?? "/tmp"}/Library/Application Support/Claude/claude_desktop_config.json`,
-          hasDev: false,
+          hasDev: true,
           hasProd: false,
         },
         {
@@ -909,7 +909,7 @@ describe("CLI MCP and instruction commands", () => {
         },
       ]);
 
-      expect(result).toEqual(["cursor", "codex"]);
+      expect(result).toEqual(["cursor", "codex", "claude-code"]);
     });
   });
 

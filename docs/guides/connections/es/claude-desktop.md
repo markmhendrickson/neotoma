@@ -1,10 +1,10 @@
 # Conectar Claude Desktop con Neotoma
 
-Claude Desktop carga servidores MCP locales desde su configuración de usuario. Para escribir en el destino de Desktop, la configuración de Neotoma necesita indicar expresamente el ámbito de usuario.
+Claude Desktop carga servidores MCP locales desde su configuración de usuario. Neotoma escribe en el destino de Desktop cuando se selecciona `--tool claude-desktop`, independientemente del ámbito de instalación.
 
 Referencia publicada: v0.26.0 (`b6ae615`, 27 de octubre de 2026). La vía se examinó en el código `4779784` y en la documentación del proveedor el 24 de octubre de 2026; ese código está incluido en la versión publicada. La compatibilidad con la versión instalada del entorno y con Windows no se probó.
 
-**Vía:** configuración por CLI con ámbito de usuario para MCP stdio local.
+**Vía:** configuración por CLI para MCP stdio local de forma predeterminada.
 
 ## Antes de conectar
 
@@ -15,14 +15,14 @@ Sigue el [selector de conexión para personas](https://neotoma.io/es/install/) p
 ## Configurar
 
 ```bash
-neotoma setup --tool claude-desktop --install-scope user
+neotoma setup --tool claude-desktop
 ```
 
-El ámbito de usuario explícito importa: la vía predeterminada de configuración del proyecto puede apuntar a `.cursor/mcp.json` en lugar de a la configuración de Desktop. Examina la configuración MCP real de Claude Desktop y reinicia la aplicación. Un conector remoto de Claude es otro flujo del entorno que necesita un endpoint autenticado y accesible; este comando stdio local no lo configura.
+El comando escribe en la configuración de usuario de Claude Desktop. Si se selecciona un ajuste de transporte HTTP firmado (`a`, `d` o `e`), la configuración crea un par de claves local si falta. Examina la configuración MCP real de Claude Desktop y reinicia la aplicación. Un conector remoto de Claude es otro flujo del entorno que necesita un endpoint autenticado y accesible; este comando stdio local no lo configura.
 
 ## Verificar y recuperar
 
-Examina `claude_desktop_config.json`, reinicia Desktop y llama a `retrieve_entities` para una entidad conocida. Si no se escribió el archivo, confirma `--install-scope user` y examina la salida de la CLI. Una consulta vacía no demuestra que el perfil de datos esté vacío; comprueba un caso conocido que debe dar resultado.
+Examina `claude_desktop_config.json`, reinicia Desktop y llama a `retrieve_entities` para una entidad conocida. Si no se escribió el archivo, examina la salida de la CLI y la ruta de destino. Una consulta vacía no demuestra que el perfil de datos esté vacío; comprueba un caso conocido que debe dar resultado.
 
 ## Fuentes
 

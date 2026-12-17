@@ -10509,6 +10509,11 @@ program
   )
   .action(async (opts) => {
     const outputMode = resolveOutputMode();
+    let setupTool: string | undefined = opts.tool;
+    if (!setupTool) {
+      const { runDoctor } = await import("./doctor.js");
+      setupTool = (await runDoctor({ cwd: process.cwd() })).current_tool_hint ?? "cursor";
+    }
     const mcpTransport = normalizeInitMcpTransport(opts.mcpTransport);
     if (opts.mcpTransport && !mcpTransport) {
       throw new Error("Invalid --mcp-transport. Use a, b, c, d, or e.");
@@ -10527,16 +10532,16 @@ program
     const { createDefaultSetupRunners } = await import("./setup_runners.js");
     const { toHookHarness } = await import("./hooks_detect.js");
     const cwd = process.cwd();
-    // Narrow the target tool to an MCP-config-capable harness so a project-scoped
-    // Claude Code install writes a project-root .mcp.json (vs. the Cursor default),
-    // which is what unblocks global npm installs of `setup --tool claude-code`.
-    const hookHarness = toHookHarness(opts.tool);
+    // Keep the selected assistant through the MCP step so its own config is written.
+    const hookHarness = toHookHarness(setupTool);
     const mcpHarness =
       hookHarness === "claude-code" || hookHarness === "cursor" || hookHarness === "codex"
         ? hookHarness
-        : undefined;
+        : setupTool === "claude-desktop"
+          ? "claude-desktop"
+          : undefined;
     const report = await runSetup({
-      tool: opts.tool ?? null,
+      tool: setupTool,
       dryRun: Boolean(opts.dryRun),
       yes: Boolean(opts.yes),
       skipPermissions: Boolean(opts.skipPermissions),

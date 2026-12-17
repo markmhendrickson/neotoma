@@ -36,14 +36,14 @@ See setup guides for config examples and comparison table.
 
 ## Setup guides by harness
 
-The table below lists every supported harness with its setup guide and whether `neotoma setup --tool <name>` auto-installs the MCP server entry. `neotoma setup --help` lists five hosts: `claude-code`, `claude-desktop`, `cursor`, `codex`, `openclaw`. The argument parser (`toolFromString` in [`src/cli/permissions.ts`](../../src/cli/permissions.ts)) also accepts `windsurf`, `continue`, and `vscode`, but the MCP step of `neotoma setup` only targets the Cursor, Claude Code, and Codex configs (`mcpHarness` in `src/cli/index.ts`), so configure those three hosts by hand with the guides below. Other harnesses use their native MCP-add command or a manual config file. Whether `setup` should install those three hosts is tracked in [#2681](https://github.com/markmhendrickson/neotoma/issues/2681).
+The table below lists every supported harness with its setup guide and whether `neotoma setup --tool <name>` auto-installs the MCP server entry. `neotoma setup --help` lists five hosts: `claude-code`, `claude-desktop`, `cursor`, `codex`, `openclaw`. The argument parser (`toolFromString` in [`src/cli/permissions.ts`](../../src/cli/permissions.ts)) also accepts `windsurf`, `continue`, and `vscode`, but setup does not target their native config files, so configure those three hosts by hand with the guides below. Other harnesses use their native MCP-add command or a manual config file. Whether `setup` should install those three hosts is tracked in [#2681](https://github.com/markmhendrickson/neotoma/issues/2681).
 
 | Harness | Guide | Auto-install | Transport | Notes |
 |---------|-------|--------------|-----------|-------|
 | Cursor | [`mcp_cursor_setup.md`](mcp_cursor_setup.md) | `neotoma setup --tool cursor` | stdio (local) or HTTP | Source of truth for `.cursor/mcp.json`; sync to other clients via `npm run sync:mcp` |
 | Claude Code | [`mcp_claude_code_setup.md`](mcp_claude_code_setup.md) | `neotoma setup --tool claude-code` | stdio (local) or HTTP | OAuth supported; writes user + project scopes |
 | Codex CLI | [`mcp_codex_remote_setup.md`](mcp_codex_remote_setup.md) | `neotoma setup --tool codex` for local stdio; remote HTTP uses `codex mcp add` | stdio or HTTP | The guide gives Codex-specific remote OAuth steps; repo config sync covers local stdio only |
-| Claude Desktop | [`mcp_claude_code_setup.md`](mcp_claude_code_setup.md) | `neotoma setup --tool claude-desktop --install-scope user` updates an existing Desktop config | stdio | The default project scope writes a project MCP config instead; no allowlist patch |
+| Claude Desktop | [`mcp_claude_code_setup.md`](mcp_claude_code_setup.md) | `neotoma setup --tool claude-desktop` creates or updates the Desktop config | stdio | Desktop always uses its user-level config; no allowlist patch |
 | Windsurf | [`mcp_windsurf_setup.md`](mcp_windsurf_setup.md) | manual (see guide) | stdio (local) or HTTP | Edit `~/.codeium/windsurf/mcp_config.json` by hand |
 | Continue | [`mcp_continue_setup.md`](mcp_continue_setup.md) | manual (see guide) | stdio (local) or HTTP | Edit Continue's `config.json` by hand |
 | VS Code | [`mcp_vscode_setup.md`](mcp_vscode_setup.md) | manual (see guide) | stdio (local) or HTTP | Copilot Chat MCP integration; edit `.vscode/mcp.json` by hand |

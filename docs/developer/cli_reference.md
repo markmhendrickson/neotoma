@@ -458,7 +458,7 @@ Config scope for `neotoma init` is a binary switch: `--project-local` writes to 
 ### Harness setup
 
 - `neotoma setup`: One-shot, idempotent harness setup. It runs init when needed, configures MCP entries, applies agent CLI instruction files, installs lifecycle hooks or the Claude Code plugin for the selected harness, then patches permission allowlists where the harness supports them.
-  - `--tool <claude-code|cursor|codex|openclaw|claude-desktop>`: Target harness. If omitted, `neotoma status` supplies the current tool hint when available. The MCP step places a new config for Claude Code (`.mcp.json` in the project) and Codex (`~/.codex/config.toml`); for every other value it creates Cursor's `.cursor/mcp.json` when no MCP config exists in the install scope. It also adds Neotoma entries to MCP config files it already finds in the chosen `--install-scope`, which in `user` scope can include existing Claude Desktop, Windsurf, and Continue files. Windsurf, Continue, VS Code, and IronClaw are not `--tool` targets: configure their MCP entry by hand (see the per-host guides under `docs/developer/`). The CLI accepts `windsurf`, `continue`, and `vscode` without an error, but setup then writes `.cursor/mcp.json`, not that tool's config.
+  - `--tool <claude-code|cursor|codex|openclaw|claude-desktop>`: Target harness. Without it, setup uses the `neotoma status` hint or Cursor. Claude Code uses project `.mcp.json`; Codex uses `.codex/config.toml` for project scope and `~/.codex/config.toml` for user scope; Claude Desktop uses its app config in every scope. Cursor uses `.cursor/mcp.json`. Windsurf, Continue, VS Code, and IronClaw require their manual guides under `docs/developer/`.
   - `--install-scope <project|user|both>`: Scope for MCP entries and agent CLI instruction files.
   - `--scope <project|user|both>`: Permission-file scope only. This is intentionally separate from `--install-scope`.
   - `--mcp-transport <a|b|c|d|e>`: Same transport presets as `neotoma mcp config`.
@@ -466,7 +466,7 @@ Config scope for `neotoma init` is a binary switch: `--project-local` writes to 
   - `--skip-hooks`: Skip lifecycle hook/plugin installation.
   - `--all-harnesses`: Infer hook-capable harnesses from MCP configs and install hooks for all of them. The default remains one harness via `--tool` or the `neotoma status` hint.
   - `--dry-run`: Plan the setup without writing files.
-  - `--yes`: Suppress prompts in init, MCP config, CLI instruction config, and hook install paths.
+  - `--yes`: Confirm the supported init, CLI instruction config, and hook install prompts. Set `--mcp-transport` to select an MCP preset.
   - `--skip-permissions`: Skip permission-file writes.
 
 `neotoma setup` writes a structured report when the global `--output json` flag is active. The report includes `steps[]`, `permission_patches`, `doctor_before`, `doctor_after`, `overall_ok`, `verify_line`, and `privacy_transport_summary`, which lets agent-led installs show exactly what changed.
@@ -502,7 +502,7 @@ The command runs four steps in sequence: (1) version check, which warns when the
 
 **Allowlist-capable harnesses** (`claude-code`, `cursor`, `codex`): without `--apply`, prints a copy-paste block; with `--apply`, writes the allowlist file(s) directly. `claude-code` writes both project (`.claude/settings.local.json`) and user (`~/.claude/settings.json`) scopes by default. `neotoma setup` calls the same write path, so running preflight before setup is only necessary when you need the allowlist entry in place before `npm install -g neotoma` runs.
 
-**Harnesses without an allowlist file** (`claude-desktop`, `openclaw`, `windsurf`, `continue`, `vscode`): passing `--apply` is accepted but writes nothing, and preflight prints a message that names `neotoma setup --tool <tool>`. Setup only writes into a Claude Desktop, Windsurf, or Continue config that already exists, and only with `--install-scope user` (or `both`); in the default project scope it writes `.cursor/mcp.json` (see [Harness setup](#harness-setup)). For OpenClaw, the plugin (`openclaw plugins install clawhub:neotoma`) is the primary path. Otherwise add the entry by hand, or run `neotoma mcp config --user-level` once the host's config file exists.
+**Harnesses without an allowlist file** (`claude-desktop`, `openclaw`, `windsurf`, `continue`, `vscode`): passing `--apply` is accepted but writes nothing. Claude Desktop setup creates or updates its app config. OpenClaw's primary path is the native plugin (`openclaw plugins install clawhub:neotoma`). For Windsurf, Continue, and VS Code, use the per-host manual guide.
 
 The structured report includes `tool`, `apply`, `dry_run`, `patches[]`, `already_ok`, `copy_paste_block`, and `overall_ok`.
 

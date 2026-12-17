@@ -6,7 +6,7 @@
  * exec the bundled CLI because these commands land before a release.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -27,6 +27,7 @@ import {
   type SetupStepResult,
 } from "../../src/cli/setup.ts";
 import type { McpTransportChoice } from "../../src/cli/mcp_config_scan.ts";
+import { getUserLevelConfigPaths, offerInstall } from "../../src/cli/mcp_config_scan.ts";
 import { runPreflight } from "../../src/cli/preflight.ts";
 import { applyCliInstructions, scanAgentInstructions } from "../../src/cli/agent_instructions_scan.ts";
 import { createDefaultSetupRunners } from "../../src/cli/setup_runners.ts";
@@ -195,6 +196,165 @@ describe("permissions.writePermissionsForTool", () => {
   it("writes both scopes when --scope both is requested", async () => {
     const patches = await writePermissionsForTool("claude-code", cwd, { scope: "both" });
     expect(patches).toHaveLength(2);
+  });
+});
+
+describe("setup MCP target paths", () => {
+  let cwd: string;
+  let home: string;
+  let previousHome: string | undefined;
+  beforeEach(async () => {
+    cwd = await mkTmp("ntm-setup-target");
+    home = await mkTmp("ntm-setup-target-home");
+    previousHome = process.env.HOME;
+    process.env.HOME = home;
+    await fs.writeFile(path.join(cwd, "package.json"), "{}");
+  });
+  afterEach(async () => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    await fs.rm(cwd, { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  it.each(["codex", "claude-desktop"] as const)(
+    "creates a signing keypair when installing signed MCP preset for %s",
+    async (harness) => {
+      vi.resetModules();
+      const { offerInstall: install } = await import("../../src/cli/mcp_config_scan.ts");
+      const result = await install([], null, {
+        cwd,
+        harness,
+        autoInstallScope: "project",
+        autoInstallEnv: "both",
+        mcpTransport: "a",
+        assumeYes: true,
+        silent: true,
+      });
+      expect(result.installed).toBe(true);
+      const keyDir = path.join(home, ".neotoma", "aauth");
+      const privateKey = JSON.parse(await fs.readFile(path.join(keyDir, "private.jwk"), "utf8"));
+      const publicKey = JSON.parse(await fs.readFile(path.join(keyDir, "public.jwk"), "utf8"));
+      expect(privateKey.kid).toBeTruthy();
+      expect(publicKey.kid).toBe(privateKey.kid);
+    }
+  );
+
+  it.each(["project", "user", "both"] as const)(
+    "writes Codex config in %s scope without creating Cursor config",
+    async (scope) => {
+      const result = await offerInstall([], null, {
+        cwd,
+        harness: "codex",
+        autoInstallScope: scope,
+        autoInstallEnv: "both",
+        assumeYes: true,
+      });
+      expect(result.installed).toBe(true);
+      const paths = [
+        path.join(cwd, ".codex", "config.toml"),
+        path.join(home, ".codex", "config.toml"),
+      ];
+      for (const target of paths) {
+        if (scope === "both" || target === paths[scope === "project" ? 0 : 1]) {
+          const content = await fs.readFile(target, "utf8");
+          expect(content).toContain("[mcp_servers.neotoma]");
+          expect(content).toContain("[mcp_servers.neotoma-dev]");
+        } else {
+          await expect(fs.stat(target)).rejects.toThrow();
+        }
+      }
+      await expect(fs.stat(path.join(cwd, ".cursor", "mcp.json"))).rejects.toThrow();
+    }
+  );
+
+  it("creates Claude Desktop config and preserves existing servers", async () => {
+    const desktop = getUserLevelConfigPaths().find((entry) => entry.env === "Claude Desktop")!.path;
+    await fs.mkdir(path.dirname(desktop), { recursive: true });
+    await fs.writeFile(desktop, JSON.stringify({ mcpServers: { other: { command: "other" } } }));
+    const result = await offerInstall([], null, {
+      cwd,
+      harness: "claude-desktop",
+      autoInstallScope: "project",
+      autoInstallEnv: "both",
+      assumeYes: true,
+    });
+    expect(result.updatedPaths).toEqual([desktop]);
+    const config = JSON.parse(await fs.readFile(desktop, "utf8"));
+    expect(config.mcpServers.other).toEqual({ command: "other" });
+    expect(config.mcpServers.mcpsrv_neotoma).toBeDefined();
+    expect(config.mcpServers.mcpsrv_neotoma_dev).toBeDefined();
+    await expect(fs.stat(path.join(cwd, ".cursor", "mcp.json"))).rejects.toThrow();
+  });
+
+  it("keeps an existing Codex server and adds only the missing server", async () => {
+    const target = path.join(cwd, ".codex", "config.toml");
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, '[mcp_servers.neotoma]\ncommand = "existing"\n');
+    await offerInstall([], null, {
+      cwd,
+      harness: "codex",
+      autoInstallScope: "project",
+      assumeYes: true,
+    });
+    const content = await fs.readFile(target, "utf8");
+    expect(content.match(/\[mcp_servers\.neotoma\]/g)).toHaveLength(1);
+    expect(content).toContain('command = "existing"');
+    expect(content).toContain("[mcp_servers.neotoma-dev]");
+    await expect(
+      offerInstall([], null, {
+        cwd,
+        harness: "codex",
+        autoInstallScope: "project",
+        rewriteExistingNeotoma: true,
+        assumeYes: true,
+      })
+    ).rejects.toThrow("Cannot rewrite unmarked Codex MCP entries");
+    expect(await fs.readFile(target, "utf8")).toBe(content);
+  });
+
+  it.each(['[mcp_servers."neotoma"]', "['mcp_servers'.'neotoma']"])(
+    "preserves an existing quoted Codex server in %s",
+    async (header) => {
+      const target = path.join(cwd, ".codex", "config.toml");
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, `${header}\ncommand = "existing"\n`);
+      await offerInstall([], null, {
+        cwd,
+        harness: "codex",
+        autoInstallScope: "project",
+        assumeYes: true,
+      });
+      const content = await fs.readFile(target, "utf8");
+      expect(content).toContain(`${header}\ncommand = "existing"`);
+      expect(content).toContain("[mcp_servers.neotoma-dev]");
+      expect(content).not.toContain("[mcp_servers.neotoma]");
+      await expect(
+        offerInstall([], null, {
+          cwd,
+          harness: "codex",
+          autoInstallScope: "project",
+          rewriteExistingNeotoma: true,
+          assumeYes: true,
+        })
+      ).rejects.toThrow("Cannot rewrite unmarked Codex MCP entries");
+      expect(await fs.readFile(target, "utf8")).toBe(content);
+    }
+  );
+
+  it("refuses malformed Claude Desktop config without replacing it", async () => {
+    const target = getUserLevelConfigPaths().find((entry) => entry.env === "Claude Desktop")!.path;
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, "{invalid");
+    await expect(
+      offerInstall([], null, {
+        cwd,
+        harness: "claude-desktop",
+        autoInstallScope: "user",
+        assumeYes: true,
+      })
+    ).rejects.toThrow("malformed Claude Desktop MCP config");
+    expect(await fs.readFile(target, "utf8")).toBe("{invalid");
   });
 });
 
