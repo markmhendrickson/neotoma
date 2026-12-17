@@ -8,7 +8,7 @@ describe("agent instructions for the multipart source upload route", () => {
 
   it("separates a retained source from a combined store", () => {
     expect(rule).toContain("POST /sources/upload");
-    expect(rule).toContain("creates no entity and no asset link");
+    expect(rule).toContain("no entity, no asset link");
     expect(rule).toContain("one `store` call with `file_content`");
   });
 });
