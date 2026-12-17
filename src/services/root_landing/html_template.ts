@@ -14,6 +14,7 @@ export type LandingMode = "sandbox" | "personal" | "prod" | "local";
 
 export interface LandingHtmlContext {
   mode: LandingMode;
+  allowSearchIndexing: boolean;
   /** Resolved `NEOTOMA_ENV` (default `development`); DB and path profile, distinct from {@link mode}. */
   configEnvironment: string;
   base: string;
@@ -408,6 +409,7 @@ ${options}
 
 export function renderLandingHtml(ctx: LandingHtmlContext): string {
   const copy = modeCopy(ctx.mode);
+  const robotsDirective = ctx.allowSearchIndexing ? "index, follow" : "noindex, nofollow";
   const badges: string[] = [
     `<span class="badge"><strong>mode</strong> ${escapeHtml(ctx.mode)}</span>`,
     `<span class="badge"><strong>config</strong> ${escapeHtml(ctx.configEnvironment)}</span>`,
@@ -448,7 +450,7 @@ export function renderLandingHtml(ctx: LandingHtmlContext): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="${ctx.mode === "sandbox" || ctx.mode === "local" ? "noindex, nofollow" : "index, follow"}">
+<meta name="robots" content="${robotsDirective}">
 <link rel="icon" href="/favicon.ico">
 <title>${escapeHtml(title)}</title>
 <style>${INLINE_STYLES}</style>

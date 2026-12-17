@@ -61,21 +61,21 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **923**
-- Backend and repo Vitest files: **869**
+- Total automated test files: **926**
+- Backend and repo Vitest files: **872**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 267 |
+| Vitest unit tests | 268 |
 | Vitest service tests | 69 |
 | Source-adjacent tests | 72 |
-| Vitest integration tests | 280 |
+| Vitest integration tests | 281 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
-| Vitest security tests | 28 |
+| Vitest security tests | 29 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (267):**
+**Files (268):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -333,6 +333,7 @@ flowchart TD
 - `tests/unit/session_info.test.ts`
 - `tests/unit/shared_environment.test.ts`
 - `tests/unit/sign_in_session_wiring.test.ts`
+- `tests/unit/signed_request_nonce_store.test.ts`
 - `tests/unit/site_analytics_privacy.test.ts`
 - `tests/unit/site_launch_readiness.test.ts`
 - `tests/unit/site_migration_audit.test.ts`
@@ -539,7 +540,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (280):**
+**Files (281):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -801,6 +802,7 @@ flowchart TD
 - `tests/integration/submit_issue_advisory_alias.test.ts`
 - `tests/integration/subscription_list.test.ts`
 - `tests/integration/subscription_unsubscribe.test.ts`
+- `tests/integration/sync_conflict_message_surfaces.test.ts`
 - `tests/integration/sync_issues_handler_passthrough.test.ts`
 - `tests/integration/sync_prefer_remote_corrections.test.ts`
 - `tests/integration/sync_remote_governance_admission.test.ts`
@@ -973,10 +975,11 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (28):**
+**Files (29):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
+- `tests/security/ed25519_signed_request_replay.test.ts`
 - `tests/security/exact_identity_transport.test.ts`
 - `tests/security/guest_current_view_only.test.ts`
 - `tests/security/guest_entity_list_reads.test.ts`

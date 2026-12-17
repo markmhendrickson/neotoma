@@ -306,7 +306,7 @@ export class ObservationReducer {
 
     // Get unique fields from observations, projected through the active schema.
     // Only fields defined in the schema appear in the snapshot; observation data
-    // for removed fields is preserved but not surfaced until re-added.
+    // for removed fields is not deleted, but stays hidden until re-added.
     const schemaFields = new Set(Object.keys(schemaDef.fields));
     const allFields = new Set<string>();
     for (const obs of sortedObservations) {
@@ -438,8 +438,8 @@ export class ObservationReducer {
       return null;
     }
 
-    // A correction is authoritative on its field until a later correction
-    // replaces it (#2033), whatever merge strategy the field declares and
+    // A correction is authoritative on a field projected by the current schema
+    // while stored with the entity, until a later correction replaces it (#2033), whatever merge strategy the field declares and
     // whatever source_priority or observation_source another write carries.
     // When any observation of this field is a correction, only corrections
     // take part in the strategy below, so no ordinary write can displace one

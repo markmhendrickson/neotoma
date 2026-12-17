@@ -27,6 +27,7 @@ Applies to `neotoma@0.33.0`. Every entry has a tracking issue.
 
 - [Source and observation IDs can differ between instances](#source-and-observation-ids-can-differ-between-instances)
 - [Who wrote or corrected a value is the writer's own claim](#who-wrote-or-corrected-a-value-is-the-writers-own-claim)
+- [A signed request can be replayed within 60 seconds on another server process](#a-signed-request-can-be-replayed-within-60-seconds-on-another-server-process)
 
 **Surfaces and logs**
 
@@ -142,6 +143,14 @@ Applies to `neotoma@0.33.0`. Every entry has a tracking issue.
 **Workaround.** Where attribution has to be verifiable, give each agent a signed identity and a grant; see the [AAuth reference](subsystems/aauth.md). Treat `unverified_client` attribution as a label, not as proof.
 
 **Tracking.** [#2256](https://github.com/markmhendrickson/neotoma/issues/2256)
+
+### A signed request can be replayed within 60 seconds on another server process
+
+**What you will observe.** An Ed25519 signed REST request is bound to its method, path, timestamp and nonce, and the server refuses a timestamp more than 60 seconds off and a nonce the same key already used. The record of used nonces is held in memory by each server process. A captured request sent to a different process behind the same address, or sent again within 60 seconds after a restart, is accepted once more. AAuth signatures carry a `created` timestamp checked against the same 60-second window, but no nonce, so an AAuth request can be replayed within that window on any process.
+
+**Workaround.** Run a single server process per data directory, and send writes with an `idempotency_key` so a replayed write is recorded once.
+
+**Tracking.** [#2214](https://github.com/markmhendrickson/neotoma/issues/2214)
 
 ## Surfaces and logs
 

@@ -114,7 +114,7 @@ import {
     documentation; send <code>Accept: application/json</code> for the same content as JSON, or <code>Accept: text/markdown</code> for a Markdown document. Default (no HTML/Markdown) is JSON. The content adapts to deployment mode: <em>sandbox</em>, <em>personal</em> tunnel, <em>prod</em>, or <em>local</em>.
   </li>
   <li>
-    <code>GET /robots.txt</code> — mirrors the deployment mode. Sandbox and local instances disallow crawling; personal and prod allow it and can link an external sitemap via <code>NEOTOMA_PUBLIC_DOCS_URL</code>.
+    <code>GET /robots.txt</code> — private instances disallow crawling by default; set <code>NEOTOMA_ALLOW_SEARCH_INDEXING=true</code> to opt in without enabling sandbox mode. The public sandbox allows crawling and can link an external sitemap via <code>NEOTOMA_PUBLIC_DOCS_URL</code>.
   </li>
   <li>
     <code>GET /.well-known/mcp/server-card.json</code> — MCP server card (name, version, capabilities).

@@ -210,7 +210,7 @@ Catalog tables below list **every** MCP tool name registered by the server (see 
 
 **Note:** `store` is the single unified MCP action for all [source](../vocabulary/canonical_terms.md#source). Legacy MCP tool names `store_structured` and `store_unstructured` were removed; clients MUST use `store` only. It accepts either:
 
-- Unstructured: `file_path` or (`file_content` + `mime_type`) so bytes land in the immutable **sources** table (content-addressed SHA-256 per user; response includes `source_id` / `content_hash`).
+- Unstructured: `file_path` or (`file_content` + `mime_type`) so bytes land in the **sources** table (content-addressed SHA-256 per user; response includes `source_id` / `content_hash`).
 - Structured: `{entities: [{entity_type, ...}]}` for agent- or tool-derived rows (chat-native writes keep `interpretation_id` null on observations unless you attach an `interpretation` block tied to a file [source](../vocabulary/canonical_terms.md#source)).
 
 ### 2.2 File Operations
@@ -814,9 +814,9 @@ The server handles all interpretation automatically. Agents should only pass the
 
 Agents MUST include ALL available fields from the source data when storing structured entities, not just fields that match the entity schema. This ensures:
 
-1. **No Data Loss**: All fields are preserved, even if they don't match the current schema
+1. **No Dropped Fields**: All fields are stored, even if they don't match the current schema
 2. **Schema Evolution**: Unknown fields are automatically stored in `raw_fragments` for future schema expansion
-3. **Complete Provenance**: Full source data is preserved for auditing and debugging
+3. **Provenance**: Source data is stored for debugging
 4. **Future Compatibility**: Fields can be promoted to schema fields later without re-ingestion
 
 **How It Works:**
@@ -864,7 +864,7 @@ store({
 });
 ```
 
-**Response includes `unknown_fields_count`** indicating how many fields were stored in `raw_fragments`. This is expected and desired - it means all data was preserved.
+**Response includes `unknown_fields_count`** indicating how many fields were stored in `raw_fragments`. This is expected and desired - it means those fields were stored rather than dropped.
 
 **Note on Entity Type Determination:**
 When the type is one of the common types (contact, person, company, task, invoice, transaction, receipt, note, contract, event) and user intent is clear, set `entity_type` directly and skip `list_entity_types`. For other types or when field schemas are needed, use `list_entity_types` or the `neotoma://entity_types` resource. Also set directly when it can be determined from existing data, is explicitly provided by the user, or is unambiguous from the data structure.
@@ -1083,7 +1083,7 @@ The structured (JSON-RPC result) response shape is unchanged regardless of `form
 
 - Contains fields that were stored but don't match the current entity schema
 - Fields are merged by `last_write` strategy (most recent `last_seen` wins)
-- These fields are preserved for schema discovery and future promotion
+- These fields are stored for schema discovery and future promotion
 - Once fields are auto-enhanced and migrated, they appear in `snapshot` instead
 - `raw_fragments` is only included if there are unvalidated fields for this entity
 
@@ -1423,7 +1423,7 @@ This enables full explainability: for any fact in the system, you can trace it b
 
 ### 3.12 `correct`
 
-**Purpose:** Create a priority-1000 correction [observation](../vocabulary/canonical_terms.md#observation) to override lower-priority AI-[extracted](../vocabulary/canonical_terms.md#extraction) fields. A correction stays authoritative on its field, whatever the field's merge rule and whatever the priority or source kind of any other write, until a later correction replaces it; among corrections the later one wins by deterministic recency, and on a merge_array field it replaces the whole array (merge_array_by_key fields excepted: corrections combine by key). This is how the [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) is computed. Read the snapshot and field provenance back before claiming the correction took effect.
+**Purpose:** Create a priority-1000 correction [observation](../vocabulary/canonical_terms.md#observation) to override lower-priority AI-[extracted](../vocabulary/canonical_terms.md#extraction) fields. A correction stays authoritative on its field when the current schema projects that field and its observation remains stored and associated with the entity, whatever the field's merge rule and whatever the priority or source kind of any other write, until a later correction replaces it; among corrections the later one wins by deterministic recency, and on a merge_array field it replaces the whole array (merge_array_by_key fields excepted: corrections combine by key). This is how the [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) is computed. Read the snapshot and field provenance back before claiming the correction took effect.
 
 **Request Schema:**
 
@@ -1775,7 +1775,7 @@ This enables full explainability: for any fact in the system, you can trace it b
 
 ### 3.20 `update_schema_incremental`
 
-**Purpose:** Incrementally update a schema by adding or removing fields. Adding fields creates a minor version bump; removing fields creates a major version bump. Removed fields are excluded from future snapshots via schema-projection filtering in the reducer, but all observation data is preserved and can be restored by re-adding the field. Optionally migrates existing raw_fragments to observations for historical data backfill.
+**Purpose:** Incrementally update a schema by adding or removing fields. Adding fields creates a minor version bump; removing fields creates a major version bump. Removed fields are excluded from future snapshots via schema-projection filtering in the reducer, and removing a field does not delete observation data; re-adding the field shows stored values again. Optionally migrates existing raw_fragments to observations for historical data backfill.
 
 **Request Schema:**
 
@@ -1838,7 +1838,7 @@ At least one of `fields_to_add` or `fields_to_remove` must be provided and non-e
 **Consistency:** Strong (schema updates are atomic)
 **Determinism:** Yes (same fields + same schema version → same snapshot)
 
-**IMPORTANT:** Schema updates apply **immediately** to new data. When you call this action with `activate=true` (default), all subsequent `store` calls will automatically use the updated schema. The `migrate_existing` option is only for backfilling historical data that was stored before the schema update. Removed fields stop appearing in snapshots immediately upon activation due to schema-projection filtering in the reducer, but observation data for those fields is preserved indefinitely and can be restored by re-adding the field.
+**IMPORTANT:** Schema updates apply **immediately** to new data. When you call this action with `activate=true` (default), all subsequent `store` calls will automatically use the updated schema. The `migrate_existing` option is only for backfilling historical data that was stored before the schema update. Removed fields stop appearing in snapshots immediately upon activation due to schema-projection filtering in the reducer, but removing a field does not delete observation data; re-adding the field shows stored values again.
 
 **When to Use:**
 
@@ -1989,7 +1989,7 @@ At least one of `fields_to_add` or `fields_to_remove` must be provided and non-e
 
 ### 3.24 `delete_entity`
 
-**Purpose:** Soft-delete an entity by creating a deletion observation with `_deleted: true`. The entity can be restored later. Follows the immutable audit trail principle -- no data is physically removed.
+**Purpose:** Soft-delete an entity by creating a deletion observation with `_deleted: true`. The entity can be restored later. The deletion is an added observation; it does not edit earlier ones.
 
 **Request Schema:**
 
@@ -2008,7 +2008,7 @@ At least one of `fields_to_add` or `fields_to_remove` must be provided and non-e
 
 ### 3.25 `delete_relationship`
 
-**Purpose:** Soft-delete a relationship by removing its snapshot and creating an audit record. Follows the same immutable pattern as entity deletion.
+**Purpose:** Soft-delete a relationship by removing its snapshot and adding a deletion record.
 
 **Request Schema:**
 
@@ -2081,7 +2081,7 @@ At least one of `fields_to_add` or `fields_to_remove` must be provided and non-e
 
 ### 3.29 `split_entity`
 
-**Purpose:** Repair over-merged [entities](../vocabulary/canonical_terms.md#entity) by re-pointing a predicate-selected subset of one entity's [observations](../vocabulary/canonical_terms.md#observation) onto a new or pre-existing entity. This is the inverse of `merge_entities` and preserves the immutable observation-content guarantee: `fields`, `observed_at`, `source_id`, and `interpretation_id` are never modified.
+**Purpose:** Repair over-merged [entities](../vocabulary/canonical_terms.md#entity) by re-pointing a predicate-selected subset of one entity's [observations](../vocabulary/canonical_terms.md#observation) onto a new or pre-existing entity. This is the inverse of `merge_entities` and does not edit stored observation content: `fields`, `observed_at`, `source_id`, and `interpretation_id` are not modified.
 
 **Request Schema:**
 

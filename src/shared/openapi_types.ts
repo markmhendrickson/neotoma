@@ -726,12 +726,13 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Upload a source file
+    get?: never;
+    put?: never;
+    /**
+     * Upload a source file
      * @description Upload one multipart file without JSON base64 encoding. The effective file limit is available from GET /server-info as max_upload_bytes. A larger file is refused with UPLOAD_TOO_LARGE and the same limit in details. Files beyond the limit require a separate resumable upload capability.
      */
     post: operations["uploadSource"];
-    get?: never;
-    put?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -7062,6 +7063,7 @@ export interface operations {
     requestBody: {
       content: {
         "multipart/form-data": {
+          /** Format: binary */
           file: string;
         };
       };

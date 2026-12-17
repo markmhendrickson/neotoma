@@ -281,6 +281,14 @@ export type FetchOptions = {
   signal?: AbortSignal;
 };
 
+/** Preserve HTTP status so UI can distinguish sign-out from other failures. */
+export class ApiHttpError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = "ApiHttpError";
+  }
+}
+
 /**
  * In-flight refresh, shared across concurrent callers. The Inspector fires many
  * API calls at once (the home screen alone loads several totals), so without a
@@ -392,7 +400,7 @@ async function request<T>(path: string, init?: RequestInit, isRetry = false): Pr
       }
     }
     const body = await res.text();
-    throw new Error(formatHttpErrorMessage(res.status, body, path));
+    throw new ApiHttpError(res.status, formatHttpErrorMessage(res.status, body, path));
   }
   return res.json() as Promise<T>;
 }

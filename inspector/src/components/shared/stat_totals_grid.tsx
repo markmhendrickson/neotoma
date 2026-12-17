@@ -3,6 +3,9 @@ import { useStats } from "@/hooks/use_stats";
 import { useEntitiesQuery } from "@/hooks/use_entities";
 import { usePeersList } from "@/hooks/use_peers";
 import { StatCard } from "@/components/shared/stat_card";
+import { EmptyState } from "@/components/shared/empty_state";
+import { Button } from "@/components/ui/button";
+import { ApiHttpError } from "@/api/client";
 import {
   DashboardStatsSkeleton,
   QueryErrorAlert,
@@ -39,6 +42,23 @@ function LinkedStatCard({ to, title, value, icon, description }: LinkedStatCardP
   );
 }
 
+export function StatTotalsError({ error }: { error: Error }) {
+  if (error instanceof ApiHttpError && error.status === 401) {
+    return (
+      <EmptyState
+        title="Sign in required"
+        description="Sign in to view this instance's totals."
+        actions={
+          <Button asChild size="sm">
+            <Link to="/settings">Sign in</Link>
+          </Button>
+        }
+      />
+    );
+  }
+  return <QueryErrorAlert title="Could not load totals">{error.message}</QueryErrorAlert>;
+}
+
 /**
  * Shared 8-card stat totals grid used on the home page and analytics
  * dashboard. Renders skeleton while stats are loading and an error alert
@@ -59,11 +79,7 @@ export function StatTotalsGrid() {
   }
 
   if (stats.error) {
-    return (
-      <QueryErrorAlert title="Could not load totals">
-        {stats.error.message}
-      </QueryErrorAlert>
-    );
+    return <StatTotalsError error={stats.error} />;
   }
 
   const s = stats.data;

@@ -1,6 +1,6 @@
 ---
 title: Inspector — Observations and Sources
-summary: View every observation against an entity and trace it back to the originating source record.
+summary: View retained observations against an entity and inspect their available provenance.
 category: development
 subcategory: ui
 order: 30
@@ -12,23 +12,22 @@ tags: [inspector, observations, sources]
 # Inspector — Observations and Sources
 
 The Observations and Sources screen (`/inspector/observations-and-sources`)
-exposes the immutable layer of the State Layer:
+exposes the stored records underneath entity snapshots:
 
-- **Observations** are append-only facts about an entity. Once stored, they
-  are never edited; corrections create new observations.
+- **Observations** are facts about an entity. Normal writes and corrections do not edit stored content. Merge, split, maintenance, internal deletion routines and encryption migration can reassign, remove or rewrite stored observations.
 - **Sources** are the records that produced observations — emails, file
-  imports, manual entries. Sources are also immutable; reinterpretation
+  imports, manual entries. Their stored content is not edited either; reinterpretation
   creates new observations against the same source.
 
 This screen makes the relationship between the two explicit so operators can
-audit how any field on any entity got its current value.
+see which stored observation set each current field on an entity.
 
 ## What you see
 
 - **Observation log.** Filterable by entity, source, observed-at range. Each
   row shows the entity, field path, observed value, and source.
 - **Source detail.** Per-source view including the raw payload (if surfaced
-  by the source's parser), every observation it produced, and provenance
+  by the source's parser), observations that remain stored, and provenance
   metadata (parser, config hash, timestamp).
 - **Reinterpretation history.** When a single source has produced multiple
   observation generations, the screen surfaces the chain so you can see how
@@ -37,8 +36,8 @@ audit how any field on any entity got its current value.
 ## Why this matters
 
 Per `docs/foundation/observation_architecture.md` and
-`docs/architecture/idempotence_pattern.md`, every entity field traces back
-through one or more observations to one or more sources. This screen is the
+`docs/architecture/idempotence_pattern.md`, each current entity field names
+the observation that set it; an observation may have no source. This screen is the
 view a human uses to verify that the State Layer's truth claims are sound.
 
 ## Related

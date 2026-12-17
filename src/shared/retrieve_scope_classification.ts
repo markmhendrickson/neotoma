@@ -296,6 +296,7 @@ export const UNDECLARED_ROUTE_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry>
   "GET /docs": EX("bundled documentation"),
   "GET /docs/*": EX("bundled documentation"),
   "GET /favicon.ico": EX("static icon"),
+  "GET /index.html": EX("Inspector page shell, no entity data"),
   "GET /robots.txt": EX("static crawler policy"),
   "GET /openapi_actions.yaml": EX("serves the API description"),
   "GET /mcp/oauth/google/start": EX(AUTH_FLOW),
