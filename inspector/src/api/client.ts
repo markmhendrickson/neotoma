@@ -536,7 +536,12 @@ export function del<T>(path: string, fetch?: FetchOptions): Promise<T> {
 // with a `WithBase` suffix so the existing API surface is untouched.
 // ---------------------------------------------------------------------------
 
-async function requestWithBase<T>(apiBase: string, path: string, init?: RequestInit): Promise<T> {
+async function requestWithBase<T>(
+  apiBase: string,
+  path: string,
+  init?: RequestInit,
+  verifyResponseOrigin = false
+): Promise<T> {
   const base = apiBase.replace(/\/$/, "");
   if (!base) {
     throw new Error("requestWithBase: apiBase must not be empty");
@@ -559,6 +564,13 @@ async function requestWithBase<T>(apiBase: string, path: string, init?: RequestI
     credentials: "include",
     signal: init?.signal,
   });
+  if (verifyResponseOrigin) {
+    const origin = typeof window === "undefined" ? "http://localhost" : window.location.origin;
+    const requestedOrigin = new URL(url, origin).origin;
+    if (!res.url || new URL(res.url).origin !== requestedOrigin) {
+      throw new Error("Response origin differs from the configured API origin");
+    }
+  }
   if (!res.ok) {
     const body = await res.text();
     throw new Error(formatHttpErrorMessage(res.status, body, path));
@@ -568,6 +580,14 @@ async function requestWithBase<T>(apiBase: string, path: string, init?: RequestI
 
 export function getWithBase<T>(apiBase: string, path: string, fetchOpts?: FetchOptions): Promise<T> {
   return requestWithBase<T>(apiBase, path, { signal: fetchOpts?.signal });
+}
+
+export function getWithBaseVerifiedOrigin<T>(
+  apiBase: string,
+  path: string,
+  fetchOpts?: FetchOptions
+): Promise<T> {
+  return requestWithBase<T>(apiBase, path, { signal: fetchOpts?.signal }, true);
 }
 
 export function postWithBase<T>(

@@ -15,11 +15,14 @@ export function useHealthCheck() {
 
 export function useServerInfo() {
   const apiTarget = useSyncExternalStore(subscribeApiTarget, getApiUrl, () => "");
-  return useQuery({
+  const query = useQuery({
     queryKey: ["server-info", apiTarget],
     queryFn: ({ signal }) => getServerInfo(apiTarget, { signal }),
     enabled: Boolean(apiTarget.trim()),
   });
+  // React Query retains the last successful data after a failed refetch.
+  // Hide it so every consumer treats an unverified response as unavailable.
+  return { ...query, data: query.isError ? undefined : query.data };
 }
 
 export function useMe() {
