@@ -41,8 +41,6 @@ export function extractTranscriptCandidates(
                   entity_type: "project",
                   schema_version: "1.0",
                   name: value,
-                  status: "unspecified",
-                  import_source_file: filePath,
                 }
               : {
                   entity_type: "note",
@@ -98,7 +96,17 @@ export interface FirstRunOfferOptions {
 
 /** Treat parsed text and file paths as a single terminal line when displayed. */
 export function terminalSafeValue(value: string): string {
-  return value.replace(/\p{Cc}/gu, " ");
+  return value.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]/gu, " ");
+}
+
+export function snapshotMatchesTranscriptCandidate(
+  snapshot: Record<string, unknown> | undefined,
+  record: TranscriptCandidate
+): boolean {
+  const field =
+    record.label === "decision" ? "content" : record.label === "conversation" ? "title" : "name";
+  const actual = snapshot?.[field];
+  return typeof actual === "string" && actual.toLowerCase() === record.value.toLowerCase();
 }
 
 export function transcriptStoreBody(

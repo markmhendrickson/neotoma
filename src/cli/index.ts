@@ -2707,6 +2707,7 @@ async function offerFirstRunTranscriptPreview(options: {
     shouldOfferTranscriptPreview,
     terminalSafeValue,
     transcriptStoreBody,
+    snapshotMatchesTranscriptCandidate,
   } = await import("./first_run_transcript_offer.js");
   if (
     !shouldOfferTranscriptPreview({
@@ -2780,13 +2781,7 @@ async function offerFirstRunTranscriptPreview(options: {
         });
         if (error || !data) return false;
         const snapshot = (data as { snapshot?: Record<string, unknown> }).snapshot;
-        const actual =
-          record.label === "decision"
-            ? snapshot?.content
-            : record.label === "conversation"
-              ? snapshot?.title
-              : snapshot?.name;
-        return typeof actual === "string" && actual.toLowerCase() === record.value.toLowerCase();
+        return snapshotMatchesTranscriptCandidate(snapshot, record);
       },
     });
   } catch (error) {

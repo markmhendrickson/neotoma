@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   runFirstRunTranscriptOffer,
+  snapshotMatchesTranscriptCandidate,
   shouldOfferTranscriptPreview,
   terminalSafeValue,
   transcriptStoreBody,
@@ -101,6 +102,8 @@ describe("first run transcript offer", () => {
       name: "Atlas",
       data_origin: { kind: "file", locator: file, part: "conversation=sample;message=0;line=1" },
     });
+    expect(stored[0]![0]).not.toHaveProperty("status");
+    expect(stored[0]![0]).not.toHaveProperty("import_source_file");
     expect(sources).toEqual(["Project: Atlas"]);
     expect(readIds).toEqual(["ent_project"]);
     expect(output.join(" ")).toContain("Stored 1 record(s) with supporting excerpts");
@@ -205,20 +208,20 @@ describe("first run transcript offer", () => {
   it("removes controls from preview and success values", async () => {
     const file = await syntheticExport();
     const dir = path.dirname(file);
-    const taintedFile = path.join(dir, "conversations-\u001b[31m.json");
+    const taintedFile = path.join(dir, "conversations-\u001b[31m\u2028\u2029\u202e.json");
     await fs.rename(file, taintedFile);
     await fs.writeFile(
       taintedFile,
       JSON.stringify([
         {
           id: "sample",
-          title: "Plan\u001b[31m",
+          title: "Plan\u001b[31m\u2028\u2029\u202e",
           mapping: {
             a: {
               message: {
                 create_time: 1,
                 author: { role: "user" },
-                content: { parts: ["Decision: Keep\u001b[2J safe"] },
+                content: { parts: ["Decision: Keep\u001b[2J\u2028\u2029\u202e safe"] },
               },
             },
           },
@@ -236,16 +239,148 @@ describe("first run transcript offer", () => {
       homeDir: dir,
     });
     expect(output.join("")).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g);
+    expect(output.join("")).not.toMatch(/[\p{Zl}\p{Zp}\p{Cf}]/gu);
+    expect(output.join("")).toContain("source: conversations-");
   });
 
   it("removes controls from file-derived error messages", () => {
     expect(terminalSafeValue("bad\u001b[31m\rname")).toBe("bad [31m name");
+    expect(terminalSafeValue("bad\u2028middle\u2029end\u202e hidden")).toBe(
+      "bad middle end  hidden"
+    );
+  });
+
+  it.each(["99", "0", "abc"])("rejects invalid selection %s without storing", async (selection) => {
+    const file = await syntheticExport();
+    const answers = ["c", file, selection];
+    const output: string[] = [];
+    const stored: unknown[] = [];
+    await runFirstRunTranscriptOffer({
+      ask: async () => answers.shift() ?? "",
+      write: (text) => output.push(text),
+      store: async (entities) => {
+        stored.push(...entities);
+        return { entityIds: ["ent_one"], sourceId: "src_one" };
+      },
+      readBack: async () => true,
+      readSource: async () => true,
+      homeDir: path.dirname(file),
+    });
+    expect(stored).toEqual([]);
+    expect(output.join("")).toContain("Invalid selection. Nothing stored.");
+  });
+
+  it("deduplicates repeated selections before storing", async () => {
+    const file = await syntheticExport();
+    const answers = ["c", file, "1,1"];
+    const stored: Record<string, unknown>[][] = [];
+    await runFirstRunTranscriptOffer({
+      ask: async () => answers.shift() ?? "",
+      write: () => undefined,
+      store: async (entities) => {
+        stored.push(entities);
+        return { entityIds: ["ent_one"], sourceId: "src_one" };
+      },
+      readBack: async () => true,
+      readSource: async () => true,
+      homeDir: path.dirname(file),
+    });
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toHaveLength(1);
+  });
+
+  const failureCases: Array<[string, string[], string, boolean, boolean, string]> = [
+    [
+      "missing entity id",
+      ["ent_one"],
+      "src_one",
+      true,
+      true,
+      "Store did not confirm every approved record",
+    ],
+    [
+      "missing source id",
+      ["ent_one", "ent_two"],
+      "",
+      true,
+      true,
+      "Store did not confirm every approved record",
+    ],
+    [
+      "source read-back failure",
+      ["ent_one", "ent_two"],
+      "src_one",
+      false,
+      true,
+      "Stored supporting excerpts could not be verified",
+    ],
+    [
+      "record read-back failure",
+      ["ent_one", "ent_two"],
+      "src_one",
+      true,
+      false,
+      "Stored record ent_one could not be verified",
+    ],
+  ];
+  it.each(failureCases)(
+    "rejects %s without claiming storage",
+    async (_case, entityIds, sourceId, sourceMatches, recordMatches, message) => {
+      const file = await syntheticExport();
+      const answers = ["c", file, "1,2"];
+      const output: string[] = [];
+      await expect(
+        runFirstRunTranscriptOffer({
+          ask: async () => answers.shift() ?? "",
+          write: (text) => output.push(text),
+          store: async () => ({ entityIds, sourceId }),
+          readBack: async () => recordMatches,
+          readSource: async () => sourceMatches,
+          homeDir: path.dirname(file),
+        })
+      ).rejects.toThrow(message);
+      expect(output.join("")).not.toMatch(/Stored \d+ record\(s\)/);
+    }
+  );
+
+  it("keeps verification error text on one display line", async () => {
+    const file = await syntheticExport();
+    const answers = ["c", file, "1"];
+    await expect(
+      runFirstRunTranscriptOffer({
+        ask: async () => answers.shift() ?? "",
+        write: () => undefined,
+        store: async () => ({
+          entityIds: ["ent\u2028line\u2029paragraph\u202edirection"],
+          sourceId: "src_one",
+        }),
+        readBack: async () => false,
+        readSource: async () => true,
+        homeDir: path.dirname(file),
+      })
+    ).rejects.toThrow("Stored record ent line paragraph direction could not be verified");
+  });
+
+  it.each([
+    ["person", "name"],
+    ["project", "name"],
+    ["decision", "content"],
+    ["conversation", "title"],
+  ] as const)("matches %s by its %s snapshot field", (label, field) => {
+    const record = { label, value: "Atlas" } as Parameters<
+      typeof snapshotMatchesTranscriptCandidate
+    >[1];
+    expect(snapshotMatchesTranscriptCandidate({ [field]: "atlas" }, record)).toBe(true);
+    expect(snapshotMatchesTranscriptCandidate({ [field]: "Different" }, record)).toBe(false);
+    expect(snapshotMatchesTranscriptCandidate({}, record)).toBe(false);
+    expect(snapshotMatchesTranscriptCandidate({ [field]: 42 }, record)).toBe(false);
   });
 
   it("does not offer a prompt for --yes, non-TTY, JSON, or failed setup", () => {
     const base = { stdinTty: true, stdoutTty: true, succeeded: true };
     expect(shouldOfferTranscriptPreview(base)).toBe(true);
     expect(shouldOfferTranscriptPreview({ ...base, yes: true })).toBe(false);
+    expect(shouldOfferTranscriptPreview({ ...base, dryRun: true })).toBe(false);
     expect(shouldOfferTranscriptPreview({ ...base, stdinTty: false })).toBe(false);
     expect(shouldOfferTranscriptPreview({ ...base, stdoutTty: false })).toBe(false);
     expect(shouldOfferTranscriptPreview({ ...base, json: true })).toBe(false);
