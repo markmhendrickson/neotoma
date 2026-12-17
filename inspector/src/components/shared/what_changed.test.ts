@@ -26,6 +26,36 @@ function write(id: string, value: unknown, day: number, extra: Partial<Observati
 }
 
 describe("latest-write change comparison", () => {
+  it("compares a new value with the preceding clear", () => {
+    const changes = latestWriteChanges({ status: "B" }, schema, [
+      write("first", "A", 1), write("clear", null, 2), write("last", "B", 3),
+    ]);
+    expect(changes).toEqual([{ field: "status", current: "B", earlier: null,
+      observedAt: "2026-01-03T12:00:00Z", sourceId: "src_last" }]);
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(WhatChanged, { changes, entityId: "ent_test" })));
+    expect(html).toContain("not set");
+    expect(html).not.toContain(">A<");
+  });
+
+  it("shows a latest clear instead of the stale current value", () => {
+    const changes = latestWriteChanges({ status: null }, schema, [
+      write("first", "A", 1), write("clear", null, 2),
+    ]);
+    expect(changes).toEqual([{ field: "status", current: null, earlier: "A",
+      observedAt: "2026-01-02T12:00:00Z", sourceId: "src_clear" }]);
+    const html = renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(WhatChanged, { changes, entityId: "ent_test" })));
+    expect(html).toMatch(/Current: <\/span><div[^>]*><span[^>]*>not set<\/span>/);
+  });
+
+  it("keeps the plain A then B comparison", () => {
+    expect(latestWriteChanges({ status: "B" }, schema, [
+      write("first", "A", 1), write("last", "B", 2),
+    ])).toEqual([{ field: "status", current: "B", earlier: "A",
+      observedAt: "2026-01-02T12:00:00Z", sourceId: "src_last" }]);
+  });
+
   it("attributes A, B, B to the first B and renders current, earlier, time and source", () => {
     const changes = latestWriteChanges({ status: "B" }, schema, [
       write("three", "B", 3), write("one", "A", 1), write("two", "B", 2),

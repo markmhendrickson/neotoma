@@ -46,7 +46,7 @@ export function latestWriteChanges(
             (policy as { strategy?: unknown }).strategy !== "last_write"))) continue;
     if (definition.converters || !Object.prototype.hasOwnProperty.call(snapshot, field) || !scalar(snapshot[field])) continue;
     const writes = observations.filter((item) =>
-      Object.prototype.hasOwnProperty.call(item.fields ?? {}, field) && item.fields[field] != null);
+      Object.prototype.hasOwnProperty.call(item.fields ?? {}, field));
     if (writes.length < 2 || writes.some((item) =>
       timestamp(item.observed_at) === null || !scalar(item.fields[field]))) continue;
     // Equal observation times can conceal which write actually made a transition.
