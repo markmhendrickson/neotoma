@@ -23,6 +23,10 @@ test.describe("Inspector entity detail", () => {
 
     await page.route("**/*", async (route) => {
       const { pathname } = new URL(route.request().url());
+      if (pathname.startsWith("/inspector/")) {
+        await route.continue();
+        return;
+      }
       const response = pathname.endsWith("/entities/ent_follow_up_example")
         ? { entity_id: "ent_follow_up_example", entity_type: "follow_up",
             snapshot: { title: "Synthetic follow-up", follow_up_date: "2026-02-19" } }
