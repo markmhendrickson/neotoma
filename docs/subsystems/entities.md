@@ -64,7 +64,7 @@ CREATE TABLE entities (
 | `merged_to_entity_id` | TEXT        | Yes     | Set when this entity is merged INTO another entity                              |
 | `merged_at`           | TIMESTAMPTZ | Yes     | Timestamp of the merge                                                          |
 
-\* Some fields look mutable but are append-only in practice — see § 4.
+\* These fields change through observation-driven updates — see § 4.
 
 ### 2.3 Indexes
 

@@ -464,24 +464,23 @@ export async function reverseEntityMerge(params: {
           : original.target_entity_id;
       const current = (await tx
         .prepare(
-          "SELECT relationship_key, source_entity_id, target_entity_id FROM relationship_observations WHERE id = ? AND user_id = ?"
+          "SELECT * FROM relationship_observations WHERE id = ? AND user_id = ?"
         )
-        .get(id, userId)) as
-        | {
-            relationship_key: string;
-            source_entity_id: string;
-            target_entity_id: string;
-          }
-        | undefined;
+        .get(id, userId)) as StoredRow | undefined;
+      const expected = {
+        ...original,
+        source_entity_id: expectedSource,
+        target_entity_id: expectedTarget,
+        relationship_key: `${original.relationship_type}:${expectedSource}:${expectedTarget}`,
+      };
       if (
-        current?.source_entity_id !== expectedSource ||
-        current?.target_entity_id !== expectedTarget ||
-        current?.relationship_key !==
-          `${original.relationship_type}:${expectedSource}:${expectedTarget}`
+        !current ||
+        Object.keys(current).length !== Object.keys(expected).length ||
+        Object.entries(expected).some(([column, value]) => current[column] !== value)
       ) {
         throw new MergeNotReversibleError("Repointed relationship changed");
       }
-      touchedRelationshipKeys.add(current.relationship_key);
+      touchedRelationshipKeys.add(current.relationship_key as string);
       const changed = await tx
         .prepare("DELETE FROM relationship_observations WHERE id = ? AND user_id = ?")
         .run(id, userId);

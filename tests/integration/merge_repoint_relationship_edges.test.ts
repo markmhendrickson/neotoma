@@ -679,7 +679,10 @@ describe("reverseEntityMerge() refusal and rollback", () => {
     });
     expect(error).toBeNull();
     await createRelationshipObservations(
-      [{ relationship_type: "REFERS_TO", source_entity_id: source, target_entity_id: third, metadata: { value: "source" } }],
+      [
+        { relationship_type: "REFERS_TO", source_entity_id: source, target_entity_id: third, metadata: { value: "source" } },
+        { relationship_type: "related_to", source_entity_id: source, target_entity_id: survivor, metadata: { value: "deleted" } },
+      ],
       "src_reverse_guard",
       null,
       E2E_USER,
@@ -756,8 +759,24 @@ describe("reverseEntityMerge() refusal and rollback", () => {
   it("refuses an edited repointed relationship without partial restoration", async () => {
     const merged = await fixture();
     const conn = await getDb();
-    await conn.prepare("UPDATE relationship_observations SET relationship_key = ? WHERE source_entity_id = ? AND user_id = ?").run("REFERS_TO:edited:edge", survivor, E2E_USER);
+    await conn.prepare("UPDATE relationship_observations SET metadata = ? WHERE source_entity_id = ? AND user_id = ?").run('{"value":"edited"}', survivor, E2E_USER);
     await expectRefusedUnchanged(merged.merge_id);
+  });
+
+  it("reports a row restore conflict as MergeNotReversibleError", async () => {
+    const merged = await fixture();
+    const conn = await getDb();
+    const inverseRow = (await conn.prepare("SELECT inverse_payload FROM entity_merges WHERE id = ?").get(merged.merge_id)) as { inverse_payload: string };
+    const inverse = JSON.parse(inverseRow.inverse_payload);
+    const original = inverse.relationship_rows.find((row: Record<string, unknown>) => row.id === inverse.deleted_ids[0]) as Record<string, unknown>;
+    const conflicting = { ...original, user_id: "other-user" };
+    const columns = Object.keys(conflicting);
+    await conn.prepare(`INSERT INTO relationship_observations (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((column) => conflicting[column]));
+    try {
+      await expectRefusedUnchanged(merged.merge_id);
+    } finally {
+      await conn.prepare("DELETE FROM relationship_observations WHERE id = ? AND user_id = ?").run(original.id, "other-user");
+    }
   });
 
   it("rolls back a fault inside reversal, leaving the source tombstoned and reversed_at NULL", async () => {
