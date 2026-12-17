@@ -259,12 +259,14 @@ export default function EntityDetailPage() {
       {e.entity_type === "submission_config" ? <SubmissionConfigNervousCard snapshot={snapshot} /> : null}
       {allObservations.error ? (
         <QueryErrorAlert title="Could not load value changes">{allObservations.error.message}</QueryErrorAlert>
-      ) : allObservations.data ? (
+      ) : allObservations.data && !schemaQuery.isPending ? (
         <WhatChanged
           snapshot={snapshot}
           provenance={e.provenance ?? {}}
           observations={allObservations.data}
           entityType={e.entity_type}
+          mergePolicies={schema?.reducer_config?.merge_policies as Record<string, { strategy?: string; key_field?: string }> | undefined}
+          fieldDefinitions={schema?.schema_definition?.fields}
         />
       ) : null}
       <EntityOverviewCard
