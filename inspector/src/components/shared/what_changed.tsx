@@ -106,7 +106,7 @@ function changedFields(
     let hasPrior = false;
     let transition: { previous: unknown; observation: Observation } | undefined;
     for (let index = relevant.length - 1; index >= 0; index--) {
-      const observation = relevant[index];
+      const observation = relevant[index]!;
       const effective = effectiveValue(field, relevant.slice(index), mergePolicies[field]);
       if (effective === undefined) return [];
       if (hasPrior && JSON.stringify(effective) !== JSON.stringify(prior)) {
