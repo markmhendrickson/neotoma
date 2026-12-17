@@ -4139,6 +4139,10 @@ paths:
                   neotoma_env:
                     type: string
                     description: Resolved NEOTOMA_ENV for this process (development or production).
+                  server_mode:
+                    type: string
+                    enum: [local, production, local_sandbox, hosted_sandbox, refuse]
+                    description: Boot-resolved instance mode. Omitted until mode resolution completes. Public so signed-out Inspector visitors can identify the server.
 
   /mcp-interaction-instructions:
     get:

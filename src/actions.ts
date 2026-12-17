@@ -1169,6 +1169,7 @@ app.get("/server-info", (req, res) => {
     apiBase: config.apiBase,
     mcpUrl,
     neotoma_env: readNeotomaConfigEnvironment(),
+    ...(_resolvedServerMode ? { server_mode: _resolvedServerMode } : {}),
     version: readPackageVersion(),
     git_sha: readGitSha(),
     endpoints: buildEndpointsMap(mode),

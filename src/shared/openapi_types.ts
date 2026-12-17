@@ -5596,6 +5596,8 @@ export interface operations {
           "application/json": {
             /** @description Resolved NEOTOMA_ENV for this process (development or production). */
             neotoma_env?: string;
+            /** @description Boot-resolved instance mode. Omitted until mode resolution completes. Public so signed-out Inspector visitors can identify the server. */
+            server_mode?: "local" | "production" | "local_sandbox" | "hosted_sandbox" | "refuse";
           } & {
             [key: string]: unknown;
           };
