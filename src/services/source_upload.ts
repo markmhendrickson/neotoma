@@ -3,12 +3,29 @@ import { basename, extname } from "node:path";
 import { resolveMimeTypeFromExtension } from "./raw_storage.js";
 import { sniffMimeTypeFromBuffer } from "./file_text_extraction.js";
 import { runtimeEnv } from "../config_embedded.js";
+import { logger } from "../utils/logger.js";
 
 export const DEFAULT_MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
 
-export function maxUploadBytes(): number {
-  const value = Number(runtimeEnv().NEOTOMA_MAX_UPLOAD_BYTES);
-  return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_MAX_UPLOAD_BYTES;
+let lastInvalidLimitLogged: string | undefined;
+
+/**
+ * Effective upload limit. Unset (or blank) means the 64 MiB default. A value
+ * that is set but is not a positive safe integer returns null so the caller
+ * refuses uploads: a malformed setting must never raise the limit.
+ */
+export function maxUploadBytes(): number | null {
+  const raw = runtimeEnv().NEOTOMA_MAX_UPLOAD_BYTES;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_MAX_UPLOAD_BYTES;
+  const value = /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  if (Number.isSafeInteger(value) && value > 0) return value;
+  if (lastInvalidLimitLogged !== raw) {
+    lastInvalidLimitLogged = raw;
+    logger.warn(
+      "NEOTOMA_MAX_UPLOAD_BYTES is set but is not a positive integer; uploads are refused until it is fixed or unset."
+    );
+  }
+  return null;
 }
 
 export class SourceUploadError extends Error {
@@ -45,6 +62,19 @@ export function verifyUploadDigest(
   }
 }
 
+/** The upload limit, or a 503 refusal when NEOTOMA_MAX_UPLOAD_BYTES is invalid. */
+export function requireUploadLimit(): number {
+  const limit = maxUploadBytes();
+  if (limit === null) {
+    throw new SourceUploadError(
+      "UPLOAD_LIMIT_INVALID",
+      "Uploads are disabled: the server's NEOTOMA_MAX_UPLOAD_BYTES setting is invalid.",
+      503
+    );
+  }
+  return limit;
+}
+
 export interface UploadedFile {
   bytes: Buffer;
   filename: string;
@@ -55,7 +85,7 @@ export interface UploadedFile {
 export function parseUploadedFile(
   body: Buffer,
   contentType: string,
-  limit = maxUploadBytes()
+  limit: number
 ): UploadedFile {
   const boundaryMatch = /^multipart\/form-data\s*;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(
     contentType
@@ -103,7 +133,22 @@ export function parseUploadedFile(
   }
   const filename = basename(disposition[1].replace(/\\/g, "/")) || "upload";
   const bytes = body.subarray(start, end);
+  // An explicit part type wins, as an explicit mime_type does on /store;
+  // application/octet-stream is what clients send when they do not know.
+  const declared = partContentType(headerText);
   const mimeType =
-    sniffMimeTypeFromBuffer(bytes) ?? resolveMimeTypeFromExtension(extname(filename));
+    declared ?? sniffMimeTypeFromBuffer(bytes) ?? resolveMimeTypeFromExtension(extname(filename));
   return { bytes, filename, mimeType };
+}
+
+const MIME_TYPE_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
+
+/** The file part's own Content-Type, unless absent, malformed or octet-stream. */
+function partContentType(headerText: string): string | undefined {
+  const match = /^content-type:\s*([^;\r\n]*)/im.exec(headerText);
+  const value = match?.[1].trim().toLowerCase();
+  if (!value || value === "application/octet-stream" || !MIME_TYPE_PATTERN.test(value)) {
+    return undefined;
+  }
+  return value;
 }
