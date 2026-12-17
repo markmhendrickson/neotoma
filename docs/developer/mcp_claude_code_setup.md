@@ -240,7 +240,7 @@ Instructions are generated from sources via `scripts/setup_claude_instructions.s
 **4. Core constraints:**
 - State Layer boundaries (no strategy/execution logic)
 - Determinism (hash-based IDs, no randomness, stable sorting)
-- Stored content is not edited (raw text, schema type, and extracted fields; merge and split may reassign observations, and maintenance may remove them)
+- Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](../subsystems/observation_architecture.md#24-observation-row-lifecycle)
 - Schema-first processing
 - Full constraint list in `.claude/CLAUDE.md`
 

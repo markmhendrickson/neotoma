@@ -13,8 +13,8 @@ This document does NOT cover:
 ## 1. Core Schema Principles
 ### 1.1 Foundational Invariants
 These principles MUST be maintained across all schema changes:
-1. **Stored content is not edited:** Once written, an observation's stored content does not change (exceptions: metadata like `updated_at`); merge and split may reassign observations, and maintenance may remove them
-2. **Provenance:** All data traces to source (file, timestamp, user)
+1. **Normal writes and corrections do not edit stored content;** [lifecycle operations](./observation_architecture.md#24-observation-row-lifecycle) can reassign, remove, or rewrite observations
+2. **Provenance:** Snapshot fields trace to observations; source and interpretation links are nullable
 3. **Determinism:** Same input → same schema structure
 4. **Explainability:** All fields map to extraction source
 5. **Flexibility:** JSONB for schema-specific `properties`
@@ -37,7 +37,7 @@ These principles MUST be maintained across all schema changes:
 - All migrations MUST be tested on production-like data
 ## 2. Core Tables
 ### 2.1 `observations` Table
-**Purpose:** Store granular, source-specific facts extracted from documents. Observations are the intermediate layer between documents and entity snapshots. Links to sources and interpretations for full provenance.
+**Purpose:** Store granular facts from inputs and corrections between write and entity snapshot. Source and interpretation links are nullable.
 **Schema:**
 ```sql
 CREATE TABLE observations (
@@ -60,7 +60,7 @@ CREATE TABLE observations (
 | Field                   | Type        | Purpose                                           | Mutable | Indexed     |
 | ----------------------- | ----------- | ------------------------------------------------- | ------- | ----------- |
 | `id`                    | UUID        | Unique observation ID                             | No      | Primary key |
-| `entity_id`             | TEXT        | Target entity ID (hash-based)                     | No      | Yes         |
+| `entity_id`             | TEXT        | Target entity ID (hash-based; lifecycle reassignment) | Lifecycle | Yes         |
 | `entity_type`           | TEXT        | Entity type (person, company, invoice, etc.)      | No      | Yes         |
 | `schema_version`        | TEXT        | Schema version used for extraction                | No      | No          |
 | `source_id`             | UUID        | Source that produced this observation             | No      | Yes         |
@@ -68,7 +68,7 @@ CREATE TABLE observations (
 | `observed_at`           | TIMESTAMPTZ | Timestamp when observation was made               | No      | Yes         |
 | `specificity_score`     | NUMERIC     | How specific this observation is (0-1)            | No      | No          |
 | `source_priority`       | INTEGER     | Priority of source (higher = more trusted)        | No      | No          |
-| `fields`                | JSONB       | Granular facts extracted from document            | No      | No          |
+| `fields`                | JSONB       | Granular facts; internal erasure and encryption migration rewrite stored representation | Internal | No          |
 | `created_at`            | TIMESTAMPTZ | Observation creation timestamp                    | No      | No          |
 | `user_id`               | UUID        | User who owns this observation                    | No      | Yes         |
 | `idempotency_key`       | TEXT        | Client-provided key for correction idempotency    | No      | Yes         |
@@ -96,10 +96,10 @@ CREATE POLICY "Service role full access" ON observations
   FOR ALL TO service_role USING (true) WITH CHECK (true);
 ```
 **Notes:**
-- An observation's stored content is not edited after creation
+- Normal writes and corrections do not edit stored content; lifecycle operations are listed in [§2.4](./observation_architecture.md#24-observation-row-lifecycle).
 - Multiple observations can exist for the same entity from different sources
 - Reducers merge observations into entity snapshots deterministically
-- `source_id` and `interpretation_id` provide full provenance chain
+- `source_id` and `interpretation_id` provide provenance links when present; both may be null
 - Corrections use `source_priority = 1000` to override AI extraction
 - See [`docs/subsystems/observation_architecture.md`](./observation_architecture.md) for details
 - See [`docs/subsystems/sources.md`](./sources.md) for sources-first architecture
@@ -144,7 +144,7 @@ CREATE INDEX idx_entity_snapshots_embedding ON entity_snapshots
 ```
 **Notes:**
 - Snapshots are recomputed when new observations arrive
-- Provenance enables full traceability: snapshot field → observation → document
+- Provenance traces a snapshot field to its observation and to a document when `source_id` is present
 - Reducers are deterministic: same observations + merge rules → same snapshot
 - See [`docs/subsystems/reducer.md`](./reducer.md) for reducer patterns
 
@@ -240,7 +240,7 @@ CREATE POLICY "Service role full access" ON raw_fragments
 - Raw fragments accumulate until patterns emerge
 - Automated schema promotion analyzes fragments to propose schema updates
 - Frequency tracking enables pattern detection
-- `source_id` and `interpretation_id` provide full provenance
+- `source_id` and `interpretation_id` provide provenance links when present
 - See [`docs/architecture/schema_expansion.md`](../architecture/schema_expansion.md) for promotion pipeline
 - See [`docs/subsystems/sources.md`](./sources.md) for sources-first architecture
 ### 2.11 `sources` Table
@@ -512,7 +512,7 @@ CREATE INDEX idx_relationship_observations_user ON relationship_observations(use
 
 **Notes:**
 - Multiple sources can create observations about the same relationship
-- Stored observation content is not edited; corrections create new observations with higher priority
+- Normal writes and corrections do not edit stored content; [observation row lifecycle](./observation_architecture.md#24-observation-row-lifecycle) lists exceptions
 - Unique constraint prevents duplicate observations from same source
 - See [`docs/subsystems/relationships.md`](./relationships.md) for observation patterns
 
@@ -1060,7 +1060,7 @@ Each [entity type](#entity-type) SHOULD include `schema_version` in observation 
 **Backward Compatibility:**
 - Old schema versions MUST remain readable
 - Application MUST handle missing fields gracefully
-- Stored observation content is not edited, so an observation keeps its original `schema_version`
+- Normal writes and corrections do not edit stored content; retained observations keep their original `schema_version` through those paths. See [lifecycle operations](./observation_architecture.md#24-observation-row-lifecycle).
 - Snapshots use the active schema and must handle missing fields from old observations
 **Example Version Migration:**
 ```typescript

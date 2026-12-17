@@ -36,8 +36,8 @@ Not all Neotoma components are deterministic. The following table explicitly cla
 AI interpretation is **auditable but not replay-deterministic**:
 - `interpretations` table stores `interpretation_config` (model, version, parameters)
 - Multiple interpretations for the same source create NEW observations
-- Stored observation content is never modified; merge and split may reassign observations, and maintenance may remove them
-- Each stored observation links to the interpretation config that produced it
+- Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](../subsystems/observation_architecture.md#24-observation-row-lifecycle).
+- Observations produced by an interpretation link to its config; corrections and structured writes may have no interpretation
 **Implication:** Entity resolution may create duplicates. The `merge_entities()` capability exists to repair duplicates deterministically after the fact.
 ### 1.4 Idempotence vs Determinism: Key Distinction
 
@@ -95,7 +95,7 @@ AI interpretation is **auditable but not replay-deterministic**:
 Neotoma does not (and cannot) make the agent layer deterministic. Instead, the architecture targets **bounded convergence**: given reasonable LLM behavior, the entity graph converges toward a consistent state over time, with the deterministic core ensuring convergence is monotonic.
 
 Properties of bounded convergence:
-1. **Writes add instead of edit:** Stochastic variance shows up as new observations; stored observation content is not edited
+1. **Writes add instead of edit:** Stochastic variance shows up as new observations; normal writes do not edit stored content ([lifecycle operations](../subsystems/observation_architecture.md#24-observation-row-lifecycle))
 2. **Canonicalization narrows variance:** Normalization + hashing collapses semantically equivalent but syntactically different LLM outputs to the same observation
 3. **Reducers arbitrate conflicts:** Merge policies resolve multi-observation conflicts deterministically regardless of observation order
 4. **Entity merge repairs divergence:** `merge_entities()` deterministically repairs duplicate entities created by variant tool-selection paths
@@ -759,7 +759,7 @@ for (const batch of chunk(files.sort(), 100)) {
 9. **MUST NOT skip tiebreakers** (all sorting must have secondary sort)
 10. **MUST NOT allow flaky tests** (fix or remove)
 11. **MUST NOT hide nondeterminism** (document if unavoidable)
-12. **MUST NOT edit the stored content of existing observations**
+12. **MUST NOT edit stored observation content through normal writes or corrections**; see [lifecycle operations](../subsystems/observation_architecture.md#24-observation-row-lifecycle)
 13. **MUST NOT merge entities across users** (user isolation)
 
 ## 11. Deterministic Retrieval vs Similarity-Based Retrieval

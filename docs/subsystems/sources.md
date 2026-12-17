@@ -37,7 +37,7 @@ Source → Interpretation → Observations → Entity Snapshots
 | Content-Addressed | Same bytes = same hash; deduplication per user |
 | Unedited [Source](../vocabulary/canonical_terms.md#source) content | Raw content is not edited after storage |
 | Versioned [Interpretation](../vocabulary/canonical_terms.md#interpretation) | Each [interpretation](../vocabulary/canonical_terms.md#interpretation) creates a new [interpretation](../vocabulary/canonical_terms.md#interpretation) record |
-| [Observation](../vocabulary/canonical_terms.md#observation) Lifecycle | Store and correction add [observations](../vocabulary/canonical_terms.md#observation) without editing existing ones; merge, split, and maintenance can move or remove stored observations as documented exceptions |
+| [Observation](../vocabulary/canonical_terms.md#observation) Lifecycle | Normal writes and corrections do not edit stored content; [lifecycle operations](./observation_architecture.md#24-observation-row-lifecycle) can reassign, remove, or rewrite observations |
 | User Isolation | All tables user-scoped with RLS |
 | Auditability | [Interpretation](../vocabulary/canonical_terms.md#interpretation) config logged; can understand how data was [extracted](../vocabulary/canonical_terms.md#extraction) |
 
@@ -207,7 +207,7 @@ The `interpretation_config` JSONB field stores all parameters needed to understa
 
 ### 5.1 Stored-Content Invariant
 
-**Rule:** `reinterpret()` always creates a new [interpretation](../vocabulary/canonical_terms.md#interpretation) and new [observations](../vocabulary/canonical_terms.md#observation). The stored content of existing [observations](../vocabulary/canonical_terms.md#observation) is not edited, and they stay linked to their original [interpretation](../vocabulary/canonical_terms.md#interpretation); merge and split may reassign them, and maintenance may remove them.
+**Rule:** `reinterpret()` always creates a new [interpretation](../vocabulary/canonical_terms.md#interpretation) and new [observations](../vocabulary/canonical_terms.md#observation). Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](./observation_architecture.md#24-observation-row-lifecycle). Retained observations produced by an interpretation stay linked to it.
 
 ```
 Source A
@@ -383,7 +383,7 @@ correct({
 2. **Type Validation:** Field types MUST match [entity schema](../vocabulary/canonical_terms.md#entity-schema) definitions (string, number, date, etc.)
 3. **Required Fields:** All required fields per [entity schema](../vocabulary/canonical_terms.md#entity-schema) MUST be present
 4. **Unknown Field Routing:** Fields not in [entity schema](../vocabulary/canonical_terms.md#entity-schema) → `raw_fragments` (not silently dropped)
-5. **[Provenance](../vocabulary/canonical_terms.md#provenance) Enforcement:** Every [observation](../vocabulary/canonical_terms.md#observation) MUST have valid `source_material_id` and `interpretation_id`
+5. **[Provenance](../vocabulary/canonical_terms.md#provenance) Enforcement:** An [observation](../vocabulary/canonical_terms.md#observation) references valid source and interpretation rows when those nullable links are present
 
 **For Structured [Source](../vocabulary/canonical_terms.md#source) (via `ingest()` with entities):**
 1. **Schema Validation:** Properties MUST match registered [entity schema](../vocabulary/canonical_terms.md#entity-schema) for `entity_type`
@@ -405,19 +405,19 @@ correct({
 
 ```sql
 ALTER TABLE observations
-  ADD CONSTRAINT fk_source_material_id FOREIGN KEY (source_material_id) REFERENCES sources(id),
+  ADD CONSTRAINT fk_source_id FOREIGN KEY (source_id) REFERENCES sources(id),
   ADD CONSTRAINT fk_interpretation_id FOREIGN KEY (interpretation_id) REFERENCES interpretations(id);
 
 ALTER TABLE raw_fragments
-  ADD CONSTRAINT fk_source_material_id FOREIGN KEY (source_material_id) REFERENCES sources(id),
+  ADD CONSTRAINT fk_source_id FOREIGN KEY (source_id) REFERENCES sources(id),
   ADD CONSTRAINT fk_interpretation_id FOREIGN KEY (interpretation_id) REFERENCES interpretations(id);
 ```
 
-**NOT NULL Constraints:**
-- `observations.source_material_id` — MUST link to [source](../vocabulary/canonical_terms.md#source)
-- `observations.interpretation_id` — MUST link to [interpretation](../vocabulary/canonical_terms.md#interpretation) (for AI-derived; NULL for corrections and structured [source](../vocabulary/canonical_terms.md#source))
-- `raw_fragments.source_material_id` — MUST link to [source](../vocabulary/canonical_terms.md#source)
-- `raw_fragments.interpretation_id` — MUST link to [interpretation](../vocabulary/canonical_terms.md#interpretation)
+**Nullable provenance links:**
+- `observations.source_id` — nullable; links to a [source](../vocabulary/canonical_terms.md#source) when present
+- `observations.interpretation_id` — nullable; links to an [interpretation](../vocabulary/canonical_terms.md#interpretation) when one produced the observation
+- `raw_fragments.source_id` — nullable; links to a [source](../vocabulary/canonical_terms.md#source) when present
+- `raw_fragments.interpretation_id` — nullable; links to an [interpretation](../vocabulary/canonical_terms.md#interpretation) when present
 
 ### 9.5 Validation Service
 
@@ -573,9 +573,9 @@ A structured `/store` or MCP `store` that carries an `idempotency_key` stamps
 `provenance.store_write` (`in_progress`, then `complete`) on the keyed source
 row. It is the only change to `provenance` after a source row is inserted, and
 it is bookkeeping about the ingest, not a fact about the world: the stored bytes
-are unchanged. Store and correction add observations without editing existing ones;
-merge, split, and maintenance can move or remove stored observations as documented
-exceptions. Clients cannot send the marker; it is set
+are unchanged. Normal writes and corrections do not edit stored content;
+[lifecycle operations](./observation_architecture.md#24-observation-row-lifecycle)
+can reassign, remove, or rewrite observations. Clients cannot send the marker; it is set
 server-side only. See `docs/architecture/idempotence_pattern.md` § Store write
 completion.
 

@@ -15,7 +15,7 @@ This page explains the everyday loop: agents write facts, you inspect and correc
 
 ## What gets stored, and when
 
-Neotoma stores only what you or your agent explicitly write. There is no background scanning. The recommended agent behavior is store-first: an agent retrieves what it already knows, then stores the user's message and any facts implied by it, as observations whose stored content is not edited.
+Neotoma stores only what you or your agent explicitly write. There is no background scanning. The recommended agent behavior is store-first: an agent retrieves what it already knows, then stores the user's message and any facts implied by it, as observations. Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](../subsystems/observation_architecture.md#24-observation-row-lifecycle).
 
 A fact becomes an entity through a deterministic pipeline: a **source** (the raw input, stored once) yields **observations** (atomic facts), which resolve to an **entity**, whose **snapshot** is the current reduced state. See [what to store](../foundation/what_to_store.md) and [record types](../subsystems/record_types.md).
 
@@ -23,7 +23,7 @@ You can store structured records directly or ingest files. Supported file format
 
 ## Correcting facts
 
-You never edit a stored value in place. A correction is a new correction observation that wins when the current schema projects the field and the observation remains stored and associated with the entity, while the prior observation stays in history if it remains stored and associated with the entity. Correct a field from the Inspector entity detail, or through the `correct` operation. While the current schema projects the field and the correction remains stored and associated with the entity, it holds against ordinary writes across tools and sessions. The reducer that computes snapshots from observations is described in [the reducer](../subsystems/reducer.md).
+A normal write or correction does not edit a stored value in place; [lifecycle operations](../subsystems/observation_architecture.md#24-observation-row-lifecycle) can change retained rows. A correction is a new correction observation that wins when the current schema projects the field and the observation remains stored and associated with the entity, while the prior observation stays in history if it remains stored and associated with the entity. Correct a field from the Inspector entity detail, or through the `correct` operation. While the current schema projects the field and the correction remains stored and associated with the entity, it holds against ordinary writes across tools and sessions. The reducer that computes snapshots from observations is described in [the reducer](../subsystems/reducer.md).
 
 ## Reconciling entities
 

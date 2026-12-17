@@ -25,7 +25,7 @@ Source → Interpretation (with config) → Observation → EntitySnapshot
 2. **[Interpretation](../vocabulary/canonical_terms.md#interpretation)** — versioned interpretation attempt with config logging (provider, model, temperature, prompt_hash)
 3. **[Observation](../vocabulary/canonical_terms.md#observation)** — granular, source-specific facts [extracted](../vocabulary/canonical_terms.md#extraction) via [interpretation](../vocabulary/canonical_terms.md#interpretation)
 4. **[Snapshot](../vocabulary/canonical_terms.md#snapshot)** — deterministic [reducer](../vocabulary/canonical_terms.md#reducer) output representing current truth
-**Key Principle:** Each [observation](../vocabulary/canonical_terms.md#observation) links to both its `source_id` (what raw content) and `interpretation_id` (how it was [extracted](../vocabulary/canonical_terms.md#extraction)), enabling full [provenance](../vocabulary/canonical_terms.md#provenance) and auditability without claiming replay determinism.
+**Key Principle:** An observation records its write context. `source_id` is nullable for corrections, and `interpretation_id` is nullable for corrections and structured writes. Observations produced by an interpretation link to its config for audit, without a replay-determinism guarantee.
 **Model Diagram:**
 ```mermaid
 %%{init: {'theme':'neutral'}}%%
@@ -45,7 +45,7 @@ flowchart TD
 ### 1.2 Key Benefits
 - **Decouples ingestion order from truth:** Observations can arrive in any order
 - **Enables multi-source merging:** Multiple sources contribute observations about same entity
-- **Provides full provenance:** Every snapshot field traces to source AND interpretation config
+- **Provides available provenance:** A snapshot field traces to its observation; source and interpretation config links are available when present
 - **Supports deterministic merging:** Reducers compute snapshots deterministically
 - **Enables reinterpretation:** Same source can be reinterpreted with new models; reinterpretation adds observations without editing existing ones
 - **Auditability without replay determinism:** Interpretation config logged; outputs may vary
@@ -114,10 +114,10 @@ const correctionObservation = {
 **Key property:** Reinterpretation does not remove corrections. While the current schema projects the field and the correction remains stored and associated with the entity, it keeps overriding values from a reinterpreted source and outlasts every other write to the same field, whatever the field's merge rule and whatever the other write's `source_priority` or `observation_source`, until a later correction replaces it; on a `merge_array` field the later correction replaces the whole array (merge_array_by_key fields excepted: corrections combine by key) ([reducer §3.6](reducer.md)).
 ### 2.2 Observation Storage
 Observations are stored in `observations` table:
-- Store and correction add observations without editing existing ones; merge, split, and maintenance can move or remove stored observations
+- Normal writes and corrections do not edit stored content; lifecycle operations are listed in [§2.4](#24-observation-row-lifecycle).
 - Multiple observations can exist for same entity
 - Indexed by `entity_id` and `observed_at`
-- Linked to [source](../vocabulary/canonical_terms.md#source) via `source_material_id`
+- Linked to a [source](../vocabulary/canonical_terms.md#source) via nullable `source_id`
 See [`docs/subsystems/schema.md`](./schema.md) for database schema details.
 ### 2.3 Observation Querying
 **Find Observations for Entity:**
@@ -134,6 +134,17 @@ async function getObservationsBySource(
   return await observationRepo.findBySource(sourceId);
 }
 ```
+### 2.4 Observation row lifecycle
+
+Normal writes, corrections, and reinterpretation insert new observations rather than editing the stored content of earlier ones. Other write paths have narrower behavior:
+
+- Entity merge reassigns `entity_id` in `src/services/entity_merge.ts` and `src/services/observation_storage.ts`; entity split reassigns it in `src/services/entity_split.ts`.
+- Schema-lag repair rollback deletes its sentinel observations in `src/services/schema_lag_repair.ts`; sandbox reset deletes that user's observations in `src/services/sandbox/sessions.ts`.
+- The internal deletion routines in `src/services/gdpr_deletion.ts` can rewrite `fields` in place (`cryptographicErasure`) or delete observation rows (`physicalDeletion`). These are internal routines; there is no supported public path that completes hard erasure.
+- `neotoma db migrate-encryption` rewrites stored `fields` to encrypt or decrypt them in `src/cli/commands/db.ts`; this changes the stored representation without revising the logical fact. Normal SQLite adapter encryption in `src/repositories/sqlite/local_db_adapter.ts` transforms values on write and read, and is not a separate observation-row update path. No separate key-migration observation update path was found in `src`.
+
+These exceptions mean a retained observation's entity association, stored representation, or existence can change. They do not authorize a normal write to edit an earlier fact.
+
 ## 3. Entity Snapshot Computation Flow
 ### 3.1 Reducer Execution
 Snapshots are computed by reducers:
@@ -176,7 +187,7 @@ Snapshots are stored in `entity_snapshots` table:
 - Indexed by `entity_id` (primary key)
 ## 4. [Provenance](../vocabulary/canonical_terms.md#provenance) Tracking
 ### 4.1 [Provenance](../vocabulary/canonical_terms.md#provenance) Chain
-Every [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) field traces through the full chain:
+Every [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) field traces to an observation. When present, source and interpretation links extend that chain:
 ```
 Snapshot Field → Observation → Interpretation (with config) → Source
 ```
@@ -188,8 +199,8 @@ snapshot.vendor_name = "Acme Corp"
       → source_789 (invoice.pdf, SHA-256: abc123...)
 ```
 **Key Fields:**
-- `observation.source_id` — links to [source](../vocabulary/canonical_terms.md#source)
-- `observation.interpretation_id` — links to [interpretation](../vocabulary/canonical_terms.md#interpretation)
+- `observation.source_id` — nullable link to a [source](../vocabulary/canonical_terms.md#source)
+- `observation.interpretation_id` — nullable link to an [interpretation](../vocabulary/canonical_terms.md#interpretation)
 - `interpretation.interpretation_config` — model, temperature, prompt_hash, code_version
 This enables questions like:
 - "What raw content produced this observation?" → `source_id`
@@ -212,7 +223,7 @@ async function getFieldProvenance(
     : null;
   
   // Get source
-  const source = await sourceRepo.findById(observation.source_id);
+  const source = observation.source_id ? await sourceRepo.findById(observation.source_id) : null;
   return {
     field,
     value: snapshot.snapshot[field],
@@ -372,17 +383,17 @@ Load `docs/subsystems/observation_architecture.md` when:
 - Debugging multi-source entity resolution
 - Integrating with event-sourcing foundation
 ### Constraints Agents Must Enforce
-1. **Stored raw text, schema type, and extracted fields MUST NOT change on any path.** Store and correction add observations without editing existing content. Merge and split may change which entity an observation is associated with; maintenance may remove an observation without editing its content.
+1. **Normal writes and corrections do not edit stored observation content.** See [§2.4](#24-observation-row-lifecycle) for lifecycle paths that reassign, remove, or rewrite rows.
 2. **Snapshots MUST be computed by reducers** (not directly updated)
 3. **Provenance MUST be tracked** (every field traces to observation)
 4. **Schema version MUST be referenced** (for deterministic replay)
 ### Forbidden Patterns
-- ❌ Editing stored raw text, schema type, or extracted fields on any path
+- ❌ Editing an existing observation to revise a recorded fact through normal writes or corrections
 - ❌ Direct snapshot updates (must use reducers)
 - ❌ Missing provenance tracking
 - ❌ Schema version mismatches
 ### Validation Checklist
-- [ ] Stored raw text, schema type, and extracted fields remain unchanged; store and correction add observations, merge and split only reassign them, and maintenance may remove them
+- [ ] Normal writes and corrections add observations without editing stored content; lifecycle exceptions follow [§2.4](#24-observation-row-lifecycle)
 - [ ] [Snapshots](../vocabulary/canonical_terms.md#snapshot) computed via [reducers](../vocabulary/canonical_terms.md#reducer) only
 - [ ] [Provenance](../vocabulary/canonical_terms.md#provenance) tracked for all [entity snapshot](../vocabulary/canonical_terms.md#entity-snapshot) fields
 - [ ] [Entity schema](../vocabulary/canonical_terms.md#entity-schema) version referenced in [observations](../vocabulary/canonical_terms.md#observation)

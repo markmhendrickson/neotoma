@@ -21,10 +21,10 @@ You use more than one AI agent: maybe Claude Code, Cursor, ChatGPT, and Codex. E
 
 Most "AI memory" stores text and finds it again by similarity. That is useful for recall, but it does not give you a reliable, current version of a fact, and it cannot show you why a value is what it is.
 
-Neotoma is a state layer. It records each fact as an observation whose stored content is not edited, resolves observations into entities (a person, a task, a transaction), and computes a current snapshot for each entity. Three things follow:
+Neotoma is a state layer. It records facts as observations, resolves them into entities (a person, a task, a transaction), and computes a current snapshot for each entity. Normal writes and corrections do not edit stored content; [lifecycle operations](../subsystems/observation_architecture.md#24-observation-row-lifecycle) can change retained rows. Three things follow:
 
 - **Deterministic.** The same observations always produce the same snapshot. IDs are derived by hashing the inputs, so results are reproducible.
-- **Corrected by addition, and traceable.** Stored raw text, schema type, and extracted fields are not edited. Corrections add observations; merge and split may reassign observations, and maintenance may remove them. Each current field in a snapshot names the observation that set it, and that observation names its source when it has one.
+- **Corrected by addition, and traceable.** Corrections add observations without editing stored content. [Lifecycle operations](../subsystems/observation_architecture.md#24-observation-row-lifecycle) can reassign, remove, or rewrite stored observations. Each current field in a snapshot names the observation that set it, and that observation names its source when it has one.
 - **Yours.** In single-user mode, data lives in local SQLite and file storage under a directory you control. Nothing is used for training. Snapshot export carries current entity state and provenance references, not observation history.
 
 ## What it stores

@@ -163,7 +163,7 @@ Terminal states (`completed`, `failed`) MUST NOT be transitioned back to `pendin
 
 ### 5.1 Stored-Content Invariant
 
-Reinterpretation **always** creates a new interpretation and new [observations](../vocabulary/canonical_terms.md#observation). Existing observations remain bound to their original interpretation; their stored content is never modified, though merge and split may reassign them and maintenance may remove them.
+Reinterpretation **always** creates a new interpretation and new [observations](../vocabulary/canonical_terms.md#observation). Normal writes and corrections do not edit stored content; lifecycle operations are listed in [observation row lifecycle](./observation_architecture.md#24-observation-row-lifecycle). Retained observations produced by an interpretation remain linked to that interpretation.
 
 ```
 Source A
