@@ -16,6 +16,7 @@
  */
 
 import fs from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -35,6 +36,7 @@ interface OutcomeSpec {
   issue_code?: string;
   hint_match?: string;
   notes?: string;
+  filesystem_local?: false;
 }
 
 interface Scenario {
@@ -222,11 +224,35 @@ describe("Legacy-payload corpus", () => {
         typeof raw === "object" && raw !== null && !Array.isArray(raw)
           ? stampUniquePerRun(raw as Record<string, unknown>, scenario)
           : raw;
-      const { status, body: responseBody } = await sendRequest(
-        apiBase,
-        scenario.outcome.endpoint,
-        body,
-      );
+      const previousLocal = process.env.NEOTOMA_FILESYSTEM_LOCAL;
+      if (scenario.outcome.filesystem_local === false) {
+        process.env.NEOTOMA_FILESYSTEM_LOCAL = "false";
+      }
+      let response: Awaited<ReturnType<typeof sendRequest>>;
+      try {
+        if (scenario.outcome.filesystem_local === false) {
+          const { app } = await import("../../../src/actions.js");
+          const server = createServer(app);
+          await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+          try {
+            const address = server.address();
+            if (!address || typeof address === "string") throw new Error("Missing test port");
+            response = await sendRequest(
+              `http://127.0.0.1:${address.port}`,
+              scenario.outcome.endpoint,
+              body,
+            );
+          } finally {
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+          }
+        } else {
+          response = await sendRequest(apiBase, scenario.outcome.endpoint, body);
+        }
+      } finally {
+        if (previousLocal === undefined) delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
+        else process.env.NEOTOMA_FILESYSTEM_LOCAL = previousLocal;
+      }
+      const { status, body: responseBody } = response;
 
       switch (scenario.outcome.outcome) {
         case "valid": {

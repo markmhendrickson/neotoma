@@ -18,7 +18,10 @@
 
 import { createServer } from "node:http";
 import fs from "node:fs";
+import path from "node:path";
 
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { app } from "../../src/actions.js";
@@ -39,6 +42,7 @@ const API_BASE = `http://127.0.0.1:${API_PORT}`;
 describe("store source_storage:'reference' — MCP↔REST contract parity (#1826 retrospective)", () => {
   let httpServer: ReturnType<typeof createServer>;
   let mcpServer: NeotomaServer;
+  let mcpClient: Client;
   const createdSourceIds: string[] = [];
   const tempDirs: string[] = [];
 
@@ -53,6 +57,13 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
     // MCP surface: NeotomaServer dispatch (the same path `/mcp` tools/call routes
     // a `store` call into). Inject the test user so no real auth token is needed.
     mcpServer = new NeotomaServer();
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    mcpClient = new Client({ name: "reference-parity", version: "0.0.0" }, { capabilities: {} });
+    await (
+      mcpServer as unknown as { mcpServer: { server: { connect: (t: unknown) => Promise<void> } } }
+    ).mcpServer.server.connect(serverTransport);
+    await mcpClient.connect(clientTransport);
+    // The handshake sets the default local user; the scenarios write as the test user.
     (mcpServer as unknown as { authenticatedUserId: string }).authenticatedUserId = TEST_USER_ID;
   });
 
@@ -107,6 +118,117 @@ describe("store source_storage:'reference' — MCP↔REST contract parity (#1826
       //    — identical outcome regardless of surface or input shape.
       const persistedMode = await readSourceStorageMode(result.sourceId);
       expect(persistedMode).toBe("reference");
+    });
+  }
+
+  for (const scenario of REFERENCE_PARITY_MATRIX) {
+    it(`${scenario.surface} ${scenario.shape} file_path follows where the call came from`, async () => {
+      const previousHost = process.env.NEOTOMA_HTTP_HOST;
+      const previousLocal = process.env.NEOTOMA_FILESYSTEM_LOCAL;
+      const previousBaseUrl = process.env.NEOTOMA_BASE_URL;
+      const previousNeotomaEnv = process.env.NEOTOMA_ENV;
+      const previousNodeEnv = process.env.NODE_ENV;
+      const filePath = makeReferenceTempFile(
+        tempDirs,
+        `listener-${scenario.surface}-${scenario.shape}-${Date.now()}`,
+        `listener-${scenario.surface}-${scenario.shape}-${Date.now()}.txt`
+      );
+      const withEntities = scenario.shape === "file+entities";
+      const request = (idempotencyKey: string) => ({
+        user_id: TEST_USER_ID,
+        file_path: filePath,
+        mime_type: "text/plain",
+        source_storage: "reference",
+        idempotency_key: idempotencyKey,
+        file_idempotency_key: `${idempotencyKey}-file`,
+        ...(withEntities ? { entities: [{ entity_type: "note", title: idempotencyKey }] } : {}),
+      });
+      const send = async (idempotencyKey: string) => {
+        if (scenario.surface === "mcp") {
+          return mcpClient.callTool({ name: "store", arguments: request(idempotencyKey) });
+        }
+        return fetch(`${API_BASE}/store`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(request(idempotencyKey)),
+        });
+      };
+
+      try {
+        // A public base URL says callers reach this server over a network. Which
+        // connection a request came in on is covered in
+        // tests/security/file_path_request_locality.test.ts.
+        process.env.NEOTOMA_BASE_URL = "https://neotoma.example.com";
+        process.env.NEOTOMA_ENV = "test";
+        process.env.NODE_ENV = "test";
+        delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
+        const refusedKey = `listener-refused-${scenario.surface}-${scenario.shape}-${Date.now()}`;
+        if (scenario.surface === "mcp") {
+          await expect(send(refusedKey)).rejects.toMatchObject({
+            message: expect.not.stringContaining("file_content"),
+            data: {
+              code: "ERR_FILE_PATH_IS_SERVER_LOCAL",
+              hint: expect.stringContaining('source_storage "inline"'),
+            },
+          });
+        } else {
+          const response = (await send(refusedKey)) as Response;
+          expect(response.status).toBe(400);
+          const error = (await response.json()) as {
+            error_code: string;
+            message: string;
+            details: { hint: string };
+          };
+          expect(error.error_code).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+          expect(error.message).not.toContain("file_content");
+          expect(error.details.hint).toContain("file_content");
+          expect(error.details.hint).toContain('source_storage "inline"');
+        }
+        const { data: refusedSources, error: refusedSourcesError } = await db
+          .from("sources")
+          .select("id")
+          .eq("original_filename", path.basename(filePath));
+        expect(refusedSourcesError).toBeNull();
+        expect(refusedSources ?? []).toHaveLength(0);
+
+        for (const [label, baseUrl, explicit] of [
+          ["no-base-url", undefined, undefined],
+          ["explicit", "https://neotoma.example.com", "true"],
+        ] as const) {
+          if (baseUrl === undefined) delete process.env.NEOTOMA_BASE_URL;
+          else process.env.NEOTOMA_BASE_URL = baseUrl;
+          if (explicit === undefined) delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
+          else process.env.NEOTOMA_FILESYSTEM_LOCAL = explicit;
+          const idempotencyKey = `listener-${label}-${scenario.surface}-${scenario.shape}-${Date.now()}`;
+          const result =
+            scenario.surface === "mcp"
+              ? await storeReferenceViaMcp(mcpServer, {
+                  userId: TEST_USER_ID,
+                  filePath,
+                  idempotencyKey,
+                  withEntities,
+                })
+              : await storeReferenceViaRest(API_BASE, {
+                  userId: TEST_USER_ID,
+                  filePath,
+                  idempotencyKey,
+                  withEntities,
+                });
+          createdSourceIds.push(result.sourceId);
+          expect(await readSourceStorageMode(result.sourceId)).toBe("reference");
+        }
+      } finally {
+        if (previousHost === undefined) delete process.env.NEOTOMA_HTTP_HOST;
+        else process.env.NEOTOMA_HTTP_HOST = previousHost;
+        if (previousLocal === undefined) delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
+        else process.env.NEOTOMA_FILESYSTEM_LOCAL = previousLocal;
+        if (previousBaseUrl === undefined) delete process.env.NEOTOMA_BASE_URL;
+        else process.env.NEOTOMA_BASE_URL = previousBaseUrl;
+        if (previousNeotomaEnv === undefined) delete process.env.NEOTOMA_ENV;
+        else process.env.NEOTOMA_ENV = previousNeotomaEnv;
+        if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = previousNodeEnv;
+      }
     });
   }
 

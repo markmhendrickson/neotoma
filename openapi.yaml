@@ -605,6 +605,12 @@ components:
         details:
           type: object
           additionalProperties: true
+          properties:
+            hint:
+              type: string
+              description: |
+                Optional one-line instruction for the way out of the error, such as
+                the field to send instead. Present on `ERR_FILE_PATH_IS_SERVER_LOCAL`.
         trace_id:
           type: string
         timestamp:
