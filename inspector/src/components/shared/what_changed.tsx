@@ -44,7 +44,7 @@ export function latestWriteChanges(
         (typeof policy !== "object" || policy === null ||
           ((policy as { strategy?: unknown }).strategy !== undefined &&
             (policy as { strategy?: unknown }).strategy !== "last_write"))) continue;
-    if (definition.converters || !Object.prototype.hasOwnProperty.call(snapshot, field) || !scalar(snapshot[field])) continue;
+    if (definition.converters || !scalar(snapshot[field])) continue;
     const writes = observations.filter((item) =>
       Object.prototype.hasOwnProperty.call(item.fields ?? {}, field));
     if (writes.length < 2 || writes.some((item) =>
@@ -68,7 +68,10 @@ export function latestWriteChanges(
       }
       previous = current;
     }
-    if (transition && Object.is(previous, snapshot[field])) changes.push(transition);
+    const snapshotMatches = previous === null
+      ? !Object.prototype.hasOwnProperty.call(snapshot, field) || snapshot[field] === null
+      : Object.prototype.hasOwnProperty.call(snapshot, field) && Object.is(previous, snapshot[field]);
+    if (transition && snapshotMatches) changes.push(transition);
   }
   return changes;
 }

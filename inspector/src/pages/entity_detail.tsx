@@ -81,8 +81,12 @@ export default function EntityDetailPage() {
   const schemaQuery = useSchemaByType(e?.entity_type);
   const schema = schemaQuery.data ?? null;
   const comparisonObservations = observationsForSources.data;
-  const changes = schemaQuery.isSuccess && schema && comparisonObservations &&
-    comparisonObservations.total === comparisonObservations.observations.length
+  const changes = entity.isSuccess && !entity.isFetching &&
+    schemaQuery.isSuccess && schema &&
+    observationsForSources.isSuccess && !observationsForSources.isFetching && comparisonObservations &&
+    (e?.entity_id ?? e?.id) === id &&
+    comparisonObservations.total === comparisonObservations.observations.length &&
+    comparisonObservations.observations.every((observation) => observation.entity_id === id)
     ? latestWriteChanges(e?.snapshot ?? {}, schema, comparisonObservations.observations)
     : [];
 

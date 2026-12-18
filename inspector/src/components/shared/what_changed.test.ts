@@ -39,7 +39,7 @@ describe("latest-write change comparison", () => {
   });
 
   it("shows a latest clear instead of the stale current value", () => {
-    const changes = latestWriteChanges({ status: null }, schema, [
+    const changes = latestWriteChanges({}, schema, [
       write("first", "A", 1), write("clear", null, 2),
     ]);
     expect(changes).toEqual([{ field: "status", current: null, earlier: "A",
@@ -47,6 +47,12 @@ describe("latest-write change comparison", () => {
     const html = renderToStaticMarkup(createElement(MemoryRouter, null,
       createElement(WhatChanged, { changes, entityId: "ent_test" })));
     expect(html).toMatch(/Current: <\/span><div[^>]*><span[^>]*>not set<\/span>/);
+  });
+
+  it("omits a comparison when the snapshot disagrees with the latest write", () => {
+    const observations = [write("first", "A", 1), write("clear", null, 2)];
+    expect(latestWriteChanges({ status: "A" }, schema, observations)).toEqual([]);
+    expect(latestWriteChanges({}, schema, [write("first", "A", 1), write("last", "B", 2)])).toEqual([]);
   });
 
   it("keeps the plain A then B comparison", () => {
