@@ -963,11 +963,13 @@ Return your recommendations in JSON format:
       }
 
       if (existing) {
+        // An exhausted item must not be re-armed by a later matching write.
+        if (existing.status === "dead") return;
         // Update existing entry
         const { error: updateError } = await db
           .from("auto_enhancement_queue")
           .update({
-            status: "pending", // Reset to pending if it was skipped/failed
+            status: existing.status === "failed" ? "failed" : "pending",
             frequency_count: options.frequency_count || existing.frequency_count,
           })
           .eq("id", existing.id);

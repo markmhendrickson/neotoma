@@ -34,6 +34,29 @@ describe("SchemaRecommendationService", () => {
     vi.clearAllMocks();
   });
 
+  describe("queueAutoEnhancementCheck", () => {
+    it("does not requeue a dead item", async () => {
+      const query = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        is: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: { id: "dead-item", status: "dead", frequency_count: 1 },
+          error: null,
+        }),
+      };
+      mockFrom.mockReturnValue(query);
+
+      await service.queueAutoEnhancementCheck({
+        entity_type: "example",
+        fragment_key: "synthetic_field",
+        frequency_count: 1,
+      });
+
+      expect(mockFrom).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("checkAutoEnhancementEligibility", () => {
     it("should return ineligible if field is blacklisted", async () => {
       // Mock blacklist check - return blacklisted field

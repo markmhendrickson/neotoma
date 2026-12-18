@@ -47,10 +47,92 @@ describe("AutoEnhancementProcessor", () => {
   });
 
   describe("processAutoEnhancementQueue", () => {
+    it("parks an always failing item after three attempts and excludes it from later polls", async () => {
+      const item = {
+        id: "poison-item",
+        entity_type: "example",
+        fragment_key: "synthetic_field",
+        user_id: null,
+        frequency_count: 1,
+        retry_count: 0,
+        last_retry_at: null as string | null,
+        status: "pending",
+      };
+      let selectedStatuses: string[] = [];
+      let retryLimit = Infinity;
+      const query = {
+        select: vi.fn().mockReturnThis(),
+        in: vi.fn((_field: string, statuses: string[]) => {
+          selectedStatuses = statuses;
+          return query;
+        }),
+        lt: vi.fn((_field: string, limit: number) => {
+          retryLimit = limit;
+          return query;
+        }),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn(async () => ({
+          data:
+            selectedStatuses.includes(item.status) && item.retry_count < retryLimit
+              ? [{ ...item }]
+              : [],
+          error: null,
+        })),
+        update: vi.fn((fields: Record<string, unknown>) => {
+          Object.assign(item, fields);
+          return query;
+        }),
+        eq: vi.fn(async () => ({ error: null })),
+      };
+      mockFrom.mockReturnValue(query);
+      vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockRejectedValue(
+        new Error("Synthetic failure"),
+      );
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        if (attempt > 1) {
+          item.last_retry_at = new Date(Date.now() - 120_000).toISOString();
+        }
+        const result = await processAutoEnhancementQueue();
+        expect(result.failed).toBe(1);
+        expect(item.retry_count).toBe(attempt);
+        expect(item.status).toBe(attempt === 3 ? "dead" : "failed");
+      }
+      expect((await processAutoEnhancementQueue()).processed).toBe(0);
+      item.status = "failed";
+      expect((await processAutoEnhancementQueue()).processed).toBe(0);
+      expect(query.lt).toHaveBeenCalledWith("retry_count", 3);
+    });
+
+    it("does not process a failed item again within its backoff window", async () => {
+      const recentFailure = {
+        id: "waiting-item",
+        entity_type: "example",
+        fragment_key: "synthetic_field",
+        user_id: null,
+        frequency_count: 1,
+        retry_count: 1,
+        last_retry_at: new Date().toISOString(),
+        status: "failed",
+      };
+      const query = {
+        select: vi.fn().mockReturnThis(),
+        in: vi.fn().mockReturnThis(),
+        lt: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValue({ data: [recentFailure], error: null }),
+      };
+      mockFrom.mockReturnValue(query);
+
+      expect((await processAutoEnhancementQueue()).processed).toBe(0);
+      expect(schemaRecommendationService.checkAutoEnhancementEligibility).not.toHaveBeenCalled();
+    });
+
     it("should return zeros when no pending items", async () => {
       const mockQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
+        lt: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [],
@@ -83,6 +165,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
+        lt: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
@@ -158,6 +241,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
+        lt: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
@@ -213,6 +297,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
+        lt: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
@@ -286,6 +371,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
+        lt: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: queueItems,
@@ -331,6 +417,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
+        lt: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: null,
