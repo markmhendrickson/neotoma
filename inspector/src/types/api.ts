@@ -635,6 +635,8 @@ export interface ServerInfo {
   httpPort?: number;
   apiBase?: string;
   mcpUrl?: string;
+  /** Public boot-resolved instance mode, also available before sign-in. */
+  server_mode?: ServerMode;
   /** Resolved `NEOTOMA_ENV` on the API process (`development` | `production`). */
   neotoma_env?: string;
   /** Package version (`x.y.z`). */

@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { isApiUrlConfigured } from "@/api/client";
+import { useSyncExternalStore } from "react";
+import { getApiUrl, isApiUrlConfigured, subscribeApiTarget } from "@/api/client";
 import { healthCheck, getServerInfo, getMe, healthCheckSnapshots } from "@/api/endpoints/infra";
 import { getSession } from "@/api/endpoints/session";
 
@@ -13,12 +14,15 @@ export function useHealthCheck() {
 }
 
 export function useServerInfo() {
-  return useQuery({
-    queryKey: ["server-info"],
-    queryFn: ({ signal }) => getServerInfo({ signal }),
-    placeholderData: keepPreviousData,
-    enabled: isApiUrlConfigured(),
+  const apiTarget = useSyncExternalStore(subscribeApiTarget, getApiUrl, () => "");
+  const query = useQuery({
+    queryKey: ["server-info", apiTarget],
+    queryFn: ({ signal }) => getServerInfo(apiTarget, { signal }),
+    enabled: Boolean(apiTarget.trim()),
   });
+  // React Query retains the last successful data after a failed refetch.
+  // Hide it so every consumer treats an unverified response as unavailable.
+  return { ...query, data: query.isError ? undefined : query.data };
 }
 
 export function useMe() {
