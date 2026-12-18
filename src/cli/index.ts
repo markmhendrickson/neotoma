@@ -66,7 +66,11 @@ import {
   formatUpgradeCommand,
 } from "../version_check.js";
 import { compareCliApiCompat } from "../semver_compat.js";
-import { shutdownLocalTransport } from "../shared/local_transport.js";
+import {
+  assertLocalTransportTargetIsLocal,
+  isLocalhostUrl,
+  shutdownLocalTransport,
+} from "../shared/local_transport.js";
 import { registerMcpProxyCommand } from "./mcp_proxy.js";
 import {
   extractFirstFencedCodeBlock,
@@ -916,6 +920,8 @@ async function resolveBaseUrl(option?: string, config?: Config): Promise<string>
     recordResolvedBaseUrl(fallback);
     return fallback;
   }
+  // A remote target never falls back to local storage (#2462): fail loudly instead.
+  if (forceLocal) assertLocalTransportTargetIsLocal(explicitOption || envBaseUrl);
   const url = await resolveBaseUrlInner(option, config);
   recordResolvedBaseUrl(url);
   return url;
@@ -927,15 +933,7 @@ async function resolveBaseUrl(option?: string, config?: Config): Promise<string>
  * cannot (e.g. remote API deployments) and must receive file_content upload.
  */
 export function isLocalhostBaseUrl(baseUrl: string): boolean {
-  try {
-    const u = new URL(baseUrl);
-    // URL.hostname preserves brackets for IPv6 (`[::1]`); strip them before
-    // comparing so IPv6 localhost matches cleanly.
-    const host = u.hostname.replace(/^\[|\]$/g, "");
-    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
-  } catch {
-    return false;
-  }
+  return isLocalhostUrl(baseUrl);
 }
 
 function resolveCurrentDataDir(): string | null {
