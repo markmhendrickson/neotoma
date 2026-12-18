@@ -1278,7 +1278,7 @@ describe("sheet 01 plate (FIG. A-1)", () => {
       "Two sources say different things about one invoice: the PDF says due October 22nd, a later email says October 29th."
     );
     expect(items[3]).toBe(
-      "The amount still comes from the first observation. Both observations stay on record."
+      "The amount still comes from the first observation."
     );
     expect(items[2]).toBe(
       "The due date now reads October 29th. The changed field points to the later observation."

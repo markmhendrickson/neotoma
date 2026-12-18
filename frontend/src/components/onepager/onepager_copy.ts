@@ -25,7 +25,7 @@ export const FIGURE_LEGEND: readonly string[] = [
   "Two sources say different things about one invoice: the PDF says due October 22nd, a later email says October 29th.",
   "Each source becomes an observation. A rule, last write per field here, computes the current value from them.",
   "The due date now reads October 29th. The changed field points to the later observation.",
-  "The amount still comes from the first observation. Both observations stay on record.",
+  "The amount still comes from the first observation.",
   "Agents write each source in as an observation, and read the current snapshot back out. Writes made through the MCP server also record the client name the client reports.",
 ];
 
@@ -58,7 +58,7 @@ export const RECALL_VS_RECORD: readonly {
     question: "What happens when a fact changes?",
     recall: "Typically the new text sits beside the old, or replaces it.",
     record:
-      "A field rule selects the current value from the observations; earlier observations stay in history.",
+      "A correction is added as a new observation; it doesn't overwrite the earlier one.",
   },
   {
     question: "How do you see why a value is current?",
