@@ -4,6 +4,7 @@ import { isApiUrlConfigured } from "@/api/client";
 import {
   useEntityById,
   useEntityObservations,
+  useAllEntityObservations,
   useEntityRelationships,
 } from "@/hooks/use_entities";
 import { useSchemaByType } from "@/hooks/use_schemas";
@@ -58,6 +59,7 @@ import {
 import { EntityDetailActionsMenu } from "@/components/shared/entity_detail_actions_menu";
 import { ChevronDown, FileText, Network } from "lucide-react";
 import { SourceInlinePreview } from "@/components/shared/source_inline_preview";
+import { WhatChanged } from "@/components/shared/what_changed";
 import {
   sourceDisplaySummary,
   sourceDisplayTitle,
@@ -71,6 +73,7 @@ export default function EntityDetailPage() {
   const entity = useEntityById(id);
   const HISTORY_PREVIEW_LIMIT = 3;
   const observations = useEntityObservations(id, { limit: HISTORY_PREVIEW_LIMIT });
+  const allObservations = useAllEntityObservations(id);
   const worldTimeEvents = useEntityWorldTimeEvents(id, { limit: HISTORY_PREVIEW_LIMIT });
   const observationsForSources = useEntityObservations(id, { limit: 100 });
   const relationships = useEntityRelationships(id, { expand_entities: true });
@@ -254,6 +257,18 @@ export default function EntityDetailPage() {
       {e.entity_type === "subscription" ? <SubscriptionNervousCard snapshot={snapshot} /> : null}
       {e.entity_type === "peer_config" ? <PeerConfigNervousCard snapshot={snapshot} /> : null}
       {e.entity_type === "submission_config" ? <SubmissionConfigNervousCard snapshot={snapshot} /> : null}
+      {allObservations.error ? (
+        <QueryErrorAlert title="Could not load value changes">{allObservations.error.message}</QueryErrorAlert>
+      ) : allObservations.data && !schemaQuery.isPending ? (
+        <WhatChanged
+          snapshot={snapshot}
+          provenance={e.provenance ?? {}}
+          observations={allObservations.data}
+          entityType={e.entity_type}
+          mergePolicies={schema?.reducer_config?.merge_policies as Record<string, { strategy?: string; key_field?: string }> | undefined}
+          fieldDefinitions={schema?.schema_definition?.fields}
+        />
+      ) : null}
       <EntityOverviewCard
         entity={e}
         schema={schema}
