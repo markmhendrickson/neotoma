@@ -313,7 +313,11 @@ describe("fly_deploy_config.shared_default", () => {
 });
 
 describe("fly_config_drift.restart_policy", () => {
-  function runWithPolicy(declared: string | null, running: string): ReturnType<typeof spawnSync> {
+  function runWithPolicy(
+    declared: string | null,
+    running: string,
+    failRead = false
+  ): ReturnType<typeof spawnSync> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fly-drift-"));
     try {
       const config = path.join(dir, "fly.toml");
@@ -321,10 +325,10 @@ describe("fly_config_drift.restart_policy", () => {
       const flyctl = path.join(dir, "flyctl");
       fs.writeFileSync(flyctl, "#!/bin/sh\nprintf '[{}]\\n'\n", { mode: 0o755 });
       const jq = path.join(dir, "jq");
-      fs.writeFileSync(jq, `#!/bin/sh\ncase "$1" in\n  length) echo 1 ;;\n  -r) case "$2" in\n    *restart.policy*) printf 'machine-1\\t2048\\t1\\tshared\\t0\\t${running}\\n' ;;\n    *) printf 'machine-1\\t2048\\t1\\tshared\\t0\\n' ;;\n  esac ;;\nesac\n`, { mode: 0o755 });
+      fs.writeFileSync(jq, `#!/bin/sh\ncase "$1" in\n  length) echo 1 ;;\n  -r) if [ "$MOCK_JQ_FAIL" = 1 ]; then exit 1; fi\n      case "$2" in\n    *restart.policy*) printf 'machine-1\\t2048\\t1\\tshared\\t0\\t${running}\\n' ;;\n    *) printf 'machine-1\\t2048\\t1\\tshared\\t0\\n' ;;\n  esac ;;\nesac\n`, { mode: 0o755 });
       return spawnSync("bash", [path.join(REPO_ROOT, "scripts/check_fly_config_drift.sh"), "--app", "example", "-c", config], {
         encoding: "utf8",
-        env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` },
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, MOCK_JQ_FAIL: failRead ? "1" : "0" },
       });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -353,6 +357,10 @@ describe("fly_config_drift.restart_policy", () => {
 
   it("fails closed when the live policy is unreadable", () => {
     expect(runWithPolicy("always", "unknown").status).toBe(2);
+  });
+
+  it("fails closed when the machine details read fails", () => {
+    expect(runWithPolicy("always", "always", true).status).toBe(2);
   });
 });
 

@@ -92,9 +92,24 @@ if ! machines="$(flyctl machine list --app "$APP" --json 2>/dev/null)"; then
   exit 2
 fi
 
-count="$(jq 'length' <<<"$machines")"
+if ! count="$(jq 'length' <<<"$machines")" || ! [[ "$count" =~ ^[0-9]+$ ]]; then
+  echo "error: unreadable machine list for $APP" >&2
+  exit 2
+fi
 if [[ "$count" == "0" ]]; then
   echo "error: $APP has no machines to compare against" >&2
+  exit 2
+fi
+
+if ! machine_rows="$(jq -r '.[] | [
+    .id,
+    (.config.guest.memory_mb // 0),
+    (.config.guest.cpus // 0),
+    (.config.guest.cpu_kind // "unknown"),
+    ((.config.checks // {}) | length),
+    (.config.restart.policy // "on-failure")
+  ] | @tsv' <<<"$machines")" || [[ -z "$machine_rows" ]]; then
+  echo "error: unreadable machine details for $APP" >&2
   exit 2
 fi
 
@@ -141,14 +156,7 @@ while read -r id got_mb got_cpus got_kind got_checks got_policy; do
   if [[ "$got_checks" -eq 0 ]]; then
     echo "  WARNING: this machine currently has NO health checks" >&2
   fi
-done < <(jq -r '.[] | [
-    .id,
-    (.config.guest.memory_mb // 0),
-    (.config.guest.cpus // 0),
-    (.config.guest.cpu_kind // "unknown"),
-    ((.config.checks // {}) | length),
-    (.config.restart.policy // "on-failure")
-  ] | @tsv' <<<"$machines")
+done <<<"$machine_rows"
 
 if [[ "$drift" -ne 0 ]]; then
   cat >&2 <<EOF
