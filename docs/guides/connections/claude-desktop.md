@@ -1,29 +1,32 @@
 # Connect Claude Desktop to Neotoma
 
-Claude Desktop loads local MCP servers from its user configuration. Neotoma setup needs explicit user scope to write the Desktop destination.
+Connect Claude Desktop to an existing remote Neotoma record using the app's custom connector settings.
 
-Release reference: v0.26.0 (`b6ae615`, October 27th, 2026). The path was checked against source `4779784` and vendor documentation on October 24th, 2026; that source is included in this release. Installed-host compatibility and Windows behavior were not smoke tested.
-
-**Path:** CLI setup with user scope for local stdio MCP.
+Applies to main. The remote path follows Neotoma's MCP OAuth implementation and Anthropic's connector instructions checked on December 17, 2026; it has not been tested in an installed Claude Desktop app.
 
 ## Before connecting
 
-Local setup installs a CLI, initializes local profiles, and may write host MCP, instruction, and permission files; optional hooks or skills can capture later events. Read [what changes on your system](../../topics/install/system-changes.md) before running the command.
+You need the HTTPS URL of a Neotoma instance that is already running and configured for your account. Ask the person who operates it for its **MCP URL**, ending in `/mcp`, for example `https://memory.example.com/mcp`. Use only a server you trust. Claude's remote connector reaches the server from Anthropic's cloud, so a localhost URL, a private network URL, or a URL on a nonstandard port will not work. Connecting does not install or start Neotoma or create an account on that instance.
 
-Follow the [human connection index](https://neotoma.io/install/) to install and initialize Neotoma. The `neotoma` executable must be on the same machine that runs a local stdio host. Use `neotoma status --json` to inspect Neotoma-side state. Remote connections require a reachable authenticated HTTPS `/mcp` endpoint; local stdio does not make a service remote. Keep credentials out of shared project files.
+For a Team or Enterprise Claude plan, an organization owner may need to add the connector first. Anthropic documents this and the current plan limits in its [remote connector guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
-## Configure
+## Connect in Claude Desktop
 
-```bash
-neotoma setup --tool claude-desktop --install-scope user
-```
+1. Open Claude Desktop and go to **Customize → Connectors**. Select **Add → Custom → Web**. If your app shows **Add custom connector** instead, choose that.
+2. Name the connector **Neotoma** and paste the MCP URL you were given, including `/mcp`. Select **Continue**.
+3. Check that the sign-in method is **OAuth**. For the OAuth client, choose **Automatic registration (DCR)**. Neotoma advertises a dynamic registration endpoint; this path does not require you to create an OAuth client or copy a secret.
+4. Select **Add**, then **Connect** or **Sign in now** for Neotoma. Complete the browser sign-in and approval prompts for your Neotoma instance, then return to Claude Desktop. Do not enter a password or key into the chat.
+5. In a new chat, open the **+ → Connectors** menu and turn on **Neotoma** for that conversation. Ask: “Use Neotoma's `get_authenticated_user` tool. Am I connected to an authenticated Neotoma account?” Continue only if the tool returns `authenticated: true` and a user ID. A generic Claude reply without a Neotoma tool call is not a connection check.
+6. To check that memory actually works, tell Claude: “With my approval, remember this test fact in Neotoma: my test color is indigo.” Confirm that it used the Neotoma `store` tool. Open **another new chat**, enable the Neotoma connector there, and ask: “What test color did I ask you to remember in Neotoma? Retrieve it from Neotoma.” The answer should be **indigo** and identify a Neotoma retrieval tool call. Remove the test fact later if you do not want to keep it.
 
-The explicit user scope matters: the default project setup path can target `.cursor/mcp.json` rather than the Desktop config. Inspect Claude Desktop's actual MCP config and restart the app. A remote Claude connector is a separate host workflow requiring a reachable authenticated endpoint; it is not configured by this local stdio command.
+If the connector cannot reach the server, confirm the URL with its operator and that it is reachable on public HTTPS port 443. If sign-in does not complete, use Claude's connector **Connect** action again and report the error to the instance operator; do not switch to a terminal or assume a successful browser page means the MCP session is authenticated. If a chat cannot call the tool, check that Neotoma is enabled for that chat.
 
-## Verify and recover
+## Local alternative for an existing Neotoma installation
 
-Inspect `claude_desktop_config.json`, restart Desktop, and call `retrieve_entities` for a known entity. If the file was not written, confirm `--install-scope user` and inspect the CLI output. An empty retrieval is not evidence that a data profile is empty; test a known positive.
+The local stdio path is for people who already manage Neotoma on the same computer. It requires a terminal and a Claude Desktop restart, so it is not part of the in-app path above. After installing and initializing Neotoma using the [human installation guide](https://neotoma.io/install/), run `neotoma setup --tool claude-desktop --install-scope user`. The user scope matters: the default project setup path can target `.cursor/mcp.json` instead of Claude Desktop. Inspect the resulting Desktop configuration and verify a known record after restarting the app.
 
 ## Sources
 
-- [MCP Desktop quickstart](https://modelcontextprotocol.io/quickstart/user)
+- [Anthropic: Get started with custom connectors using remote MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+- [Anthropic: Use connectors to extend Claude's capabilities](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities)
+- Neotoma implementation: `src/actions.ts` OAuth discovery and registration routes; `src/services/mcp_oauth.ts` redirect validation; `src/server.ts` authenticated MCP tool handling.

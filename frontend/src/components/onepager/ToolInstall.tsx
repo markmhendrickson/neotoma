@@ -29,7 +29,8 @@ export function ToolInstall({ showPermissionsPreflight = false }: {
   if (!host) return <p role="alert">{es ? "No hay conexiones compatibles disponibles. Lee la guía antes de cambiar la configuración." : "No supported connection is available. Read the installation guide before changing configuration."}</p>;
   const spanish = es ? spanishToolCopy(host) : null;
   const proseStep = host.kind === "sdk" || host.kind === "registry" ||
-    (host.kind === "manual" && host.mode === "remote") || host.id === "opencode";
+    (host.kind === "manual" && host.mode === "remote") || host.id === "opencode" ||
+    host.id === "claude-desktop";
   const preflightHost: PreflightHarness | undefined =
     host.id === "claude-code" || host.id === "cursor" || host.id === "codex"
       ? host.id

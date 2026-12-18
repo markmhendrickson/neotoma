@@ -271,8 +271,19 @@ describe("docs viewer whitelist", () => {
       const entry = guides.find((guide) => guide.source === connection.guide);
       expect(entry?.status, connection.id).toBe("included");
       expect(entry && `/${entry.slug}/`, connection.id).toBe(connection.guideRoute);
+      expect(entry?.summary, connection.id).toBe(
+        `${connection.primaryPath} · ${connection.transport}.`
+      );
       expect(existsSync(join(root, connection.guide)), connection.guide).toBe(true);
     }
+    const index = buildDocsViewerIndex(guides);
+    expect(index.byRoute.get("/install/claude-desktop")?.summary).toBe(
+      "In-app remote connector · remote HTTPS connector in Claude Desktop; local stdio alternative."
+    );
+    expect(index.byRoute.get("/install/claude-desktop")?.summary).not.toContain("CLI setup");
+    expect(CONNECTIONS.find((connection) => connection.id === "claude-desktop")?.command).toBe(
+      "neotoma setup --tool claude-desktop --install-scope user"
+    );
     const outDir = mkdtempSync(join(tmpdir(), "docs-guides-"));
     dirs.push(outDir);
     const result = runDocsViewer({
@@ -314,6 +325,10 @@ describe("docs viewer whitelist", () => {
       }
       expect(html.replace('<script defer src="/assets/reader-language.js" data-neotoma-reader-language="1"></script>', "")).not.toMatch(/<script/i);
     }
+    const openclawHtml = readFileSync(join(outDir, "install/openclaw/index.html"), "utf-8");
+    expect(openclawHtml).toContain(
+      "<strong>Connect Claude Desktop</strong><span>In-app remote connector · remote HTTPS connector in Claude Desktop; local stdio alternative.</span>"
+    );
   });
 
   it("fails closed on missing or cyclic parents, pending relations, and unknown visuals", () => {

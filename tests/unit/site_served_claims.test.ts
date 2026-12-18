@@ -113,7 +113,6 @@ describe("/install", () => {
   });
   it("keeps remaining setup-specific HowTo routes pinned", () => {
     const routes = [
-      "/neotoma-with-claude-connect-desktop",
       "/neotoma-with-codex-connect-local-stdio",
     ];
     for (const route of routes) {
@@ -132,7 +131,9 @@ describe("/install", () => {
       )
       .map((step) => step.text)
       .join(" ");
-    expect(desktop).toContain("neotoma setup --tool claude-desktop --install-scope user");
+    expect(desktop).toContain("custom Web connector");
+    expect(desktop).toContain("get_authenticated_user");
+    expect(desktop).not.toMatch(/npm install|neotoma setup|Restart Claude Desktop/);
   });
 });
 

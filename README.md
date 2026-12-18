@@ -144,7 +144,7 @@ Neotoma works across MCP-capable hosts. Most are a single setup command; some ad
 | --- | --- | --- |
 | Cursor | MCP + hooks | `neotoma setup --tool cursor` |
 | Claude Code | MCP + hooks | `neotoma setup --tool claude-code` |
-| Claude Desktop | MCP (local + remote) | `neotoma setup --tool claude-desktop` |
+| Claude Desktop | MCP (remote connector; local alternative) | [Connect inside Claude Desktop](docs/guides/connections/claude-desktop.md); local CLI setup is optional |
 | Codex CLI | MCP + hooks | `neotoma setup --tool codex` |
 | OpenClaw | Native plugin + MCP | `neotoma setup --tool openclaw` |
 | ChatGPT | MCP App + Custom GPT Actions | Manual HTTPS + OAuth |

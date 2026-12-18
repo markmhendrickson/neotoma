@@ -267,21 +267,29 @@ describe("connection guide contract", () => {
       expect(topic?.status, connection.id).toBe("included");
       expect(topic?.slug).toBe(`install/${connection.id}`);
       const guide = readFileSync(join(root, connection.guide), "utf-8");
-      expect(guide).toContain("## Verify and recover");
       expect(guide).toContain("## Sources");
-      expect(guide).toContain("../../topics/install/system-changes.md");
-      expect(guide.indexOf("../../topics/install/system-changes.md")).toBeLessThan(
-        guide.indexOf("## Configure")
-      );
-      const before = guide.split("## Before connecting\n\n")[1]?.split("\n\n## Configure")[0] ?? "";
-      const firstInlineCommand = before.indexOf("`");
-      if (firstInlineCommand >= 0) {
-        expect(before.indexOf("../../topics/install/system-changes.md"), connection.id)
-          .toBeLessThan(firstInlineCommand);
+      if (connection.id === "claude-desktop") {
+        expect(guide).toContain("## Connect in Claude Desktop");
+        expect(guide).toContain("## Local alternative for an existing Neotoma installation");
+        expect(guide).toContain("[human installation guide](https://neotoma.io/install/)");
+      } else {
+        expect(guide).toContain("## Verify and recover");
+        expect(guide).toContain("../../topics/install/system-changes.md");
+        expect(guide.indexOf("../../topics/install/system-changes.md")).toBeLessThan(
+          guide.indexOf("## Configure")
+        );
+        const before = guide.split("## Before connecting\n\n")[1]?.split("\n\n## Configure")[0] ?? "";
+        const firstInlineCommand = before.indexOf("`");
+        if (firstInlineCommand >= 0) {
+          expect(before.indexOf("../../topics/install/system-changes.md"), connection.id)
+            .toBeLessThan(firstInlineCommand);
+        }
       }
       expect(guide).not.toContain("## Agent Instructions");
       expect(guide).not.toContain("Configure Neotoma for #");
-      expect(guide).toContain("[human connection index](https://neotoma.io/install/)");
+      if (connection.id !== "claude-desktop") {
+        expect(guide).toContain("[human connection index](https://neotoma.io/install/)");
+      }
       expect(connection.guideRoute).toBe(`/${topic?.slug}/`);
       expect(connection.verification.length).toBeGreaterThan(20);
     }
@@ -302,6 +310,22 @@ describe("connection guide contract", () => {
     expect(
       readFileSync(join(root, "docs/guides/connections/claude-desktop.md"), "utf-8")
     ).toContain("--install-scope user");
+    const desktopGuide = readFileSync(join(root, "docs/guides/connections/claude-desktop.md"), "utf-8");
+    const inAppSteps = desktopGuide.split("## Connect in Claude Desktop")[1]?.split("## Local alternative")[0];
+    expect(inAppSteps).toContain("get_authenticated_user");
+    expect(inAppSteps).toContain("another new chat");
+    expect(inAppSteps).not.toMatch(/open a terminal|neotoma setup|claude mcp list|restart the app/i);
+    const spanishDesktopGuide = readFileSync(
+      join(root, "docs/guides/connections/es/claude-desktop.md"),
+      "utf-8"
+    );
+    expect(spanishDesktopGuide).toContain("## Conectar desde Claude Desktop");
+    expect(spanishDesktopGuide).toContain("## Alternativa local");
+    expect(spanishDesktopGuide).toContain(
+      "[guía de instalación para personas](https://neotoma.io/es/install/)"
+    );
+    expect(connectionCommands(CONNECTIONS.find((connection) => connection.id === "claude-desktop")!))
+      .toContain("custom Web connector");
     expect(CONNECTIONS.find((connection) => connection.id === "openclaw")?.kind).toBe("plugin");
     expect(setupCommandFor("openclaw")).toBeUndefined();
     expect(setupCommandFor("claude-desktop")).toBe(
@@ -365,7 +389,11 @@ describe("connection guide contract", () => {
       expect(connection.evidence.mainPin).toMatch(/^[a-f0-9]{40}$/);
       expect(connection.evidence.vendorUrl).toMatch(/^https:\/\//);
       expect(connection.evidence.checkedOn).toBe(
-        ["antigravity", "grok-bot"].includes(connection.id) ? "2026-10-29" : "2026-10-24"
+        connection.id === "claude-desktop"
+          ? "2026-12-17"
+          : ["antigravity", "grok-bot"].includes(connection.id)
+            ? "2026-10-29"
+            : "2026-10-24"
       );
       if (connection.kind === "setup") {
         expect(connection.command).toBe(setupCommandFor(connection.id));

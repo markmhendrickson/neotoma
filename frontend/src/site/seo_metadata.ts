@@ -946,34 +946,34 @@ const ROUTE_METADATA: Record<string, SeoRouteMetadata> = {
     ],
   },
   "/neotoma-with-claude-connect-desktop": {
-    title: "Claude Desktop local setup | Neotoma",
+    title: "Connect Claude Desktop to Neotoma | Neotoma",
     description:
-      "Step-by-step local setup for connecting Neotoma to Claude Desktop over stdio transport.",
+      "Connect Claude Desktop to an existing Neotoma HTTPS endpoint from inside the app.",
     robots: "index,follow",
     jsonLdType: "WebPage",
     breadcrumb: [
       { name: "Home", path: "/" },
       { name: "Docs", path: "/docs" },
       { name: "Claude", path: "/neotoma-with-claude" },
-      { name: "Claude Desktop local setup", path: "/neotoma-with-claude-connect-desktop" },
+      { name: "Connect Claude Desktop", path: "/neotoma-with-claude-connect-desktop" },
     ],
     howToName: "How to connect Neotoma to Claude Desktop",
     howToSteps: [
       {
-        name: "Install Neotoma",
-        text: `Run 'npm install -g neotoma@${REPO_VERSION}' to install the published CLI globally.`,
+        name: "Get your MCP URL",
+        text: "Get the HTTPS /mcp URL for an existing Neotoma instance reachable from Anthropic's cloud.",
       },
       {
-        name: "Start the API server",
-        text: "Run 'neotoma api start' to launch the local Neotoma server.",
+        name: "Add the connector",
+        text: "In Claude Desktop, add a custom Web connector with the Neotoma MCP URL and choose OAuth with automatic registration.",
       },
       {
-        name: "Configure Claude Desktop",
-        text: "Run 'neotoma setup --tool claude-desktop --install-scope user' for the local stdio entry, then inspect claude_desktop_config.json.",
+        name: "Connect and sign in",
+        text: "Select Connect in Claude Desktop and complete the browser sign-in and approval prompts.",
       },
       {
-        name: "Restart Claude Desktop",
-        text: "Restart Claude Desktop to load the new MCP server configuration.",
+        name: "Check the connection",
+        text: "Enable Neotoma for a chat, call get_authenticated_user, then store a test fact and retrieve it in a new chat.",
       },
     ],
   },

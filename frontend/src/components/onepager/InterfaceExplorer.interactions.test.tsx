@@ -667,10 +667,14 @@ describe("connection selector", () => {
       const first = steps[0]!.textContent ?? "";
       const second = steps[1]!.textContent ?? "";
       expect(container.querySelector(".plan-tool-prerequisite")).toBeNull();
-      if (host.kind === "setup") {
+      if (host.kind === "setup" && host.id !== "claude-desktop") {
         expect(first).toContain("npm install -g neotoma@0.33.0");
         expect(first).toContain("neotoma init");
         expect(first).toContain(host.command);
+      } else if (host.id === "claude-desktop") {
+        expect(first).toContain("custom Web connector");
+        expect(first).toContain("HTTPS /mcp URL");
+        expect(first).not.toMatch(/npm install|neotoma init|neotoma setup|terminal/);
       } else if (host.mode === "remote" || host.kind === "registry" || host.kind === "sdk") {
         expect(first).not.toContain("npm install -g neotoma");
         expect(first).not.toContain("neotoma init");

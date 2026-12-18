@@ -4,7 +4,7 @@ Choose the documented connection path for each supported agent host, plugin, SDK
 
 Release reference: v0.26.0 (`b6ae615`, October 27th, 2026). The path was checked against source `4779784` and vendor documentation on October 24th, 2026; that source is included in this release. Installed-host compatibility and Windows behavior were not smoke tested.
 
-Choose the environment that will use Neotoma first. Follow the [Neotoma install and connection steps](#start-with-neotoma), then use the matching host path below. A completed command does not prove the host loaded the server: inspect the host's MCP tools or plugin state and make a read-only call. Local stdio runs on the host machine; a remote client needs a reachable, authenticated HTTPS `/mcp` endpoint.
+Choose the environment that will use Neotoma first. For Claude Desktop with an existing remote instance, start with its in-app guide below; local installation is optional. For other local paths, follow the [Neotoma install and connection steps](#start-with-neotoma), then use the matching host path. A completed command does not prove the host loaded the server: inspect the host's MCP tools or plugin state and make a read-only call. Local stdio runs on the host machine; a remote client needs a reachable, authenticated HTTPS `/mcp` endpoint.
 
 | Tool                   | Path                                               | Guide                                           |
 | ---------------------- | -------------------------------------------------- | ----------------------------------------------- |
@@ -12,7 +12,7 @@ Choose the environment that will use Neotoma first. Follow the [Neotoma install 
 | Cursor                 | Neotoma CLI setup                                  | [Connect Cursor](cursor.md)                     |
 | Codex CLI              | Neotoma CLI setup                                  | [Connect Codex](codex.md)                       |
 | OpenClaw               | Native plugin first; optional Neotoma setup layers | [Connect OpenClaw](openclaw.md)                 |
-| Claude Desktop         | Neotoma CLI setup, explicit user scope             | [Connect Claude Desktop](claude-desktop.md)     |
+| Claude Desktop         | In-app remote connector; local CLI alternative     | [Connect Claude Desktop](claude-desktop.md)     |
 | ChatGPT                | Manual remote MCP or Custom GPT Actions            | [Connect ChatGPT](chatgpt.md)                   |
 | Windsurf               | Manual MCP                                         | [Connect Windsurf](windsurf.md)                 |
 | Continue               | Manual MCP                                         | [Connect Continue](continue.md)                 |

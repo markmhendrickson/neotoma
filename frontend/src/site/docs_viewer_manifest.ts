@@ -401,7 +401,7 @@ const DOCS_VIEWER_ENTRIES: readonly DocsViewerEntry[] = [
       slug: connection.guideRoute.replace(/^\//, "").replace(/\/$/, ""),
       source: connection.guide,
       title: `Connect ${connection.host}`,
-      summary: `${connection.kind === "setup" ? "CLI setup" : connection.kind === "manual" ? "Manual configuration" : connection.kind === "plugin" ? "Plugin path" : connection.kind === "sdk" ? "SDK integration" : "Registry path"} · ${connection.transport}.`,
+      summary: `${connection.primaryPath} · ${connection.transport}.`,
       group: "Start here",
       order: 200 + index,
       status: "included",

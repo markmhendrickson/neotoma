@@ -1,9 +1,18 @@
 /** Public connection contract shared by the site chooser, root landing, and guides. */
 export type ConnectionKind = "setup" | "manual" | "plugin" | "sdk" | "registry";
+export type PrimaryConnectionPath =
+  | "CLI setup"
+  | "In-app remote connector"
+  | "Manual configuration"
+  | "Plugin path"
+  | "SDK integration"
+  | "Registry path";
 export interface Connection {
   id: string;
   host: string;
   kind: ConnectionKind;
+  /** User-facing first connection path; independent of an optional local setup command. */
+  primaryPath: PrimaryConnectionPath;
   /** Legacy chooser property; present only for supported setup targets. */
   tool?: string;
   guide: `docs/guides/connections/${string}.md`;
@@ -33,6 +42,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "claude-code",
     host: "Claude Code",
     kind: "setup",
+    primaryPath: "CLI setup",
     tool: "claude-code",
     guide: "docs/guides/connections/claude-code.md",
     guideRoute: "/install/claude-code/",
@@ -56,6 +66,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "cursor",
     host: "Cursor",
     kind: "setup",
+    primaryPath: "CLI setup",
     tool: "cursor",
     guide: "docs/guides/connections/cursor.md",
     guideRoute: "/install/cursor/",
@@ -80,6 +91,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "codex",
     host: "Codex CLI",
     kind: "setup",
+    primaryPath: "CLI setup",
     tool: "codex",
     guide: "docs/guides/connections/codex.md",
     guideRoute: "/install/codex/",
@@ -103,6 +115,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "openclaw",
     host: "OpenClaw",
     kind: "plugin",
+    primaryPath: "Plugin path",
     guide: "docs/guides/connections/openclaw.md",
     guideRoute: "/install/openclaw/",
     mode: "hybrid",
@@ -126,30 +139,34 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "claude-desktop",
     host: "Claude Desktop",
     kind: "setup",
+    primaryPath: "In-app remote connector",
     tool: "claude-desktop",
     guide: "docs/guides/connections/claude-desktop.md",
     guideRoute: "/install/claude-desktop/",
     mode: "hybrid",
-    transport: "local stdio; remote connector configured in host",
+    transport: "remote HTTPS connector in Claude Desktop; local stdio alternative",
     prerequisites:
-      "Install and initialize Neotoma on the host machine; the local stdio binary must be on PATH.",
-    instruction: "neotoma setup --tool claude-desktop --install-scope user",
+      "Get the HTTPS /mcp URL of an existing Neotoma instance reachable from Anthropic's cloud.",
+    instruction: "Add Neotoma as a custom Web connector in Claude Desktop and sign in there.",
     command: "neotoma setup --tool claude-desktop --install-scope user",
     verification:
-      "Inspect claude_desktop_config.json and call retrieve_entities on a known entity.",
-    caveat: "Project scope may target Cursor config; use explicit user scope.",
+      "Call get_authenticated_user, then store a test fact and retrieve it in a new chat.",
+    caveat: "The local stdio setup command is a separate terminal-based alternative.",
     evidence: {
       releasePin: RELEASE_PIN,
       mainPin: MAIN_PIN,
-      repoPaths: "install.md; src/cli/mcp_config_scan.ts",
-      vendorUrl: "https://modelcontextprotocol.io/quickstart/user",
-      checkedOn: "2026-10-24",
+      repoPaths:
+        "src/actions.ts; src/services/mcp_oauth.ts; docs/guides/connections/claude-desktop.md",
+      vendorUrl:
+        "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+      checkedOn: "2026-12-17",
     },
   },
   {
     id: "chatgpt",
     host: "ChatGPT",
     kind: "manual",
+    primaryPath: "Manual configuration",
     guide: "docs/guides/connections/chatgpt.md",
     guideRoute: "/install/chatgpt/",
     mode: "remote",
@@ -170,6 +187,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "windsurf",
     host: "Windsurf",
     kind: "manual",
+    primaryPath: "Manual configuration",
     guide: "docs/guides/connections/windsurf.md",
     guideRoute: "/install/windsurf/",
     mode: "hybrid",
@@ -192,6 +210,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "continue",
     host: "Continue",
     kind: "manual",
+    primaryPath: "Manual configuration",
     guide: "docs/guides/connections/continue.md",
     guideRoute: "/install/continue/",
     mode: "hybrid",
@@ -214,6 +233,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "vscode",
     host: "VS Code / Copilot Chat",
     kind: "manual",
+    primaryPath: "Manual configuration",
     guide: "docs/guides/connections/vscode.md",
     guideRoute: "/install/vscode/",
     mode: "hybrid",
@@ -235,6 +255,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "ironclaw",
     host: "IronClaw",
     kind: "manual",
+    primaryPath: "Manual configuration",
     guide: "docs/guides/connections/ironclaw.md",
     guideRoute: "/install/ironclaw/",
     mode: "remote",
@@ -256,6 +277,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "letta",
     host: "Letta",
     kind: "sdk",
+    primaryPath: "SDK integration",
     guide: "docs/guides/connections/letta.md",
     guideRoute: "/install/letta/",
     mode: "remote",
@@ -276,6 +298,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "opencode",
     host: "OpenCode",
     kind: "manual",
+    primaryPath: "Manual configuration",
     guide: "docs/guides/connections/opencode.md",
     guideRoute: "/install/opencode/",
     mode: "hybrid",
@@ -296,6 +319,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "claude-agent-sdk",
     host: "Claude Agent SDK",
     kind: "sdk",
+    primaryPath: "SDK integration",
     guide: "docs/guides/connections/claude-agent-sdk.md",
     guideRoute: "/install/claude-agent-sdk/",
     mode: "adapter",
@@ -317,6 +341,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "antigravity",
     host: "Antigravity",
     kind: "manual",
+    primaryPath: "Manual configuration",
     guide: "docs/guides/connections/antigravity.md",
     guideRoute: "/install/antigravity/",
     mode: "hybrid",
@@ -340,6 +365,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "grok-bot",
     host: "Grok Bot",
     kind: "manual",
+    primaryPath: "Manual configuration",
     guide: "docs/guides/connections/grok-bot.md",
     guideRoute: "/install/grok-bot/",
     mode: "remote",
@@ -363,6 +389,7 @@ export const CONNECTIONS: readonly Connection[] = [
     id: "smithery",
     host: "Smithery",
     kind: "registry",
+    primaryPath: "Registry path",
     guide: "docs/guides/connections/smithery.md",
     guideRoute: "/install/smithery/",
     mode: "registry",
