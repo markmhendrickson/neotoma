@@ -321,7 +321,7 @@ describe("fly_config_drift.restart_policy", () => {
       const flyctl = path.join(dir, "flyctl");
       fs.writeFileSync(flyctl, "#!/bin/sh\nprintf '[{}]\\n'\n", { mode: 0o755 });
       const jq = path.join(dir, "jq");
-      fs.writeFileSync(jq, `#!/bin/sh\ncase "$1" in\n  length) echo 1 ;;\n  *) printf 'machine-1\\t2048\\t1\\tshared\\t0\\t${running}\\n' ;;\nesac\n`, { mode: 0o755 });
+      fs.writeFileSync(jq, `#!/bin/sh\ncase "$1" in\n  length) echo 1 ;;\n  -r) case "$2" in\n    *restart.policy*) printf 'machine-1\\t2048\\t1\\tshared\\t0\\t${running}\\n' ;;\n    *) printf 'machine-1\\t2048\\t1\\tshared\\t0\\n' ;;\n  esac ;;\nesac\n`, { mode: 0o755 });
       return spawnSync("bash", [path.join(REPO_ROOT, "scripts/check_fly_config_drift.sh"), "--app", "example", "-c", config], {
         encoding: "utf8",
         env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` },
