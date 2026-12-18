@@ -94,6 +94,16 @@ neotoma store --json='[{"entity_type":"task","title":"Follow up","status":"open"
 - **`store`** creates a test record and can be read back
 - The same record is visible from another MCP client such as Cursor, Claude Code, or Codex
 
+## After you connect: starter prompts
+
+The connection works. Paste this prompt for a first useful exchange built from your own data:
+
+```
+Look at what you have stored for me in Neotoma: the entity types and how many of each, and a few recent entities. Then suggest four starter prompts that use real names from my data: one lookup, one relationship question, one thing to save, and one scoped summary. Do not invent names. If my data is empty, say so and give the four prompts with placeholders.
+```
+
+[Starter prompts after you connect](mcp_starter_prompts.md) lists the four prompt kinds to copy directly and what to do on an empty instance.
+
 ## Troubleshooting
 
 - If `ironclaw mcp test neotoma` returns an HTTP error, verify the tunnel URL and confirm Neotoma is serving `/mcp`
