@@ -13,9 +13,9 @@
 #
 #   scripts/check_fly_config_drift.sh --app <app> [--config fly.operator.toml]
 #
-# Exit 0 = the deploy will not resize the machine or drop its checks.
-# Exit 1 = drift; the deploy WOULD change the running machine's shape.
-# Exit 2 = could not determine (no flyctl, no jq, app unreachable). Deliberately
+# Exit 0 = no VM, check, or restart-policy drift was found.
+# Exit 1 = drift; the declared and running machine policies or shape differ.
+# Exit 2 = could not determine (no flyctl, no jq, app unreachable, or unreadable policy). Deliberately
 #          distinct from 1: "I could not check" must never read as "it is fine".
 #
 # This is intentionally NOT wired into CI. CI has no Fly credentials, and a
@@ -57,6 +57,26 @@ want_memory="$(grep -oE "memory *= *'[^']*'|memory *= *\"[^\"]*\"" <<<"$vm_block
 want_cpus="$(grep -oE 'cpus *= *[0-9]+' <<<"$vm_block" | grep -oE '[0-9]+' | head -1 || true)"
 want_kind="$(grep -oE "cpu_kind *= *'[^']*'|cpu_kind *= *\"[^\"]*\"" <<<"$vm_block" | head -1 | sed -E "s/.*[=] *['\"]([^'\"]*)['\"].*/\1/" || true)"
 want_checks="$(grep -c '^\s*\[\[http_service\.checks\]\]' "$CONFIG" || true)"
+restart_block="$(awk '/^\[\[restart\]\]/{f=1;next} /^\[/{f=0} f' "$CONFIG")"
+want_policy="$(grep -oE "policy *= *'[^']*'|policy *= *\"[^\"]*\"" <<<"$restart_block" | head -1 | sed -E "s/.*[=] *['\"]([^'\"]*)['\"].*/\1/" || true)"
+
+policy_rank() {
+  case "$1" in
+    always) echo 3 ;;
+    on-failure|on-fail) echo 2 ;;
+    no|never|off) echo 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+if [[ -z "$want_policy" ]]; then
+  echo "error: $CONFIG declares no [[restart]] policy" >&2
+  exit 2
+fi
+if ! want_rank="$(policy_rank "$want_policy")"; then
+  echo "error: unreadable restart policy in $CONFIG" >&2
+  exit 2
+fi
 
 # Normalize '8gb' / '8192' to megabytes so the comparison is apples to apples.
 to_mb() {
@@ -79,8 +99,20 @@ if [[ "$count" == "0" ]]; then
 fi
 
 drift=0
-while read -r id got_mb got_cpus got_kind got_checks; do
-  echo "machine $id: ${got_mb}MB / ${got_cpus} x ${got_kind} / ${got_checks} check(s)"
+while read -r id got_mb got_cpus got_kind got_checks got_policy; do
+  echo "machine $id: ${got_mb}MB / ${got_cpus} x ${got_kind} / ${got_checks} check(s) / restart=${got_policy}"
+
+  if ! got_rank="$(policy_rank "$got_policy")"; then
+    echo "error: unreadable restart policy on machine $id" >&2
+    exit 2
+  fi
+  if [[ "$got_rank" -lt "$want_rank" ]]; then
+    echo "  DRIFT: running restart policy ${got_policy} is WEAKER than ${want_policy} declared in $CONFIG" >&2
+    drift=1
+  elif [[ "$got_rank" -gt "$want_rank" ]]; then
+    echo "  DRIFT: deploying $CONFIG would WEAKEN restart policy ${got_policy} -> ${want_policy}" >&2
+    drift=1
+  fi
 
   if [[ "$want_mb" != "0" && "$got_mb" -gt "$want_mb" ]]; then
     echo "  DRIFT: deploying $CONFIG would SHRINK memory ${got_mb}MB -> ${want_mb}MB" >&2
@@ -114,17 +146,18 @@ done < <(jq -r '.[] | [
     (.config.guest.memory_mb // 0),
     (.config.guest.cpus // 0),
     (.config.guest.cpu_kind // "unknown"),
-    ((.config.checks // {}) | length)
+    ((.config.checks // {}) | length),
+    (.config.restart.policy // "on-failure")
   ] | @tsv' <<<"$machines")
 
 if [[ "$drift" -ne 0 ]]; then
   cat >&2 <<EOF
 
-Deploying $CONFIG to $APP would change the running machine's shape.
+Deploying $CONFIG to $APP would change the running machine's shape or restart policy.
 Either update $CONFIG to match what the machine should run, or deploy from the
 config that describes this instance. Do not deploy over this.
 EOF
   exit 1
 fi
 
-echo "OK: $CONFIG matches the running shape of $APP"
+echo "OK: $CONFIG matches the running shape and restart policy of $APP"

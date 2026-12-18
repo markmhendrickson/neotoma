@@ -68,10 +68,10 @@ git -C ~/repos/neotoma-deploy fetch origin && \
 scripts/check_fly_config_drift.sh --app "$CLIENT_FLY_APP" -c fly.operator.toml
 ```
 
-Exit 0 means the deploy will not resize the machine or drop its checks. Exit 1
-means it would — resolve that before deploying. Exit 2 means the check could
-not run (no `flyctl`, no `jq`, app unreachable); treat that as unknown, never
-as "fine".
+Exit 0 means the config matches the running machine's VM, checks, and restart
+policy. Exit 1 means drift was found — resolve that before deploying. Exit 2
+means the check could not determine the result (including an unreadable restart
+policy); treat that as unknown, never as "fine".
 
 **A machine scaled up by hand will be reverted by the next deploy.** If an
 instance was resized to address load, that new size has to be written into the

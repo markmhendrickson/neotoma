@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -203,6 +205,10 @@ function vmsOf(config: TomlTable): TomlTable[] {
   return (config.vm as TomlTable[]) ?? [];
 }
 
+function restartsOf(config: TomlTable): TomlTable[] {
+  return (config.restart as TomlTable[]) ?? [];
+}
+
 describe("fly_deploy_config.all_configs", () => {
   const configs = listFlyConfigs();
 
@@ -280,6 +286,10 @@ describe("fly_deploy_config.all_configs", () => {
     expect(httpServiceOf(config).internal_port).toBe(3180);
     expect(env.NEOTOMA_HTTP_PORT).toBe("3180");
   });
+
+  it.each(listFlyConfigs())("%s restarts after a clean exit", (fileName) => {
+    expect(restartsOf(readFlyConfig(fileName))[0]?.policy).toBe("always");
+  });
 });
 
 describe("fly_deploy_config.shared_default", () => {
@@ -300,12 +310,49 @@ describe("fly_deploy_config.shared_default", () => {
     expect(httpService.auto_stop_machines).toBe("off");
   });
 
-  it("restarts on a clean exit, which on-failure ignores by definition", () => {
-    // The server exits 0 periodically (neotoma#2094); under the default
-    // `on-failure` the machine stays stopped until a request wakes it.
-    const restarts = (config.restart as TomlTable[]) ?? [];
-    expect(restarts.length).toBeGreaterThan(0);
-    expect(restarts[0].policy).toBe("always");
+});
+
+describe("fly_config_drift.restart_policy", () => {
+  function runWithPolicy(declared: string | null, running: string): ReturnType<typeof spawnSync> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fly-drift-"));
+    try {
+      const config = path.join(dir, "fly.toml");
+      fs.writeFileSync(config, `[[vm]]\nmemory = '2gb'\ncpus = 1\ncpu_kind = 'shared'\n${declared === null ? "" : `[[restart]]\npolicy = '${declared}'\n`}`);
+      const flyctl = path.join(dir, "flyctl");
+      fs.writeFileSync(flyctl, "#!/bin/sh\nprintf '[{}]\\n'\n", { mode: 0o755 });
+      const jq = path.join(dir, "jq");
+      fs.writeFileSync(jq, `#!/bin/sh\ncase "$1" in\n  length) echo 1 ;;\n  *) printf 'machine-1\\t2048\\t1\\tshared\\t0\\t${running}\\n' ;;\nesac\n`, { mode: 0o755 });
+      return spawnSync("bash", [path.join(REPO_ROOT, "scripts/check_fly_config_drift.sh"), "--app", "example", "-c", config], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` },
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("detects a running restart policy weaker than declared", () => {
+    const result = runWithPolicy("always", "on-failure");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/DRIFT:.*restart policy/);
+  });
+
+  it("detects a config that would weaken the running restart policy", () => {
+    const result = runWithPolicy("on-failure", "always");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/DRIFT:.*restart policy/);
+  });
+
+  it("accepts matching restart policies", () => {
+    expect(runWithPolicy("always", "always").status).toBe(0);
+  });
+
+  it("fails closed when the config omits restart policy", () => {
+    expect(runWithPolicy(null, "always").status).toBe(2);
+  });
+
+  it("fails closed when the live policy is unreadable", () => {
+    expect(runWithPolicy("always", "unknown").status).toBe(2);
   });
 });
 
