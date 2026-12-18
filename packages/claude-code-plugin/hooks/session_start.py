@@ -27,12 +27,12 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).parent))
 import _visibility  # noqa: E402
 from _common import (  # noqa: E402
-    NEOTOMA_BASE_URL,
     get_client,
     harness_provenance,
     log,
     make_idempotency_key,
     read_hook_input,
+    resolve_base_url,
     record_conversation_turn,
     write_cached_mcp_instructions,
     write_hook_output,
@@ -43,7 +43,10 @@ def _prefetch_mcp_instructions() -> None:
     """Fetch MCP instructions once at session start and cache them."""
     if _urllib_request is None:
         return
-    url = NEOTOMA_BASE_URL.rstrip("/") + "/mcp-interaction-instructions"
+    base_url, source = resolve_base_url()
+    if source == "none":
+        return
+    url = base_url + "/mcp-interaction-instructions"
     try:
         with _urllib_request.urlopen(url, timeout=2) as resp:  # noqa: S310
             if resp.status == 200:

@@ -36,7 +36,13 @@ else:
     _CLIENT_IMPORT_ERROR = None
 
 
-NEOTOMA_BASE_URL = os.environ.get("NEOTOMA_BASE_URL", "http://127.0.0.1:3080")
+# Fallback address when nothing else names a server. It is only used for the
+# instructions cache key: when no server is found, the hooks record nothing.
+DEFAULT_BASE_URL = "http://127.0.0.1:3080"
+# Local API ports probed when neither NEOTOMA_BASE_URL nor the CLI config names
+# a server. Same ports and order as the CLI (src/cli/config.ts).
+CANDIDATE_API_PORTS: dict[str, int] = {"dev": 3080, "prod": 3180}
+_PROBE_TIMEOUT_S = 0.3
 NEOTOMA_TOKEN = os.environ.get("NEOTOMA_TOKEN") or None
 NEOTOMA_LOG_LEVEL = os.environ.get("NEOTOMA_LOG_LEVEL", "warn").lower()
 
@@ -74,19 +80,95 @@ def write_hook_output(payload: dict[str, Any]) -> None:
         log("warn", f"Failed to write hook output: {exc}")
 
 
+def _cli_config_path() -> Path:
+    """The Neotoma CLI config written by ``neotoma init`` (read at call time)."""
+    return Path.home() / ".config" / "neotoma" / "config.json"
+
+
+def _read_cli_config() -> dict[str, Any]:
+    """The CLI config as a dict; missing, unreadable or malformed reads as {}."""
+    try:
+        raw = json.loads(_cli_config_path().read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def _http_url(value: Any) -> str | None:
+    if isinstance(value, str) and value.strip().startswith("http"):
+        return value.strip().rstrip("/")
+    return None
+
+
+def _port_listening(port: int) -> bool:
+    import socket
+
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=_PROBE_TIMEOUT_S):
+            return True
+    except Exception:
+        return False
+
+
+_resolved_base_url: tuple[str, str] | None = None
+
+
+def resolve_base_url() -> tuple[str, str]:
+    """Pick the server the hooks talk to, as ``(url, source)``.
+
+    Precedence matches the CLI: NEOTOMA_BASE_URL, then ``base_url`` in the CLI
+    config, then a local API found listening on the dev or prod port (the
+    config's ``preferred_env`` first). ``source`` is ``env``, ``config``,
+    ``detected`` or ``none``; with ``none`` no server was found and the hooks
+    record nothing. The token is not read from the config. Resolved once per
+    hook process.
+    """
+    global _resolved_base_url
+    if _resolved_base_url is not None:
+        return _resolved_base_url
+    env_url = _http_url(os.environ.get("NEOTOMA_BASE_URL"))
+    if env_url:
+        _resolved_base_url = (env_url, "env")
+        return _resolved_base_url
+    config = _read_cli_config()
+    config_url = _http_url(config.get("base_url"))
+    if config_url:
+        _resolved_base_url = (config_url, "config")
+        return _resolved_base_url
+    order = list(CANDIDATE_API_PORTS)
+    preferred = config.get("preferred_env")
+    if preferred in CANDIDATE_API_PORTS:
+        order.remove(preferred)
+        order.insert(0, preferred)
+    for env_name in order:
+        port = CANDIDATE_API_PORTS[env_name]
+        if _port_listening(port):
+            _resolved_base_url = (f"http://127.0.0.1:{port}", "detected")
+            return _resolved_base_url
+    _resolved_base_url = (DEFAULT_BASE_URL, "none")
+    return _resolved_base_url
+
+
 def get_client() -> Any | None:
-    """Construct a NeotomaClient, returning None if the package is missing.
+    """Construct a NeotomaClient, returning None if the package is missing or
+    no server was found.
 
     We do not raise here because that would fail the hook and the user's
-    agent turn. Instead we log a one-line warning the first time.
+    agent turn. Instead we show a one-line notice once per session.
     """
     if NeotomaClient is None:
         import _visibility
 
         _visibility.note_client_unavailable(_CLIENT_IMPORT_ERROR)
         return None
+    base_url, source = resolve_base_url()
+    if source == "none":
+        import _visibility
+
+        _visibility.note_no_server()
+        return None
     try:
-        return NeotomaClient(base_url=NEOTOMA_BASE_URL, token=NEOTOMA_TOKEN)
+        return NeotomaClient(base_url=base_url, token=NEOTOMA_TOKEN)
     except Exception as exc:
         log("warn", f"Failed to construct NeotomaClient: {exc}")
         return None
@@ -338,7 +420,7 @@ def _mcp_instructions_cache_path() -> Path:
     """Return the path for caching MCP interaction instructions."""
     import hashlib
 
-    key = hashlib.md5(NEOTOMA_BASE_URL.encode()).hexdigest()[:8]
+    key = hashlib.md5(resolve_base_url()[0].encode()).hexdigest()[:8]
     return _hook_state_dir() / f"mcp-instructions-{key}.txt"
 
 

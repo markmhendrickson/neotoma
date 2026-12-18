@@ -30,8 +30,8 @@ except ImportError:
     _urllib_request = None  # type: ignore[assignment]
 
 sys.path.insert(0, str(Path(__file__).parent))
+import _visibility  # noqa: E402
 from _common import (  # noqa: E402
-    NEOTOMA_BASE_URL,
     format_failure_hint,
     get_client,
     harness_provenance,
@@ -41,6 +41,7 @@ from _common import (  # noqa: E402
     read_failure_hint,
     read_hook_input,
     record_conversation_turn,
+    resolve_base_url,
     write_cached_mcp_instructions,
     write_hook_output,
 )
@@ -101,10 +102,12 @@ def main() -> int:
     prompt = payload.get("prompt") or payload.get("user_prompt") or ""
     session_id = payload.get("session_id") or "claude-code-unknown"
     turn_id = payload.get("turn_id") or str(int(time.time() * 1000))
+    _visibility.reset_pending()
+    _visibility.set_session(session_id)
 
     client = get_client()
     if client is None:
-        write_hook_output({})
+        write_hook_output(_visibility.hook_output())
         return 0
 
     context_sections: list[tuple[str, object]] = []
@@ -160,7 +163,7 @@ def main() -> int:
     except Exception:
         pass
 
-    mcp_instructions = fetch_mcp_instructions(NEOTOMA_BASE_URL)
+    mcp_instructions = fetch_mcp_instructions(resolve_base_url()[0])
 
     response: dict[str, object] = {}
     additional: list[str] = []

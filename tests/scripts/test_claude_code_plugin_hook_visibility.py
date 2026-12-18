@@ -19,6 +19,7 @@ import io
 import json
 import os
 import re
+import socket
 import sys
 import tempfile
 import unittest
@@ -422,10 +423,10 @@ class WordingTests(PluginHookTestCase):
         self.assertEqual(system_message(stdout) is not None, stderr != "")
         return system_message(stdout) or ""
 
-    def test_unset_address_only_says_default_local_address(self):
+    def test_unset_address_only_says_where_the_address_comes_from(self):
         message = self.message_for({"NEOTOMA_TOKEN": FAKE_TOKEN})
         self.assertIn("NEOTOMA_BASE_URL is not set", message)
-        self.assertIn("default local server address", message)
+        self.assertIn("Neotoma CLI config or a local server", message)
         self.assertNotIn("NEOTOMA_TOKEN", message)
         self.assertNotIn("fall back", message)
 
@@ -438,7 +439,7 @@ class WordingTests(PluginHookTestCase):
 
     def test_both_unset_is_a_single_non_alarming_note(self):
         message = self.message_for({})
-        self.assertIn("default local server address", message)
+        self.assertIn("Neotoma CLI config or a local server", message)
         self.assertIn("without a token", message)
         self.assertIn("Nothing to do", message)
         self.assertNotIn("fall back", message)
@@ -562,6 +563,136 @@ class SessionIdAndStateDirTests(PluginHookTestCase):
         self.assertTrue(other)  # a different kind is still not silenced
         self.assertEqual(err.getvalue().count("not writable"), 1)
         self.assertNotIn("second", err.getvalue())
+
+
+def closed_port() -> int:
+    """A loopback port with nothing listening on it."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class HookTargetSelectionTests(PluginHookTestCase):
+    """Which server the hooks talk to, and what happens when there is none (#2706)."""
+
+    def setUp(self):
+        super().setUp()
+        self.listeners: list[socket.socket] = []
+        self.addCleanup(lambda: [sock.close() for sock in self.listeners])
+
+    def listening_port(self) -> int:
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(8)
+        self.listeners.append(sock)
+        return sock.getsockname()[1]
+
+    def write_cli_config(self, config: dict) -> None:
+        # HookRunner points HOME at the state dir, so this is the CLI config path.
+        path = Path(self.state_dir) / ".config" / "neotoma" / "config.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(config))
+
+    def client_base_url(self, env: dict[str, str], ports: dict[str, int]) -> str | None:
+        """The base_url the real ``get_client`` builds its client with."""
+        built: list[str] = []
+
+        class FakeClient:
+            def __init__(self, base_url, token=None):
+                built.append(base_url)
+
+        with HookRunner(self.state_dir, env=env).load("post_tool_use") as (common, _module):
+            common.NeotomaClient = FakeClient
+            if hasattr(common, "CANDIDATE_API_PORTS"):
+                common.CANDIDATE_API_PORTS = ports
+            with contextlib.redirect_stderr(io.StringIO()):
+                common.get_client()
+        return built[0] if built else None
+
+    def closed_ports(self) -> dict[str, int]:
+        return {"dev": closed_port(), "prod": closed_port()}
+
+    def test_explicit_env_address_wins_over_cli_config(self):
+        self.write_cli_config({"base_url": "http://cli-config.invalid:9999"})
+        url = self.client_base_url({"NEOTOMA_BASE_URL": "https://neotoma.invalid/"}, self.closed_ports())
+        self.assertEqual(url, "https://neotoma.invalid")
+
+    def test_cli_config_base_url_is_used_when_env_is_unset(self):
+        self.write_cli_config({"base_url": "http://cli-config.invalid:9999/"})
+        url = self.client_base_url({}, self.closed_ports())
+        self.assertEqual(url, "http://cli-config.invalid:9999")
+
+    def test_running_local_api_is_found_when_nothing_is_configured(self):
+        prod = self.listening_port()
+        url = self.client_base_url({}, {"dev": closed_port(), "prod": prod})
+        self.assertEqual(url, f"http://127.0.0.1:{prod}")
+
+    def test_cli_preferred_env_is_probed_first(self):
+        dev, prod = self.listening_port(), self.listening_port()
+        self.write_cli_config({"preferred_env": "prod"})
+        self.assertEqual(
+            self.client_base_url({}, {"dev": dev, "prod": prod}), f"http://127.0.0.1:{prod}"
+        )
+
+    def test_malformed_cli_config_is_ignored(self):
+        path = Path(self.state_dir) / ".config" / "neotoma" / "config.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{not json")
+        prod = self.listening_port()
+        url = self.client_base_url({}, {"dev": closed_port(), "prod": prod})
+        self.assertEqual(url, f"http://127.0.0.1:{prod}")
+
+    def run_stop_without_server(self, session: str) -> tuple[int, str, str, list]:
+        attempts: list = []
+
+        class FakeClient:
+            def __init__(self, base_url, token=None):
+                attempts.append(base_url)
+
+            def store(self, *args, **kwargs):
+                attempts.append("store")
+
+            def close(self):
+                pass
+
+        out, err = io.StringIO(), io.StringIO()
+        with HookRunner(self.state_dir, env={}).load("stop") as (common, module):
+            common.NeotomaClient = FakeClient
+            common.CANDIDATE_API_PORTS = self.closed_ports()
+            real_stdin = sys.stdin
+            sys.stdin = io.StringIO(
+                json.dumps({"session_id": session, "turn_id": "t1", "response": FAKE_PAYLOAD_TEXT})
+            )
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = module.main()
+            finally:
+                sys.stdin = real_stdin
+        return code, out.getvalue(), err.getvalue(), attempts
+
+    def test_stop_without_a_server_exits_zero_with_one_line_hint_once_per_session(self):
+        code, stdout, stderr, attempts = self.run_stop_without_server("no-server")
+        self.assertEqual(code, 0)
+        message = system_message(stdout) or ""
+        self.assertIn("Neotoma recording is off: no server found", message)
+        self.assertIn("neotoma api start", message)
+        self.assertEqual(len(message.splitlines()), 1)
+        self.assertIn("no server found", stderr)
+        self.assertEqual(attempts, [], "no client built and no write attempted without a server")
+        self.assertNotIn(FAKE_PAYLOAD_TEXT, stdout + stderr)
+
+        code, stdout, stderr, _ = self.run_stop_without_server("no-server")
+        self.assertEqual(code, 0)
+        self.assertIsNone(system_message(stdout))
+        self.assertEqual(stderr, "")
+
+    def test_stop_write_failure_is_visible(self):
+        client = RecordingClient(fail_with=ConnectionError("made up"))
+        code, stdout, _ = self.runner.run(
+            "stop", {"session_id": "s", "turn_id": "t", "response": "made up"}, client
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Neotoma write failed (network error)", system_message(stdout) or "")
 
 
 if __name__ == "__main__":
