@@ -10,6 +10,7 @@ import {
 } from "../../src/services/auto_enhancement_processor.js";
 import { db } from "../../src/db.js";
 import { schemaRecommendationService } from "../../src/services/schema_recommendation.js";
+import { logger } from "../../src/utils/logger.js";
 
 // Mock the database module
 vi.mock("../../src/db.js", () => ({
@@ -33,6 +34,15 @@ vi.mock("../../src/services/schema_registry.js", () => ({
   },
 }));
 
+vi.mock("../../src/services/schema_lag_repair.js", () => ({
+  auditEntityType: vi.fn().mockResolvedValue({ misfiled_fields: ["synthetic_field"] }),
+  repairEntityType: vi.fn().mockResolvedValue({
+    inserted: 0,
+    recomputed: 0,
+    errors: ["Synthetic failure"],
+  }),
+}));
+
 describe("AutoEnhancementProcessor", () => {
   let mockFrom: any;
 
@@ -43,11 +53,12 @@ describe("AutoEnhancementProcessor", () => {
   });
 
   afterEach(() => {
-    vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
   describe("processAutoEnhancementQueue", () => {
     it("parks an always failing item after three attempts and excludes it from later polls", async () => {
+      const logSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
       const item = {
         id: "poison-item",
         entity_type: "example",
@@ -102,6 +113,10 @@ describe("AutoEnhancementProcessor", () => {
       item.status = "failed";
       expect((await processAutoEnhancementQueue()).processed).toBe(0);
       expect(query.lt).toHaveBeenCalledWith("retry_count", 3);
+      expect(query.update).toHaveBeenCalledWith(
+        expect.objectContaining({ error_message: "Synthetic failure" }),
+      );
+      expect(JSON.stringify(logSpy.mock.calls)).not.toContain("Synthetic failure");
     });
 
     it("does not process a failed item again within its backoff window", async () => {
@@ -126,6 +141,35 @@ describe("AutoEnhancementProcessor", () => {
 
       expect((await processAutoEnhancementQueue()).processed).toBe(0);
       expect(schemaRecommendationService.checkAutoEnhancementEligibility).not.toHaveBeenCalled();
+    });
+
+    it("parks a failed schema-lag repair job at the same retry limit", async () => {
+      const item = {
+        id: "repair-item",
+        entity_type: "example",
+        fragment_key: "__schema_lag_repair__",
+        user_id: null,
+        frequency_count: null,
+        retry_count: 2,
+        status: "failed",
+        job_type: "schema_lag_repair",
+        last_retry_at: null,
+      };
+      const query = {
+        select: vi.fn().mockReturnThis(),
+        in: vi.fn().mockReturnThis(),
+        lt: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValue({ data: [item], error: null }),
+        update: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockResolvedValue({ error: null }),
+      };
+      mockFrom.mockReturnValue(query);
+
+      expect((await processAutoEnhancementQueue()).failed).toBe(1);
+      expect(query.update).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "dead", retry_count: 3 }),
+      );
     });
 
     it("should return zeros when no pending items", async () => {
