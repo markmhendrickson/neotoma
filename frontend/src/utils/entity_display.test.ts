@@ -87,17 +87,17 @@ describe("getEntityDisplayName", () => {
 
   describe("Person-like types lead with name, not title", () => {
     // A contact's `title` is a job role/headline, not a display label. For
-    // people, name must win over title — otherwise the list shows "Chief
-    // Creative" instead of "Rani Sweis". Regression guard for the Bottega8
-    // leads graph, where canonical_name is an identity key (linkedin_url or
+    // people, name must win over title — otherwise the list shows "Design
+    // Lead" instead of "Rowan Example". Regression guard for contact graphs
+    // where canonical_name is an identity key (linkedin_url or
     // "contact:<name>") that must never surface as the display label.
     it("contact prefers name over title", () => {
       const entity: EntityDisplayInput = {
         entity_type: "contact",
-        canonical_name: "contact:https://www.linkedin.com/in/ranisweis",
-        snapshot: { name: "Rani Sweis", title: "Chief Creative" },
+        canonical_name: "contact:https://profiles.example.com/in/rowan-example",
+        snapshot: { name: "Rowan Example", title: "Design Lead" },
       };
-      expect(getEntityDisplayName(entity)).toBe("Rani Sweis");
+      expect(getEntityDisplayName(entity)).toBe("Rowan Example");
     });
 
     it("person prefers name over title", () => {
@@ -130,12 +130,12 @@ describe("getEntityDisplayName", () => {
     it("contact never surfaces a URL-keyed canonical when a name exists", () => {
       const entity: EntityDisplayInput = {
         entity_type: "contact",
-        canonical_name: "contact:https://www.linkedin.com/in/diptishrivastav",
-        snapshot: { name: "Dipti Srivastava", title: "Senior Director" },
+        canonical_name: "contact:https://profiles.example.com/in/devon-sample",
+        snapshot: { name: "Devon Sample", title: "Senior Director" },
       };
       const label = getEntityDisplayName(entity);
-      expect(label).toBe("Dipti Srivastava");
-      expect(label).not.toContain("linkedin.com");
+      expect(label).toBe("Devon Sample");
+      expect(label).not.toContain("profiles.example.com");
     });
 
     it("contact falls back to canonical only when name and title are both empty", () => {

@@ -183,7 +183,7 @@ describe("retrieveEntityByIdentifierWithFallback", () => {
     // JS-scanned an unordered 500-row window, so an exact email whose row sits
     // outside that window (or whose canonical_name is something else entirely,
     // e.g. a title) silently returned nothing — even though the email is
-    // present verbatim in the snapshot. This reproduces the live Bottega8
+    // present verbatim in the snapshot. This reproduces a live
     // failure (a contact whose canonical_name is "General Manager" but whose
     // snapshot email is the real identifier). The server-side snapshot->>email
     // exact pass must find it regardless of scan-window position.
