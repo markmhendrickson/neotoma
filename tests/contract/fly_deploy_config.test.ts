@@ -338,7 +338,8 @@ describe("fly_config_drift.restart_policy", () => {
   }
 
   // One projected machine row as the script's jq program emits it: values are
-  // JSON-encoded, so a missing policy is `null` and a false one is `false`.
+  // JSON-encoded, so a null policy is `null` and a false one is `false`. A
+  // policy that is ABSENT (no key at all) is the bare token `absent`.
   function machineRow(policyJson: string, group = "null", id = "machine-1", configType = "object"): string {
     return `${id}\t${configType}\t2048\t1\t"shared"\t0\t${policyJson}\t${group}`;
   }
@@ -383,12 +384,50 @@ describe("fly_config_drift.restart_policy", () => {
     expect(result.stderr).not.toMatch(/DRIFT/);
   });
 
-  it("fails closed when a declared on-failure policy meets a machine with no policy", () => {
-    // The old projection defaulted a missing policy to on-failure, which read
-    // as a match here and as drift against `always`.
+  it("fails closed when a declared on-failure policy meets a machine whose policy is null", () => {
+    // A policy that is present but null is malformed, not absent: it must not
+    // be defaulted to on-failure and read as a match.
     const result = runDrift(`${VM_TOML}[[restart]]\npolicy = 'on-failure'\n`, [machineRow("null")]);
     expect(result.status).toBe(2);
     expect(result.stdout).not.toMatch(/^OK:/m);
+  });
+
+  // neotoma#2288: a machine that records no restart policy runs Fly's
+  // documented default, on-failure. Absent is compared as that default;
+  // present-but-malformed stays unknown.
+  it("treats an absent live restart policy as Fly's default on-failure and reports drift against always", () => {
+    const result = runDrift(`${VM_TOML}[[restart]]\npolicy = 'always'\n`, [machineRow("absent")]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(
+      /DRIFT: running restart policy on-failure \(absent, Fly default\) is WEAKER than always/
+    );
+  });
+
+  it("treats an absent live restart policy as a match for a declared on-failure", () => {
+    const result = runDrift(`${VM_TOML}[[restart]]\npolicy = 'on-failure'\n`, [machineRow("absent")]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toMatch(/restart=on-failure \(absent, Fly default\)/);
+  });
+
+  it.each(["null", "false", '""', "7", '{"policy":"always"}', '"sometimes"', "invalid"])(
+    "keeps a present-but-malformed live policy (%s) unknown, unlike an absent one",
+    (policyJson) => {
+      const toml = `${VM_TOML}[[restart]]\npolicy = 'on-failure'\n`;
+      const malformed = runDrift(toml, [machineRow(policyJson)]);
+      expect(malformed.status).toBe(2);
+      expect(malformed.stderr).toMatch(/unreadable restart policy on machine machine-1/);
+      expect(runDrift(toml, [machineRow("absent")]).status).toBe(0);
+    }
+  );
+
+  it("projects an absent policy as `absent` and a null policy as `null`", () => {
+    // The stub jq above bypasses the script's projection, so pin the
+    // projection text that makes the distinction.
+    const script = fs.readFileSync(path.join(REPO_ROOT, "scripts/check_fly_config_drift.sh"), "utf8");
+    expect(script).toContain('elif (has("restart") | not) then "absent"');
+    expect(script).toContain('elif (.restart | has("policy") | not) then "absent"');
+    expect(script).toContain('elif (.restart | type) != "object" then "invalid"');
+    expect(script).toContain("else (.restart.policy | tojson) end");
   });
 
   it.each(["null", "string"])("fails closed when a machine's config is %s", (configType) => {

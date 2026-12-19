@@ -141,6 +141,9 @@ declared_policy_for() {
   return 1
 }
 
+# Fly applies this when a machine records no restart policy (neotoma#2288).
+FLY_DEFAULT_RESTART_POLICY="on-failure"
+
 # Normalize '8gb' / '8192' to megabytes so the comparison is apples to apples.
 to_mb() {
   local raw="${1:-}" n
@@ -168,6 +171,11 @@ fi
 # count), so a missing field arrives as `null` and a `false` as `false` rather
 # than being filled in as a plausible value: a machine whose config or restart
 # policy cannot be read is unknown (exit 2), never a match and never drift.
+# The one exception is a restart policy that is ABSENT (no `restart` key, or a
+# `restart` object with no `policy` key): it is emitted as the bare token
+# `absent`, which the loop below resolves to Fly's documented default
+# `on-failure` (neotoma#2288). A policy that is present but null, empty,
+# non-string or unrecognized stays unknown.
 if ! machine_rows="$(jq -r '.[] | [
     (.id | tostring),
     (.config | type),
@@ -175,7 +183,11 @@ if ! machine_rows="$(jq -r '.[] | [
     (.config.guest.cpus | tojson),
     (.config.guest.cpu_kind | tojson),
     (.config.checks | if . == null then 0 elif type == "object" then length else "invalid" end),
-    (.config.restart.policy | tojson),
+    (.config | if type != "object" then "null"
+      elif (has("restart") | not) then "absent"
+      elif (.restart | type) != "object" then "invalid"
+      elif (.restart | has("policy") | not) then "absent"
+      else (.restart.policy | tojson) end),
     (.config.metadata.fly_process_group | tojson)
   ] | @tsv' <<<"$machines")" || [[ -z "$machine_rows" ]]; then
   echo "error: unreadable machine details for $APP" >&2
@@ -206,9 +218,14 @@ while IFS=$'\t' read -r id config_type got_mb got_cpus got_kind_json got_checks 
     echo "error: machine $id has no readable config" >&2
     exit 2
   fi
-  if ! got_policy="$(json_string "$got_policy_json")" || ! policy_rank "$got_policy" >/dev/null; then
+  if [[ "$got_policy_json" == "absent" ]]; then
+    got_policy="$FLY_DEFAULT_RESTART_POLICY"
+    policy_note="absent, Fly default"
+  elif ! got_policy="$(json_string "$got_policy_json")" || ! policy_rank "$got_policy" >/dev/null; then
     echo "error: unreadable restart policy on machine $id" >&2
     exit 2
+  else
+    policy_note="-"
   fi
   if ! [[ "$got_mb" =~ ^[0-9]+$ && "$got_cpus" =~ ^[0-9]+$ && "$got_checks" =~ ^[0-9]+$ ]] \
     || ! got_kind="$(json_string "$got_kind_json")"; then
@@ -224,7 +241,7 @@ while IFS=$'\t' read -r id config_type got_mb got_cpus got_kind_json got_checks 
     exit 2
   fi
   matched_groups="$matched_groups,$got_group"
-  checked_rows+="$id"$'\t'"$got_mb"$'\t'"$got_cpus"$'\t'"$got_kind"$'\t'"$got_checks"$'\t'"$got_policy"$'\t'"${got_group:--}"$'\n'
+  checked_rows+="$id"$'\t'"$got_mb"$'\t'"$got_cpus"$'\t'"$got_kind"$'\t'"$got_checks"$'\t'"$got_policy"$'\t'"$policy_note"$'\t'"${got_group:--}"$'\n'
 done <<<"$machine_rows"
 if [[ "$restart_decls" != "*"$'\t'* ]]; then
   IFS=',' read -r -a group_list <<<"$declared_groups"
@@ -237,18 +254,19 @@ if [[ "$restart_decls" != "*"$'\t'* ]]; then
 fi
 
 drift=0
-while IFS=$'\t' read -r id got_mb got_cpus got_kind got_checks got_policy got_group; do
+while IFS=$'\t' read -r id got_mb got_cpus got_kind got_checks got_policy policy_note got_group; do
   [[ "$got_group" == "-" ]] && got_group=""
+  [[ "$policy_note" == "-" ]] && policy_note=""
   want_policy="$(declared_policy_for "$got_group")"
   want_rank="$(policy_rank "$want_policy")"
-  echo "machine $id${got_group:+ [$got_group]}: ${got_mb}MB / ${got_cpus} x ${got_kind} / ${got_checks} check(s) / restart=${got_policy}"
+  echo "machine $id${got_group:+ [$got_group]}: ${got_mb}MB / ${got_cpus} x ${got_kind} / ${got_checks} check(s) / restart=${got_policy}${policy_note:+ ($policy_note)}"
 
   got_rank="$(policy_rank "$got_policy")"
   if [[ "$got_rank" -lt "$want_rank" ]]; then
-    echo "  DRIFT: running restart policy ${got_policy} is WEAKER than ${want_policy} declared in $CONFIG" >&2
+    echo "  DRIFT: running restart policy ${got_policy}${policy_note:+ ($policy_note)} is WEAKER than ${want_policy} declared in $CONFIG" >&2
     drift=1
   elif [[ "$got_rank" -gt "$want_rank" ]]; then
-    echo "  DRIFT: deploying $CONFIG would WEAKEN restart policy ${got_policy} -> ${want_policy}" >&2
+    echo "  DRIFT: deploying $CONFIG would WEAKEN restart policy ${got_policy}${policy_note:+ ($policy_note)} -> ${want_policy}" >&2
     drift=1
   fi
 
