@@ -452,17 +452,35 @@ export async function queueSchemaLagRepair(
       ? (q as any).eq("user_id", normalizedUserId)
       : (q as any).is("user_id", null);
 
-    const { data: existing } = await (q as any).maybeSingle();
+    const { data: existing, error: readError } = await (q as any).maybeSingle();
+    if (readError) {
+      // Without the existing row we cannot tell a parked job from a missing
+      // one, so writing now could re-arm a dead job. Queue nothing this time.
+      logger.warn(`[SCHEMA_LAG_REPAIR] Could not read repair job for ${entityType}; not queued`);
+      return;
+    }
 
-    if (existing && ["pending", "processing"].includes(existing.status)) return; // already queued
+    // Pending and processing jobs are already queued. A failed job is retried
+    // by the processor once its backoff elapses, so re-arming it would skip the
+    // backoff; a dead job has exhausted its retries and must stay parked.
+    if (existing && ["pending", "processing", "failed", "dead"].includes(existing.status)) return;
 
     if (existing) {
-      await db
+      // A finished job (completed or skipped) starts over as a fresh job.
+      const { error: updateError } = await db
         .from("auto_enhancement_queue")
-        .update({ status: "pending", updated_at: new Date().toISOString() })
+        .update({
+          status: "pending",
+          retry_count: 0,
+          last_retry_at: null,
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", existing.id);
+      if (updateError) {
+        logger.warn(`[SCHEMA_LAG_REPAIR] Could not requeue repair job ${existing.id}`);
+      }
     } else {
-      await db.from("auto_enhancement_queue").insert({
+      const { error: insertError } = await db.from("auto_enhancement_queue").insert({
         id: jobId,
         entity_type: entityType,
         fragment_key: "__schema_lag_repair__",
@@ -474,6 +492,9 @@ export async function queueSchemaLagRepair(
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
+      if (insertError) {
+        logger.warn(`[SCHEMA_LAG_REPAIR] Could not queue repair job ${jobId} for ${entityType}`);
+      }
     }
   } catch (err: any) {
     logger.warn(`[SCHEMA_LAG_REPAIR] Failed to queue repair for ${entityType}: ${err.message}`);
