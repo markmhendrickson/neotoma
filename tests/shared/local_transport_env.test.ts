@@ -364,3 +364,25 @@ describe("assertLocalTransportTargetIsLocal alternate URL forms", () => {
     expect(message).not.toContain(target.trim());
   });
 });
+
+describe("getLocalTransportClient refuses a remote target at the sink", () => {
+  it.each(["https://hosted.example.com", "http:example.com", "HTTP:\\\\example.com"])(
+    "rejects a direct call with baseUrl %j before starting the local API",
+    async (baseUrl) => {
+      const { getLocalTransportClient, shutdownLocalTransport } =
+        await import("../../src/shared/local_transport.ts");
+      await expect(getLocalTransportClient({ baseUrl })).rejects.toThrow(
+        /is a remote Neotoma instance, but this command would use the local transport/
+      );
+      // No child was started: shutdown has nothing to stop.
+      await shutdownLocalTransport();
+    }
+  );
+
+  it("rejects a direct call with an unparseable baseUrl", async () => {
+    const { getLocalTransportClient } = await import("../../src/shared/local_transport.ts");
+    await expect(getLocalTransportClient({ baseUrl: "not-a-url" })).rejects.toThrow(
+      /^Configured target \(redacted\) is not a valid http\(s\) URL/
+    );
+  });
+});

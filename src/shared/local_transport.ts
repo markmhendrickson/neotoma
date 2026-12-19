@@ -230,7 +230,8 @@ function warnOnEnvBaseUrlMismatch(
  * the child is signed, carries the bearer, or is refused exactly as a request
  * to a remote API would be. The child is started once per process; the client
  * (token and fetch) is built per call, so one command's credentials never
- * carry into the next.
+ * carry into the next. A `baseUrl` that is not this machine is refused here,
+ * at the sink, before the child is started.
  */
 export async function getLocalTransportClient(options: {
   token?: string;
@@ -242,6 +243,9 @@ export async function getLocalTransportClient(options: {
       "The local transport is not available in embedded mode: it starts a separate local API process."
     );
   }
+  // Guard at the sink so every caller, not only createApiClient, is refused a
+  // remote target before the local SQLite store is opened (#2462).
+  assertLocalTransportTargetIsLocal(options.baseUrl);
   const localBaseUrl = await startLocalTransport(options.baseUrl);
   const headers: Record<string, string> = {};
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
