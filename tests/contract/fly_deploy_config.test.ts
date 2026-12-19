@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -203,6 +205,10 @@ function vmsOf(config: TomlTable): TomlTable[] {
   return (config.vm as TomlTable[]) ?? [];
 }
 
+function restartsOf(config: TomlTable): TomlTable[] {
+  return (config.restart as TomlTable[]) ?? [];
+}
+
 describe("fly_deploy_config.all_configs", () => {
   const configs = listFlyConfigs();
 
@@ -280,6 +286,10 @@ describe("fly_deploy_config.all_configs", () => {
     expect(httpServiceOf(config).internal_port).toBe(3180);
     expect(env.NEOTOMA_HTTP_PORT).toBe("3180");
   });
+
+  it.each(listFlyConfigs())("%s restarts after a clean exit", (fileName) => {
+    expect(restartsOf(readFlyConfig(fileName))[0]?.policy).toBe("always");
+  });
 });
 
 describe("fly_deploy_config.shared_default", () => {
@@ -300,12 +310,147 @@ describe("fly_deploy_config.shared_default", () => {
     expect(httpService.auto_stop_machines).toBe("off");
   });
 
-  it("restarts on a clean exit, which on-failure ignores by definition", () => {
-    // The server exits 0 periodically (neotoma#2094); under the default
-    // `on-failure` the machine stays stopped until a request wakes it.
-    const restarts = (config.restart as TomlTable[]) ?? [];
-    expect(restarts.length).toBeGreaterThan(0);
-    expect(restarts[0].policy).toBe("always");
+});
+
+describe("fly_config_drift.restart_policy", () => {
+  const VM_TOML = "[[vm]]\nmemory = '2gb'\ncpus = 1\ncpu_kind = 'shared'\n";
+
+  // Runs the drift script against a stub flyctl and a stub jq that prints
+  // `rows` as the machine projection, one tab-separated row per machine.
+  function runDrift(configToml: string, rows: string[], failRead = false): ReturnType<typeof spawnSync> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fly-drift-"));
+    try {
+      const config = path.join(dir, "fly.toml");
+      fs.writeFileSync(config, configToml);
+      const rowsFile = path.join(dir, "rows.tsv");
+      fs.writeFileSync(rowsFile, rows.map((row) => `${row}\n`).join(""));
+      const flyctl = path.join(dir, "flyctl");
+      fs.writeFileSync(flyctl, "#!/bin/sh\nprintf '[{}]\\n'\n", { mode: 0o755 });
+      const jq = path.join(dir, "jq");
+      fs.writeFileSync(jq, `#!/bin/sh\ncase "$1" in\n  length) echo ${rows.length} ;;\n  -r) if [ "$MOCK_JQ_FAIL" = 1 ]; then exit 1; fi; cat "${rowsFile}" ;;\nesac\n`, { mode: 0o755 });
+      return spawnSync("bash", [path.join(REPO_ROOT, "scripts/check_fly_config_drift.sh"), "--app", "example", "-c", config], {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, MOCK_JQ_FAIL: failRead ? "1" : "0" },
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // One projected machine row as the script's jq program emits it: values are
+  // JSON-encoded, so a missing policy is `null` and a false one is `false`.
+  function machineRow(policyJson: string, group = "null", id = "machine-1", configType = "object"): string {
+    return `${id}\t${configType}\t2048\t1\t"shared"\t0\t${policyJson}\t${group}`;
+  }
+
+  function runWithPolicy(declared: string | null, running: string, failRead = false): ReturnType<typeof spawnSync> {
+    const restart = declared === null ? "" : `[[restart]]\npolicy = '${declared}'\n`;
+    return runDrift(`${VM_TOML}${restart}`, [machineRow(JSON.stringify(running))], failRead);
+  }
+
+  it("detects a running restart policy weaker than declared", () => {
+    const result = runWithPolicy("always", "on-failure");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/DRIFT:.*restart policy/);
+  });
+
+  it("detects a config that would weaken the running restart policy", () => {
+    const result = runWithPolicy("on-failure", "always");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/DRIFT:.*restart policy/);
+  });
+
+  it("accepts matching restart policies", () => {
+    expect(runWithPolicy("always", "always").status).toBe(0);
+  });
+
+  it("fails closed when the config omits restart policy", () => {
+    expect(runWithPolicy(null, "always").status).toBe(2);
+  });
+
+  it("fails closed when the live policy is unreadable", () => {
+    expect(runWithPolicy("always", "unknown").status).toBe(2);
+  });
+
+  it("fails closed when the machine details read fails", () => {
+    expect(runWithPolicy("always", "always", true).status).toBe(2);
+  });
+
+  it.each(["null", "false", '""'])("fails closed when the live restart policy is %s", (policyJson) => {
+    const result = runDrift(`${VM_TOML}[[restart]]\npolicy = 'always'\n`, [machineRow(policyJson)]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/unreadable restart policy on machine machine-1/);
+    expect(result.stderr).not.toMatch(/DRIFT/);
+  });
+
+  it("fails closed when a declared on-failure policy meets a machine with no policy", () => {
+    // The old projection defaulted a missing policy to on-failure, which read
+    // as a match here and as drift against `always`.
+    const result = runDrift(`${VM_TOML}[[restart]]\npolicy = 'on-failure'\n`, [machineRow("null")]);
+    expect(result.status).toBe(2);
+    expect(result.stdout).not.toMatch(/^OK:/m);
+  });
+
+  it.each(["null", "string"])("fails closed when a machine's config is %s", (configType) => {
+    const result = runDrift(`${VM_TOML}[[restart]]\npolicy = 'always'\n`, [
+      machineRow('"always"', "null", "machine-1", configType),
+    ]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/machine machine-1 has no readable config/);
+  });
+
+  it("fails closed when one of several machines lacks its config", () => {
+    const rows = [machineRow('"always"', "null", "m-1"), machineRow("null", "null", "m-2", "null")];
+    expect(runDrift(`${VM_TOML}[[restart]]\npolicy = 'always'\n`, rows).status).toBe(2);
+  });
+
+  it("ignores a commented-out policy line inside the restart block", () => {
+    const toml = `${VM_TOML}[[restart]]\n  # policy = 'no'\n  policy = 'always'\n`;
+    expect(runDrift(toml, [machineRow('"always"')]).status).toBe(0);
+    const weaker = runDrift(toml, [machineRow('"no"')]);
+    expect(weaker.status).toBe(1);
+    expect(weaker.stderr).toMatch(/DRIFT:.*restart policy no is WEAKER than always/);
+  });
+
+  it("ignores a commented-out restart block", () => {
+    const toml = `${VM_TOML}# [[restart]]\n#   policy = 'no'\n`;
+    expect(runDrift(toml, [machineRow('"always"')]).status).toBe(2);
+  });
+
+  const TWO_GROUPS = `${VM_TOML}[[restart]]\n  policy = 'always'\n  processes = ['app']\n[[restart]]\n  policy = 'on-failure'\n  processes = ["worker"]\n`;
+
+  it("compares each restart block against the machines of its own process group", () => {
+    const rows = [machineRow('"always"', '"app"', "m-app"), machineRow('"on-failure"', '"worker"', "m-worker")];
+    expect(runDrift(TWO_GROUPS, rows).status).toBe(0);
+  });
+
+  it("detects drift in the second process group, not only the first block", () => {
+    const rows = [machineRow('"always"', '"app"', "m-app"), machineRow('"always"', '"worker"', "m-worker")];
+    const result = runDrift(TWO_GROUPS, rows);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/DRIFT: deploying .* would WEAKEN restart policy always -> on-failure/);
+  });
+
+  it("fails closed when a machine's process group has no restart block", () => {
+    const rows = [machineRow('"always"', '"app"', "m-app"), machineRow('"on-failure"', '"cron"', "m-cron")];
+    const result = runDrift(TWO_GROUPS, rows);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/no \[\[restart\]\] block .* maps to machine m-cron/);
+  });
+
+  it("fails closed when a restart block maps to no running machine", () => {
+    expect(runDrift(TWO_GROUPS, [machineRow('"always"', '"app"', "m-app")]).status).toBe(2);
+  });
+
+  it("fails closed when several restart blocks exist and one names no processes", () => {
+    const toml = `${VM_TOML}[[restart]]\n  policy = 'always'\n[[restart]]\n  policy = 'on-failure'\n  processes = ['worker']\n`;
+    const result = runDrift(toml, [machineRow('"always"', '"app"'), machineRow('"on-failure"', '"worker"', "m-2")]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/cannot map it to machines/);
+  });
+
+  it("fails closed when scoped restart blocks meet a machine with no process group", () => {
+    expect(runDrift(TWO_GROUPS, [machineRow('"always"', "null")]).status).toBe(2);
   });
 });
 
