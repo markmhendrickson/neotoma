@@ -655,6 +655,28 @@ class HookTargetSelectionTests(PluginHookTestCase):
         url = self.client_base_url({}, self.closed_ports())
         self.assertEqual(url, "http://cli-config.invalid:9999")
 
+    def test_uppercase_scheme_in_env_address_is_used(self):
+        self.write_cli_config({"base_url": "http://cli-config.invalid:9999"})
+        prod = self.neotoma_port()
+        for given, expected in (
+            ("HTTPS://neotoma.invalid/", "https://neotoma.invalid"),
+            ("HTTP://neotoma.invalid:8080", "http://neotoma.invalid:8080"),
+            ("Https://neotoma.invalid", "https://neotoma.invalid"),
+        ):
+            with self.subTest(given=given):
+                url = self.client_base_url({"NEOTOMA_BASE_URL": given}, {"dev": closed_port(), "prod": prod})
+                self.assertEqual(url, expected)
+
+    def test_uppercase_scheme_in_cli_config_is_used(self):
+        self.write_cli_config({"base_url": "HTTP://cli-config.invalid:9999/"})
+        url = self.client_base_url({}, {"dev": closed_port(), "prod": self.neotoma_port()})
+        self.assertEqual(url, "http://cli-config.invalid:9999")
+
+    def test_non_http_env_address_falls_through(self):
+        self.write_cli_config({"base_url": "http://cli-config.invalid:9999"})
+        url = self.client_base_url({"NEOTOMA_BASE_URL": "ftp://neotoma.invalid"}, self.closed_ports())
+        self.assertEqual(url, "http://cli-config.invalid:9999")
+
     def test_running_local_api_is_found_when_nothing_is_configured(self):
         prod = self.neotoma_port()
         url = self.client_base_url({}, {"dev": closed_port(), "prod": prod})

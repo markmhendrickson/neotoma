@@ -94,10 +94,24 @@ def _read_cli_config() -> dict[str, Any]:
         return {}
 
 
+_HTTP_SCHEME_RE = re.compile(r"^(https?)://", re.IGNORECASE)
+
+
 def _http_url(value: Any) -> str | None:
-    if isinstance(value, str) and value.strip().startswith("http"):
-        return value.strip().rstrip("/")
-    return None
+    """``value`` as an http(s) URL without a trailing slash, else None.
+
+    The scheme is matched case-insensitively (``HTTP://`` and ``HTTPS://``
+    count) and returned lowercased, so an explicit target is never skipped
+    in favour of a lower-precedence one because of its scheme's case.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    match = _HTTP_SCHEME_RE.match(text)
+    if not match:
+        return None
+    scheme = match.group(1)
+    return (scheme.lower() + text[len(scheme):]).rstrip("/")
 
 
 def _serves_neotoma_health(port: int) -> bool:
