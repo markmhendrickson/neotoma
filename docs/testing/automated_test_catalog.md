@@ -61,15 +61,15 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **926**
-- Backend and repo Vitest files: **872**
+- Total automated test files: **929**
+- Backend and repo Vitest files: **875**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 269 |
+| Vitest unit tests | 271 |
 | Vitest service tests | 69 |
 | Source-adjacent tests | 72 |
 | Vitest integration tests | 280 |
@@ -80,7 +80,7 @@ flowchart TD
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
 | Vitest helper tests | 1 |
-| Vitest shared-environment tests | 1 |
+| Vitest shared-environment tests | 2 |
 | Frontend Vitest tests | 27 |
 | Playwright E2E tests | 23 |
 | Playwright Inspector E2E tests | 4 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (269):**
+**Files (271):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -151,6 +151,7 @@ flowchart TD
 - `tests/unit/bundles_activation.test.ts`
 - `tests/unit/bundles_loader.test.ts`
 - `tests/unit/canonical_markdown_body_heading.test.ts`
+- `tests/unit/canonical_mirror_config_fail_closed.test.ts`
 - `tests/unit/capability_delta.test.ts`
 - `tests/unit/classify_deploy_changes.test.ts`
 - `tests/unit/cli_aauth_tbs_attestation.test.ts`
@@ -159,6 +160,7 @@ flowchart TD
 - `tests/unit/cli_agent_instructions_relationship_types.test.ts`
 - `tests/unit/cli_base_url_target_validation.test.ts`
 - `tests/unit/cli_bug_fixes.test.ts`
+- `tests/unit/cli_config_read_fail_closed.test.ts`
 - `tests/unit/cli_observation_source_flag.test.ts`
 - `tests/unit/cli_schema_register_reducer_config.test.ts`
 - `tests/unit/client_correct.test.ts`
@@ -1049,8 +1051,9 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/shared`
 **Requirements:** Basic `.env`.
-**Files (1):**
+**Files (2):**
 - `tests/shared/local_transport_env.test.ts`
+- `tests/shared/local_transport_target_guard.test.ts`
 
 ### Frontend Vitest tests
 **Directory:** `frontend/src/`
