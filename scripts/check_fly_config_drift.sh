@@ -15,9 +15,13 @@
 #
 # Exit 0 = no VM, check, or restart-policy drift was found.
 # Exit 1 = drift; the declared and running machine policies or shape differ.
+#          A machine that records NO restart policy runs Fly's documented
+#          default `on-failure` (neotoma#2288) and is compared as that, so an
+#          absent policy against a declared `always` is drift.
 # Exit 2 = could not determine (no flyctl, no jq, app unreachable, a machine with no
-#          readable config or restart policy, or a [[restart]] block that maps to
-#          no process group). Deliberately distinct from 1: "I could not
+#          readable config, a restart policy that is present but null, empty,
+#          non-string or unrecognized, or a [[restart]] block that maps to no
+#          process group). Deliberately distinct from 1: "I could not
 #          check" must never read as "it is fine".
 #
 # This is intentionally NOT wired into CI. CI has no Fly credentials, and a
@@ -35,7 +39,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --app) APP="${2:-}"; shift 2 ;;
     --config|-c) CONFIG="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done

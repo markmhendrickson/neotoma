@@ -457,6 +457,17 @@ describe("fly_config_drift.restart_policy", () => {
     }
   );
 
+  it("documents absent policy = Fly default on-failure in --help and the deployment doc", () => {
+    const help = spawnSync("bash", [path.join(REPO_ROOT, "scripts/check_fly_config_drift.sh"), "--help"], {
+      encoding: "utf8",
+    });
+    expect(help.status).toBe(0);
+    expect(help.stdout).toMatch(/NO restart policy runs Fly's documented\s+default `on-failure`/);
+    expect(help.stdout).toMatch(/run on every PR\.\s*$/);
+    const doc = fs.readFileSync(path.join(REPO_ROOT, "docs/infrastructure/client_instance_deployment.md"), "utf8");
+    expect(doc).toMatch(/no restart policy at all runs Fly's documented default `on-failure`/);
+  });
+
   it("projects an absent policy as `absent` and a null policy as `null`", () => {
     // The stub jq above bypasses the script's projection, so pin the
     // projection text that makes the distinction.

@@ -69,11 +69,13 @@ scripts/check_fly_config_drift.sh --app "$CLIENT_FLY_APP" -c fly.operator.toml
 ```
 
 Exit 0 means no guarded VM/check downgrade or restart-policy drift was found.
-Exit 1 means drift was found — resolve that before deploying. Exit 2
-means the check could not determine the result: an unreadable restart policy, a
-machine with no readable config or restart policy, or a `[[restart]]` block that
-cannot be mapped to a machine's process group. Treat that as unknown, never as
-"fine".
+Exit 1 means drift was found — resolve that before deploying. A machine that
+records no restart policy at all runs Fly's documented default `on-failure`
+(neotoma#2288), so the check compares it as `on-failure`: against a declared
+`always` that is drift (exit 1). Exit 2 means the check could not determine the
+result: a machine with no readable config, a restart policy that is present but
+null, empty, non-string or unrecognized, or a `[[restart]]` block that cannot be
+mapped to a machine's process group. Treat that as unknown, never as "fine".
 
 **A machine scaled up by hand will be reverted by the next deploy.** If an
 instance was resized to address load, that new size has to be written into the
