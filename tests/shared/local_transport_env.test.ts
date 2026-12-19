@@ -288,6 +288,23 @@ describe("assertLocalTransportTargetIsLocal (#2462)", () => {
     expect(message).not.toContain("token=abc");
   });
 
+  it("redacts a configured URL that fails to parse", async () => {
+    const { assertLocalTransportTargetIsLocal } = await import(
+      "../../src/shared/local_transport.ts"
+    );
+    const raw = "https://[bad-host/private/path?token=abc";
+    let message = "";
+    try {
+      assertLocalTransportTargetIsLocal(raw);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(/^Configured target an unparseable https URL is a remote/);
+    expect(message).not.toContain("bad-host");
+    expect(message).not.toContain("/private/path");
+    expect(message).not.toContain("token=abc");
+  });
+
   it.each([
     undefined,
     "",

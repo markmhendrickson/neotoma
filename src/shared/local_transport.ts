@@ -63,11 +63,12 @@ export function assertLocalTransportTargetIsLocal(configuredBaseUrl: string | un
   const value = configuredBaseUrl?.trim();
   if (!value || !/^https?:\/\//i.test(value)) return;
   if (isLocalhostUrl(value)) return;
-  let origin = value;
+  let origin: string;
   try {
     origin = new URL(value).origin;
   } catch {
-    // Keep the raw value; the scheme check above already passed.
+    // Never echo an unparseable value: its path or query may carry a credential.
+    origin = `an unparseable ${value.slice(0, value.indexOf(":")).toLowerCase()} URL`;
   }
   throw new Error(
     `Configured target ${origin} is a remote Neotoma instance, but this command would use the ` +
