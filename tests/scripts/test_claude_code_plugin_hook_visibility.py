@@ -22,8 +22,10 @@ import re
 import socket
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -581,11 +583,42 @@ class HookTargetSelectionTests(PluginHookTestCase):
         self.addCleanup(lambda: [sock.close() for sock in self.listeners])
 
     def listening_port(self) -> int:
+        """A loopback port that accepts TCP connections but speaks no HTTP."""
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
         sock.listen(8)
         self.listeners.append(sock)
         return sock.getsockname()[1]
+
+    def http_port(self, status: int = 200, body: bytes = b'{"ok": true}') -> int:
+        """A loopback HTTP server answering every GET with ``status`` and ``body``.
+
+        The default answers like the Neotoma API's ``/health``.
+        """
+        paths: list[str] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802 - http.server API
+                paths.append(self.path)
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.health_paths = paths
+        return server.server_address[1]
+
+    def neotoma_port(self) -> int:
+        """A loopback port that answers the Neotoma health check."""
+        return self.http_port()
 
     def write_cli_config(self, config: dict) -> None:
         # HookRunner points HOME at the state dir, so this is the CLI config path.
@@ -623,12 +656,12 @@ class HookTargetSelectionTests(PluginHookTestCase):
         self.assertEqual(url, "http://cli-config.invalid:9999")
 
     def test_running_local_api_is_found_when_nothing_is_configured(self):
-        prod = self.listening_port()
+        prod = self.neotoma_port()
         url = self.client_base_url({}, {"dev": closed_port(), "prod": prod})
         self.assertEqual(url, f"http://127.0.0.1:{prod}")
 
     def test_cli_preferred_env_is_probed_first(self):
-        dev, prod = self.listening_port(), self.listening_port()
+        dev, prod = self.neotoma_port(), self.neotoma_port()
         self.write_cli_config({"preferred_env": "prod"})
         self.assertEqual(
             self.client_base_url({}, {"dev": dev, "prod": prod}), f"http://127.0.0.1:{prod}"
@@ -638,9 +671,26 @@ class HookTargetSelectionTests(PluginHookTestCase):
         path = Path(self.state_dir) / ".config" / "neotoma" / "config.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{not json")
-        prod = self.listening_port()
+        prod = self.neotoma_port()
         url = self.client_base_url({}, {"dev": closed_port(), "prod": prod})
         self.assertEqual(url, f"http://127.0.0.1:{prod}")
+
+    def test_tcp_listener_that_is_not_neotoma_is_not_used(self):
+        # Something else (no HTTP at all) holds the prod port; the dev port
+        # answers HTTP but not the Neotoma health check. Neither gets data.
+        ports = {"dev": self.http_port(body=b"<html>not neotoma</html>"), "prod": self.listening_port()}
+        self.assertIsNone(self.client_base_url({}, ports))
+
+    def test_listener_failing_health_check_is_skipped_for_a_neotoma_one(self):
+        not_ok = self.http_port(status=200, body=b'{"ok": false}')
+        prod = self.neotoma_port()
+        url = self.client_base_url({}, {"dev": not_ok, "prod": prod})
+        self.assertEqual(url, f"http://127.0.0.1:{prod}")
+        self.assertEqual(self.health_paths, ["/health"])
+
+    def test_non_200_health_answer_is_not_neotoma(self):
+        ports = {"dev": self.http_port(status=503), "prod": closed_port()}
+        self.assertIsNone(self.client_base_url({}, ports))
 
     def run_stop_without_server(self, session: str) -> tuple[int, str, str, list]:
         attempts: list = []

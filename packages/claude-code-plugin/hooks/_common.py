@@ -100,14 +100,24 @@ def _http_url(value: Any) -> str | None:
     return None
 
 
-def _port_listening(port: int) -> bool:
-    import socket
+def _serves_neotoma_health(port: int) -> bool:
+    """True only when a local listener on ``port`` answers the Neotoma health
+    check (``GET /health`` returning 200 with ``{"ok": true}``), as the CLI's
+    probe does. Any other listener, or no listener, reads as False so the
+    hooks never send conversation data to an unrelated local service.
+    """
+    from urllib import request as _request
 
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=_PROBE_TIMEOUT_S):
-            return True
+        with _request.urlopen(  # noqa: S310 - fixed loopback URL
+            f"http://127.0.0.1:{port}/health", timeout=_PROBE_TIMEOUT_S
+        ) as resp:
+            if resp.status != 200:
+                return False
+            body = json.loads(resp.read(4096).decode("utf-8", errors="replace"))
     except Exception:
         return False
+    return isinstance(body, dict) and body.get("ok") is True
 
 
 _resolved_base_url: tuple[str, str] | None = None
@@ -117,7 +127,8 @@ def resolve_base_url() -> tuple[str, str]:
     """Pick the server the hooks talk to, as ``(url, source)``.
 
     Precedence matches the CLI: NEOTOMA_BASE_URL, then ``base_url`` in the CLI
-    config, then a local API found listening on the dev or prod port (the
+    config, then a local API that answers the Neotoma health check on the dev or
+    prod port (the
     config's ``preferred_env`` first). ``source`` is ``env``, ``config``,
     ``detected`` or ``none``; with ``none`` no server was found and the hooks
     record nothing. The token is not read from the config. Resolved once per
@@ -142,7 +153,7 @@ def resolve_base_url() -> tuple[str, str]:
         order.insert(0, preferred)
     for env_name in order:
         port = CANDIDATE_API_PORTS[env_name]
-        if _port_listening(port):
+        if _serves_neotoma_health(port):
             _resolved_base_url = (f"http://127.0.0.1:{port}", "detected")
             return _resolved_base_url
     _resolved_base_url = (DEFAULT_BASE_URL, "none")

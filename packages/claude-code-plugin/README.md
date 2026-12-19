@@ -60,7 +60,7 @@ Environment variables:
 | `NEOTOMA_TOKEN` | `dev-local` | Auth token for the Neotoma API. |
 | `NEOTOMA_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, `silent`. |
 
-When `NEOTOMA_BASE_URL` is not set, the hooks use `base_url` from the Neotoma CLI config (`~/.config/neotoma/config.json`, written by `neotoma init`). Without that, they look for a local API on port 3080 (dev) or 3180 (prod), trying the config's `preferred_env` first. The token is never read from the CLI config. If no server is found, the hooks record nothing and say so once per session in one line.
+When `NEOTOMA_BASE_URL` is not set, the hooks use `base_url` from the Neotoma CLI config (`~/.config/neotoma/config.json`, written by `neotoma init`). Without that, they look for a local API on port 3080 (dev) or 3180 (prod), trying the config's `preferred_env` first. A port counts only when it answers the Neotoma health check (`GET /health` returning `{"ok": true}`); any other service listening there is ignored. The token is never read from the CLI config. If no server is found, the hooks record nothing and say so once per session in one line.
 
 All hooks are best-effort: a failure in the plugin never blocks your turn. Errors are logged to stderr and the agent continues.
 
