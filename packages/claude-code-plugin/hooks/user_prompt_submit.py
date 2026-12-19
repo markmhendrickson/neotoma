@@ -24,23 +24,20 @@ import sys
 import time
 from pathlib import Path
 
-try:
-    import urllib.request as _urllib_request
-except ImportError:
-    _urllib_request = None  # type: ignore[assignment]
-
 sys.path.insert(0, str(Path(__file__).parent))
+import _visibility  # noqa: E402
 from _common import (  # noqa: E402
-    NEOTOMA_BASE_URL,
     format_failure_hint,
     get_client,
     harness_provenance,
     log,
     make_idempotency_key,
+    open_url,
     read_cached_mcp_instructions,
     read_failure_hint,
     read_hook_input,
     record_conversation_turn,
+    resolve_base_url,
     write_cached_mcp_instructions,
     write_hook_output,
 )
@@ -65,11 +62,9 @@ def fetch_mcp_instructions(base_url: str) -> str | None:
     cached = read_cached_mcp_instructions()
     if cached:
         return cached
-    if _urllib_request is None:
-        return None
     url = base_url.rstrip("/") + "/mcp-interaction-instructions"
     try:
-        with _urllib_request.urlopen(url, timeout=2) as resp:  # noqa: S310
+        with open_url(url, 2) as resp:  # redirects refused
             if resp.status == 200:
                 text = resp.read().decode("utf-8", errors="replace").strip() or None
                 if text:
@@ -101,10 +96,12 @@ def main() -> int:
     prompt = payload.get("prompt") or payload.get("user_prompt") or ""
     session_id = payload.get("session_id") or "claude-code-unknown"
     turn_id = payload.get("turn_id") or str(int(time.time() * 1000))
+    _visibility.reset_pending()
+    _visibility.set_session(session_id)
 
     client = get_client()
     if client is None:
-        write_hook_output({})
+        write_hook_output(_visibility.hook_output())
         return 0
 
     context_sections: list[tuple[str, object]] = []
@@ -128,24 +125,22 @@ def main() -> int:
         log("warn", f"retrieval pass failed: {exc}")
 
     # Persistence safety net — always store the user message
-    try:
-        client.store(
-            {
-                "entities": [
-                    {
-                        "entity_type": "conversation_message",
-                        "role": "user",
-                        "sender_kind": "user",
-                        "content": prompt,
-                        "turn_key": f"{session_id}:{turn_id}",
-                        **harness_provenance({"hook_event": "UserPromptSubmit"}),
-                    }
-                ],
-                "idempotency_key": make_idempotency_key(session_id, turn_id, "user"),
-            }
-        )
-    except Exception as exc:
-        log("warn", f"UserPromptSubmit store failed: {exc}")
+    _visibility.store_with_health(
+        client,
+        {
+            "entities": [
+                {
+                    "entity_type": "conversation_message",
+                    "role": "user",
+                    "sender_kind": "user",
+                    "content": prompt,
+                    "turn_key": f"{session_id}:{turn_id}",
+                    **harness_provenance({"hook_event": "UserPromptSubmit"}),
+                }
+            ],
+            "idempotency_key": make_idempotency_key(session_id, turn_id, "user"),
+        },
+    )
 
     record_conversation_turn(
         client,
@@ -160,9 +155,10 @@ def main() -> int:
     except Exception:
         pass
 
-    mcp_instructions = fetch_mcp_instructions(NEOTOMA_BASE_URL)
+    mcp_instructions = fetch_mcp_instructions(resolve_base_url()[0])
 
-    response: dict[str, object] = {}
+    # Carries the once-per-session notice when a capture write above failed.
+    response: dict[str, object] = dict(_visibility.hook_output())
     additional: list[str] = []
     if mcp_instructions:
         additional.append(

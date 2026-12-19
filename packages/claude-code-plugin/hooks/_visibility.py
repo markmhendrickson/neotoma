@@ -299,7 +299,8 @@ def note_configuration() -> None:
     token_unset = not (os.environ.get("NEOTOMA_TOKEN") or "").strip()
     if address_unset:
         parts.append(
-            "NEOTOMA_BASE_URL is not set, so the hooks use the default local server address"
+            "NEOTOMA_BASE_URL is not set, so the hooks use the server in the Neotoma CLI "
+            "config or a local server they find running"
         )
     if token_unset:
         parts.append("NEOTOMA_TOKEN is not set, so requests go out without a token")
@@ -309,6 +310,16 @@ def note_configuration() -> None:
     if address_unset:
         text += " Nothing to do if you run a local server that needs no token."
     warn_once("not_configured", text)
+
+
+def note_no_server() -> None:
+    """Say, once per session, that no server was found so nothing is recorded."""
+    warn_once(
+        "no_server",
+        "Neotoma recording is off: no server found (NEOTOMA_BASE_URL unset, no base_url "
+        "in the CLI config, no local API on port 3080 or 3180). Run "
+        "`neotoma api start --background` or set NEOTOMA_BASE_URL.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -341,8 +352,16 @@ def store_with_health(client: Any, payload: dict[str, Any]) -> bool:
 
     Never raises, never retries. Returns True when the write succeeded.
     """
+    return store_with_health_result(client, payload)[0]
+
+
+def store_with_health_result(client: Any, payload: dict[str, Any]) -> tuple[bool, Any]:
+    """``store_with_health`` that also returns the store response.
+
+    Returns ``(True, response)`` on success and ``(False, None)`` on failure.
+    """
     try:
-        client.store(payload)
+        result = client.store(payload)
     except Exception as exc:
         failure_class = classify_failure(exc)
         record_failure(failure_class)
@@ -356,9 +375,9 @@ def store_with_health(client: Any, payload: dict[str, Any]) -> bool:
         from _common import log
 
         log("debug", f"store failed: {failure_class}")
-        return False
+        return (False, None)
     record_success()
-    return True
+    return (True, result)
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +436,7 @@ __all__ = [
     "hook_output",
     "note_client_unavailable",
     "note_configuration",
+    "note_no_server",
     "now_utc_iso",
     "recent_failure_warning",
     "record_failure",
@@ -424,6 +444,7 @@ __all__ = [
     "reset_pending",
     "set_session",
     "store_with_health",
+    "store_with_health_result",
     "warn_if_recently_failing",
     "warn_once",
 ]

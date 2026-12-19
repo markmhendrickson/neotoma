@@ -40,6 +40,16 @@ This guide covers Codex on a different machine or in a sandbox that cannot run N
 
 OAuth credentials are managed by Codex. Do not put an access token in the URL or commit one to project config. If discovery or login fails, consult [OAuth troubleshooting](mcp_oauth_troubleshooting.md) and confirm the instance's HTTPS URL and [OAuth discovery endpoint](mcp_cursor_setup.md#option-b-http-remote-via-tunnel).
 
+## After you connect: starter prompts
+
+The connection works. Paste this prompt for a first useful exchange built from your own data:
+
+```
+Look at what you have stored for me in Neotoma: the entity types and how many of each, and a few recent entities. Then suggest four starter prompts that use real names from my data: one lookup, one relationship question, one thing to save, and one scoped summary. Do not invent names. If my data is empty, say so and give the four prompts with placeholders.
+```
+
+[Starter prompts after you connect](mcp_starter_prompts.md) lists the four prompt kinds to copy directly and what to do on an empty instance.
+
 ## File storage across the connection
 
 For `store`, a `file_path` names a path on the Neotoma server. A path on the Codex machine is not available to a remote instance and is rejected with `ERR_FILE_PATH_IS_SERVER_LOCAL`. Send bytes as `file_content` (base64) with `mime_type`, as shown in the [MCP overview](mcp_overview.md#store-a-file-over-remote-http-mcp), or use the REST multipart upload route for a larger file.

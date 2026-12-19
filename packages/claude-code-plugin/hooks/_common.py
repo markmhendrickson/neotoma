@@ -36,7 +36,13 @@ else:
     _CLIENT_IMPORT_ERROR = None
 
 
-NEOTOMA_BASE_URL = os.environ.get("NEOTOMA_BASE_URL", "http://127.0.0.1:3080")
+# Fallback address when nothing else names a server. It is only used for the
+# instructions cache key: when no server is found, the hooks record nothing.
+DEFAULT_BASE_URL = "http://127.0.0.1:3080"
+# Default local API ports per env, probed when nothing names a server. Same
+# ports as the CLI (src/cli/config.ts).
+CANDIDATE_API_PORTS: dict[str, int] = {"dev": 3080, "prod": 3180}
+_PROBE_TIMEOUT_S = 0.3
 NEOTOMA_TOKEN = os.environ.get("NEOTOMA_TOKEN") or None
 NEOTOMA_LOG_LEVEL = os.environ.get("NEOTOMA_LOG_LEVEL", "warn").lower()
 
@@ -74,19 +80,265 @@ def write_hook_output(payload: dict[str, Any]) -> None:
         log("warn", f"Failed to write hook output: {exc}")
 
 
+def _cli_config_path() -> Path:
+    """The Neotoma CLI config written by ``neotoma init`` (read at call time)."""
+    return Path.home() / ".config" / "neotoma" / "config.json"
+
+
+def _read_cli_config() -> dict[str, Any]:
+    """The CLI config as a dict; missing, unreadable or malformed reads as {}."""
+    try:
+        raw = json.loads(_cli_config_path().read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+_HTTP_SCHEME_RE = re.compile(r"^(https?)://", re.IGNORECASE)
+
+
+def _http_url(value: Any) -> str | None:
+    """``value`` as an http(s) URL without a trailing slash, else None.
+
+    The scheme is matched case-insensitively (``HTTP://`` and ``HTTPS://``
+    count) and returned lowercased, so an explicit target is never skipped
+    in favour of a lower-precedence one because of its scheme's case.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    match = _HTTP_SCHEME_RE.match(text)
+    if not match:
+        return None
+    scheme = match.group(1)
+    return (scheme.lower() + text[len(scheme):]).rstrip("/")
+
+
+def open_url(url: str, timeout: float, *, direct: bool = False) -> Any:
+    """Open ``url`` with urllib, refusing redirects.
+
+    A 3xx answer raises ``urllib.error.HTTPError`` instead of being followed,
+    so a hook only ever reads from the address it chose. With ``direct`` the
+    environment's proxy settings are ignored too, so the answer comes from
+    that host and port itself and not from a proxy speaking for it.
+    """
+    from urllib import request as _request
+
+    class _RefuseRedirects(_request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # urllib API
+            return None
+
+    handlers: list[Any] = [_RefuseRedirects()]
+    if direct:
+        handlers.append(_request.ProxyHandler({}))
+    return _request.build_opener(*handlers).open(url, timeout=timeout)
+
+
+def _serves_neotoma_health(port: int) -> bool:
+    """True only when a local listener on ``port`` answers the Neotoma health
+    check (``GET /health`` returning 200 with ``{"ok": true}``), as the CLI's
+    probe does. Any other listener, or no listener, reads as False so the
+    hooks never send conversation data to an unrelated local service.
+
+    The answer must come from 127.0.0.1 on ``port`` itself: a redirect (for
+    example to another local port that does serve Neotoma) is refused, no
+    proxy is used, and the final URL must be the one requested.
+    """
+    url = f"http://127.0.0.1:{port}/health"
+    try:
+        with open_url(url, _PROBE_TIMEOUT_S, direct=True) as resp:  # fixed loopback URL
+            if resp.status != 200 or resp.geturl() != url:
+                return False
+            body = json.loads(resp.read(4096).decode("utf-8", errors="replace"))
+    except Exception:
+        return False
+    return isinstance(body, dict) and body.get("ok") is True
+
+
+def _port_value(value: Any) -> int | None:
+    """A TCP port from an env value, config entry or file line, else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        port = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        port = int(value.strip())
+    else:
+        return None
+    return port if 0 < port <= 65535 else None
+
+
+def _normalize_env_name(value: Any) -> str | None:
+    """``dev`` or ``prod`` from a session or config env name, else None."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip().lower()
+    if name in ("dev", "development"):
+        return "dev"
+    if name in ("prod", "production"):
+        return "prod"
+    return None
+
+
+def _loopback_url(port: int) -> str:
+    return f"http://127.0.0.1:{port}"
+
+
+def _session_port() -> int | None:
+    """The server of the running ``neotoma`` session, as the CLI picks it.
+
+    NEOTOMA_SESSION_API_PORT wins. Otherwise a single NEOTOMA_SESSION_DEV_PORT
+    or NEOTOMA_SESSION_PROD_PORT is used; with both, NEOTOMA_SESSION_ENV
+    (``dev`` or ``prod``) picks one and prod is the default.
+    """
+    active = _port_value(os.environ.get("NEOTOMA_SESSION_API_PORT"))
+    if active is not None:
+        return active
+    dev = _port_value(os.environ.get("NEOTOMA_SESSION_DEV_PORT"))
+    prod = _port_value(os.environ.get("NEOTOMA_SESSION_PROD_PORT"))
+    if dev is not None and prod is not None:
+        # Exact "dev", not normalized: the CLI compares the raw value here
+        # (unlike its later preferred-env step), and the hooks match it.
+        return dev if os.environ.get("NEOTOMA_SESSION_ENV") == "dev" else prod
+    return dev if dev is not None else prod
+
+
+def _local_port_file_port(config: dict[str, Any]) -> int | None:
+    """The port in the project's ``.dev-serve`` port file, when opted in.
+
+    Only read when NEOTOMA_MCP_USE_LOCAL_PORT_FILE is ``1``, ``true`` or
+    ``yes``. The project root is NEOTOMA_PROJECT_ROOT, then the config's
+    ``project_root`` or ``repo_root``, then the working directory. The profile
+    is NEOTOMA_MCP_LOCAL_HTTP_PORT_PROFILE, else ``prod`` when NEOTOMA_ENV is
+    ``production``, else ``dev``: prod reads ``local_http_port_prod``; dev
+    reads ``local_http_port_dev`` then the legacy ``local_http_port``.
+    """
+    flag = (os.environ.get("NEOTOMA_MCP_USE_LOCAL_PORT_FILE") or "").strip().lower()
+    if flag not in ("1", "true", "yes"):
+        return None
+    root = (os.environ.get("NEOTOMA_PROJECT_ROOT") or "").strip()
+    for key in ("project_root", "repo_root"):
+        if not root and isinstance(config.get(key), str):
+            root = config[key].strip()
+    base = Path(root) if root else Path.cwd()
+    explicit = (os.environ.get("NEOTOMA_MCP_LOCAL_HTTP_PORT_PROFILE") or "").strip().lower()
+    if explicit in ("dev", "prod"):
+        profile = explicit
+    else:
+        profile = "prod" if os.environ.get("NEOTOMA_ENV") == "production" else "dev"
+    names = ["local_http_port_prod"] if profile == "prod" else ["local_http_port_dev", "local_http_port"]
+    for name in names:
+        try:
+            first_line = (base / ".dev-serve" / name).read_text(encoding="utf-8").splitlines()[0]
+        except (OSError, IndexError, ValueError):
+            continue
+        port = _port_value(first_line)
+        if port is not None:
+            return port
+    return None
+
+
+def _discovery_ports(config: dict[str, Any]) -> list[int]:
+    """Ports the CLI's multi-instance discovery probes, lowest first: the
+    default dev and prod ports, the config's ``extra_api_ports`` and
+    ``known_api_ports``, and NEOTOMA_API_PORTS (comma-separated)."""
+    ports: set[int] = set(CANDIDATE_API_PORTS.values())
+    for key in ("extra_api_ports", "known_api_ports"):
+        values = config.get(key)
+        if isinstance(values, list):
+            ports.update(p for p in map(_port_value, values) if p is not None)
+    for item in (os.environ.get("NEOTOMA_API_PORTS") or "").split(","):
+        port = _port_value(item)
+        if port is not None:
+            ports.add(port)
+    return sorted(ports)
+
+
+_resolved_base_url: tuple[str, str] | None = None
+
+
+def resolve_base_url() -> tuple[str, str]:
+    """Pick the server the hooks talk to, as ``(url, source)``.
+
+    Follows the CLI's order (``resolveBaseUrl`` in src/cli/config.ts):
+
+    1. NEOTOMA_BASE_URL (``env``).
+    2. The session server: NEOTOMA_SESSION_API_PORT, else
+       NEOTOMA_SESSION_DEV_PORT / NEOTOMA_SESSION_PROD_PORT chosen by
+       NEOTOMA_SESSION_ENV (``session``).
+    3. The project's ``.dev-serve`` port file when
+       NEOTOMA_MCP_USE_LOCAL_PORT_FILE is on and that port answers the health
+       check (``port_file``).
+    4. ``base_url`` in the CLI config ``~/.config/neotoma/config.json``
+       (``config``).
+    5. The default port of the preferred env (NEOTOMA_SESSION_ENV, else the
+       config's ``preferred_env``) when it answers the health check, then
+       discovery over the default, configured and NEOTOMA_API_PORTS ports:
+       one healthy port is used; with several, the dev port if healthy, else
+       the lowest (``detected``).
+
+    Differences from the CLI, all toward recording nothing rather than
+    sending data to the wrong place: a detected port counts only when it
+    answers the Neotoma health check (the CLI's port-file step accepts any
+    TCP listener); a detected address uses 127.0.0.1, not ``localhost``;
+    NEOTOMA_FORCE_LOCAL_TRANSPORT is ignored because the hooks only speak
+    HTTP. With no server found ``source`` is ``none`` and the hooks record
+    nothing. The token is not read from the config. Resolved once per hook
+    process.
+    """
+    global _resolved_base_url
+    if _resolved_base_url is not None:
+        return _resolved_base_url
+    _resolved_base_url = _resolve_base_url_uncached()
+    return _resolved_base_url
+
+
+def _resolve_base_url_uncached() -> tuple[str, str]:
+    env_url = _http_url(os.environ.get("NEOTOMA_BASE_URL"))
+    if env_url:
+        return (env_url, "env")
+    session_port = _session_port()
+    if session_port is not None:
+        return (_loopback_url(session_port), "session")
+    config = _read_cli_config()
+    file_port = _local_port_file_port(config)
+    if file_port is not None and _serves_neotoma_health(file_port):
+        return (_loopback_url(file_port), "port_file")
+    config_url = _http_url(config.get("base_url"))
+    if config_url:
+        return (config_url, "config")
+    preferred = _normalize_env_name(os.environ.get("NEOTOMA_SESSION_ENV")) or _normalize_env_name(
+        config.get("preferred_env")
+    )
+    if preferred is not None and _serves_neotoma_health(CANDIDATE_API_PORTS[preferred]):
+        return (_loopback_url(CANDIDATE_API_PORTS[preferred]), "detected")
+    healthy = [port for port in _discovery_ports(config) if _serves_neotoma_health(port)]
+    if not healthy:
+        return (DEFAULT_BASE_URL, "none")
+    dev_port = CANDIDATE_API_PORTS["dev"]
+    return (_loopback_url(dev_port if dev_port in healthy else healthy[0]), "detected")
+
+
 def get_client() -> Any | None:
-    """Construct a NeotomaClient, returning None if the package is missing.
+    """Construct a NeotomaClient, returning None if the package is missing or
+    no server was found.
 
     We do not raise here because that would fail the hook and the user's
-    agent turn. Instead we log a one-line warning the first time.
+    agent turn. Instead we show a one-line notice once per session.
     """
     if NeotomaClient is None:
         import _visibility
 
         _visibility.note_client_unavailable(_CLIENT_IMPORT_ERROR)
         return None
+    base_url, source = resolve_base_url()
+    if source == "none":
+        import _visibility
+
+        _visibility.note_no_server()
+        return None
     try:
-        return NeotomaClient(base_url=NEOTOMA_BASE_URL, token=NEOTOMA_TOKEN)
+        return NeotomaClient(base_url=base_url, token=NEOTOMA_TOKEN)
     except Exception as exc:
         log("warn", f"Failed to construct NeotomaClient: {exc}")
         return None
@@ -137,7 +389,9 @@ def record_conversation_turn(
 ) -> dict[str, Any] | None:
     """Append an observation to the per-turn ``conversation_turn`` entity.
 
-    Best-effort: transport errors are logged and swallowed.
+    Best-effort and fail-open, but not silent: the write goes through
+    ``_visibility.store_with_health``, so a failure is recorded and shown
+    once per session like every other capture write.
     """
     if client is None or not session_id or not turn_id:
         return None
@@ -186,9 +440,18 @@ def record_conversation_turn(
         entity["ended_at"] = ended_at
     if extra:
         entity.update(extra)
-    idempotency_key = make_idempotency_key(session_id, turn_id, "turn")
+    import _visibility
+
+    ok, result = _visibility.store_with_health_result(
+        client,
+        {
+            "entities": [entity],
+            "idempotency_key": make_idempotency_key(session_id, turn_id, "turn"),
+        },
+    )
+    if not ok:
+        return None
     try:
-        result = client.store(entities=[entity], idempotency_key=idempotency_key)
         try:
             from neotoma_client.helpers import _extract_entities
             entities_list = _extract_entities(result)
@@ -197,7 +460,8 @@ def record_conversation_turn(
             entities_list = (result or {}).get("entities") or (result or {}).get("structured", {}).get("entities") or []
         return {"entity_id": entities_list[0].get("entity_id")} if entities_list else None
     except Exception as exc:
-        log("debug", f"record_conversation_turn failed: {exc}")
+        # The write landed; only reading its entity id back failed.
+        log("debug", f"record_conversation_turn response unreadable: {type(exc).__name__}")
         return None
 
 
@@ -338,7 +602,7 @@ def _mcp_instructions_cache_path() -> Path:
     """Return the path for caching MCP interaction instructions."""
     import hashlib
 
-    key = hashlib.md5(NEOTOMA_BASE_URL.encode()).hexdigest()[:8]
+    key = hashlib.md5(resolve_base_url()[0].encode()).hexdigest()[:8]
     return _hook_state_dir() / f"mcp-instructions-{key}.txt"
 
 

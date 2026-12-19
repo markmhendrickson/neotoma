@@ -19,20 +19,16 @@ import time
 import uuid
 from pathlib import Path
 
-try:
-    import urllib.request as _urllib_request
-except ImportError:
-    _urllib_request = None  # type: ignore[assignment]
-
 sys.path.insert(0, str(Path(__file__).parent))
 import _visibility  # noqa: E402
 from _common import (  # noqa: E402
-    NEOTOMA_BASE_URL,
     get_client,
     harness_provenance,
     log,
     make_idempotency_key,
+    open_url,
     read_hook_input,
+    resolve_base_url,
     record_conversation_turn,
     write_cached_mcp_instructions,
     write_hook_output,
@@ -41,11 +37,12 @@ from _common import (  # noqa: E402
 
 def _prefetch_mcp_instructions() -> None:
     """Fetch MCP instructions once at session start and cache them."""
-    if _urllib_request is None:
+    base_url, source = resolve_base_url()
+    if source == "none":
         return
-    url = NEOTOMA_BASE_URL.rstrip("/") + "/mcp-interaction-instructions"
+    url = base_url + "/mcp-interaction-instructions"
     try:
-        with _urllib_request.urlopen(url, timeout=2) as resp:  # noqa: S310
+        with open_url(url, 2) as resp:  # redirects refused
             if resp.status == 200:
                 text = resp.read().decode("utf-8", errors="replace").strip()
                 if text:
