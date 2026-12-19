@@ -114,19 +114,40 @@ def _http_url(value: Any) -> str | None:
     return (scheme.lower() + text[len(scheme):]).rstrip("/")
 
 
+def open_url(url: str, timeout: float, *, direct: bool = False) -> Any:
+    """Open ``url`` with urllib, refusing redirects.
+
+    A 3xx answer raises ``urllib.error.HTTPError`` instead of being followed,
+    so a hook only ever reads from the address it chose. With ``direct`` the
+    environment's proxy settings are ignored too, so the answer comes from
+    that host and port itself and not from a proxy speaking for it.
+    """
+    from urllib import request as _request
+
+    class _RefuseRedirects(_request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # urllib API
+            return None
+
+    handlers: list[Any] = [_RefuseRedirects()]
+    if direct:
+        handlers.append(_request.ProxyHandler({}))
+    return _request.build_opener(*handlers).open(url, timeout=timeout)
+
+
 def _serves_neotoma_health(port: int) -> bool:
     """True only when a local listener on ``port`` answers the Neotoma health
     check (``GET /health`` returning 200 with ``{"ok": true}``), as the CLI's
     probe does. Any other listener, or no listener, reads as False so the
     hooks never send conversation data to an unrelated local service.
-    """
-    from urllib import request as _request
 
+    The answer must come from 127.0.0.1 on ``port`` itself: a redirect (for
+    example to another local port that does serve Neotoma) is refused, no
+    proxy is used, and the final URL must be the one requested.
+    """
+    url = f"http://127.0.0.1:{port}/health"
     try:
-        with _request.urlopen(  # fixed loopback URL
-            f"http://127.0.0.1:{port}/health", timeout=_PROBE_TIMEOUT_S
-        ) as resp:
-            if resp.status != 200:
+        with open_url(url, _PROBE_TIMEOUT_S, direct=True) as resp:  # fixed loopback URL
+            if resp.status != 200 or resp.geturl() != url:
                 return False
             body = json.loads(resp.read(4096).decode("utf-8", errors="replace"))
     except Exception:

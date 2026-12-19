@@ -24,11 +24,6 @@ import sys
 import time
 from pathlib import Path
 
-try:
-    import urllib.request as _urllib_request
-except ImportError:
-    _urllib_request = None  # type: ignore[assignment]
-
 sys.path.insert(0, str(Path(__file__).parent))
 import _visibility  # noqa: E402
 from _common import (  # noqa: E402
@@ -37,6 +32,7 @@ from _common import (  # noqa: E402
     harness_provenance,
     log,
     make_idempotency_key,
+    open_url,
     read_cached_mcp_instructions,
     read_failure_hint,
     read_hook_input,
@@ -66,11 +62,9 @@ def fetch_mcp_instructions(base_url: str) -> str | None:
     cached = read_cached_mcp_instructions()
     if cached:
         return cached
-    if _urllib_request is None:
-        return None
     url = base_url.rstrip("/") + "/mcp-interaction-instructions"
     try:
-        with _urllib_request.urlopen(url, timeout=2) as resp:  # noqa: S310
+        with open_url(url, 2) as resp:  # redirects refused
             if resp.status == 200:
                 text = resp.read().decode("utf-8", errors="replace").strip() or None
                 if text:

@@ -637,6 +637,25 @@ class HookTargetSelectionTests(PluginHookTestCase):
         """A loopback port that answers the Neotoma health check."""
         return self.http_port()
 
+    def redirect_port(self, target_port: int) -> int:
+        """A loopback HTTP server redirecting every GET to ``target_port``."""
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # http.server API
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{target_port}{self.path}")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
+
     def write_cli_config(self, config: dict) -> None:
         # HookRunner points HOME at the state dir, so this is the CLI config path.
         path = Path(self.state_dir) / ".config" / "neotoma" / "config.json"
@@ -726,6 +745,55 @@ class HookTargetSelectionTests(PluginHookTestCase):
         url = self.client_base_url({}, {"dev": not_ok, "prod": prod})
         self.assertEqual(url, f"http://127.0.0.1:{prod}")
         self.assertEqual(self.health_paths, ["/health"])
+
+    def test_port_redirecting_to_another_local_neotoma_port_is_rejected(self):
+        # The prod port only redirects to a port that does serve Neotoma. The
+        # probe must not follow it, so no server is selected and nothing is sent.
+        target = self.neotoma_port()
+        redirecting = self.redirect_port(target)
+        self.assertIsNone(self.client_base_url({}, {"dev": closed_port(), "prod": redirecting}))
+        self.assertEqual(self.health_paths, [], "the redirect target was contacted")
+
+    def test_port_answering_health_directly_is_still_used(self):
+        prod = self.neotoma_port()
+        url = self.client_base_url({}, {"dev": closed_port(), "prod": prod})
+        self.assertEqual(url, f"http://127.0.0.1:{prod}")
+        self.assertEqual(self.health_paths, ["/health"])
+
+    def instructions_fetched(self, hook: str, base_url: str) -> list[str]:
+        """Cached MCP instructions after the hook's fetch from ``base_url``."""
+        written: list[str] = []
+        with HookRunner(self.state_dir, env={"NEOTOMA_BASE_URL": base_url}).load(hook) as (
+            _common,
+            module,
+        ):
+            module.write_cached_mcp_instructions = written.append
+            with contextlib.redirect_stderr(io.StringIO()):
+                if hook == "session_start":
+                    module._prefetch_mcp_instructions()
+                else:
+                    module.read_cached_mcp_instructions = lambda: None
+                    module.fetch_mcp_instructions(base_url)
+        return written
+
+    def test_instruction_fetches_refuse_redirects(self):
+        target = self.http_port(body=b"made-up instructions")
+        redirecting = self.redirect_port(target)
+        for hook in ("session_start", "user_prompt_submit"):
+            with self.subTest(hook=hook):
+                self.assertEqual(
+                    self.instructions_fetched(hook, f"http://127.0.0.1:{redirecting}"), []
+                )
+        self.assertEqual(self.health_paths, [], "the redirect target was contacted")
+
+    def test_instruction_fetches_read_a_direct_answer(self):
+        port = self.http_port(body=b"made-up instructions")
+        for hook in ("session_start", "user_prompt_submit"):
+            with self.subTest(hook=hook):
+                self.assertEqual(
+                    self.instructions_fetched(hook, f"http://127.0.0.1:{port}"),
+                    ["made-up instructions"],
+                )
 
     def test_non_200_health_answer_is_not_neotoma(self):
         ports = {"dev": self.http_port(status=503), "prod": closed_port()}
