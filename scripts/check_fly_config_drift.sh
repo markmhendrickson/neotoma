@@ -57,8 +57,35 @@ want_memory="$(grep -oE "memory *= *'[^']*'|memory *= *\"[^\"]*\"" <<<"$vm_block
 want_cpus="$(grep -oE 'cpus *= *[0-9]+' <<<"$vm_block" | grep -oE '[0-9]+' | head -1 || true)"
 want_kind="$(grep -oE "cpu_kind *= *'[^']*'|cpu_kind *= *\"[^\"]*\"" <<<"$vm_block" | head -1 | sed -E "s/.*[=] *['\"]([^'\"]*)['\"].*/\1/" || true)"
 want_checks="$(grep -c '^\s*\[\[http_service\.checks\]\]' "$CONFIG" || true)"
-restart_block="$(awk '/^\[\[restart\]\]/{f=1;next} /^\[/{f=0} f' "$CONFIG")"
-want_policy="$(grep -oE "policy *= *'[^']*'|policy *= *\"[^\"]*\"" <<<"$restart_block" | head -1 | sed -E "s/.*[=] *['\"]([^'\"]*)['\"].*/\1/" || true)"
+# One line per [[restart]] block: "<groups>\t<policy>". <groups> is a comma
+# list from `processes = [...]`, `*` when the block names no processes, or `!`
+# when the processes value does not close on its own line. Commented lines are
+# skipped, so `# policy = 'no'` inside a block is never read as the policy.
+restart_decls="$(awk '
+  function quoted(line,   out, rest) {
+    out = ""; rest = line
+    while (match(rest, /'"'"'[^'"'"']*'"'"'|"[^"]*"/)) {
+      out = out (out == "" ? "" : ",") substr(rest, RSTART + 1, RLENGTH - 2)
+      rest = substr(rest, RSTART + RLENGTH)
+    }
+    return out
+  }
+  function flush() { if (inb) print procs "\t" pol }
+  /^[[:space:]]*#/ { next }
+  /^[[:space:]]*\[/ {
+    flush()
+    inb = ($0 ~ /^[[:space:]]*\[\[restart\]\][[:space:]]*(#.*)?$/)
+    procs = "*"; pol = ""; seen = 0
+    next
+  }
+  inb && /^[[:space:]]*policy[[:space:]]*=/ {
+    sub(/#.*/, ""); pol = (seen++ ? "" : quoted($0))
+  }
+  inb && /^[[:space:]]*processes[[:space:]]*=/ {
+    sub(/#.*/, ""); procs = ($0 ~ /\]/ ? quoted($0) : "!")
+  }
+  END { flush() }
+' "$CONFIG")"
 
 policy_rank() {
   case "$1" in
@@ -69,14 +96,48 @@ policy_rank() {
   esac
 }
 
-if [[ -z "$want_policy" ]]; then
+if [[ -z "$restart_decls" ]]; then
   echo "error: $CONFIG declares no [[restart]] policy" >&2
   exit 2
 fi
-if ! want_rank="$(policy_rank "$want_policy")"; then
-  echo "error: unreadable restart policy in $CONFIG" >&2
-  exit 2
-fi
+decl_count="$(grep -c '' <<<"$restart_decls")"
+declared_groups=""
+while IFS=$'\t' read -r groups policy; do
+  if ! policy_rank "$policy" >/dev/null; then
+    echo "error: unreadable restart policy in $CONFIG" >&2
+    exit 2
+  fi
+  if [[ -z "$groups" || "$groups" == "!" ]]; then
+    echo "error: unreadable processes list on a [[restart]] block in $CONFIG" >&2
+    exit 2
+  fi
+  # Several blocks are only comparable when each names the process groups it
+  # governs; otherwise which machine a block applies to is a guess.
+  if [[ "$decl_count" -gt 1 && "$groups" == "*" ]]; then
+    echo "error: $CONFIG has $decl_count [[restart]] blocks and one names no processes; cannot map it to machines" >&2
+    exit 2
+  fi
+  IFS=',' read -r -a group_list <<<"$groups"
+  for g in "${group_list[@]}"; do
+    if [[ ",$declared_groups," == *",$g,"* ]]; then
+      echo "error: process group $g has more than one [[restart]] block in $CONFIG" >&2
+      exit 2
+    fi
+    declared_groups="${declared_groups:+$declared_groups,}$g"
+  done
+done <<<"$restart_decls"
+
+# Print the declared policy for a machine's process group, or fail.
+declared_policy_for() {
+  local group="$1" groups policy
+  while IFS=$'\t' read -r groups policy; do
+    if [[ "$groups" == "*" || ( -n "$group" && ",$groups," == *",$group,"* ) ]]; then
+      echo "$policy"
+      return 0
+    fi
+  done <<<"$restart_decls"
+  return 1
+}
 
 # Normalize '8gb' / '8192' to megabytes so the comparison is apples to apples.
 to_mb() {
@@ -107,15 +168,54 @@ if ! machine_rows="$(jq -r '.[] | [
     (.config.guest.cpus // 0),
     (.config.guest.cpu_kind // "unknown"),
     ((.config.checks // {}) | length),
-    (.config.restart.policy // "on-failure")
+    (.config.restart.policy // "on-failure"),
+    (.config.metadata.fly_process_group | tojson)
   ] | @tsv' <<<"$machines")" || [[ -z "$machine_rows" ]]; then
   echo "error: unreadable machine details for $APP" >&2
   exit 2
 fi
 
+# A machine's process group, from the JSON-encoded value: a string, or empty
+# when the machine records none. Anything else is unreadable.
+group_of() {
+  case "$1" in
+    null) echo "" ;;
+    \"*\") local g="${1#\"}"; echo "${g%\"}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Map every machine to its declared block BEFORE comparing anything, so an
+# unmappable machine or block is reported as unknown rather than after a
+# partial drift report.
+matched_groups=""
+while read -r id _ _ _ _ _ got_group_json; do
+  if ! got_group="$(group_of "$got_group_json")"; then
+    echo "error: unreadable process group on machine $id" >&2
+    exit 2
+  fi
+  if ! declared_policy_for "$got_group" >/dev/null; then
+    echo "error: no [[restart]] block in $CONFIG maps to machine $id (process group: ${got_group:-none})" >&2
+    exit 2
+  fi
+  matched_groups="$matched_groups,$got_group"
+done <<<"$machine_rows"
+if [[ "$restart_decls" != "*"$'\t'* ]]; then
+  IFS=',' read -r -a group_list <<<"$declared_groups"
+  for g in "${group_list[@]}"; do
+    if [[ "$matched_groups," != *",$g,"* ]]; then
+      echo "error: the [[restart]] block for process group $g in $CONFIG maps to no running machine" >&2
+      exit 2
+    fi
+  done
+fi
+
 drift=0
-while read -r id got_mb got_cpus got_kind got_checks got_policy; do
-  echo "machine $id: ${got_mb}MB / ${got_cpus} x ${got_kind} / ${got_checks} check(s) / restart=${got_policy}"
+while read -r id got_mb got_cpus got_kind got_checks got_policy got_group_json; do
+  got_group="$(group_of "$got_group_json")"
+  want_policy="$(declared_policy_for "$got_group")"
+  want_rank="$(policy_rank "$want_policy")"
+  echo "machine $id${got_group:+ [$got_group]}: ${got_mb}MB / ${got_cpus} x ${got_kind} / ${got_checks} check(s) / restart=${got_policy}"
 
   if ! got_rank="$(policy_rank "$got_policy")"; then
     echo "error: unreadable restart policy on machine $id" >&2

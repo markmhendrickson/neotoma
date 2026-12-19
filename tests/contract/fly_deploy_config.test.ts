@@ -313,19 +313,21 @@ describe("fly_deploy_config.shared_default", () => {
 });
 
 describe("fly_config_drift.restart_policy", () => {
-  function runWithPolicy(
-    declared: string | null,
-    running: string,
-    failRead = false
-  ): ReturnType<typeof spawnSync> {
+  const VM_TOML = "[[vm]]\nmemory = '2gb'\ncpus = 1\ncpu_kind = 'shared'\n";
+
+  // Runs the drift script against a stub flyctl and a stub jq that prints
+  // `rows` as the machine projection, one tab-separated row per machine.
+  function runDrift(configToml: string, rows: string[], failRead = false): ReturnType<typeof spawnSync> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fly-drift-"));
     try {
       const config = path.join(dir, "fly.toml");
-      fs.writeFileSync(config, `[[vm]]\nmemory = '2gb'\ncpus = 1\ncpu_kind = 'shared'\n${declared === null ? "" : `[[restart]]\npolicy = '${declared}'\n`}`);
+      fs.writeFileSync(config, configToml);
+      const rowsFile = path.join(dir, "rows.tsv");
+      fs.writeFileSync(rowsFile, rows.map((row) => `${row}\n`).join(""));
       const flyctl = path.join(dir, "flyctl");
       fs.writeFileSync(flyctl, "#!/bin/sh\nprintf '[{}]\\n'\n", { mode: 0o755 });
       const jq = path.join(dir, "jq");
-      fs.writeFileSync(jq, `#!/bin/sh\ncase "$1" in\n  length) echo 1 ;;\n  -r) if [ "$MOCK_JQ_FAIL" = 1 ]; then exit 1; fi\n      case "$2" in\n    *restart.policy*) printf 'machine-1\\t2048\\t1\\tshared\\t0\\t${running}\\n' ;;\n    *) printf 'machine-1\\t2048\\t1\\tshared\\t0\\n' ;;\n  esac ;;\nesac\n`, { mode: 0o755 });
+      fs.writeFileSync(jq, `#!/bin/sh\ncase "$1" in\n  length) echo ${rows.length} ;;\n  -r) if [ "$MOCK_JQ_FAIL" = 1 ]; then exit 1; fi; cat "${rowsFile}" ;;\nesac\n`, { mode: 0o755 });
       return spawnSync("bash", [path.join(REPO_ROOT, "scripts/check_fly_config_drift.sh"), "--app", "example", "-c", config], {
         encoding: "utf8",
         env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, MOCK_JQ_FAIL: failRead ? "1" : "0" },
@@ -333,6 +335,15 @@ describe("fly_config_drift.restart_policy", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  function machineRow(policy: string, group = "null", id = "machine-1"): string {
+    return `${id}\t2048\t1\tshared\t0\t${policy}\t${group}`;
+  }
+
+  function runWithPolicy(declared: string | null, running: string, failRead = false): ReturnType<typeof spawnSync> {
+    const restart = declared === null ? "" : `[[restart]]\npolicy = '${declared}'\n`;
+    return runDrift(`${VM_TOML}${restart}`, [machineRow(running)], failRead);
   }
 
   it("detects a running restart policy weaker than declared", () => {
@@ -361,6 +372,55 @@ describe("fly_config_drift.restart_policy", () => {
 
   it("fails closed when the machine details read fails", () => {
     expect(runWithPolicy("always", "always", true).status).toBe(2);
+  });
+
+  it("ignores a commented-out policy line inside the restart block", () => {
+    const toml = `${VM_TOML}[[restart]]\n  # policy = 'no'\n  policy = 'always'\n`;
+    expect(runDrift(toml, [machineRow("always")]).status).toBe(0);
+    const weaker = runDrift(toml, [machineRow("no")]);
+    expect(weaker.status).toBe(1);
+    expect(weaker.stderr).toMatch(/DRIFT:.*restart policy no is WEAKER than always/);
+  });
+
+  it("ignores a commented-out restart block", () => {
+    const toml = `${VM_TOML}# [[restart]]\n#   policy = 'no'\n`;
+    expect(runDrift(toml, [machineRow("always")]).status).toBe(2);
+  });
+
+  const TWO_GROUPS = `${VM_TOML}[[restart]]\n  policy = 'always'\n  processes = ['app']\n[[restart]]\n  policy = 'on-failure'\n  processes = ["worker"]\n`;
+
+  it("compares each restart block against the machines of its own process group", () => {
+    const rows = [machineRow("always", '"app"', "m-app"), machineRow("on-failure", '"worker"', "m-worker")];
+    expect(runDrift(TWO_GROUPS, rows).status).toBe(0);
+  });
+
+  it("detects drift in the second process group, not only the first block", () => {
+    const rows = [machineRow("always", '"app"', "m-app"), machineRow("always", '"worker"', "m-worker")];
+    const result = runDrift(TWO_GROUPS, rows);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/DRIFT: deploying .* would WEAKEN restart policy always -> on-failure/);
+  });
+
+  it("fails closed when a machine's process group has no restart block", () => {
+    const rows = [machineRow("always", '"app"', "m-app"), machineRow("on-failure", '"cron"', "m-cron")];
+    const result = runDrift(TWO_GROUPS, rows);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/no \[\[restart\]\] block .* maps to machine m-cron/);
+  });
+
+  it("fails closed when a restart block maps to no running machine", () => {
+    expect(runDrift(TWO_GROUPS, [machineRow("always", '"app"', "m-app")]).status).toBe(2);
+  });
+
+  it("fails closed when several restart blocks exist and one names no processes", () => {
+    const toml = `${VM_TOML}[[restart]]\n  policy = 'always'\n[[restart]]\n  policy = 'on-failure'\n  processes = ['worker']\n`;
+    const result = runDrift(toml, [machineRow("always", '"app"'), machineRow("on-failure", '"worker"', "m-2")]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toMatch(/cannot map it to machines/);
+  });
+
+  it("fails closed when scoped restart blocks meet a machine with no process group", () => {
+    expect(runDrift(TWO_GROUPS, [machineRow("always", "null")]).status).toBe(2);
   });
 });
 
