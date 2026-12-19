@@ -454,12 +454,21 @@ export async function queueSchemaLagRepair(
 
     const { data: existing } = await (q as any).maybeSingle();
 
-    if (existing && ["pending", "processing"].includes(existing.status)) return; // already queued
+    // Pending and processing jobs are already queued. A failed job is retried
+    // by the processor once its backoff elapses, so re-arming it would skip the
+    // backoff; a dead job has exhausted its retries and must stay parked.
+    if (existing && ["pending", "processing", "failed", "dead"].includes(existing.status)) return;
 
     if (existing) {
+      // A finished job (completed or skipped) starts over as a fresh job.
       await db
         .from("auto_enhancement_queue")
-        .update({ status: "pending", updated_at: new Date().toISOString() })
+        .update({
+          status: "pending",
+          retry_count: 0,
+          last_retry_at: null,
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", existing.id);
     } else {
       await db.from("auto_enhancement_queue").insert({

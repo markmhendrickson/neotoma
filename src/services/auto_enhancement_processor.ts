@@ -17,8 +17,14 @@ export interface QueueItem {
   user_id: string | null;
   frequency_count: number | null;
   retry_count: number;
+  status: string;
+  last_retry_at?: string | null;
   job_type?: string | null;
 }
+
+const MAX_RETRIES = 3;
+const BATCH_SIZE = 10;
+const RETRY_BACKOFF_MS = 30_000;
 
 /**
  * Process auto-enhancement queue (runs every 30 seconds)
@@ -29,7 +35,6 @@ export async function processAutoEnhancementQueue(): Promise<{
   failed: number;
   skipped: number;
 }> {
-  const BATCH_SIZE = 10;
   let processed = 0;
   let succeeded = 0;
   let failed = 0;
@@ -41,6 +46,9 @@ export async function processAutoEnhancementQueue(): Promise<{
       .from("auto_enhancement_queue")
       .select("*")
       .in("status", ["pending", "failed"])
+      // A row whose retry_count is NULL (column added without a default) has
+      // not been tried yet; `NULL < n` is never true, so select it explicitly.
+      .or(`retry_count.is.null,retry_count.lt.${MAX_RETRIES}`)
       .order("priority", { ascending: true })
       .order("created_at", { ascending: true })
       .limit(BATCH_SIZE);
@@ -53,6 +61,14 @@ export async function processAutoEnhancementQueue(): Promise<{
 
     // 2. Process each item
     for (const item of pendingItems as QueueItem[]) {
+      if (
+        item.status === "failed" &&
+        item.last_retry_at &&
+        Date.parse(item.last_retry_at) + RETRY_BACKOFF_MS * 2 ** Math.max(0, item.retry_count - 1) >
+          Date.now()
+      ) {
+        continue;
+      }
       processed++;
 
       try {
@@ -85,10 +101,15 @@ export async function processAutoEnhancementQueue(): Promise<{
             audit.misfiled_fields
           );
 
+          const repairFailed = errors.length > 0 && inserted === 0;
+          const retryCount = (item.retry_count || 0) + (repairFailed ? 1 : 0);
+
           await db
             .from("auto_enhancement_queue")
             .update({
-              status: errors.length > 0 && inserted === 0 ? "failed" : "completed",
+              status: repairFailed ? (retryCount < MAX_RETRIES ? "failed" : "dead") : "completed",
+              retry_count: retryCount,
+              last_retry_at: repairFailed ? new Date().toISOString() : null,
               processed_at: new Date().toISOString(),
               error_message: errors.length > 0 ? errors.join("; ") : null,
             })
@@ -97,7 +118,16 @@ export async function processAutoEnhancementQueue(): Promise<{
           logger.error(
             `[AUTO_ENHANCE_QUEUE] schema_lag_repair ${item.entity_type}: inserted=${inserted}, recomputed=${recomputed}, errors=${errors.length}`
           );
-          succeeded++;
+          if (repairFailed) {
+            failed++;
+            if (retryCount >= MAX_RETRIES) {
+              logger.error(
+                `[AUTO_ENHANCE_QUEUE] Item ${item.id} marked dead after ${retryCount} attempts`
+              );
+            }
+          } else {
+            succeeded++;
+          }
           continue;
         }
 
@@ -184,21 +214,29 @@ export async function processAutoEnhancementQueue(): Promise<{
         );
       } catch (error: any) {
         failed++;
-        logger.error(`[AUTO_ENHANCE_QUEUE] Failed to process item ${item.id}:`, error.message);
+        const failureReason = error instanceof Error ? error.message : String(error);
+        logger.error(
+          `[AUTO_ENHANCE_QUEUE] Failed to process item ${item.id}: ${error instanceof Error ? error.name : "Error"}`
+        );
 
         // Update retry count and mark as failed
         const retryCount = (item.retry_count || 0) + 1;
-        const maxRetries = 3;
-
-        await db
+        const { error: updateError } = await db
           .from("auto_enhancement_queue")
           .update({
-            status: retryCount < maxRetries ? "failed" : "failed",
+            status: retryCount < MAX_RETRIES ? "failed" : "dead",
             retry_count: retryCount,
             last_retry_at: new Date().toISOString(),
-            error_message: error.message,
+            error_message: failureReason,
           })
           .eq("id", item.id);
+        if (updateError) {
+          logger.error(`[AUTO_ENHANCE_QUEUE] Could not record failure for item ${item.id}`);
+        } else if (retryCount >= MAX_RETRIES) {
+          logger.error(
+            `[AUTO_ENHANCE_QUEUE] Item ${item.id} marked dead after ${retryCount} attempts`
+          );
+        }
       }
     }
 
@@ -224,6 +262,7 @@ export async function processAutoEnhancementQueue(): Promise<{
  * opened.
  */
 let sharedTimer: ReturnType<typeof setInterval> | null = null;
+let tickRunning = false;
 
 /**
  * Ensure the auto-enhancement processor is running (process-wide singleton).
@@ -244,10 +283,14 @@ export function startAutoEnhancementProcessor(intervalMs: number = 30000): () =>
   logger.info(`[AUTO_ENHANCE_QUEUE] Starting processor (interval: ${intervalMs}ms)`);
 
   sharedTimer = setInterval(async () => {
+    if (tickRunning) return;
+    tickRunning = true;
     try {
       await processAutoEnhancementQueue();
     } catch (error: any) {
       logger.error(`[AUTO_ENHANCE_QUEUE] Processor error:`, error.message);
+    } finally {
+      tickRunning = false;
     }
   }, intervalMs);
 

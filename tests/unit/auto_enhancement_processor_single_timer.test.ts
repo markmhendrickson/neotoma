@@ -30,6 +30,7 @@ function spyOnQueuePolls() {
   const emptyQuery: any = {
     select: () => emptyQuery,
     in: () => emptyQuery,
+    or: () => emptyQuery,
     order: () => emptyQuery,
     limit: () => Promise.resolve({ data: [], error: null }),
   };
