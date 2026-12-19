@@ -97,7 +97,7 @@ describe("AutoEnhancementProcessor", () => {
       };
       mockFrom.mockReturnValue(query);
       vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockRejectedValue(
-        new Error("Synthetic failure"),
+        new Error("Synthetic failure")
       );
 
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -114,7 +114,7 @@ describe("AutoEnhancementProcessor", () => {
       expect((await processAutoEnhancementQueue()).processed).toBe(0);
       expect(query.or).toHaveBeenCalledWith("retry_count.is.null,retry_count.lt.3");
       expect(query.update).toHaveBeenCalledWith(
-        expect.objectContaining({ error_message: "Synthetic failure" }),
+        expect.objectContaining({ error_message: "Synthetic failure" })
       );
       expect(JSON.stringify(logSpy.mock.calls)).not.toContain("Synthetic failure");
     });
@@ -168,7 +168,7 @@ describe("AutoEnhancementProcessor", () => {
 
       expect((await processAutoEnhancementQueue()).failed).toBe(1);
       expect(query.update).toHaveBeenCalledWith(
-        expect.objectContaining({ status: "dead", retry_count: 3 }),
+        expect.objectContaining({ status: "dead", retry_count: 3 })
       );
     });
 
@@ -224,9 +224,7 @@ describe("AutoEnhancementProcessor", () => {
       };
 
       // Mock eligibility check
-      vi.mocked(
-        schemaRecommendationService.checkAutoEnhancementEligibility,
-      ).mockResolvedValue({
+      vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockResolvedValue({
         eligible: true,
         confidence: 0.9,
         inferred_type: "string",
@@ -234,9 +232,7 @@ describe("AutoEnhancementProcessor", () => {
       });
 
       // Mock auto-enhance
-      vi.mocked(schemaRecommendationService.autoEnhanceSchema).mockResolvedValue(
-        undefined,
-      );
+      vi.mocked(schemaRecommendationService.autoEnhanceSchema).mockResolvedValue(undefined);
 
       // Mock status update to completed
       const mockUpdateCompleted = {
@@ -255,21 +251,17 @@ describe("AutoEnhancementProcessor", () => {
       expect(result.succeeded).toBe(1);
       expect(result.failed).toBe(0);
       expect(result.skipped).toBe(0);
-      expect(
-        schemaRecommendationService.checkAutoEnhancementEligibility,
-      ).toHaveBeenCalledWith({
+      expect(schemaRecommendationService.checkAutoEnhancementEligibility).toHaveBeenCalledWith({
         entity_type: "transaction",
         fragment_key: "new_field",
         user_id: "test-user",
       });
-      expect(schemaRecommendationService.autoEnhanceSchema).toHaveBeenCalledWith(
-        {
-          entity_type: "transaction",
-          field_name: "new_field",
-          field_type: "string",
-          user_id: "test-user",
-        },
-      );
+      expect(schemaRecommendationService.autoEnhanceSchema).toHaveBeenCalledWith({
+        entity_type: "transaction",
+        field_name: "new_field",
+        field_type: "string",
+        user_id: "test-user",
+      });
     });
 
     it("should skip ineligible items", async () => {
@@ -303,9 +295,7 @@ describe("AutoEnhancementProcessor", () => {
         eq: vi.fn().mockResolvedValue({ error: null }),
       };
 
-      vi.mocked(
-        schemaRecommendationService.checkAutoEnhancementEligibility,
-      ).mockResolvedValue({
+      vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockResolvedValue({
         eligible: false,
         confidence: 0.5,
         inferred_type: "string",
@@ -323,9 +313,7 @@ describe("AutoEnhancementProcessor", () => {
       expect(result.succeeded).toBe(0);
       expect(result.failed).toBe(0);
       expect(result.skipped).toBe(1);
-      expect(
-        schemaRecommendationService.autoEnhanceSchema,
-      ).not.toHaveBeenCalled();
+      expect(schemaRecommendationService.autoEnhanceSchema).not.toHaveBeenCalled();
     });
 
     it("should handle processing errors and retry", async () => {
@@ -359,18 +347,16 @@ describe("AutoEnhancementProcessor", () => {
         eq: vi.fn().mockResolvedValue({ error: null }),
       };
 
-      vi.mocked(
-        schemaRecommendationService.checkAutoEnhancementEligibility,
-      ).mockResolvedValue({
+      vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockResolvedValue({
         eligible: true,
         confidence: 0.9,
         inferred_type: "string",
         reasoning: "High confidence",
       });
 
-      vi.mocked(
-        schemaRecommendationService.autoEnhanceSchema,
-      ).mockRejectedValue(new Error("Enhancement failed"));
+      vi.mocked(schemaRecommendationService.autoEnhanceSchema).mockRejectedValue(
+        new Error("Enhancement failed")
+      );
 
       mockFrom
         .mockReturnValueOnce(mockSelectQuery)
@@ -388,7 +374,7 @@ describe("AutoEnhancementProcessor", () => {
           status: "failed",
           retry_count: 1,
           error_message: "Enhancement failed",
-        }),
+        })
       );
     });
 
@@ -428,18 +414,14 @@ describe("AutoEnhancementProcessor", () => {
         eq: vi.fn().mockResolvedValue({ error: null }),
       });
 
-      vi.mocked(
-        schemaRecommendationService.checkAutoEnhancementEligibility,
-      ).mockResolvedValue({
+      vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockResolvedValue({
         eligible: true,
         confidence: 0.9,
         inferred_type: "string",
         reasoning: "High confidence",
       });
 
-      vi.mocked(schemaRecommendationService.autoEnhanceSchema).mockResolvedValue(
-        undefined,
-      );
+      vi.mocked(schemaRecommendationService.autoEnhanceSchema).mockResolvedValue(undefined);
 
       // Setup mocks for 2 items × 3 calls each (select, update processing, update completed)
       mockFrom
@@ -455,6 +437,164 @@ describe("AutoEnhancementProcessor", () => {
       expect(result.succeeded).toBe(2);
       expect(result.failed).toBe(0);
       expect(result.skipped).toBe(0);
+    });
+
+    describe("queue status writes that return { error }", () => {
+      const WRITE_ERROR = { error: { message: "synthetic write failure" } };
+
+      /**
+       * One query object for every db.from call. `writeResults` are returned
+       * in order by each `.eq()` that ends an update; the fields of every
+       * update are recorded so tests can see which writes were attempted.
+       */
+      function queueWith(item: Record<string, unknown>, writeResults: unknown[]) {
+        const updates: Record<string, unknown>[] = [];
+        const query: any = {
+          select: vi.fn().mockReturnThis(),
+          in: vi.fn().mockReturnThis(),
+          or: vi.fn().mockReturnThis(),
+          order: vi.fn().mockReturnThis(),
+          limit: vi.fn().mockResolvedValue({ data: [item], error: null }),
+          update: vi.fn((fields: Record<string, unknown>) => {
+            updates.push(fields);
+            return query;
+          }),
+          eq: vi.fn(async () => (writeResults.length > 0 ? writeResults.shift() : { error: null })),
+        };
+        mockFrom.mockReturnValue(query);
+        return updates;
+      }
+
+      const pendingItem = {
+        id: "write-fail-item",
+        entity_type: "example",
+        fragment_key: "synthetic_field",
+        user_id: null,
+        frequency_count: 5,
+        retry_count: 0,
+        status: "pending",
+      };
+
+      function eligible() {
+        vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockResolvedValue({
+          eligible: true,
+          confidence: 0.9,
+          inferred_type: "string",
+          reasoning: "synthetic",
+        });
+        vi.mocked(schemaRecommendationService.autoEnhanceSchema).mockResolvedValue(undefined);
+      }
+
+      function unknownOutcomeLogs(logSpy: ReturnType<typeof vi.spyOn>) {
+        return logSpy.mock.calls.filter((c: unknown[]) =>
+          String(c[0]).includes("Outcome unknown for item write-fail-item")
+        );
+      }
+
+      it("skips the item and does no work when the processing claim fails", async () => {
+        const logSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+        eligible();
+        const updates = queueWith({ ...pendingItem }, [WRITE_ERROR]);
+
+        const result = await processAutoEnhancementQueue();
+
+        expect(result).toEqual({ processed: 0, succeeded: 0, failed: 0, skipped: 1 });
+        expect(updates).toEqual([{ status: "processing" }]);
+        expect(schemaRecommendationService.checkAutoEnhancementEligibility).not.toHaveBeenCalled();
+        expect(schemaRecommendationService.autoEnhanceSchema).not.toHaveBeenCalled();
+        expect(
+          logSpy.mock.calls.some((c: unknown[]) =>
+            String(c[0]).includes("Could not claim item write-fail-item")
+          )
+        ).toBe(true);
+      });
+
+      it("treats a failed claim that returns no result as not claimed", async () => {
+        vi.spyOn(logger, "error").mockImplementation(() => {});
+        eligible();
+        queueWith({ ...pendingItem }, [undefined]);
+
+        expect((await processAutoEnhancementQueue()).skipped).toBe(1);
+        expect(schemaRecommendationService.checkAutoEnhancementEligibility).not.toHaveBeenCalled();
+      });
+
+      it("logs an unknown outcome once when the retry-state write fails", async () => {
+        const logSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+        vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockRejectedValue(
+          new Error("Synthetic failure")
+        );
+        const updates = queueWith({ ...pendingItem }, [{ error: null }, WRITE_ERROR]);
+
+        const result = await processAutoEnhancementQueue();
+
+        expect(result.failed).toBe(1);
+        // The claim landed first, so the row is "processing", which the poll
+        // never selects: it cannot be retried without its retry increment.
+        expect(updates[0]).toEqual({ status: "processing" });
+        expect(updates[1]).toEqual(expect.objectContaining({ status: "failed", retry_count: 1 }));
+        expect(unknownOutcomeLogs(logSpy)).toHaveLength(1);
+        expect(String(unknownOutcomeLogs(logSpy)[0][0])).toContain("status failed");
+      });
+
+      it("reports an unknown outcome, not success, when the completed write fails", async () => {
+        const logSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+        eligible();
+        const updates = queueWith({ ...pendingItem }, [{ error: null }, WRITE_ERROR]);
+
+        const result = await processAutoEnhancementQueue();
+
+        expect(result).toEqual({ processed: 1, succeeded: 0, failed: 1, skipped: 0 });
+        // No retry-state write follows: the schema change already ran.
+        expect(updates).toHaveLength(2);
+        expect(unknownOutcomeLogs(logSpy)).toHaveLength(1);
+      });
+
+      it("logs an unknown outcome when the skipped write fails", async () => {
+        const logSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+        vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockResolvedValue({
+          eligible: false,
+          confidence: 0.1,
+          inferred_type: "string",
+          reasoning: "synthetic",
+        });
+        queueWith({ ...pendingItem }, [{ error: null }, WRITE_ERROR]);
+
+        expect((await processAutoEnhancementQueue()).skipped).toBe(1);
+        expect(unknownOutcomeLogs(logSpy)).toHaveLength(1);
+        expect(String(unknownOutcomeLogs(logSpy)[0][0])).toContain("status skipped");
+      });
+
+      it("logs an unknown outcome when a schema-lag repair's retry-state write fails", async () => {
+        const logSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+        const updates = queueWith(
+          { ...pendingItem, job_type: "schema_lag_repair", retry_count: 1, status: "pending" },
+          [{ error: null }, WRITE_ERROR]
+        );
+
+        const result = await processAutoEnhancementQueue();
+
+        expect(result.failed).toBe(1);
+        expect(updates[1]).toEqual(expect.objectContaining({ status: "failed", retry_count: 2 }));
+        expect(unknownOutcomeLogs(logSpy)).toHaveLength(1);
+        // Exactly one log line for the item's outcome: no "marked dead" line.
+        expect(logSpy.mock.calls.some((c: unknown[]) => String(c[0]).includes("marked dead"))).toBe(
+          false
+        );
+      });
+
+      it("logs an unknown outcome when a schema-lag repair's no-op completion write fails", async () => {
+        const logSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
+        const { auditEntityType } = await import("../../src/services/schema_lag_repair.js");
+        vi.mocked(auditEntityType).mockResolvedValueOnce({ misfiled_fields: [] } as any);
+        queueWith({ ...pendingItem, job_type: "schema_lag_repair", status: "pending" }, [
+          { error: null },
+          WRITE_ERROR,
+        ]);
+
+        expect((await processAutoEnhancementQueue()).skipped).toBe(1);
+        expect(unknownOutcomeLogs(logSpy)).toHaveLength(1);
+        expect(String(unknownOutcomeLogs(logSpy)[0][0])).toContain("status completed");
+      });
     });
 
     it("should handle fetch errors gracefully", async () => {
@@ -485,13 +625,13 @@ describe("AutoEnhancementProcessor", () => {
   describe("startAutoEnhancementProcessor", () => {
     it("should start processor and return cleanup function", () => {
       vi.useFakeTimers();
-      
+
       // Mock the processAutoEnhancementQueue function
       vi.spyOn(
         {
           processAutoEnhancementQueue,
         },
-        "processAutoEnhancementQueue",
+        "processAutoEnhancementQueue"
       ).mockResolvedValue({
         processed: 0,
         succeeded: 0,
@@ -529,10 +669,7 @@ describe("AutoEnhancementProcessor", () => {
       const result = await cleanupOldQueueItems(7);
 
       expect(result).toBe(2);
-      expect(mockDeleteQuery.in).toHaveBeenCalledWith("status", [
-        "completed",
-        "skipped",
-      ]);
+      expect(mockDeleteQuery.in).toHaveBeenCalledWith("status", ["completed", "skipped"]);
     });
 
     it("should return 0 on error", async () => {
@@ -572,12 +709,8 @@ describe("AutoEnhancementProcessor", () => {
       const cutoffDate = new Date();
       cutoffDate.setDate(cutoffDate.getDate() - 7);
       // Verify the date is approximately correct (within 1 second)
-      const calledDate = new Date(
-        mockDeleteQuery.lt.mock.calls[0][1] as string,
-      );
-      expect(
-        Math.abs(calledDate.getTime() - cutoffDate.getTime()),
-      ).toBeLessThan(1000);
+      const calledDate = new Date(mockDeleteQuery.lt.mock.calls[0][1] as string);
+      expect(Math.abs(calledDate.getTime() - cutoffDate.getTime())).toBeLessThan(1000);
     });
   });
 });

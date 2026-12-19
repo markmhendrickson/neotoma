@@ -106,3 +106,61 @@ describe("queueSchemaLagRepair requeue", () => {
     });
   });
 });
+
+describe("queueSchemaLagRepair queue writes that return { error }", () => {
+  const WRITE_ERROR = { data: null, error: { message: "synthetic write failure" } };
+
+  async function withQueue(existing: unknown, readError: unknown, writeResult: unknown) {
+    const { db } = await import("../../src/db.js");
+    const { logger } = await import("../../src/utils/logger.js");
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const writes: string[] = [];
+    const query: any = {
+      select: () => query,
+      eq: (field: string) => (field === "id" ? Promise.resolve(writeResult) : query),
+      is: () => query,
+      maybeSingle: async () => ({ data: existing, error: readError }),
+      update: () => {
+        writes.push("update");
+        return query;
+      },
+      insert: async () => {
+        writes.push("insert");
+        return writeResult;
+      },
+    };
+    const spy = vi.spyOn(db, "from").mockReturnValue(query);
+    return {
+      writes,
+      warnings: () => warn.mock.calls.map((c) => String(c[0])),
+      restore: () => {
+        spy.mockRestore();
+        warn.mockRestore();
+      },
+    };
+  }
+
+  it("writes nothing when the existing-job read fails", async () => {
+    const q = await withQueue(null, { message: "synthetic read failure" }, { error: null });
+    await queueSchemaLagRepair("read_fail_type", null);
+    expect(q.writes).toEqual([]);
+    expect(q.warnings().some((w) => w.includes("Could not read repair job"))).toBe(true);
+    q.restore();
+  });
+
+  it("logs a failed requeue update instead of ignoring it", async () => {
+    const q = await withQueue({ id: "job-x", status: "completed" }, null, WRITE_ERROR);
+    await queueSchemaLagRepair("update_fail_type", null);
+    expect(q.writes).toEqual(["update"]);
+    expect(q.warnings().some((w) => w.includes("Could not requeue repair job job-x"))).toBe(true);
+    q.restore();
+  });
+
+  it("logs a failed insert instead of ignoring it", async () => {
+    const q = await withQueue(null, null, WRITE_ERROR);
+    await queueSchemaLagRepair("insert_fail_type", null);
+    expect(q.writes).toEqual(["insert"]);
+    expect(q.warnings().some((w) => w.includes("Could not queue repair job"))).toBe(true);
+    q.restore();
+  });
+});

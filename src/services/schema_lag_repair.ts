@@ -452,7 +452,13 @@ export async function queueSchemaLagRepair(
       ? (q as any).eq("user_id", normalizedUserId)
       : (q as any).is("user_id", null);
 
-    const { data: existing } = await (q as any).maybeSingle();
+    const { data: existing, error: readError } = await (q as any).maybeSingle();
+    if (readError) {
+      // Without the existing row we cannot tell a parked job from a missing
+      // one, so writing now could re-arm a dead job. Queue nothing this time.
+      logger.warn(`[SCHEMA_LAG_REPAIR] Could not read repair job for ${entityType}; not queued`);
+      return;
+    }
 
     // Pending and processing jobs are already queued. A failed job is retried
     // by the processor once its backoff elapses, so re-arming it would skip the
@@ -461,7 +467,7 @@ export async function queueSchemaLagRepair(
 
     if (existing) {
       // A finished job (completed or skipped) starts over as a fresh job.
-      await db
+      const { error: updateError } = await db
         .from("auto_enhancement_queue")
         .update({
           status: "pending",
@@ -470,8 +476,11 @@ export async function queueSchemaLagRepair(
           updated_at: new Date().toISOString(),
         })
         .eq("id", existing.id);
+      if (updateError) {
+        logger.warn(`[SCHEMA_LAG_REPAIR] Could not requeue repair job ${existing.id}`);
+      }
     } else {
-      await db.from("auto_enhancement_queue").insert({
+      const { error: insertError } = await db.from("auto_enhancement_queue").insert({
         id: jobId,
         entity_type: entityType,
         fragment_key: "__schema_lag_repair__",
@@ -483,6 +492,9 @@ export async function queueSchemaLagRepair(
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
+      if (insertError) {
+        logger.warn(`[SCHEMA_LAG_REPAIR] Could not queue repair job ${jobId} for ${entityType}`);
+      }
     }
   } catch (err: any) {
     logger.warn(`[SCHEMA_LAG_REPAIR] Failed to queue repair for ${entityType}: ${err.message}`);
