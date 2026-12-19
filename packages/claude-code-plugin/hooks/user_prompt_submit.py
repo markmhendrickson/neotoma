@@ -125,24 +125,22 @@ def main() -> int:
         log("warn", f"retrieval pass failed: {exc}")
 
     # Persistence safety net — always store the user message
-    try:
-        client.store(
-            {
-                "entities": [
-                    {
-                        "entity_type": "conversation_message",
-                        "role": "user",
-                        "sender_kind": "user",
-                        "content": prompt,
-                        "turn_key": f"{session_id}:{turn_id}",
-                        **harness_provenance({"hook_event": "UserPromptSubmit"}),
-                    }
-                ],
-                "idempotency_key": make_idempotency_key(session_id, turn_id, "user"),
-            }
-        )
-    except Exception as exc:
-        log("warn", f"UserPromptSubmit store failed: {exc}")
+    _visibility.store_with_health(
+        client,
+        {
+            "entities": [
+                {
+                    "entity_type": "conversation_message",
+                    "role": "user",
+                    "sender_kind": "user",
+                    "content": prompt,
+                    "turn_key": f"{session_id}:{turn_id}",
+                    **harness_provenance({"hook_event": "UserPromptSubmit"}),
+                }
+            ],
+            "idempotency_key": make_idempotency_key(session_id, turn_id, "user"),
+        },
+    )
 
     record_conversation_turn(
         client,
@@ -159,7 +157,8 @@ def main() -> int:
 
     mcp_instructions = fetch_mcp_instructions(resolve_base_url()[0])
 
-    response: dict[str, object] = {}
+    # Carries the once-per-session notice when a capture write above failed.
+    response: dict[str, object] = dict(_visibility.hook_output())
     additional: list[str] = []
     if mcp_instructions:
         additional.append(

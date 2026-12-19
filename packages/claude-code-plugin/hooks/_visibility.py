@@ -352,8 +352,16 @@ def store_with_health(client: Any, payload: dict[str, Any]) -> bool:
 
     Never raises, never retries. Returns True when the write succeeded.
     """
+    return store_with_health_result(client, payload)[0]
+
+
+def store_with_health_result(client: Any, payload: dict[str, Any]) -> tuple[bool, Any]:
+    """``store_with_health`` that also returns the store response.
+
+    Returns ``(True, response)`` on success and ``(False, None)`` on failure.
+    """
     try:
-        client.store(payload)
+        result = client.store(payload)
     except Exception as exc:
         failure_class = classify_failure(exc)
         record_failure(failure_class)
@@ -367,9 +375,9 @@ def store_with_health(client: Any, payload: dict[str, Any]) -> bool:
         from _common import log
 
         log("debug", f"store failed: {failure_class}")
-        return False
+        return (False, None)
     record_success()
-    return True
+    return (True, result)
 
 
 # ---------------------------------------------------------------------------
@@ -436,6 +444,7 @@ __all__ = [
     "reset_pending",
     "set_session",
     "store_with_health",
+    "store_with_health_result",
     "warn_if_recently_failing",
     "warn_once",
 ]

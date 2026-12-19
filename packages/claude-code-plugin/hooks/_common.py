@@ -389,7 +389,9 @@ def record_conversation_turn(
 ) -> dict[str, Any] | None:
     """Append an observation to the per-turn ``conversation_turn`` entity.
 
-    Best-effort: transport errors are logged and swallowed.
+    Best-effort and fail-open, but not silent: the write goes through
+    ``_visibility.store_with_health``, so a failure is recorded and shown
+    once per session like every other capture write.
     """
     if client is None or not session_id or not turn_id:
         return None
@@ -438,9 +440,18 @@ def record_conversation_turn(
         entity["ended_at"] = ended_at
     if extra:
         entity.update(extra)
-    idempotency_key = make_idempotency_key(session_id, turn_id, "turn")
+    import _visibility
+
+    ok, result = _visibility.store_with_health_result(
+        client,
+        {
+            "entities": [entity],
+            "idempotency_key": make_idempotency_key(session_id, turn_id, "turn"),
+        },
+    )
+    if not ok:
+        return None
     try:
-        result = client.store(entities=[entity], idempotency_key=idempotency_key)
         try:
             from neotoma_client.helpers import _extract_entities
             entities_list = _extract_entities(result)
@@ -449,7 +460,8 @@ def record_conversation_turn(
             entities_list = (result or {}).get("entities") or (result or {}).get("structured", {}).get("entities") or []
         return {"entity_id": entities_list[0].get("entity_id")} if entities_list else None
     except Exception as exc:
-        log("debug", f"record_conversation_turn failed: {exc}")
+        # The write landed; only reading its entity id back failed.
+        log("debug", f"record_conversation_turn response unreadable: {type(exc).__name__}")
         return None
 
 

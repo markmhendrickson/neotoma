@@ -302,7 +302,8 @@ class LocalStateTests(PluginHookTestCase):
         for turn in ("t2", "t3"):
             self.runner.run("post_tool_use", tool_payload(turn=turn), failing)
         state = self.health()
-        self.assertEqual(state["consecutive_failures"], 2)
+        # Each run makes two writes (tool record and conversation_turn), both counted.
+        self.assertEqual(state["consecutive_failures"], 4)
         self.assertEqual(state["last_failure_class"], "HTTP 503")
         self.assertRegex(state["last_success_at"], TIMESTAMP_RE)  # kept
 
@@ -377,7 +378,8 @@ class CorruptStateTests(PluginHookTestCase):
     def test_a_bad_count_reads_as_zero(self):
         self.write_state('{"consecutive_failures": "abc"}')
         self.runner.run("post_tool_use", tool_payload(), RecordingClient(fail_with=FakeHttpError("x", status=500)))
-        self.assertEqual(self.health()["consecutive_failures"], 1)
+        # Two failed writes (tool record and conversation_turn) counted from zero.
+        self.assertEqual(self.health()["consecutive_failures"], 2)
 
     def test_text_read_back_is_one_short_printable_line(self):
         (Path(self.state_dir) / "write-health.json").write_text(
@@ -409,7 +411,8 @@ class LogLevelTests(PluginHookTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
         self.assertIsNone(system_message(stdout))
-        self.assertEqual(self.health()["consecutive_failures"], 1)
+        # Two failed writes: the tool record and the conversation_turn record.
+        self.assertEqual(self.health()["consecutive_failures"], 2)
 
     def test_error_level_also_hides_warnings(self):
         runner = HookRunner(self.state_dir, env={"NEOTOMA_LOG_LEVEL": "error"})
@@ -942,6 +945,92 @@ class HookTargetSelectionTests(PluginHookTestCase):
         self.assertEqual(code, 0)
         self.assertIn("Neotoma write failed (network error)", system_message(stdout) or "")
 
+
+
+def unreachable_client(test: unittest.TestCase):
+    """A real bundled client aimed at a closed loopback port, or skip."""
+    try:
+        sys.path.insert(0, str(HOOKS_DIR))
+        from neotoma_client import NeotomaClient  # noqa: WPS433
+    except Exception as exc:  # pragma: no cover - httpx missing
+        test.skipTest(f"bundled client not importable: {exc}")
+    finally:
+        sys.path.remove(str(HOOKS_DIR))
+    return NeotomaClient(base_url=f"http://127.0.0.1:{closed_port()}", token=FAKE_TOKEN, timeout=2)
+
+
+class CaptureWriteVisibilityTests(PluginHookTestCase):
+    """Every capture write is visible once per session when it fails (#3017)."""
+
+    def run_hook(self, hook: str, payload: dict, client) -> tuple[int, str, str]:
+        return self.runner.run(hook, payload, client)
+
+    def assert_one_visible_notice(self, hook: str, payloads: list[dict], make_client) -> None:
+        outputs = [self.run_hook(hook, p, make_client()) for p in payloads]
+        code, stdout, stderr = outputs[0]
+        self.assertEqual(code, 0)
+        message = system_message(stdout) or ""
+        self.assertIn("Neotoma write failed (network error)", message)
+        self.assertEqual(len(message.splitlines()), 1)
+        self.assertIn("Neotoma write failed", stderr)
+        for later_code, later_stdout, later_stderr in outputs[1:]:
+            self.assertEqual(later_code, 0)
+            self.assertIsNone(system_message(later_stdout))
+            self.assertNotIn("Neotoma write failed", later_stderr)
+        self.assertNotIn(FAKE_PAYLOAD_TEXT, "".join(o[1] + o[2] for o in outputs))
+
+    def test_pre_compact_unreachable_server_gives_one_notice_per_session(self):
+        payloads = [{"session_id": "pc", "turn_id": t} for t in ("t1", "t2")]
+        self.assert_one_visible_notice("pre_compact", payloads, lambda: unreachable_client(self))
+
+    def test_user_prompt_submit_unreachable_server_gives_one_notice_per_session(self):
+        payloads = [
+            {"session_id": "ups", "turn_id": t, "prompt": FAKE_PAYLOAD_TEXT} for t in ("t1", "t2")
+        ]
+        self.assert_one_visible_notice(
+            "user_prompt_submit", payloads, lambda: unreachable_client(self)
+        )
+
+    def test_user_prompt_submit_failed_write_counts_and_keeps_context(self):
+        client = RecordingClient(fail_with=ConnectionError("made up"))
+        code, stdout, _ = self.run_hook(
+            "user_prompt_submit", {"session_id": "u", "turn_id": "t", "prompt": "hi"}, client
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Neotoma write failed (network error)", system_message(stdout) or "")
+        self.assertGreaterEqual(self.health()["consecutive_failures"], 1)
+
+    def test_turn_record_failure_alone_is_visible(self):
+        # Only the conversation_turn write fails: it used to be dropped at debug level.
+        class TurnFails(RecordingClient):
+            def store(self, *args, **kwargs):
+                self.calls.append((args, kwargs))
+                entities = args[0].get("entities", []) if args and isinstance(args[0], dict) else []
+                if any(e.get("entity_type") == "conversation_turn" for e in entities):
+                    raise ConnectionError("made up")
+                return {"entities": []}
+
+        for hook, payload in (
+            ("stop", {"session_id": "s1", "turn_id": "t", "response": "made up"}),
+            ("post_tool_use", tool_payload(session="s2")),
+            ("session_start", {"session_id": "s3"}),
+            ("user_prompt_submit", {"session_id": "s4", "turn_id": "t", "prompt": "hi"}),
+        ):
+            with self.subTest(hook=hook):
+                client = TurnFails()
+                code, stdout, _ = self.run_hook(hook, payload, client)
+                self.assertEqual(code, 0)
+                self.assertIn("Neotoma write failed (network error)", system_message(stdout) or "")
+                # Sent in the bundled client's call shape: one positional payload.
+                turn_calls = [
+                    c for c in client.calls
+                    if c[0] and any(
+                        e.get("entity_type") == "conversation_turn"
+                        for e in c[0][0].get("entities", [])
+                    )
+                ]
+                self.assertEqual(len(turn_calls), 1)
+                self.assertEqual(turn_calls[0][1], {})
 
 if __name__ == "__main__":
     unittest.main()
