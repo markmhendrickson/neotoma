@@ -221,7 +221,7 @@ For environment and ports, see [Run development servers](getting_started.md#run-
 
 ### Global options
 
-- `--base-url <url>`: Override API base URL.
+- `--base-url <url>`: Override API base URL. It does not select API transport by itself: on a data command that would use the local transport (the offline-first default or `--offline`), a remote URL (any host other than `localhost`, `127.0.0.1`, `::1`, `0.0.0.0`) is refused, as is a value that is not a valid `http(s)` URL. Add `--api-only` to send the command to that instance. The same applies to `NEOTOMA_BASE_URL` and a stored `base_url` in `~/.config/neotoma/config.json`.
 - `--env <env>`: Environment selector (`dev` or `prod`). Required for server commands such as `api start`, `api stop`, `api logs`, and `watch`.
 - `--offline`: Force in-process local transport for data commands (no external API process required).
 - `--api-only`: Force API-only mode; fail when API is unreachable (use when you want to avoid loading the local DB).
@@ -357,6 +357,7 @@ When the CLI runs in an interactive context (TTY, not `--json`), it may check th
 - **Data commands (entities, relationships, sources, observations, timeline, store, schemas, stats, corrections, snapshots):** offline-first in-process local transport by default (no API server required).
 - **Explicit local path:** pass `--offline`.
 - **Strict remote path:** pass `--api-only`.
+- **Remote target refusal:** a remote `--base-url`, `NEOTOMA_BASE_URL`, or stored `base_url` on a data command without `--api-only` fails with `Configured target <origin> is a remote Neotoma instance, but this command would use the local transport`. The CLI no longer serves such a command from the local SQLite database. Pass `--api-only` (or `NEOTOMA_API_ONLY=1`) to reach the remote instance, or unset the remote URL to use local storage.
 - **Server lifecycle commands (`api start|stop|status|logs`):** server-management behavior is unchanged and not redirected to local fallback.
 - **Local OS inspection (`processes list|kill`):** uses `ps` only; does not use the Neotoma API or offline SQLite transport.
 - **Watch/storage/logs/backup:** already local backend commands and continue to run without a running API.
