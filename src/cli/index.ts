@@ -68,9 +68,8 @@ import {
 import { compareCliApiCompat } from "../semver_compat.js";
 import { shutdownLocalTransport } from "../shared/local_transport.js";
 import {
-  classifyBaseUrlTarget,
   remoteTargetOnLocalTransportError,
-  requireValidBaseUrl,
+  selectConfiguredBaseUrl,
 } from "../shared/base_url_target.js";
 import { registerMcpProxyCommand } from "./mcp_proxy.js";
 import {
@@ -912,31 +911,23 @@ const LOCAL_TRANSPORT_FALLBACK_BASE_URL = "http://localhost:3080";
 
 /**
  * Resolution under the local transport (`NEOTOMA_FORCE_LOCAL_TRANSPORT=true`).
- * Validates every configured target (flag > NEOTOMA_BASE_URL > stored
- * base_url) before choosing the localhost fallback:
- * - an invalid value is refused (fail closed; the value is redacted);
- * - a remote value is refused, because the local transport would otherwise
- *   silently write to local storage instead of the configured remote;
- * - a local value (or nothing) keeps the existing behaviour.
+ * Selects the target by the one documented order first (flag >
+ * NEOTOMA_BASE_URL > stored base_url, see `selectConfiguredBaseUrl`), then:
+ * - an invalid configured value anywhere is refused (fail closed; redacted);
+ * - a remote selected target is refused, because the local transport would
+ *   otherwise silently write to local storage instead of that remote;
+ * - a local selected target is used. A lower-precedence remote value (for
+ *   example a remote stored base_url) never refuses an explicit local flag.
  * Returns the URL to use, or `null` when full resolution should run.
  */
 export function resolveForcedLocalBaseUrl(option?: string, config?: Config): string | null {
-  const sources: Array<[string | undefined, string]> = [
-    [option, "--base-url"],
-    [process.env.NEOTOMA_BASE_URL, "NEOTOMA_BASE_URL"],
-    [config?.base_url, "the stored config base_url"],
-  ];
-  for (const [value, source] of sources) {
-    const target = requireValidBaseUrl(value, source);
-    if (target?.kind === "remote") throw remoteTargetOnLocalTransportError(source);
-  }
+  const selected = selectConfiguredBaseUrl(option, process.env.NEOTOMA_BASE_URL, config?.base_url);
+  if (selected?.kind === "remote") throw remoteTargetOnLocalTransportError(selected.source);
   // Fix #171: with no explicit flag or env target, skip TCP probing entirely.
   // In local-transport mode the HTTP API is never contacted, so probing is
   // not only unnecessary but fails inside sandboxed agent environments.
-  const explicit =
-    classifyBaseUrlTarget(option) ?? classifyBaseUrlTarget(process.env.NEOTOMA_BASE_URL);
-  if (explicit) return null;
-  return LOCAL_TRANSPORT_FALLBACK_BASE_URL;
+  if (selected && selected.source !== "the stored config base_url") return null;
+  return selected?.url ?? LOCAL_TRANSPORT_FALLBACK_BASE_URL;
 }
 
 async function resolveBaseUrl(option?: string, config?: Config): Promise<string> {

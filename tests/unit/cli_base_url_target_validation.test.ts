@@ -204,3 +204,93 @@ describe("resolveForcedLocalBaseUrl (src/cli/index.ts, local transport without -
     );
   });
 });
+
+/**
+ * One documented order for every resolver: --base-url > NEOTOMA_BASE_URL >
+ * stored base_url > session port > local fallback. The target is selected by
+ * that order first; only then is a remote selection refused under the local
+ * transport.
+ */
+describe("target precedence (both resolvers)", () => {
+  let resolveForcedLocalBaseUrl: (option?: string, config?: Config) => string | null;
+
+  beforeEach(async () => {
+    clearEnv();
+    ({ resolveForcedLocalBaseUrl } = await import("../../src/cli/index.ts"));
+  });
+  afterEach(clearEnv);
+
+  it("flag local + env remote: local transport is not refused, --api-only uses the flag", async () => {
+    process.env.NEOTOMA_BASE_URL = "https://remote.example";
+    expect(() => resolveForcedLocalBaseUrl("http://127.0.0.1:3180")).not.toThrow();
+    expect(resolveForcedLocalBaseUrl("http://127.0.0.1:3180")).toBeNull();
+    await expect(resolveBaseUrl("http://127.0.0.1:3180")).resolves.toBe("http://127.0.0.1:3180");
+  });
+
+  it("flag local + stored remote: local transport is not refused", () => {
+    expect(
+      resolveForcedLocalBaseUrl("http://127.0.0.1:3180", { base_url: "https://remote.example" })
+    ).toBeNull();
+  });
+
+  it("env local + stored remote: local transport is not refused", () => {
+    process.env.NEOTOMA_BASE_URL = "http://localhost:3080";
+    expect(resolveForcedLocalBaseUrl(undefined, { base_url: "https://remote.example" })).toBeNull();
+  });
+
+  it("flag remote + env local: local transport refuses via --base-url, --api-only uses the flag", async () => {
+    process.env.NEOTOMA_BASE_URL = "http://localhost:3080";
+    expect(() => resolveForcedLocalBaseUrl("https://remote.example")).toThrow(
+      /remote API target is configured via --base-url/
+    );
+    await expect(resolveBaseUrl("https://remote.example")).resolves.toBe("https://remote.example");
+  });
+
+  it("an invalid lower-precedence value is still refused (fail closed)", async () => {
+    process.env.NEOTOMA_BASE_URL = "ftp://remote.example";
+    expect(() => resolveForcedLocalBaseUrl("http://127.0.0.1:3180")).toThrow(
+      /NEOTOMA_BASE_URL is not a valid http\(s\) URL/
+    );
+    await expect(resolveBaseUrl("http://127.0.0.1:3180")).rejects.toThrow(
+      /NEOTOMA_BASE_URL is not a valid http\(s\) URL/
+    );
+  });
+
+  it.each([
+    ["NEOTOMA_SESSION_API_PORT", "4321"],
+    ["NEOTOMA_SESSION_DEV_PORT", "4321"],
+    ["NEOTOMA_SESSION_PROD_PORT", "4321"],
+  ])(
+    "stored remote + %s: --api-only targets the stored remote, not the session port",
+    async (key, port) => {
+      process.env[key] = port;
+      // Control: with no stored target the session port is used.
+      await expect(resolveBaseUrl(undefined, {})).resolves.toMatch(/:4321$/);
+      await expect(resolveBaseUrl(undefined, { base_url: "https://remote.example" })).resolves.toBe(
+        "https://remote.example"
+      );
+    }
+  );
+
+  it("stored remote + session port: local transport still refuses the stored remote", () => {
+    process.env.NEOTOMA_SESSION_API_PORT = "4321";
+    expect(() =>
+      resolveForcedLocalBaseUrl(undefined, { base_url: "https://remote.example" })
+    ).toThrow(/via the stored config base_url/);
+  });
+
+  it("stored local + session port: the stored target wins over the session port", async () => {
+    process.env.NEOTOMA_SESSION_API_PORT = "4321";
+    await expect(resolveBaseUrl(undefined, { base_url: "http://127.0.0.1:3180" })).resolves.toBe(
+      "http://127.0.0.1:3180"
+    );
+  });
+
+  it("env beats stored config and session port with --api-only", async () => {
+    process.env.NEOTOMA_SESSION_API_PORT = "4321";
+    process.env.NEOTOMA_BASE_URL = "https://env.example";
+    await expect(resolveBaseUrl(undefined, { base_url: "https://stored.example" })).resolves.toBe(
+      "https://env.example"
+    );
+  });
+});

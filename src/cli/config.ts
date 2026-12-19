@@ -4,7 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
-import { requireValidBaseUrl } from "../shared/base_url_target.js";
+import { selectConfiguredBaseUrl } from "../shared/base_url_target.js";
 import { readLocalHttpPortFromFile } from "../utils/local_http_port_file.js";
 
 export type Config = {
@@ -152,8 +152,12 @@ export function isTokenExpired(config: Config): boolean {
   return Date.now() >= new Date(config.expires_at).getTime();
 }
 
+/** Synchronous target selection (no probing): same order and validation as `resolveBaseUrl`. */
 export function baseUrlFromOption(option?: string, config?: Config): string {
-  return option || config?.base_url || DEFAULT_BASE_URL;
+  return (
+    selectConfiguredBaseUrl(option, process.env.NEOTOMA_BASE_URL, config?.base_url)?.url ??
+    DEFAULT_BASE_URL
+  );
 }
 
 /** Used only for TCP probes; avoids depending on `localhost` resolution. */
@@ -433,30 +437,33 @@ function defaultPortForEnv(env: "dev" | "prod"): number {
 }
 
 /**
- * Resolves API base URL: --base-url wins; otherwise prefers session server when set.
- * When a session port (NEOTOMA_SESSION_DEV_PORT or NEOTOMA_SESSION_PROD_PORT) is set,
- * uses it exclusively so commands in a session always target the session server.
+ * Resolves API base URL in one documented order: --base-url flag > NEOTOMA_BASE_URL >
+ * stored config base_url > session port > local port file > auto-detect.
+ * When a session port (NEOTOMA_SESSION_DEV_PORT or NEOTOMA_SESSION_PROD_PORT) is set
+ * and no flag, env or stored target is configured, it is used so commands in a
+ * session target the session server.
  * When **`NEOTOMA_MCP_USE_LOCAL_PORT_FILE`** is `1`/`true`/`yes`, reads
  * `<projectRoot>/.dev-serve/local_http_port_<dev|prod>` (or legacy `local_http_port`),
  * matching **`NEOTOMA_MCP_LOCAL_HTTP_PORT_PROFILE`** / **`NEOTOMA_ENV`** (same rules as
  * the MCP signed shim), TCP-probes, and returns `http://localhost:<port>` when
- * listening — after session env and before `config.base_url` / auto-detect.
+ * listening — after session env and before auto-detect.
  * When no session port is set, a session/config preferred env probes the matching
  * default port first. If it is not listening, resolution falls back to multi-instance
  * discovery so commands do not pin themselves to a dead API.
  */
 export async function resolveBaseUrl(option?: string, _config?: Config): Promise<string> {
-  // Precedence: explicit --base-url flag > NEOTOMA_BASE_URL env var > session
-  // ports (for in-session commands) > config.json > auto-detect.
-  // Every configured target is validated before any fallback is considered:
-  // an unparseable or non-http(s) value is refused, never skipped.
-  const fromOption = requireValidBaseUrl(option, "--base-url");
-  if (fromOption) return fromOption.url;
-
-  const fromEnv = requireValidBaseUrl(process.env.NEOTOMA_BASE_URL, "NEOTOMA_BASE_URL");
-  if (fromEnv) return fromEnv.url;
-
-  const fromConfig = requireValidBaseUrl(_config?.base_url, "the stored config base_url");
+  // Precedence (one order for every CLI resolver, see selectConfiguredBaseUrl):
+  // --base-url flag > NEOTOMA_BASE_URL > stored config base_url > session
+  // ports (for in-session commands) > local port file > auto-detect. Every
+  // configured target is validated before any fallback is considered: an
+  // unparseable or non-http(s) value is refused, never skipped. A stored
+  // target (local or remote) is never overridden by an active session port.
+  const configured = selectConfiguredBaseUrl(
+    option,
+    process.env.NEOTOMA_BASE_URL,
+    _config?.base_url
+  );
+  if (configured) return configured.url;
 
   const sessionActive = process.env[SESSION_ACTIVE_PORT_ENV];
   if (sessionActive && /^\d+$/.test(sessionActive)) {
@@ -482,14 +489,8 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
     return `http://${RESOLVED_API_LOOPBACK_HOST}:${port}`;
   }
 
-  // A stored remote target wins over the local port file: a local API that
-  // happens to be listening must not silently replace the configured remote.
-  if (fromConfig?.kind === "remote") return fromConfig.url;
-
   const fromLocalPortFile = await tryResolveBaseUrlFromLocalHttpPortFile(_config);
   if (fromLocalPortFile) return fromLocalPortFile;
-
-  if (fromConfig) return fromConfig.url;
 
   const sessionEnv = normalizePreferredEnv(process.env.NEOTOMA_SESSION_ENV);
   const configPreferredEnv = normalizePreferredEnv(_config?.preferred_env);

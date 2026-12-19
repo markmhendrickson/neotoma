@@ -73,3 +73,40 @@ export function requireValidBaseUrl(
   if (target.kind === "invalid") throw invalidBaseUrlError(source);
   return target;
 }
+
+/** Where a selected target came from, in precedence order. */
+export type BaseUrlTargetSource = "--base-url" | "NEOTOMA_BASE_URL" | "the stored config base_url";
+
+export interface SelectedBaseUrlTarget {
+  kind: "local" | "remote";
+  url: string;
+  source: BaseUrlTargetSource;
+}
+
+/**
+ * The one documented target order for every CLI resolver:
+ * `--base-url` flag > `NEOTOMA_BASE_URL` > stored config `base_url`
+ * (> session port > local fallback, which callers apply when this returns null).
+ *
+ * Every configured value is validated first, so an invalid value is refused
+ * even when a higher-precedence value would otherwise win (fail closed). The
+ * target is then selected by precedence. Callers decide what to do with the
+ * selected target, e.g. refuse a remote one under the local transport; a
+ * lower-precedence remote value never refuses a higher-precedence local one.
+ */
+export function selectConfiguredBaseUrl(
+  option: string | null | undefined,
+  envValue: string | null | undefined,
+  storedValue: string | null | undefined
+): SelectedBaseUrlTarget | null {
+  const sources: Array<[string | null | undefined, BaseUrlTargetSource]> = [
+    [option, "--base-url"],
+    [envValue, "NEOTOMA_BASE_URL"],
+    [storedValue, "the stored config base_url"],
+  ];
+  const validated = sources.map(([value, source]) => {
+    const target = requireValidBaseUrl(value, source);
+    return target ? { ...target, source } : null;
+  });
+  return validated.find((t) => t !== null) ?? null;
+}
