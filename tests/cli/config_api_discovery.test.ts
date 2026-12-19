@@ -15,28 +15,30 @@ import {
 type HttpBehavior = Record<number, boolean>;
 
 function mockHttpHealth(behavior: HttpBehavior): ReturnType<typeof vi.spyOn> {
-  return vi.spyOn(http, "get").mockImplementation((input: string | URL, options: any, callback: any) => {
-    const raw = typeof input === "string" ? input : input.toString();
-    const parsed = new URL(raw);
-    const port = Number(parsed.port);
-    const ok = behavior[port] === true;
+  return vi
+    .spyOn(http, "get")
+    .mockImplementation((input: string | URL, options: any, callback: any) => {
+      const raw = typeof input === "string" ? input : input.toString();
+      const parsed = new URL(raw);
+      const port = Number(parsed.port);
+      const ok = behavior[port] === true;
 
-    const req = new EventEmitter() as EventEmitter & { destroy: () => void };
-    req.destroy = () => {};
-    process.nextTick(() => {
-      const res = new EventEmitter() as EventEmitter & { statusCode: number; resume: () => void };
-      res.statusCode = ok ? 200 : 500;
-      res.resume = () => {};
-      callback(res);
-      if (ok) {
-        res.emit("data", JSON.stringify({ ok: true }));
-      } else {
-        res.emit("data", JSON.stringify({ ok: false }));
-      }
-      res.emit("end");
+      const req = new EventEmitter() as EventEmitter & { destroy: () => void };
+      req.destroy = () => {};
+      process.nextTick(() => {
+        const res = new EventEmitter() as EventEmitter & { statusCode: number; resume: () => void };
+        res.statusCode = ok ? 200 : 500;
+        res.resume = () => {};
+        callback(res);
+        if (ok) {
+          res.emit("data", JSON.stringify({ ok: true }));
+        } else {
+          res.emit("data", JSON.stringify({ ok: false }));
+        }
+        res.emit("end");
+      });
+      return req as any;
     });
-    return req as any;
-  });
 }
 
 describe("CLI API discovery", () => {
@@ -84,7 +86,9 @@ describe("CLI API discovery", () => {
     };
 
     const instances = await discoverApiInstances({ config });
-    expect(instances.map((instance) => instance.port)).toEqual([3080, 3180, 9001, 9002, 9003, 9004, 9005]);
+    expect(instances.map((instance) => instance.port)).toEqual([
+      3080, 3180, 9001, 9002, 9003, 9004, 9005,
+    ]);
     expect(instances.find((instance) => instance.port === 3080)?.envHint).toBe("dev");
     expect(instances.find((instance) => instance.port === 3180)?.envHint).toBe("prod");
     expect(instances.find((instance) => instance.port === 9002)?.source).toBe("session");
@@ -203,6 +207,38 @@ describe("CLI API discovery", () => {
       expect(resolved).toBe(`http://localhost:${dynamicPort}`);
       await new Promise<void>((resolve) => server.close(() => resolve()));
     } finally {
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("resolveBaseUrl honours a stored remote base_url before the local port file", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "neotoma-cli-portfile-remote-"));
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200);
+      res.end();
+    });
+    try {
+      process.env.NEOTOMA_MCP_USE_LOCAL_PORT_FILE = "true";
+      process.env.NEOTOMA_PROJECT_ROOT = tmp;
+      await new Promise<void>((resolve, reject) => {
+        server.listen(0, "127.0.0.1", () => resolve());
+        server.once("error", reject);
+      });
+      const addr = server.address();
+      const dynamicPort =
+        typeof addr === "object" && addr && "port" in addr ? (addr as { port: number }).port : 0;
+      expect(dynamicPort).toBeGreaterThan(0);
+      const portFile = path.join(tmp, ".dev-serve", "local_http_port");
+      await fs.mkdir(path.dirname(portFile), { recursive: true });
+      await fs.writeFile(portFile, `${dynamicPort}\n`, "utf-8");
+      mockHttpHealth({ 3080: true, 3180: true });
+      const resolved = await resolveBaseUrl(undefined, {
+        project_root: tmp,
+        base_url: "https://hosted.example.com/",
+      });
+      expect(resolved).toBe("https://hosted.example.com");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
       await fs.rm(tmp, { recursive: true, force: true });
     }
   });

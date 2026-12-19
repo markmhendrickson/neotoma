@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { readLocalHttpPortFromFile } from "../utils/local_http_port_file.js";
+import { isLocalhostUrl } from "../shared/local_transport.js";
 
 export type Config = {
   base_url?: string;
@@ -478,13 +479,17 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
     return `http://${RESOLVED_API_LOOPBACK_HOST}:${port}`;
   }
 
+  // A stored remote target is an explicit choice: honour it before any local
+  // default (port file, preferred-env probe, discovery) can replace it (#2462).
+  const configBaseUrl = _config?.base_url?.trim();
+  const storedTarget =
+    configBaseUrl && configBaseUrl.startsWith("http") ? configBaseUrl.replace(/\/$/, "") : null;
+  if (storedTarget && !isLocalhostUrl(storedTarget)) return storedTarget;
+
   const fromLocalPortFile = await tryResolveBaseUrlFromLocalHttpPortFile(_config);
   if (fromLocalPortFile) return fromLocalPortFile;
 
-  const configBaseUrl = _config?.base_url?.trim();
-  if (configBaseUrl && configBaseUrl.startsWith("http")) {
-    return configBaseUrl.replace(/\/$/, "");
-  }
+  if (storedTarget) return storedTarget;
 
   const sessionEnv = normalizePreferredEnv(process.env.NEOTOMA_SESSION_ENV);
   const configPreferredEnv = normalizePreferredEnv(_config?.preferred_env);

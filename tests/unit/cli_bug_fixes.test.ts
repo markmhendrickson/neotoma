@@ -87,7 +87,10 @@ describe("#168 getProjectRoot: does not walk up to parent .cursor directory", ()
     const parentWithPkg = path.join(tmpRoot, "monorepo-root");
     const childProject = path.join(parentWithPkg, "apps", "my-app");
     await fs.mkdir(parentWithPkg, { recursive: true });
-    await fs.writeFile(path.join(parentWithPkg, "package.json"), JSON.stringify({ name: "monorepo" }));
+    await fs.writeFile(
+      path.join(parentWithPkg, "package.json"),
+      JSON.stringify({ name: "monorepo" })
+    );
     await fs.mkdir(childProject, { recursive: true });
     const getProjectRoot = await importGetProjectRoot();
     const result = await getProjectRoot(childProject);
@@ -137,10 +140,7 @@ describe("#170 runDoctor: data_dir_source classification", () => {
     const projectDir = path.join(tmpRoot, "my-project");
     await fs.mkdir(projectDir, { recursive: true });
     const projectDataDir = path.join(tmpRoot, "project-data");
-    await fs.writeFile(
-      path.join(projectDir, ".env"),
-      `NEOTOMA_DATA_DIR=${projectDataDir}\n`
-    );
+    await fs.writeFile(path.join(projectDir, ".env"), `NEOTOMA_DATA_DIR=${projectDataDir}\n`);
 
     // Clear process env so it doesn't take precedence
     vi.stubEnv("NEOTOMA_DATA_DIR", "");
@@ -203,6 +203,35 @@ describe("#171 resolveBaseUrl: skips TCP probing with local transport", () => {
     // when NEOTOMA_FORCE_LOCAL_TRANSPORT=true and no explicit base URL is given.
     // The full integration of this is covered by the CLI command tests.
     expect(cliModule).toBeDefined();
+  });
+});
+
+describe("#2462 resolveForcedLocalBaseUrl: a stored remote target is not replaced by local storage", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("refuses a stored remote base_url instead of returning the localhost fallback", async () => {
+    vi.stubEnv("NEOTOMA_BASE_URL", "");
+    const { resolveForcedLocalBaseUrl } = await import("../../src/cli/index.ts");
+    expect(() =>
+      resolveForcedLocalBaseUrl(undefined, { base_url: "https://hosted.example.com" })
+    ).toThrow(/https:\/\/hosted\.example\.com is a remote Neotoma instance/);
+  });
+
+  it("returns the localhost fallback for a stored local base_url or none", async () => {
+    vi.stubEnv("NEOTOMA_BASE_URL", "");
+    const { resolveForcedLocalBaseUrl } = await import("../../src/cli/index.ts");
+    expect(resolveForcedLocalBaseUrl(undefined, { base_url: "http://localhost:3180" })).toBe(
+      "http://localhost:3080"
+    );
+    expect(resolveForcedLocalBaseUrl(undefined, {})).toBe("http://localhost:3080");
+  });
+
+  it("defers to normal resolution for an explicit local --base-url", async () => {
+    vi.stubEnv("NEOTOMA_BASE_URL", "");
+    const { resolveForcedLocalBaseUrl } = await import("../../src/cli/index.ts");
+    expect(resolveForcedLocalBaseUrl("http://127.0.0.1:3180", {})).toBeNull();
   });
 });
 
