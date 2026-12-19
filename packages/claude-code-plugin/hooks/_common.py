@@ -176,6 +176,8 @@ def _session_port() -> int | None:
     dev = _port_value(os.environ.get("NEOTOMA_SESSION_DEV_PORT"))
     prod = _port_value(os.environ.get("NEOTOMA_SESSION_PROD_PORT"))
     if dev is not None and prod is not None:
+        # Exact "dev", not normalized: the CLI compares the raw value here
+        # (unlike its later preferred-env step), and the hooks match it.
         return dev if os.environ.get("NEOTOMA_SESSION_ENV") == "dev" else prod
     return dev if dev is not None else prod
 
