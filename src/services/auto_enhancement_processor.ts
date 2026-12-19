@@ -17,7 +17,38 @@ export interface QueueItem {
   user_id: string | null;
   frequency_count: number | null;
   retry_count: number;
+  status: string;
+  last_retry_at?: string | null;
   job_type?: string | null;
+}
+
+const MAX_RETRIES = 3;
+const BATCH_SIZE = 10;
+const RETRY_BACKOFF_MS = 30_000;
+
+/**
+ * Write a status change for one queue row and report whether it landed.
+ *
+ * The adapter reports a failed write as `{ error }` rather than throwing, so a
+ * caller that ignores the result cannot tell a recorded outcome from a lost
+ * one. A missing result counts as failed: the outcome is unknown either way.
+ * A thrown error is folded into the same `false` so every caller has one
+ * branch to handle.
+ */
+async function writeQueueRow(itemId: string, fields: Record<string, unknown>): Promise<boolean> {
+  try {
+    const result = await db.from("auto_enhancement_queue").update(fields).eq("id", itemId);
+    return !!result && !result.error;
+  } catch {
+    return false;
+  }
+}
+
+/** Log, once per item, that a status write failed after work was done. */
+function logUnknownOutcome(itemId: string, status: unknown): void {
+  logger.error(
+    `[AUTO_ENHANCE_QUEUE] Outcome unknown for item ${itemId}: could not record status ${String(status)}`
+  );
 }
 
 /**
@@ -29,7 +60,6 @@ export async function processAutoEnhancementQueue(): Promise<{
   failed: number;
   skipped: number;
 }> {
-  const BATCH_SIZE = 10;
   let processed = 0;
   let succeeded = 0;
   let failed = 0;
@@ -41,6 +71,9 @@ export async function processAutoEnhancementQueue(): Promise<{
       .from("auto_enhancement_queue")
       .select("*")
       .in("status", ["pending", "failed"])
+      // A row whose retry_count is NULL (column added without a default) has
+      // not been tried yet; `NULL < n` is never true, so select it explicitly.
+      .or(`retry_count.is.null,retry_count.lt.${MAX_RETRIES}`)
       .order("priority", { ascending: true })
       .order("created_at", { ascending: true })
       .limit(BATCH_SIZE);
@@ -53,12 +86,26 @@ export async function processAutoEnhancementQueue(): Promise<{
 
     // 2. Process each item
     for (const item of pendingItems as QueueItem[]) {
+      if (
+        item.status === "failed" &&
+        item.last_retry_at &&
+        Date.parse(item.last_retry_at) + RETRY_BACKOFF_MS * 2 ** Math.max(0, item.retry_count - 1) >
+          Date.now()
+      ) {
+        continue;
+      }
+
+      // Claim the item before doing any work. If the claim did not land, the
+      // row is still pending or failed and the next poll would pick it up
+      // again, so doing the work now could run it twice. Skip it instead.
+      if (!(await writeQueueRow(item.id, { status: "processing" }))) {
+        logger.error(`[AUTO_ENHANCE_QUEUE] Could not claim item ${item.id}; skipping it this run`);
+        skipped++;
+        continue;
+      }
       processed++;
 
       try {
-        // Mark as processing
-        await db.from("auto_enhancement_queue").update({ status: "processing" }).eq("id", item.id);
-
         // Schema-lag repair jobs take a separate path from auto-enhancement.
         if (item.job_type === "schema_lag_repair") {
           const { auditEntityType, repairEntityType } = await import("./schema_lag_repair.js");
@@ -66,14 +113,12 @@ export async function processAutoEnhancementQueue(): Promise<{
           const runId = `schema_lag_bg_${new Date().toISOString()}`;
 
           if (!audit || audit.misfiled_fields.length === 0) {
-            await db
-              .from("auto_enhancement_queue")
-              .update({
-                status: "completed",
-                processed_at: new Date().toISOString(),
-                error_message: "no misfiled fragments found",
-              })
-              .eq("id", item.id);
+            const recorded = await writeQueueRow(item.id, {
+              status: "completed",
+              processed_at: new Date().toISOString(),
+              error_message: "no misfiled fragments found",
+            });
+            if (!recorded) logUnknownOutcome(item.id, "completed");
             skipped++;
             continue;
           }
@@ -85,19 +130,40 @@ export async function processAutoEnhancementQueue(): Promise<{
             audit.misfiled_fields
           );
 
-          await db
-            .from("auto_enhancement_queue")
-            .update({
-              status: errors.length > 0 && inserted === 0 ? "failed" : "completed",
-              processed_at: new Date().toISOString(),
-              error_message: errors.length > 0 ? errors.join("; ") : null,
-            })
-            .eq("id", item.id);
+          const repairFailed = errors.length > 0 && inserted === 0;
+          const retryCount = (item.retry_count || 0) + (repairFailed ? 1 : 0);
+
+          const repairStatus = repairFailed
+            ? retryCount < MAX_RETRIES
+              ? "failed"
+              : "dead"
+            : "completed";
+          const repairRecorded = await writeQueueRow(item.id, {
+            status: repairStatus,
+            retry_count: retryCount,
+            last_retry_at: repairFailed ? new Date().toISOString() : null,
+            processed_at: new Date().toISOString(),
+            error_message: errors.length > 0 ? errors.join("; ") : null,
+          });
 
           logger.error(
             `[AUTO_ENHANCE_QUEUE] schema_lag_repair ${item.entity_type}: inserted=${inserted}, recomputed=${recomputed}, errors=${errors.length}`
           );
-          succeeded++;
+          if (!repairRecorded) {
+            // The row keeps the "processing" status from the claim, which the
+            // poll never selects, so it cannot be retried without the increment.
+            logUnknownOutcome(item.id, repairStatus);
+            failed++;
+          } else if (repairFailed) {
+            failed++;
+            if (retryCount >= MAX_RETRIES) {
+              logger.error(
+                `[AUTO_ENHANCE_QUEUE] Item ${item.id} marked dead after ${retryCount} attempts`
+              );
+            }
+          } else {
+            succeeded++;
+          }
           continue;
         }
 
@@ -112,14 +178,12 @@ export async function processAutoEnhancementQueue(): Promise<{
 
         if (!eligibility.eligible) {
           // Mark as skipped
-          await db
-            .from("auto_enhancement_queue")
-            .update({
-              status: "skipped",
-              processed_at: new Date().toISOString(),
-              error_message: eligibility.reasoning,
-            })
-            .eq("id", item.id);
+          const recorded = await writeQueueRow(item.id, {
+            status: "skipped",
+            processed_at: new Date().toISOString(),
+            error_message: eligibility.reasoning,
+          });
+          if (!recorded) logUnknownOutcome(item.id, "skipped");
 
           skipped++;
           continue;
@@ -168,15 +232,19 @@ export async function processAutoEnhancementQueue(): Promise<{
           });
         }
 
-        // Mark as completed
-        await db
-          .from("auto_enhancement_queue")
-          .update({
-            status: "completed",
-            processed_at: new Date().toISOString(),
-            confidence_score: eligibility.confidence,
-          })
-          .eq("id", item.id);
+        // Mark as completed. The schema change has already been applied, so
+        // a failed write here is an unknown outcome, not a retryable failure:
+        // the row stays "processing" and the poll does not select it again.
+        const completedRecorded = await writeQueueRow(item.id, {
+          status: "completed",
+          processed_at: new Date().toISOString(),
+          confidence_score: eligibility.confidence,
+        });
+        if (!completedRecorded) {
+          logUnknownOutcome(item.id, "completed");
+          failed++;
+          continue;
+        }
 
         succeeded++;
         logger.error(
@@ -184,21 +252,30 @@ export async function processAutoEnhancementQueue(): Promise<{
         );
       } catch (error: any) {
         failed++;
-        logger.error(`[AUTO_ENHANCE_QUEUE] Failed to process item ${item.id}:`, error.message);
+        const failureReason = error instanceof Error ? error.message : String(error);
+        logger.error(
+          `[AUTO_ENHANCE_QUEUE] Failed to process item ${item.id}: ${error instanceof Error ? error.name : "Error"}`
+        );
 
         // Update retry count and mark as failed
         const retryCount = (item.retry_count || 0) + 1;
-        const maxRetries = 3;
-
-        await db
-          .from("auto_enhancement_queue")
-          .update({
-            status: retryCount < maxRetries ? "failed" : "failed",
-            retry_count: retryCount,
-            last_retry_at: new Date().toISOString(),
-            error_message: error.message,
-          })
-          .eq("id", item.id);
+        const retryStatus = retryCount < MAX_RETRIES ? "failed" : "dead";
+        const recorded = await writeQueueRow(item.id, {
+          status: retryStatus,
+          retry_count: retryCount,
+          last_retry_at: new Date().toISOString(),
+          error_message: failureReason,
+        });
+        if (!recorded) {
+          // The claim already moved the row to "processing", which the poll
+          // never selects, so a lost retry-state write cannot make the item
+          // selectable again without its retry increment.
+          logUnknownOutcome(item.id, retryStatus);
+        } else if (retryCount >= MAX_RETRIES) {
+          logger.error(
+            `[AUTO_ENHANCE_QUEUE] Item ${item.id} marked dead after ${retryCount} attempts`
+          );
+        }
       }
     }
 
@@ -224,6 +301,7 @@ export async function processAutoEnhancementQueue(): Promise<{
  * opened.
  */
 let sharedTimer: ReturnType<typeof setInterval> | null = null;
+let tickRunning = false;
 
 /**
  * Ensure the auto-enhancement processor is running (process-wide singleton).
@@ -244,10 +322,14 @@ export function startAutoEnhancementProcessor(intervalMs: number = 30000): () =>
   logger.info(`[AUTO_ENHANCE_QUEUE] Starting processor (interval: ${intervalMs}ms)`);
 
   sharedTimer = setInterval(async () => {
+    if (tickRunning) return;
+    tickRunning = true;
     try {
       await processAutoEnhancementQueue();
     } catch (error: any) {
       logger.error(`[AUTO_ENHANCE_QUEUE] Processor error:`, error.message);
+    } finally {
+      tickRunning = false;
     }
   }, intervalMs);
 
