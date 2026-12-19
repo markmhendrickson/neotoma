@@ -117,7 +117,11 @@ describe("queueSchemaLagRepair queue writes that return { error }", () => {
     const writes: string[] = [];
     const query: any = {
       select: () => query,
-      eq: (field: string) => (field === "id" ? Promise.resolve(writeResult) : query),
+      eq: () => query,
+      // The update chain is awaited after its last filter, so resolve the
+      // write result there rather than at a particular filter.
+      then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+        Promise.resolve(writeResult).then(resolve, reject),
       is: () => query,
       maybeSingle: async () => ({ data: existing, error: readError }),
       update: () => {

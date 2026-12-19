@@ -25,26 +25,49 @@ export interface QueueItem {
 const MAX_RETRIES = 3;
 const BATCH_SIZE = 10;
 const RETRY_BACKOFF_MS = 30_000;
+/** Status a claimed row holds while this run works on it. */
+const PROCESSING = ["processing"] as const;
 
 /**
- * Write a status change for one queue row and report whether it landed.
+ * Outcome of a conditional queue status write.
  *
- * The adapter reports a failed write as `{ error }` rather than throwing, so a
- * caller that ignores the result cannot tell a recorded outcome from a lost
- * one. A missing result counts as failed: the outcome is unknown either way.
- * A thrown error is folded into the same `false` so every caller has one
- * branch to handle.
+ * - `applied`: exactly one row was in the expected status and was changed.
+ * - `not_applied`: no row matched, so another worker moved the row first.
+ * - `error`: the write failed or its affected-row count is unknown.
  */
-async function writeQueueRow(itemId: string, fields: Record<string, unknown>): Promise<boolean> {
+type QueueWriteOutcome = "applied" | "not_applied" | "error";
+
+/**
+ * Change one queue row, but only while it is still in one of `expectedStatuses`.
+ *
+ * Every status write on the queue goes through here so that no write can
+ * overwrite a transition made by a concurrent worker. The adapter reports a
+ * failed write as `{ error }` rather than throwing, and a thrown error is
+ * folded into the same `error` outcome so every caller has one branch for it.
+ * A result without a numeric affected-row count is also `error`: the write
+ * cannot be shown to have landed exactly once.
+ */
+async function writeQueueRow(
+  itemId: string,
+  expectedStatuses: readonly string[],
+  fields: Record<string, unknown>
+): Promise<QueueWriteOutcome> {
   try {
-    const result = await db.from("auto_enhancement_queue").update(fields).eq("id", itemId);
-    return !!result && !result.error;
+    const result = await db
+      .from("auto_enhancement_queue")
+      .update(fields)
+      .eq("id", itemId)
+      .in("status", [...expectedStatuses]);
+    if (!result || result.error || typeof result.count !== "number") return "error";
+    if (result.count === 1) return "applied";
+    if (result.count === 0) return "not_applied";
+    return "error";
   } catch {
-    return false;
+    return "error";
   }
 }
 
-/** Log, once per item, that a status write failed after work was done. */
+/** Log, once per item, that a status write did not land after work was done. */
 function logUnknownOutcome(itemId: string, status: unknown): void {
   logger.error(
     `[AUTO_ENHANCE_QUEUE] Outcome unknown for item ${itemId}: could not record status ${String(status)}`
@@ -95,11 +118,18 @@ export async function processAutoEnhancementQueue(): Promise<{
         continue;
       }
 
-      // Claim the item before doing any work. If the claim did not land, the
-      // row is still pending or failed and the next poll would pick it up
-      // again, so doing the work now could run it twice. Skip it instead.
-      if (!(await writeQueueRow(item.id, { status: "processing" }))) {
-        logger.error(`[AUTO_ENHANCE_QUEUE] Could not claim item ${item.id}; skipping it this run`);
+      // Claim the item before doing any work, and only while it is still in
+      // the status this run read. Exactly one changed row means this run owns
+      // the item; zero means another worker claimed it first, so skip it. A
+      // failed claim write leaves the row selectable, so doing the work now
+      // could run it twice: skip it as well.
+      const claim = await writeQueueRow(item.id, [item.status], { status: "processing" });
+      if (claim !== "applied") {
+        logger.error(
+          claim === "not_applied"
+            ? `[AUTO_ENHANCE_QUEUE] Item ${item.id} was claimed by another worker; skipping it`
+            : `[AUTO_ENHANCE_QUEUE] Could not claim item ${item.id}; skipping it this run`
+        );
         skipped++;
         continue;
       }
@@ -113,12 +143,12 @@ export async function processAutoEnhancementQueue(): Promise<{
           const runId = `schema_lag_bg_${new Date().toISOString()}`;
 
           if (!audit || audit.misfiled_fields.length === 0) {
-            const recorded = await writeQueueRow(item.id, {
+            const recorded = await writeQueueRow(item.id, PROCESSING, {
               status: "completed",
               processed_at: new Date().toISOString(),
               error_message: "no misfiled fragments found",
             });
-            if (!recorded) logUnknownOutcome(item.id, "completed");
+            if (recorded !== "applied") logUnknownOutcome(item.id, "completed");
             skipped++;
             continue;
           }
@@ -138,7 +168,7 @@ export async function processAutoEnhancementQueue(): Promise<{
               ? "failed"
               : "dead"
             : "completed";
-          const repairRecorded = await writeQueueRow(item.id, {
+          const repairRecorded = await writeQueueRow(item.id, PROCESSING, {
             status: repairStatus,
             retry_count: retryCount,
             last_retry_at: repairFailed ? new Date().toISOString() : null,
@@ -149,7 +179,7 @@ export async function processAutoEnhancementQueue(): Promise<{
           logger.error(
             `[AUTO_ENHANCE_QUEUE] schema_lag_repair ${item.entity_type}: inserted=${inserted}, recomputed=${recomputed}, errors=${errors.length}`
           );
-          if (!repairRecorded) {
+          if (repairRecorded !== "applied") {
             // The row keeps the "processing" status from the claim, which the
             // poll never selects, so it cannot be retried without the increment.
             logUnknownOutcome(item.id, repairStatus);
@@ -178,12 +208,12 @@ export async function processAutoEnhancementQueue(): Promise<{
 
         if (!eligibility.eligible) {
           // Mark as skipped
-          const recorded = await writeQueueRow(item.id, {
+          const recorded = await writeQueueRow(item.id, PROCESSING, {
             status: "skipped",
             processed_at: new Date().toISOString(),
             error_message: eligibility.reasoning,
           });
-          if (!recorded) logUnknownOutcome(item.id, "skipped");
+          if (recorded !== "applied") logUnknownOutcome(item.id, "skipped");
 
           skipped++;
           continue;
@@ -235,12 +265,12 @@ export async function processAutoEnhancementQueue(): Promise<{
         // Mark as completed. The schema change has already been applied, so
         // a failed write here is an unknown outcome, not a retryable failure:
         // the row stays "processing" and the poll does not select it again.
-        const completedRecorded = await writeQueueRow(item.id, {
+        const completedRecorded = await writeQueueRow(item.id, PROCESSING, {
           status: "completed",
           processed_at: new Date().toISOString(),
           confidence_score: eligibility.confidence,
         });
-        if (!completedRecorded) {
+        if (completedRecorded !== "applied") {
           logUnknownOutcome(item.id, "completed");
           failed++;
           continue;
@@ -260,13 +290,13 @@ export async function processAutoEnhancementQueue(): Promise<{
         // Update retry count and mark as failed
         const retryCount = (item.retry_count || 0) + 1;
         const retryStatus = retryCount < MAX_RETRIES ? "failed" : "dead";
-        const recorded = await writeQueueRow(item.id, {
+        const recorded = await writeQueueRow(item.id, PROCESSING, {
           status: retryStatus,
           retry_count: retryCount,
           last_retry_at: new Date().toISOString(),
           error_message: failureReason,
         });
-        if (!recorded) {
+        if (recorded !== "applied") {
           // The claim already moved the row to "processing", which the poll
           // never selects, so a lost retry-state write cannot make the item
           // selectable again without its retry increment.

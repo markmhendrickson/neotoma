@@ -965,17 +965,27 @@ Return your recommendations in JSON format:
       if (existing) {
         // An exhausted item must not be re-armed by a later matching write.
         if (existing.status === "dead") return;
-        // Update existing entry
-        const { error: updateError } = await db
+        // Update existing entry. A failed item keeps its retry state and an
+        // item a worker holds stays processing; finished items are re-armed.
+        // The write is conditional on the status read above so it cannot
+        // overwrite a transition a worker made in between.
+        const keepStatus = existing.status === "failed" || existing.status === "processing";
+        const { error: updateError, count } = await db
           .from("auto_enhancement_queue")
           .update({
-            status: existing.status === "failed" ? "failed" : "pending",
+            status: keepStatus ? existing.status : "pending",
             frequency_count: options.frequency_count || existing.frequency_count,
           })
-          .eq("id", existing.id);
+          .eq("id", existing.id)
+          .eq("status", existing.status);
 
         if (updateError) {
           throw updateError;
+        }
+        if (count === 0) {
+          logger.error(
+            `[AUTO_ENHANCE] Queue item ${existing.id} changed status concurrently; not updated`
+          );
         }
       } else {
         // Insert new entry

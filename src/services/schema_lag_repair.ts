@@ -467,7 +467,9 @@ export async function queueSchemaLagRepair(
 
     if (existing) {
       // A finished job (completed or skipped) starts over as a fresh job.
-      const { error: updateError } = await db
+      // Conditional on the status read above, so a concurrent transition is
+      // not overwritten; zero changed rows means another writer moved it first.
+      const { error: updateError, count } = await db
         .from("auto_enhancement_queue")
         .update({
           status: "pending",
@@ -475,9 +477,14 @@ export async function queueSchemaLagRepair(
           last_retry_at: null,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", existing.id);
-      if (updateError) {
+        .eq("id", existing.id)
+        .eq("status", existing.status);
+      if (updateError || typeof count !== "number") {
         logger.warn(`[SCHEMA_LAG_REPAIR] Could not requeue repair job ${existing.id}`);
+      } else if (count === 0) {
+        logger.warn(
+          `[SCHEMA_LAG_REPAIR] Repair job ${existing.id} changed status concurrently; not requeued`
+        );
       }
     } else {
       const { error: insertError } = await db.from("auto_enhancement_queue").insert({

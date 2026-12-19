@@ -1229,9 +1229,12 @@ class LocalQueryBuilder {
             );
             const updateSql = columns.map((column) => `${column} = ?`).join(", ");
 
-            await db
+            // Report the affected-row count so a caller whose filter encodes an
+            // expected state (a conditional update) can tell whether it applied.
+            const updateResult = await db
               .prepare(`UPDATE ${this.table} SET ${updateSql} ${whereSql}`)
               .run([...updateValues, ...values]);
+            const changedRows = Number(updateResult?.changes ?? 0);
 
             if (this.selectColumns) {
               const rows = (
@@ -1251,11 +1254,11 @@ class LocalQueryBuilder {
                     },
                   };
                 }
-                return { data: row, error: null };
+                return { data: row, error: null, count: changedRows };
               }
-              return { data: rows, error: null };
+              return { data: rows, error: null, count: changedRows };
             }
-            return { data: null, error: null };
+            return { data: null, error: null, count: changedRows };
           }
 
           if (this.operation === "upsert" && this.upsertPayload) {
