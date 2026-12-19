@@ -62,8 +62,7 @@ export async function processAutoEnhancementQueue(): Promise<{
       if (
         item.status === "failed" &&
         item.last_retry_at &&
-        Date.parse(item.last_retry_at) +
-          RETRY_BACKOFF_MS * 2 ** Math.max(0, item.retry_count - 1) >
+        Date.parse(item.last_retry_at) + RETRY_BACKOFF_MS * 2 ** Math.max(0, item.retry_count - 1) >
           Date.now()
       ) {
         continue;
@@ -106,11 +105,7 @@ export async function processAutoEnhancementQueue(): Promise<{
           await db
             .from("auto_enhancement_queue")
             .update({
-              status: repairFailed
-                ? retryCount < MAX_RETRIES
-                  ? "failed"
-                  : "dead"
-                : "completed",
+              status: repairFailed ? (retryCount < MAX_RETRIES ? "failed" : "dead") : "completed",
               retry_count: retryCount,
               last_retry_at: repairFailed ? new Date().toISOString() : null,
               processed_at: new Date().toISOString(),
