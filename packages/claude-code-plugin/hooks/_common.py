@@ -123,7 +123,7 @@ def _serves_neotoma_health(port: int) -> bool:
     from urllib import request as _request
 
     try:
-        with _request.urlopen(  # noqa: S310 - fixed loopback URL
+        with _request.urlopen(  # fixed loopback URL
             f"http://127.0.0.1:{port}/health", timeout=_PROBE_TIMEOUT_S
         ) as resp:
             if resp.status != 200:
@@ -207,7 +207,7 @@ def _local_port_file_port(config: dict[str, Any]) -> int | None:
     for name in names:
         try:
             first_line = (base / ".dev-serve" / name).read_text(encoding="utf-8").splitlines()[0]
-        except Exception:
+        except (OSError, IndexError, ValueError):
             continue
         port = _port_value(first_line)
         if port is not None:

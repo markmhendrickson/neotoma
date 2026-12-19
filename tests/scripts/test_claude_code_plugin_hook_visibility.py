@@ -615,7 +615,7 @@ class HookTargetSelectionTests(PluginHookTestCase):
         paths: list[str] = []
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802 - http.server API
+            def do_GET(self):  # http.server API
                 paths.append(self.path)
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
