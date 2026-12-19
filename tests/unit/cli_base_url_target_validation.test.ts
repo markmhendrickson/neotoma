@@ -10,6 +10,7 @@
  *   default local transport (no --api-only).
  */
 import fs from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -118,19 +119,23 @@ describe("resolveBaseUrl (src/cli/config.ts, --api-only path)", () => {
     );
   });
 
-  it("stored config: a remote base_url wins over the local port file", async () => {
+  it("stored config: a remote base_url wins over a listening local port file", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "neotoma-base-url-"));
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as net.AddressInfo).port;
     try {
       await fs.mkdir(path.join(root, ".dev-serve"), { recursive: true });
-      await fs.writeFile(path.join(root, ".dev-serve", "local_http_port_dev"), "3080\n");
-      await fs.writeFile(path.join(root, ".dev-serve", "local_http_port"), "3080\n");
+      await fs.writeFile(path.join(root, ".dev-serve", "local_http_port_dev"), `${port}\n`);
+      await fs.writeFile(path.join(root, ".dev-serve", "local_http_port"), `${port}\n`);
       process.env.NEOTOMA_MCP_USE_LOCAL_PORT_FILE = "1";
       process.env.NEOTOMA_PROJECT_ROOT = root;
-      const configModule = await import("../../src/cli/config.js");
-      vi.spyOn(configModule, "tcpProbePortListening").mockResolvedValue(true);
+      // Control: without a stored base_url the listening port file is used.
+      await expect(resolveBaseUrl(undefined, {})).resolves.toMatch(new RegExp(`:${port}$`));
       const config: Config = { base_url: "https://remote.example" };
       await expect(resolveBaseUrl(undefined, config)).resolves.toBe("https://remote.example");
     } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
       await fs.rm(root, { recursive: true, force: true });
     }
   });
