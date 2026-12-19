@@ -87,10 +87,7 @@ describe("#168 getProjectRoot: does not walk up to parent .cursor directory", ()
     const parentWithPkg = path.join(tmpRoot, "monorepo-root");
     const childProject = path.join(parentWithPkg, "apps", "my-app");
     await fs.mkdir(parentWithPkg, { recursive: true });
-    await fs.writeFile(
-      path.join(parentWithPkg, "package.json"),
-      JSON.stringify({ name: "monorepo" })
-    );
+    await fs.writeFile(path.join(parentWithPkg, "package.json"), JSON.stringify({ name: "monorepo" }));
     await fs.mkdir(childProject, { recursive: true });
     const getProjectRoot = await importGetProjectRoot();
     const result = await getProjectRoot(childProject);
@@ -140,7 +137,10 @@ describe("#170 runDoctor: data_dir_source classification", () => {
     const projectDir = path.join(tmpRoot, "my-project");
     await fs.mkdir(projectDir, { recursive: true });
     const projectDataDir = path.join(tmpRoot, "project-data");
-    await fs.writeFile(path.join(projectDir, ".env"), `NEOTOMA_DATA_DIR=${projectDataDir}\n`);
+    await fs.writeFile(
+      path.join(projectDir, ".env"),
+      `NEOTOMA_DATA_DIR=${projectDataDir}\n`
+    );
 
     // Clear process env so it doesn't take precedence
     vi.stubEnv("NEOTOMA_DATA_DIR", "");

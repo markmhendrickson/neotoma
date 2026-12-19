@@ -15,30 +15,28 @@ import {
 type HttpBehavior = Record<number, boolean>;
 
 function mockHttpHealth(behavior: HttpBehavior): ReturnType<typeof vi.spyOn> {
-  return vi
-    .spyOn(http, "get")
-    .mockImplementation((input: string | URL, options: any, callback: any) => {
-      const raw = typeof input === "string" ? input : input.toString();
-      const parsed = new URL(raw);
-      const port = Number(parsed.port);
-      const ok = behavior[port] === true;
+  return vi.spyOn(http, "get").mockImplementation((input: string | URL, options: any, callback: any) => {
+    const raw = typeof input === "string" ? input : input.toString();
+    const parsed = new URL(raw);
+    const port = Number(parsed.port);
+    const ok = behavior[port] === true;
 
-      const req = new EventEmitter() as EventEmitter & { destroy: () => void };
-      req.destroy = () => {};
-      process.nextTick(() => {
-        const res = new EventEmitter() as EventEmitter & { statusCode: number; resume: () => void };
-        res.statusCode = ok ? 200 : 500;
-        res.resume = () => {};
-        callback(res);
-        if (ok) {
-          res.emit("data", JSON.stringify({ ok: true }));
-        } else {
-          res.emit("data", JSON.stringify({ ok: false }));
-        }
-        res.emit("end");
-      });
-      return req as any;
+    const req = new EventEmitter() as EventEmitter & { destroy: () => void };
+    req.destroy = () => {};
+    process.nextTick(() => {
+      const res = new EventEmitter() as EventEmitter & { statusCode: number; resume: () => void };
+      res.statusCode = ok ? 200 : 500;
+      res.resume = () => {};
+      callback(res);
+      if (ok) {
+        res.emit("data", JSON.stringify({ ok: true }));
+      } else {
+        res.emit("data", JSON.stringify({ ok: false }));
+      }
+      res.emit("end");
     });
+    return req as any;
+  });
 }
 
 describe("CLI API discovery", () => {
@@ -86,9 +84,7 @@ describe("CLI API discovery", () => {
     };
 
     const instances = await discoverApiInstances({ config });
-    expect(instances.map((instance) => instance.port)).toEqual([
-      3080, 3180, 9001, 9002, 9003, 9004, 9005,
-    ]);
+    expect(instances.map((instance) => instance.port)).toEqual([3080, 3180, 9001, 9002, 9003, 9004, 9005]);
     expect(instances.find((instance) => instance.port === 3080)?.envHint).toBe("dev");
     expect(instances.find((instance) => instance.port === 3180)?.envHint).toBe("prod");
     expect(instances.find((instance) => instance.port === 9002)?.source).toBe("session");
