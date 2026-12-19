@@ -918,10 +918,9 @@ function recordResolvedBaseUrl(url: string): void {
 export function resolveForcedLocalBaseUrl(option?: string, config?: Config): string | null {
   const explicitOption = option?.trim();
   const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
-  const envTarget = envBaseUrl && envBaseUrl.startsWith("http") ? envBaseUrl : undefined;
+  const envTarget = envBaseUrl && /^http/i.test(envBaseUrl) ? envBaseUrl : undefined;
   const storedBaseUrl = config?.base_url?.trim();
-  const storedTarget =
-    storedBaseUrl && storedBaseUrl.startsWith("http") ? storedBaseUrl : undefined;
+  const storedTarget = storedBaseUrl && /^http/i.test(storedBaseUrl) ? storedBaseUrl : undefined;
   // A remote target never falls back to local storage (#2462): fail loudly instead.
   assertLocalTransportTargetIsLocal(explicitOption || envTarget || storedTarget);
   if (explicitOption || envTarget) return null;

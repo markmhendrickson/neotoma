@@ -35,41 +35,59 @@ function portFromBaseUrl(baseUrl?: string): number | null {
   }
 }
 
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0"]);
+
+/** True when a parsed URL hostname names this machine. */
+function isLocalHostname(hostname: string): boolean {
+  // URL.hostname keeps brackets for IPv6 (`[::1]`); strip them before comparing.
+  return LOCAL_HOSTNAMES.has(hostname.replace(/^\[|\]$/g, ""));
+}
+
 /**
  * True when `baseUrl` names this machine (localhost, 127.0.0.1, ::1, 0.0.0.0).
  * Unparseable values return false.
  */
 export function isLocalhostUrl(baseUrl: string): boolean {
   try {
-    const u = new URL(baseUrl);
-    // URL.hostname keeps brackets for IPv6 (`[::1]`); strip them before comparing.
-    const host = u.hostname.replace(/^\[|\]$/g, "");
-    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+    return isLocalHostname(new URL(baseUrl).hostname);
   } catch {
     return false;
   }
 }
 
 /**
- * Refuses the local transport when the configured target is a remote instance.
+ * Refuses the local transport when the configured target is not this machine.
  *
  * The local transport reads and writes a SQLite file on this machine. When the
  * caller configured a remote base URL (`--base-url` or `NEOTOMA_BASE_URL`),
  * serving the command from local storage would report success for writes the
- * remote instance never receives (#2462, #2089). Fail with a message that names
- * the configured target and the two ways to resolve the conflict.
+ * remote instance never receives (#2462, #2089). The target is parsed with the
+ * WHATWG URL parser Node uses for requests, so every spelling Node accepts
+ * (`http:example.com`, `http:/example.com`, `http:\\example.com`, mixed case,
+ * surrounding whitespace) is judged by the host Node would actually contact.
+ * Fails closed: a value that does not parse, or is not http(s), is refused and
+ * never echoed, since its path or query may carry a credential.
  */
 export function assertLocalTransportTargetIsLocal(configuredBaseUrl: string | undefined): void {
   const value = configuredBaseUrl?.trim();
-  if (!value || !/^https?:\/\//i.test(value)) return;
-  if (isLocalhostUrl(value)) return;
-  let origin: string;
+  if (!value) return;
+  let parsed: URL | null;
   try {
-    origin = new URL(value).origin;
+    parsed = new URL(value);
   } catch {
-    // Never echo an unparseable value: its path or query may carry a credential.
-    origin = `an unparseable ${value.slice(0, value.indexOf(":")).toLowerCase()} URL`;
+    parsed = null;
   }
+  const isHttp = parsed?.protocol === "http:" || parsed?.protocol === "https:";
+  if (parsed && isHttp && isLocalHostname(parsed.hostname)) return;
+  if (!parsed || !isHttp) {
+    throw new Error(
+      `Configured target (redacted) is not a valid http(s) URL, so it cannot be confirmed to be ` +
+        `this machine. Refusing the local transport (a SQLite database on this machine) so reads ` +
+        `and writes do not silently go to the wrong store. Correct --base-url / NEOTOMA_BASE_URL, ` +
+        `or unset it to use local storage.`
+    );
+  }
+  const origin = parsed.origin;
   throw new Error(
     `Configured target ${origin} is a remote Neotoma instance, but this command would use the ` +
       `local transport (a SQLite database on this machine). Refusing so reads and writes do not ` +
