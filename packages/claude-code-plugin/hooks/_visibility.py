@@ -299,7 +299,8 @@ def note_configuration() -> None:
     token_unset = not (os.environ.get("NEOTOMA_TOKEN") or "").strip()
     if address_unset:
         parts.append(
-            "NEOTOMA_BASE_URL is not set, so the hooks use the default local server address"
+            "NEOTOMA_BASE_URL is not set, so the hooks use the server in the Neotoma CLI "
+            "config or a local server they find running"
         )
     if token_unset:
         parts.append("NEOTOMA_TOKEN is not set, so requests go out without a token")
@@ -309,6 +310,16 @@ def note_configuration() -> None:
     if address_unset:
         text += " Nothing to do if you run a local server that needs no token."
     warn_once("not_configured", text)
+
+
+def note_no_server() -> None:
+    """Say, once per session, that no server was found so nothing is recorded."""
+    warn_once(
+        "no_server",
+        "Neotoma recording is off: no server found (NEOTOMA_BASE_URL unset, no base_url "
+        "in the CLI config, no local API on port 3080 or 3180). Run "
+        "`neotoma api start --background` or set NEOTOMA_BASE_URL.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +428,7 @@ __all__ = [
     "hook_output",
     "note_client_unavailable",
     "note_configuration",
+    "note_no_server",
     "now_utc_iso",
     "recent_failure_warning",
     "record_failure",

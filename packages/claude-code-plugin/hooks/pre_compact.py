@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import _visibility  # noqa: E402
 from _common import (  # noqa: E402
     get_client,
     harness_provenance,
@@ -32,9 +33,11 @@ from _common import (  # noqa: E402
 
 def main() -> int:
     payload = read_hook_input()
+    _visibility.reset_pending()
+    _visibility.set_session(payload.get("session_id"))
     client = get_client()
     if client is None:
-        write_hook_output({})
+        write_hook_output(_visibility.hook_output())
         return 0
 
     session_id = payload.get("session_id") or "claude-code-unknown"

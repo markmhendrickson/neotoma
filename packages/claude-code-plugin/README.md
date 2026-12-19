@@ -47,7 +47,7 @@ claude plugin install neotoma@neotoma-marketplace
 
 ## Prerequisites
 
-1. A running Neotoma server (default: `http://127.0.0.1:3080`). See [install.md](https://github.com/markmhendrickson/neotoma/blob/main/install.md).
+1. A running Neotoma server. Start one with `neotoma api start --background`. See [install.md](https://github.com/markmhendrickson/neotoma/blob/main/install.md).
 2. The `neotoma-client` Python package: `pip install neotoma-client`.
 
 ## Configuration
@@ -56,9 +56,11 @@ Environment variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `NEOTOMA_BASE_URL` | `http://127.0.0.1:3080` | Neotoma API root. |
+| `NEOTOMA_BASE_URL` | see below | Neotoma API root. |
 | `NEOTOMA_TOKEN` | `dev-local` | Auth token for the Neotoma API. |
 | `NEOTOMA_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, `silent`. |
+
+The hooks pick a server in the same order as the Neotoma CLI. `NEOTOMA_BASE_URL` comes first. Next is the server of a running `neotoma` session (`NEOTOMA_SESSION_API_PORT`, else `NEOTOMA_SESSION_DEV_PORT` or `NEOTOMA_SESSION_PROD_PORT` chosen by `NEOTOMA_SESSION_ENV`). With `NEOTOMA_MCP_USE_LOCAL_PORT_FILE=1`, the port in the project's `.dev-serve/local_http_port_<dev|prod>` file comes next. Then `base_url` from the CLI config (`~/.config/neotoma/config.json`, written by `neotoma init`). Without any of those, they look for a local API on port 3080 (dev) or 3180 (prod), trying `NEOTOMA_SESSION_ENV` or the config's `preferred_env` first, then any port in the config's `extra_api_ports` / `known_api_ports` or `NEOTOMA_API_PORTS`. A found port counts only when it answers the Neotoma health check (`GET /health` returning `{"ok": true}`); any other service listening there is ignored. A scheme written in capitals (`HTTPS://`) is accepted. The token is never read from the CLI config. If no server is found, the hooks record nothing and say so once per session in one line.
 
 All hooks are best-effort: a failure in the plugin never blocks your turn. Errors are logged to stderr and the agent continues.
 

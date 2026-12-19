@@ -76,6 +76,16 @@ For OAuth, `neotoma auth login` first, then add `"headers": { "Authorization": "
 - Run a test store: `retrieve_entities` should return data, `store` should create a test record
 - Confirm the record is visible from another MCP client such as Cursor or Claude Code
 
+## After you connect: starter prompts
+
+The connection works. Paste this prompt for a first useful exchange built from your own data:
+
+```
+Look at what you have stored for me in Neotoma: the entity types and how many of each, and a few recent entities. Then suggest four starter prompts that use real names from my data: one lookup, one relationship question, one thing to save, and one scoped summary. Do not invent names. If my data is empty, say so and give the four prompts with placeholders.
+```
+
+[Starter prompts after you connect](mcp_starter_prompts.md) lists the four prompt kinds to copy directly and what to do on an empty instance.
+
 ## Troubleshooting
 
 - If tools do not appear after reload, check the Continue output panel for MCP server errors
