@@ -1,12 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { access, mkdir, open } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import createClient from "openapi-fetch";
 import type { paths } from "./openapi_types.js";
 import { isEmbeddedMode, runtimeEnv, userStateDir } from "../config_embedded.js";
+import { readConfigFileSync } from "./config_file.js";
 import {
   classifyBaseUrlTarget,
   invalidBaseUrlError,
@@ -40,21 +40,18 @@ function portFromBaseUrl(baseUrl?: string): number | null {
   }
 }
 
-/** Reads preferred_env from ~/.config/neotoma/config.json. Returns null on any error. */
+/**
+ * Reads preferred_env from ~/.config/neotoma/config.json. Returns null when the
+ * file is missing or sets no preferred_env; an unreadable or malformed file
+ * throws (fail closed) rather than silently choosing the default database.
+ */
 function readPreferredEnvFromCliConfig(): "production" | "development" | null {
-  try {
-    const configPath = join(userStateDir(), "config.json");
-    if (!existsSync(configPath)) return null;
-    const parsed = JSON.parse(readFileSync(configPath, "utf-8")) as {
-      preferred_env?: string;
-    };
-    const value = parsed.preferred_env?.trim();
-    if (value === "prod" || value === "production") return "production";
-    if (value === "dev" || value === "development") return "development";
-    return null;
-  } catch {
-    return null;
-  }
+  const parsed = readConfigFileSync(join(userStateDir(), "config.json"));
+  const raw = parsed?.preferred_env;
+  const value = typeof raw === "string" ? raw.trim() : undefined;
+  if (value === "prod" || value === "production") return "production";
+  if (value === "dev" || value === "development") return "development";
+  return null;
 }
 
 /**

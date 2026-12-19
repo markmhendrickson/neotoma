@@ -1978,13 +1978,19 @@ async function checkApiStatusForIntro(): Promise<{
     const ok = res.ok && data.ok === true;
     return { ok, baseUrl, latencyMs: Date.now() - start };
   } catch (err) {
-    const config = await readConfig().catch(() => ({}) as Config);
-    const baseUrl = (await resolveBaseUrl(program.opts().baseUrl, config)).replace(/\/$/, "");
-    return {
-      ok: false,
-      baseUrl,
-      error: humanReadableApiError(err),
-    };
+    // Re-resolve only to name the target in the status line. An unreadable or
+    // malformed config (or an invalid target) is reported as the error, never
+    // replaced by `{}`, which would show the local fallback as the target.
+    try {
+      const config = await readConfig();
+      const baseUrl = (await resolveBaseUrl(program.opts().baseUrl, config)).replace(/\/$/, "");
+      return { ok: false, baseUrl, error: humanReadableApiError(err) };
+    } catch (resolveErr) {
+      return {
+        ok: false,
+        error: resolveErr instanceof Error ? resolveErr.message : String(resolveErr),
+      };
+    }
   }
 }
 

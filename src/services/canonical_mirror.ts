@@ -60,6 +60,7 @@ import {
   type RenderSchemaInput,
 } from "./canonical_markdown.js";
 import { isEmbeddedMode, runtimeEnv, userStateDir } from "../config_embedded.js";
+import { readConfigFileSync } from "../shared/config_file.js";
 
 // ============================================================================
 // Config
@@ -196,16 +197,15 @@ function mirrorConfigDir(): string | null {
   return path.join(home, ".config", "neotoma");
 }
 
+/**
+ * Missing file → null. An unreadable or malformed file throws (fail closed):
+ * treating it as empty would silently move the mirror to the default path, and
+ * a read-modify-write would overwrite the user's whole config with the patch.
+ */
 function readUserConfig(): Record<string, unknown> | null {
   const configDir = mirrorConfigDir();
   if (!configDir) return null;
-  const configPath = path.join(configDir, "config.json");
-  try {
-    const raw = fsSync.readFileSync(configPath, "utf8");
-    return JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  return readConfigFileSync(path.join(configDir, "config.json"));
 }
 
 function writeUserConfig(patch: Record<string, unknown>): void {
@@ -213,12 +213,7 @@ function writeUserConfig(patch: Record<string, unknown>): void {
   if (!dir) return;
   const configPath = path.join(dir, "config.json");
   fsSync.mkdirSync(dir, { recursive: true });
-  let current: Record<string, unknown> = {};
-  try {
-    current = JSON.parse(fsSync.readFileSync(configPath, "utf8")) as Record<string, unknown>;
-  } catch {
-    current = {};
-  }
+  const current = readConfigFileSync(configPath) ?? {};
   const merged = { ...current, ...patch };
   fsSync.writeFileSync(configPath, JSON.stringify(merged, null, 2) + "\n", "utf8");
 }

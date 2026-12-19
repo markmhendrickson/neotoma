@@ -169,13 +169,23 @@ describe("resolveLocalTransportEnv", () => {
     expect(resolveLocalTransportEnv("http://localhost:3180")).toBe("production");
   });
 
-  it("ignores malformed config file and falls through to port inference", async () => {
+  it("refuses a malformed config file instead of falling through to port inference", async () => {
     if (!tempHome) throw new Error("tempHome not initialized");
     const configDir = join(tempHome, ".config", "neotoma");
     mkdirSync(configDir, { recursive: true });
     writeFileSync(join(configDir, "config.json"), "{not valid json");
     const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
-    expect(resolveLocalTransportEnv("http://localhost:3180")).toBe("production");
+    expect(() => resolveLocalTransportEnv("http://localhost:3180")).toThrow(/not valid JSON/);
+  });
+
+  it("an explicit NEOTOMA_ENV still wins without reading a malformed config file", async () => {
+    if (!tempHome) throw new Error("tempHome not initialized");
+    const configDir = join(tempHome, ".config", "neotoma");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, "config.json"), "{not valid json");
+    process.env.NEOTOMA_ENV = "development";
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(resolveLocalTransportEnv("http://localhost:3180")).toBe("development");
   });
 
   // NEOTOMA_TEST_SIMULATE_DIST_BUILD is an internal test hook only. It allows these
@@ -212,5 +222,19 @@ describe("resolveLocalTransportEnv", () => {
     process.env.NEOTOMA_TEST_SIMULATE_DIST_BUILD = "1";
     const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
     expect(resolveLocalTransportEnv("http://localhost:3080")).toBe("development");
+  });
+
+  it("fails closed on a malformed config file instead of choosing the default database", async () => {
+    const configPath = writeConfigPreferredEnv("prod");
+    writeFileSync(configPath, '{"preferred_env": "prod", SECRET-CONTENT');
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(() => resolveLocalTransportEnv("http://localhost:3080")).toThrow(configPath);
+    expect(() => resolveLocalTransportEnv("http://localhost:3080")).toThrow(/not valid JSON/);
+    expect(() => resolveLocalTransportEnv("http://localhost:3080")).not.toThrow(/SECRET-CONTENT/);
+  });
+
+  it("treats a missing config file as no preference", async () => {
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(() => resolveLocalTransportEnv("http://localhost:3080")).not.toThrow();
   });
 });
