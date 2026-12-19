@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { readLocalHttpPortFromFile } from "../utils/local_http_port_file.js";
+import { isLocalhostUrl } from "../shared/local_transport.js";
 
 export type Config = {
   base_url?: string;
@@ -439,14 +440,16 @@ function defaultPortForEnv(env: "dev" | "prod"): number {
  * `<projectRoot>/.dev-serve/local_http_port_<dev|prod>` (or legacy `local_http_port`),
  * matching **`NEOTOMA_MCP_LOCAL_HTTP_PORT_PROFILE`** / **`NEOTOMA_ENV`** (same rules as
  * the MCP signed shim), TCP-probes, and returns `http://localhost:<port>` when
- * listening — after session env and before `config.base_url` / auto-detect.
+ * listening — after session env and a stored remote `config.base_url`, before a
+ * stored local `config.base_url` / auto-detect.
  * When no session port is set, a session/config preferred env probes the matching
  * default port first. If it is not listening, resolution falls back to multi-instance
  * discovery so commands do not pin themselves to a dead API.
  */
 export async function resolveBaseUrl(option?: string, _config?: Config): Promise<string> {
   // Precedence: explicit --base-url flag > NEOTOMA_BASE_URL env var > session
-  // ports (for in-session commands) > config.json > auto-detect.
+  // ports (for in-session commands) > remote config.json base_url > local port
+  // file > local config.json base_url > auto-detect.
   if (option) return option.replace(/\/$/, "");
 
   const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
@@ -478,13 +481,17 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
     return `http://${RESOLVED_API_LOOPBACK_HOST}:${port}`;
   }
 
+  // A stored remote target is an explicit choice: honour it before any local
+  // default (port file, preferred-env probe, discovery) can replace it (#2462).
+  const configBaseUrl = _config?.base_url?.trim();
+  const storedTarget =
+    configBaseUrl && configBaseUrl.startsWith("http") ? configBaseUrl.replace(/\/$/, "") : null;
+  if (storedTarget && !isLocalhostUrl(storedTarget)) return storedTarget;
+
   const fromLocalPortFile = await tryResolveBaseUrlFromLocalHttpPortFile(_config);
   if (fromLocalPortFile) return fromLocalPortFile;
 
-  const configBaseUrl = _config?.base_url?.trim();
-  if (configBaseUrl && configBaseUrl.startsWith("http")) {
-    return configBaseUrl.replace(/\/$/, "");
-  }
+  if (storedTarget) return storedTarget;
 
   const sessionEnv = normalizePreferredEnv(process.env.NEOTOMA_SESSION_ENV);
   const configPreferredEnv = normalizePreferredEnv(_config?.preferred_env);

@@ -28,9 +28,14 @@ vi.mock("openapi-fetch", () => ({
   default: createClientMock,
 }));
 
-vi.mock("../../src/shared/local_transport.ts", () => ({
-  getLocalTransportClient: getLocalTransportClientMock,
-}));
+vi.mock("../../src/shared/local_transport.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/shared/local_transport.ts")>();
+  return {
+    // The real guard, so these tests prove a remote target never reaches local storage.
+    assertLocalTransportTargetIsLocal: actual.assertLocalTransportTargetIsLocal,
+    getLocalTransportClient: getLocalTransportClientMock,
+  };
+});
 
 describe("api_client transport modes", () => {
   beforeEach(() => {
@@ -158,5 +163,36 @@ describe("api_client transport modes", () => {
 
     await expect(api.POST("/store", { body: {} as never })).rejects.toThrow("fetch failed");
     expect(getLocalTransportClientMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a remote target on forced local transport instead of writing locally", async () => {
+    process.env.NEOTOMA_FORCE_LOCAL_TRANSPORT = "true";
+
+    const { createApiClient } = await import("../../src/shared/api_client.ts");
+    const api = createApiClient({ baseUrl: "https://hosted.example.com" });
+
+    await expect(api.POST("/store", { body: {} as never })).rejects.toThrow(
+      /https:\/\/hosted\.example\.com is a remote Neotoma instance/
+    );
+    expect(getLocalTransportClientMock).not.toHaveBeenCalled();
+    expect(localClient.POST).not.toHaveBeenCalled();
+    expect(remoteClient.POST).not.toHaveBeenCalled();
+  });
+
+  it("refuses the network-error fallback to local storage for a remote target", async () => {
+    const networkErr = new Error("fetch failed", { cause: { code: "ECONNREFUSED" } as Error });
+    remoteClient.POST.mockRejectedValueOnce(networkErr);
+
+    const { createApiClient } = await import("../../src/shared/api_client.ts");
+    const api = createApiClient({
+      baseUrl: "https://hosted.example.com",
+      useOfflineFallback: true,
+    });
+
+    await expect(api.POST("/store", { body: {} as never })).rejects.toThrow(
+      /https:\/\/hosted\.example\.com is a remote Neotoma instance/
+    );
+    expect(getLocalTransportClientMock).not.toHaveBeenCalled();
+    expect(localClient.POST).not.toHaveBeenCalled();
   });
 });

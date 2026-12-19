@@ -214,3 +214,108 @@ describe("resolveLocalTransportEnv", () => {
     expect(resolveLocalTransportEnv("http://localhost:3080")).toBe("development");
   });
 });
+
+describe("local transport target is explicit (#1905)", () => {
+  const saved: Record<string, string | undefined> = {};
+  const KEYS = [
+    "NEOTOMA_ENV",
+    "NEOTOMA_SESSION_ENV",
+    "NEOTOMA_CLI_PREFERRED_ENV",
+    "NEOTOMA_TEST_SIMULATE_DIST_BUILD",
+    "HOME",
+  ];
+  let home: string;
+  beforeEach(() => {
+    for (const k of KEYS) saved[k] = process.env[k];
+    for (const k of KEYS) delete process.env[k];
+    home = mkdtempSync(join(tmpdir(), "neotoma-local-transport-notice-"));
+    process.env.HOME = home;
+    vi.resetModules();
+  });
+  afterEach(() => {
+    for (const k of KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("names the database and the override when the packaged-install default chose it", async () => {
+    process.env.NEOTOMA_TEST_SIMULATE_DIST_BUILD = "1";
+    const { resolveLocalTransportEnvWithSource, localTransportDefaultEnvNotice } = await import(
+      "../../src/shared/local_transport.ts"
+    );
+    const resolved = resolveLocalTransportEnvWithSource("http://localhost:3080");
+    expect(resolved).toEqual({ env: "production", source: "packaged_install_default" });
+    const notice = localTransportDefaultEnvNotice(resolved.env, resolved.source);
+    expect(notice).toContain("neotoma.prod.db (production)");
+    expect(notice).toContain("--env dev");
+    expect(notice).toContain("NEOTOMA_ENV=development");
+  });
+
+  it("prints no notice when an explicit signal chose the environment", async () => {
+    process.env.NEOTOMA_TEST_SIMULATE_DIST_BUILD = "1";
+    process.env.NEOTOMA_SESSION_ENV = "dev";
+    const { resolveLocalTransportEnvWithSource, localTransportDefaultEnvNotice } = await import(
+      "../../src/shared/local_transport.ts"
+    );
+    const resolved = resolveLocalTransportEnvWithSource(undefined);
+    expect(resolved).toEqual({ env: "development", source: "NEOTOMA_SESSION_ENV" });
+    expect(localTransportDefaultEnvNotice(resolved.env, resolved.source)).toBeNull();
+  });
+});
+
+describe("assertLocalTransportTargetIsLocal (#2462)", () => {
+  it("refuses a remote target with a message naming the target and the remedies", async () => {
+    const { assertLocalTransportTargetIsLocal } = await import(
+      "../../src/shared/local_transport.ts"
+    );
+    expect(() =>
+      assertLocalTransportTargetIsLocal("https://hosted.example.com/some/path?x=1")
+    ).toThrow(/https:\/\/hosted\.example\.com is a remote Neotoma instance.*--api-only/s);
+  });
+
+  it("does not leak the path or query string of the configured URL", async () => {
+    const { assertLocalTransportTargetIsLocal } = await import(
+      "../../src/shared/local_transport.ts"
+    );
+    let message = "";
+    try {
+      assertLocalTransportTargetIsLocal("https://hosted.example.com/mcp?token=abc");
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).not.toContain("token=abc");
+  });
+
+  it("redacts a configured URL that fails to parse", async () => {
+    const { assertLocalTransportTargetIsLocal } = await import(
+      "../../src/shared/local_transport.ts"
+    );
+    const raw = "https://[bad-host/private/path?token=abc";
+    let message = "";
+    try {
+      assertLocalTransportTargetIsLocal(raw);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toMatch(/^Configured target an unparseable https URL is a remote/);
+    expect(message).not.toContain("bad-host");
+    expect(message).not.toContain("/private/path");
+    expect(message).not.toContain("token=abc");
+  });
+
+  it.each([
+    undefined,
+    "",
+    "http://localhost:3080",
+    "http://127.0.0.1:3180",
+    "http://[::1]:3080",
+    "not-a-url",
+  ])("allows local or absent target %s", async (target) => {
+    const { assertLocalTransportTargetIsLocal } = await import(
+      "../../src/shared/local_transport.ts"
+    );
+    expect(() => assertLocalTransportTargetIsLocal(target)).not.toThrow();
+  });
+});

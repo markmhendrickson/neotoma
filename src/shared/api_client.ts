@@ -1,6 +1,6 @@
 import createClient from "openapi-fetch";
 import type { paths } from "./openapi_types.js";
-import { getLocalTransportClient } from "./local_transport.js";
+import { assertLocalTransportTargetIsLocal, getLocalTransportClient } from "./local_transport.js";
 import { isEmbeddedMode, runtimeEnv } from "../config_embedded.js";
 
 export interface ApiClientOptions {
@@ -393,18 +393,24 @@ export function createApiClient(options: ApiClientOptions = {}) {
       path: string,
       ...args: unknown[]
     ) => Promise<unknown>;
+    // Every route into local storage passes this guard: a remote target is refused
+    // rather than served from the SQLite file on this machine (#2462).
+    const sendLocal = async (path: string, ...args: unknown[]): Promise<unknown> => {
+      assertLocalTransportTargetIsLocal(options.baseUrl);
+      const localClient = await getLocalTransportClient({
+        token: options.token,
+        baseUrl: options.baseUrl,
+        fetch: fetchImpl,
+      });
+      const localMethod = localClient[method].bind(localClient) as (
+        path: string,
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      return localMethod(path, ...args);
+    };
     return (async (path: string, ...args: unknown[]) => {
       if (forceLocal && canFallbackForPath(path)) {
-        const localClient = await getLocalTransportClient({
-          token: options.token,
-          baseUrl: options.baseUrl,
-          fetch: fetchImpl,
-        });
-        const localMethod = localClient[method].bind(localClient) as (
-          path: string,
-          ...args: unknown[]
-        ) => Promise<unknown>;
-        return localMethod(path, ...args);
+        return sendLocal(path, ...args);
       }
       try {
         return await original(path, ...args);
@@ -412,16 +418,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
         if (!shouldFallback || !canFallbackForPath(path) || !isNetworkError(err)) {
           throw err;
         }
-        const localClient = await getLocalTransportClient({
-          token: options.token,
-          baseUrl: options.baseUrl,
-          fetch: fetchImpl,
-        });
-        const localMethod = localClient[method].bind(localClient) as (
-          path: string,
-          ...args: unknown[]
-        ) => Promise<unknown>;
-        return localMethod(path, ...args);
+        return sendLocal(path, ...args);
       }
     }) as (typeof client)[TMethod];
   };

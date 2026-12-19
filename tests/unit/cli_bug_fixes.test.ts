@@ -206,6 +206,35 @@ describe("#171 resolveBaseUrl: skips TCP probing with local transport", () => {
   });
 });
 
+describe("#2462 resolveForcedLocalBaseUrl: a stored remote target is not replaced by local storage", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("refuses a stored remote base_url instead of returning the localhost fallback", async () => {
+    vi.stubEnv("NEOTOMA_BASE_URL", "");
+    const { resolveForcedLocalBaseUrl } = await import("../../src/cli/index.ts");
+    expect(() =>
+      resolveForcedLocalBaseUrl(undefined, { base_url: "https://hosted.example.com" })
+    ).toThrow(/https:\/\/hosted\.example\.com is a remote Neotoma instance/);
+  });
+
+  it("returns the localhost fallback for a stored local base_url or none", async () => {
+    vi.stubEnv("NEOTOMA_BASE_URL", "");
+    const { resolveForcedLocalBaseUrl } = await import("../../src/cli/index.ts");
+    expect(resolveForcedLocalBaseUrl(undefined, { base_url: "http://localhost:3180" })).toBe(
+      "http://localhost:3080"
+    );
+    expect(resolveForcedLocalBaseUrl(undefined, {})).toBe("http://localhost:3080");
+  });
+
+  it("defers to normal resolution for an explicit local --base-url", async () => {
+    vi.stubEnv("NEOTOMA_BASE_URL", "");
+    const { resolveForcedLocalBaseUrl } = await import("../../src/cli/index.ts");
+    expect(resolveForcedLocalBaseUrl("http://127.0.0.1:3180", {})).toBeNull();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // #172 — upload --local: defaults to cwd/data instead of npm package dir
 // ---------------------------------------------------------------------------

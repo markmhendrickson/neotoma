@@ -35,6 +35,49 @@ function portFromBaseUrl(baseUrl?: string): number | null {
   }
 }
 
+/**
+ * True when `baseUrl` names this machine (localhost, 127.0.0.1, ::1, 0.0.0.0).
+ * Unparseable values return false.
+ */
+export function isLocalhostUrl(baseUrl: string): boolean {
+  try {
+    const u = new URL(baseUrl);
+    // URL.hostname keeps brackets for IPv6 (`[::1]`); strip them before comparing.
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refuses the local transport when the configured target is a remote instance.
+ *
+ * The local transport reads and writes a SQLite file on this machine. When the
+ * caller configured a remote base URL (`--base-url` or `NEOTOMA_BASE_URL`),
+ * serving the command from local storage would report success for writes the
+ * remote instance never receives (#2462, #2089). Fail with a message that names
+ * the configured target and the two ways to resolve the conflict.
+ */
+export function assertLocalTransportTargetIsLocal(configuredBaseUrl: string | undefined): void {
+  const value = configuredBaseUrl?.trim();
+  if (!value || !/^https?:\/\//i.test(value)) return;
+  if (isLocalhostUrl(value)) return;
+  let origin: string;
+  try {
+    origin = new URL(value).origin;
+  } catch {
+    // Never echo an unparseable value: its path or query may carry a credential.
+    origin = `an unparseable ${value.slice(0, value.indexOf(":")).toLowerCase()} URL`;
+  }
+  throw new Error(
+    `Configured target ${origin} is a remote Neotoma instance, but this command would use the ` +
+      `local transport (a SQLite database on this machine). Refusing so reads and writes do not ` +
+      `silently go to the wrong store. Pass --api-only (or set NEOTOMA_API_ONLY=1) to send the ` +
+      `command to ${origin}, or unset NEOTOMA_BASE_URL / --base-url to use local storage.`
+  );
+}
+
 /** Reads preferred_env from ~/.config/neotoma/config.json. Returns null on any error. */
 function readPreferredEnvFromCliConfig(): "production" | "development" | null {
   try {
@@ -67,19 +110,37 @@ function readPreferredEnvFromCliConfig(): "production" | "development" | null {
  * installed Neotoma via npm should never silently hit the development DB.
  */
 export function resolveLocalTransportEnv(baseUrl?: string): "production" | "development" {
+  return resolveLocalTransportEnvWithSource(baseUrl).env;
+}
+
+/** Which precedence step chose the local transport environment. */
+export type LocalTransportEnvSource =
+  | "NEOTOMA_ENV"
+  | "NEOTOMA_SESSION_ENV"
+  | "NEOTOMA_CLI_PREFERRED_ENV"
+  | "config_preferred_env"
+  | "packaged_install_default"
+  | "port_inference";
+
+/** Same precedence as `resolveLocalTransportEnv`, also reporting which step decided. */
+export function resolveLocalTransportEnvWithSource(baseUrl?: string): {
+  env: "production" | "development";
+  source: LocalTransportEnvSource;
+} {
   const explicitEnv = runtimeEnv().NEOTOMA_ENV;
-  if (explicitEnv === "production" || explicitEnv === "development") return explicitEnv;
+  if (explicitEnv === "production" || explicitEnv === "development")
+    return { env: explicitEnv, source: "NEOTOMA_ENV" };
 
   const sessionEnv = runtimeEnv().NEOTOMA_SESSION_ENV;
-  if (sessionEnv === "prod") return "production";
-  if (sessionEnv === "dev") return "development";
+  if (sessionEnv === "prod") return { env: "production", source: "NEOTOMA_SESSION_ENV" };
+  if (sessionEnv === "dev") return { env: "development", source: "NEOTOMA_SESSION_ENV" };
 
   const preferredEnv = runtimeEnv().NEOTOMA_CLI_PREFERRED_ENV;
-  if (preferredEnv === "prod") return "production";
-  if (preferredEnv === "dev") return "development";
+  if (preferredEnv === "prod") return { env: "production", source: "NEOTOMA_CLI_PREFERRED_ENV" };
+  if (preferredEnv === "dev") return { env: "development", source: "NEOTOMA_CLI_PREFERRED_ENV" };
 
   const configPreferred = readPreferredEnvFromCliConfig();
-  if (configPreferred) return configPreferred;
+  if (configPreferred) return { env: configPreferred, source: "config_preferred_env" };
 
   // Step 5a: build-origin heuristic — dist/ = npm install = end-user install = prod default.
   // Source checkouts (__dirname contains "/src/shared") fall through to port inference.
@@ -88,12 +149,32 @@ export function resolveLocalTransportEnv(baseUrl?: string): "production" | "deve
   // exercise this branch without physically running from a dist/ directory. It MUST NOT
   // be set in production — doing so forces production mode regardless of actual build origin.
   if (__dirname.includes("/dist/") || runtimeEnv().NEOTOMA_TEST_SIMULATE_DIST_BUILD === "1")
-    return "production";
+    return { env: "production", source: "packaged_install_default" };
 
   // Step 5b: port inference (source checkout only)
   const port = portFromBaseUrl(baseUrl);
-  if (port === 3180) return "production";
-  return "development";
+  if (port === 3180) return { env: "production", source: "port_inference" };
+  return { env: "development", source: "port_inference" };
+}
+
+/**
+ * Notice naming the database the local transport opens when no explicit signal chose it
+ * (#1905). A packaged install with no `--env`, `NEOTOMA_ENV`, or `preferred_env` opens the
+ * production database, which needs credentials; without this line the first data command
+ * fails with an auth error that does not say which database it reached. Returns null when
+ * an explicit signal chose the environment.
+ */
+export function localTransportDefaultEnvNotice(
+  env: "production" | "development",
+  source: LocalTransportEnvSource
+): string | null {
+  if (source !== "packaged_install_default") return null;
+  const db = env === "production" ? "neotoma.prod.db (production)" : "neotoma.db (development)";
+  return (
+    `Local transport: using ${db}, the default for packaged installs. ` +
+    `Use --env dev (or NEOTOMA_ENV=development) for the development database, ` +
+    `or set preferred_env in ~/.config/neotoma/config.json to make the choice explicit.\n`
+  );
 }
 
 /**
@@ -157,8 +238,10 @@ async function startLocalTransport(baseUrl: string | undefined): Promise<string>
   const options = { baseUrl };
   if (!localClientPromise) {
     localClientPromise = (async () => {
-      const env = resolveLocalTransportEnv(options.baseUrl);
-      warnOnEnvBaseUrlMismatch(env, options.baseUrl);
+      const { env, source } = resolveLocalTransportEnvWithSource(options.baseUrl);
+      const notice = localTransportDefaultEnvNotice(env, source);
+      if (notice) process.stderr.write(notice);
+      else warnOnEnvBaseUrlMismatch(env, options.baseUrl);
       const projectRoot = resolveProjectRoot();
       const actionsPath = join(projectRoot, "dist", "actions.js");
       await access(actionsPath);
