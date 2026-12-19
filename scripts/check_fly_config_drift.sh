@@ -15,8 +15,10 @@
 #
 # Exit 0 = no VM, check, or restart-policy drift was found.
 # Exit 1 = drift; the declared and running machine policies or shape differ.
-# Exit 2 = could not determine (no flyctl, no jq, app unreachable, or unreadable policy). Deliberately
-#          distinct from 1: "I could not check" must never read as "it is fine".
+# Exit 2 = could not determine (no flyctl, no jq, app unreachable, a machine with no
+#          readable config or restart policy, or a [[restart]] block that maps to
+#          no process group). Deliberately distinct from 1: "I could not
+#          check" must never read as "it is fine".
 #
 # This is intentionally NOT wired into CI. CI has no Fly credentials, and a
 # check that silently degrades to exit 2 on every run is one nobody reads. The
@@ -33,7 +35,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --app) APP="${2:-}"; shift 2 ;;
     --config|-c) CONFIG="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -162,34 +164,57 @@ if [[ "$count" == "0" ]]; then
   exit 2
 fi
 
+# Project each machine WITHOUT defaults. Every value is JSON-encoded (or a
+# count), so a missing field arrives as `null` and a `false` as `false` rather
+# than being filled in as a plausible value: a machine whose config or restart
+# policy cannot be read is unknown (exit 2), never a match and never drift.
 if ! machine_rows="$(jq -r '.[] | [
-    .id,
-    (.config.guest.memory_mb // 0),
-    (.config.guest.cpus // 0),
-    (.config.guest.cpu_kind // "unknown"),
-    ((.config.checks // {}) | length),
-    (.config.restart.policy // "on-failure"),
+    (.id | tostring),
+    (.config | type),
+    (.config.guest.memory_mb | tojson),
+    (.config.guest.cpus | tojson),
+    (.config.guest.cpu_kind | tojson),
+    (.config.checks | if . == null then 0 elif type == "object" then length else "invalid" end),
+    (.config.restart.policy | tojson),
     (.config.metadata.fly_process_group | tojson)
   ] | @tsv' <<<"$machines")" || [[ -z "$machine_rows" ]]; then
   echo "error: unreadable machine details for $APP" >&2
   exit 2
 fi
 
-# A machine's process group, from the JSON-encoded value: a string, or empty
-# when the machine records none. Anything else is unreadable.
-group_of() {
+# Decode a JSON string value; fail on null, false, or any non-string.
+json_string() {
   case "$1" in
-    null) echo "" ;;
-    \"*\") local g="${1#\"}"; echo "${g%\"}" ;;
+    \"*\") local v="${1#\"}"; v="${v%\"}"; [[ -n "$v" ]] && echo "$v" ;;
     *) return 1 ;;
   esac
 }
 
-# Map every machine to its declared block BEFORE comparing anything, so an
-# unmappable machine or block is reported as unknown rather than after a
-# partial drift report.
+# A machine's process group: a string, or empty when the machine records none.
+group_of() {
+  if [[ "$1" == "null" ]]; then echo ""; else json_string "$1"; fi
+}
+
+# Validate every machine and map it to its declared block BEFORE comparing
+# anything, so an unreadable machine or unmappable block is reported as
+# unknown rather than after a partial drift report. Validated rows are
+# re-emitted decoded for the comparison below.
+checked_rows=""
 matched_groups=""
-while read -r id _ _ _ _ _ got_group_json; do
+while IFS=$'\t' read -r id config_type got_mb got_cpus got_kind_json got_checks got_policy_json got_group_json; do
+  if [[ "$config_type" != "object" ]]; then
+    echo "error: machine $id has no readable config" >&2
+    exit 2
+  fi
+  if ! got_policy="$(json_string "$got_policy_json")" || ! policy_rank "$got_policy" >/dev/null; then
+    echo "error: unreadable restart policy on machine $id" >&2
+    exit 2
+  fi
+  if ! [[ "$got_mb" =~ ^[0-9]+$ && "$got_cpus" =~ ^[0-9]+$ && "$got_checks" =~ ^[0-9]+$ ]] \
+    || ! got_kind="$(json_string "$got_kind_json")"; then
+    echo "error: unreadable guest shape or checks on machine $id" >&2
+    exit 2
+  fi
   if ! got_group="$(group_of "$got_group_json")"; then
     echo "error: unreadable process group on machine $id" >&2
     exit 2
@@ -199,6 +224,7 @@ while read -r id _ _ _ _ _ got_group_json; do
     exit 2
   fi
   matched_groups="$matched_groups,$got_group"
+  checked_rows+="$id"$'\t'"$got_mb"$'\t'"$got_cpus"$'\t'"$got_kind"$'\t'"$got_checks"$'\t'"$got_policy"$'\t'"${got_group:--}"$'\n'
 done <<<"$machine_rows"
 if [[ "$restart_decls" != "*"$'\t'* ]]; then
   IFS=',' read -r -a group_list <<<"$declared_groups"
@@ -211,16 +237,13 @@ if [[ "$restart_decls" != "*"$'\t'* ]]; then
 fi
 
 drift=0
-while read -r id got_mb got_cpus got_kind got_checks got_policy got_group_json; do
-  got_group="$(group_of "$got_group_json")"
+while IFS=$'\t' read -r id got_mb got_cpus got_kind got_checks got_policy got_group; do
+  [[ "$got_group" == "-" ]] && got_group=""
   want_policy="$(declared_policy_for "$got_group")"
   want_rank="$(policy_rank "$want_policy")"
   echo "machine $id${got_group:+ [$got_group]}: ${got_mb}MB / ${got_cpus} x ${got_kind} / ${got_checks} check(s) / restart=${got_policy}"
 
-  if ! got_rank="$(policy_rank "$got_policy")"; then
-    echo "error: unreadable restart policy on machine $id" >&2
-    exit 2
-  fi
+  got_rank="$(policy_rank "$got_policy")"
   if [[ "$got_rank" -lt "$want_rank" ]]; then
     echo "  DRIFT: running restart policy ${got_policy} is WEAKER than ${want_policy} declared in $CONFIG" >&2
     drift=1
@@ -256,7 +279,7 @@ while read -r id got_mb got_cpus got_kind got_checks got_policy got_group_json; 
   if [[ "$got_checks" -eq 0 ]]; then
     echo "  WARNING: this machine currently has NO health checks" >&2
   fi
-done <<<"$machine_rows"
+done <<<"${checked_rows%$'\n'}"
 
 if [[ "$drift" -ne 0 ]]; then
   cat >&2 <<EOF
