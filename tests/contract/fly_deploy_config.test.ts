@@ -209,6 +209,22 @@ function restartsOf(config: TomlTable): TomlTable[] {
   return (config.restart as TomlTable[]) ?? [];
 }
 
+/**
+ * Every `[[restart]]` block that does not declare `always`, described for the
+ * failure message. Checks EVERY block, not only the first: a process-specific
+ * second block with a weaker policy governs its own machines just as much.
+ * A config with no block at all is reported too.
+ */
+function restartPolicyViolations(config: TomlTable): string[] {
+  const blocks = restartsOf(config);
+  if (blocks.length === 0) return ["no [[restart]] block"];
+  return blocks.flatMap((block, index) =>
+    block.policy === "always"
+      ? []
+      : [`[[restart]] #${index + 1} declares policy ${JSON.stringify(block.policy ?? null)}`]
+  );
+}
+
 describe("fly_deploy_config.all_configs", () => {
   const configs = listFlyConfigs();
 
@@ -287,8 +303,29 @@ describe("fly_deploy_config.all_configs", () => {
     expect(env.NEOTOMA_HTTP_PORT).toBe("3180");
   });
 
-  it.each(listFlyConfigs())("%s restarts after a clean exit", (fileName) => {
-    expect(restartsOf(readFlyConfig(fileName))[0]?.policy).toBe("always");
+  it.each(listFlyConfigs())("%s restarts after a clean exit in every restart block", (fileName) => {
+    expect(
+      restartPolicyViolations(readFlyConfig(fileName)),
+      `${fileName}: every [[restart]] block must declare policy = 'always'`
+    ).toEqual([]);
+  });
+
+  it("flags a second, process-specific restart block that declares a weaker policy", () => {
+    const config = parseSimpleToml(
+      "[[restart]]\n  policy = 'always'\n  processes = ['app']\n" +
+        "[[restart]]\n  policy = 'on-failure'\n  processes = ['worker']\n"
+    );
+    // The first block alone would have passed the old first-block-only check.
+    expect(restartsOf(config)[0]?.policy).toBe("always");
+    expect(restartPolicyViolations(config)).toEqual([
+      '[[restart]] #2 declares policy "on-failure"',
+    ]);
+  });
+
+  it("flags a config with no restart block at all", () => {
+    expect(restartPolicyViolations(parseSimpleToml("[[vm]]\n  memory = '2gb'\n"))).toEqual([
+      "no [[restart]] block",
+    ]);
   });
 });
 
