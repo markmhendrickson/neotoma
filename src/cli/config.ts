@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { selectConfiguredBaseUrl } from "../shared/base_url_target.js";
+import { ConfigFileError, readConfigFile } from "../shared/config_file.js";
 import { readLocalHttpPortFromFile } from "../utils/local_http_port_file.js";
 
 export type Config = {
@@ -74,23 +75,27 @@ export async function readEffectiveConfig(
 ): Promise<Config & { _source?: "project-local" | "user" }> {
   const localPath = projectLocalConfigPath(cwd);
   const localDir = path.dirname(path.dirname(localPath)); // parent of .neotoma/
+  // Trust-boundary check: only load project-local config when the containing
+  // directory is owned by the current process uid (mirrors git safe.directory).
+  // A directory owned by a different user is skipped (same as no local file).
+  // Otherwise only a missing file falls through: an unreadable or malformed
+  // project-local file fails closed, as it may carry a target.
+  let dirStat: Awaited<ReturnType<typeof fs.stat>> | null = null;
   try {
-    // Trust-boundary check: only load project-local config when the containing
-    // directory is owned by the current process uid (mirrors git safe.directory).
-    const dirStat = await fs.stat(localDir);
-    const uid = process.getuid?.();
-    if (uid !== undefined && dirStat.uid !== uid) {
-      // Directory owned by a different user — refuse to load project-local config.
-      // Fall through to user-level config silently (same as if the file didn't exist).
-    } else {
-      const raw = await fs.readFile(localPath, "utf-8");
-      const local = JSON.parse(raw) as Config;
+    dirStat = await fs.stat(localDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new ConfigFileError(localPath, "its directory could not be read");
+    }
+  }
+  const uid = process.getuid?.();
+  if (dirStat && (uid === undefined || dirStat.uid === uid)) {
+    const local = (await readConfigFile(localPath)) as (Config & { _source?: unknown }) | null;
+    if (local) {
       // Strip _source so it is not written back through writeConfig paths.
-      const { _source: _, ...rest } = local as Config & { _source?: unknown };
+      const { _source: _, ...rest } = local;
       return { ...rest, _source: "project-local" };
     }
-  } catch {
-    // No project-local config or unreadable; fall through to user-level.
   }
   const userConfig = await readConfig();
   return { ...userConfig, _source: "user" };
@@ -125,13 +130,14 @@ export const BACKGROUND_SERVERS_PATH = path.join(CONFIG_DIR, "background_servers
 /** Default path for CLI stdout/stderr tee when no --log-file is given. Use --no-log-file to disable. */
 export const CLI_LOG_PATH = path.join(CONFIG_DIR, "cli.log");
 
-export async function readConfig(): Promise<Config> {
-  try {
-    const raw = await fs.readFile(CONFIG_PATH, "utf-8");
-    return JSON.parse(raw) as Config;
-  } catch {
-    return {};
-  }
+/**
+ * Reads the user config. A missing file is `{}`; an unreadable or malformed
+ * file throws `ConfigFileError` (naming the file, not its contents) instead of
+ * becoming `{}`, which would silently drop a configured target and fall
+ * through to local storage.
+ */
+export async function readConfig(configPath: string = CONFIG_PATH): Promise<Config> {
+  return ((await readConfigFile(configPath)) as Config | null) ?? {};
 }
 
 export async function writeConfig(next: Config): Promise<void> {
