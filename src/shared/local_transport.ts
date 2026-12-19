@@ -7,6 +7,11 @@ import { fileURLToPath } from "node:url";
 import createClient from "openapi-fetch";
 import type { paths } from "./openapi_types.js";
 import { isEmbeddedMode, runtimeEnv, userStateDir } from "../config_embedded.js";
+import {
+  classifyBaseUrlTarget,
+  invalidBaseUrlError,
+  remoteTargetOnLocalTransportError,
+} from "./base_url_target.js";
 
 type LocalTransportClient = ReturnType<typeof createClient<paths>>;
 
@@ -143,6 +148,12 @@ export async function getLocalTransportClient(options: {
       "The local transport is not available in embedded mode: it starts a separate local API process."
     );
   }
+  // The caller's base URL names the target it meant to reach. Refuse it here,
+  // at the sink, unless it is local: a remote or unparseable target must never
+  // be served silently from local storage, whichever caller got here.
+  const target = classifyBaseUrlTarget(options.baseUrl);
+  if (target?.kind === "invalid") throw invalidBaseUrlError("the caller");
+  if (target?.kind === "remote") throw remoteTargetOnLocalTransportError("the caller");
   const localBaseUrl = await startLocalTransport(options.baseUrl);
   const headers: Record<string, string> = {};
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
