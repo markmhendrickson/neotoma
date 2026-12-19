@@ -440,14 +440,16 @@ function defaultPortForEnv(env: "dev" | "prod"): number {
  * `<projectRoot>/.dev-serve/local_http_port_<dev|prod>` (or legacy `local_http_port`),
  * matching **`NEOTOMA_MCP_LOCAL_HTTP_PORT_PROFILE`** / **`NEOTOMA_ENV`** (same rules as
  * the MCP signed shim), TCP-probes, and returns `http://localhost:<port>` when
- * listening — after session env and before `config.base_url` / auto-detect.
+ * listening — after session env and a stored remote `config.base_url`, before a
+ * stored local `config.base_url` / auto-detect.
  * When no session port is set, a session/config preferred env probes the matching
  * default port first. If it is not listening, resolution falls back to multi-instance
  * discovery so commands do not pin themselves to a dead API.
  */
 export async function resolveBaseUrl(option?: string, _config?: Config): Promise<string> {
   // Precedence: explicit --base-url flag > NEOTOMA_BASE_URL env var > session
-  // ports (for in-session commands) > config.json > auto-detect.
+  // ports (for in-session commands) > remote config.json base_url > local port
+  // file > local config.json base_url > auto-detect.
   if (option) return option.replace(/\/$/, "");
 
   const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
