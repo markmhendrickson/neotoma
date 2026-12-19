@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { requireValidBaseUrl } from "../shared/base_url_target.js";
 import { readLocalHttpPortFromFile } from "../utils/local_http_port_file.js";
 
 export type Config = {
@@ -447,12 +448,15 @@ function defaultPortForEnv(env: "dev" | "prod"): number {
 export async function resolveBaseUrl(option?: string, _config?: Config): Promise<string> {
   // Precedence: explicit --base-url flag > NEOTOMA_BASE_URL env var > session
   // ports (for in-session commands) > config.json > auto-detect.
-  if (option) return option.replace(/\/$/, "");
+  // Every configured target is validated before any fallback is considered:
+  // an unparseable or non-http(s) value is refused, never skipped.
+  const fromOption = requireValidBaseUrl(option, "--base-url");
+  if (fromOption) return fromOption.url;
 
-  const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
-  if (envBaseUrl && envBaseUrl.startsWith("http")) {
-    return envBaseUrl.replace(/\/$/, "");
-  }
+  const fromEnv = requireValidBaseUrl(process.env.NEOTOMA_BASE_URL, "NEOTOMA_BASE_URL");
+  if (fromEnv) return fromEnv.url;
+
+  const fromConfig = requireValidBaseUrl(_config?.base_url, "the stored config base_url");
 
   const sessionActive = process.env[SESSION_ACTIVE_PORT_ENV];
   if (sessionActive && /^\d+$/.test(sessionActive)) {
@@ -478,13 +482,14 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
     return `http://${RESOLVED_API_LOOPBACK_HOST}:${port}`;
   }
 
+  // A stored remote target wins over the local port file: a local API that
+  // happens to be listening must not silently replace the configured remote.
+  if (fromConfig?.kind === "remote") return fromConfig.url;
+
   const fromLocalPortFile = await tryResolveBaseUrlFromLocalHttpPortFile(_config);
   if (fromLocalPortFile) return fromLocalPortFile;
 
-  const configBaseUrl = _config?.base_url?.trim();
-  if (configBaseUrl && configBaseUrl.startsWith("http")) {
-    return configBaseUrl.replace(/\/$/, "");
-  }
+  if (fromConfig) return fromConfig.url;
 
   const sessionEnv = normalizePreferredEnv(process.env.NEOTOMA_SESSION_ENV);
   const configPreferredEnv = normalizePreferredEnv(_config?.preferred_env);
