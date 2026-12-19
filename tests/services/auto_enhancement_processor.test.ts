@@ -77,8 +77,8 @@ describe("AutoEnhancementProcessor", () => {
           selectedStatuses = statuses;
           return query;
         }),
-        lt: vi.fn((_field: string, limit: number) => {
-          retryLimit = limit;
+        or: vi.fn((conditions: string) => {
+          retryLimit = Number(/retry_count\.lt\.(\d+)/.exec(conditions)?.[1]);
           return query;
         }),
         order: vi.fn().mockReturnThis(),
@@ -112,7 +112,7 @@ describe("AutoEnhancementProcessor", () => {
       expect((await processAutoEnhancementQueue()).processed).toBe(0);
       item.status = "failed";
       expect((await processAutoEnhancementQueue()).processed).toBe(0);
-      expect(query.lt).toHaveBeenCalledWith("retry_count", 3);
+      expect(query.or).toHaveBeenCalledWith("retry_count.is.null,retry_count.lt.3");
       expect(query.update).toHaveBeenCalledWith(
         expect.objectContaining({ error_message: "Synthetic failure" }),
       );
@@ -133,7 +133,7 @@ describe("AutoEnhancementProcessor", () => {
       const query = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        lt: vi.fn().mockReturnThis(),
+        or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({ data: [recentFailure], error: null }),
       };
@@ -158,7 +158,7 @@ describe("AutoEnhancementProcessor", () => {
       const query = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        lt: vi.fn().mockReturnThis(),
+        or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({ data: [item], error: null }),
         update: vi.fn().mockReturnThis(),
@@ -176,7 +176,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        lt: vi.fn().mockReturnThis(),
+        or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [],
@@ -209,7 +209,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        lt: vi.fn().mockReturnThis(),
+        or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
@@ -285,7 +285,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        lt: vi.fn().mockReturnThis(),
+        or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
@@ -341,7 +341,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        lt: vi.fn().mockReturnThis(),
+        or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
@@ -415,7 +415,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        lt: vi.fn().mockReturnThis(),
+        or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: queueItems,
@@ -461,7 +461,7 @@ describe("AutoEnhancementProcessor", () => {
       const mockSelectQuery = {
         select: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
-        lt: vi.fn().mockReturnThis(),
+        or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: null,

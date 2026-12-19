@@ -46,7 +46,9 @@ export async function processAutoEnhancementQueue(): Promise<{
       .from("auto_enhancement_queue")
       .select("*")
       .in("status", ["pending", "failed"])
-      .lt("retry_count", MAX_RETRIES)
+      // A row whose retry_count is NULL (column added without a default) has
+      // not been tried yet; `NULL < n` is never true, so select it explicitly.
+      .or(`retry_count.is.null,retry_count.lt.${MAX_RETRIES}`)
       .order("priority", { ascending: true })
       .order("created_at", { ascending: true })
       .limit(BATCH_SIZE);

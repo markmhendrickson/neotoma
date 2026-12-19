@@ -985,6 +985,7 @@ Return your recommendations in JSON format:
           user_id: userId,
           status: "pending",
           frequency_count: options.frequency_count,
+          retry_count: 0,
         });
 
         if (insertError) {

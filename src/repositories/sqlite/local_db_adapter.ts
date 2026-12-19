@@ -974,6 +974,10 @@ class LocalQueryBuilder {
       } else if (op === "neq") {
         clauses.push(`${left} != ?`);
         values.push(value);
+      } else if (op === "lt") {
+        const numeric = Number(value);
+        clauses.push(`${left} < ?`);
+        values.push(value !== "" && Number.isFinite(numeric) ? numeric : value);
       } else if (op === "cs") {
         // PostgREST cs (contains) - for JSON arrays, do a LIKE check on the TEXT column
         clauses.push(`${left} LIKE ?`);
