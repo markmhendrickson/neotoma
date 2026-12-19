@@ -356,6 +356,7 @@ import {
 } from "./services/record_as_of.js";
 import { isProductionEnvironment } from "./shared/environment.js";
 import { isLoopbackHost, resolveBindHostFromEnv } from "./shared/bind_host.js";
+import { connectionLocality } from "./services/request_locality.js";
 import {
   jsonAccessLog,
   resolveAccessLogFormat,
@@ -394,6 +395,8 @@ export function getResolvedServerMode(): NeotomaSandboxModeName | null {
 }
 
 export const app = express();
+// First, so every handler and nested request scope below sees where the call came from.
+app.use(connectionLocality(requestArrivedOnThisMachine));
 app.use(privateInstanceRobotsMiddleware());
 const mcpLookupReceiptObserver = createMcpLookupReceiptObserver();
 if (mcpLookupReceiptObserver) app.use(mcpLookupReceiptObserver);
@@ -1550,6 +1553,52 @@ function isLoopbackAddress(value: string | undefined): boolean {
   if (remote.startsWith("127.")) return true;
   if (remote.startsWith("::ffff:127.")) return true;
   return false;
+}
+
+/**
+ * Forwarding marks disqualify a file path even when a proxy connects over loopback.
+ * forwardedForValues parses only XFF and permits trusted hops for auth; file
+ * paths require the stricter verdict across all forwarding marks.
+ */
+const FILE_PATH_FORWARDING_HEADERS = [
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-real-ip",
+  "forwarded",
+  "via",
+  "cf-connecting-ip",
+  "true-client-ip",
+  "x-client-ip",
+  "fastly-client-ip",
+  "x-cluster-client-ip",
+  "x-original-forwarded-for",
+] as const;
+
+const FILE_PATH_FORWARDING_PREFIXES = [
+  "x-forwarded-",
+  "x-envoy-",
+  "x-original-",
+  "cf-",
+  "fly-",
+  "x-azure-",
+  "x-amzn-",
+] as const;
+
+/** Stricter file-path verdict at the HTTP boundary; reuses the auth loopback helper. */
+export function requestArrivedOnThisMachine(req: express.Request): boolean {
+  if (!isLoopbackAddress(req.socket?.localAddress)) return false;
+  if (!isLoopbackAddress(req.socket?.remoteAddress)) return false;
+  return Object.keys(req.headers).every((header) => {
+    const name = header.toLowerCase();
+    return (
+      !FILE_PATH_FORWARDING_HEADERS.includes(
+        name as (typeof FILE_PATH_FORWARDING_HEADERS)[number]
+      ) &&
+      !FILE_PATH_FORWARDING_PREFIXES.some((prefix) => name.startsWith(prefix)) &&
+      !["client-ip", "connecting-ip", "real-ip"].some((part) => name.includes(part))
+    );
+  });
 }
 
 /**
@@ -10463,6 +10512,16 @@ async function handleStorePost(
 
   try {
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
+    if (
+      parsed.data.file_path &&
+      !isFilesystemLocalToCaller(runtimeEnv(), requestArrivedOnThisMachine(req))
+    ) {
+      const error = buildFilePathServerLocalError(parsed.data.file_path);
+      return sendError(res, 400, error.code, error.message, {
+        ...error.details,
+        hint: error.hint,
+      });
+    }
     const { assertConditionalStoreRequest } = await import("./services/store_condition_request.js");
     assertConditionalStoreRequest(parsed.data);
     const hasEntities = Boolean(parsed.data.entities?.length);
@@ -10521,9 +10580,12 @@ async function handleStorePost(
         // instance it cannot mean the caller's disk, and the old failure here
         // was a bare Node ENOENT — worse than MCP's, which at least named the
         // path. Both transports now fail identically (#2325).
-        if (!isFilesystemLocalToCaller()) {
+        if (!isFilesystemLocalToCaller(runtimeEnv(), requestArrivedOnThisMachine(req))) {
           const serverLocal = buildFilePathServerLocalError(parsed.data.file_path as string);
-          sendError(res, 400, serverLocal.code, serverLocal.message, serverLocal.details);
+          sendError(res, 400, serverLocal.code, serverLocal.message, {
+            ...serverLocal.details,
+            hint: serverLocal.hint,
+          });
           return null;
         }
 
@@ -10677,7 +10739,10 @@ async function handleStorePost(
     // non-base64 `file_content` look like a server outage (#2325).
     if (error instanceof FileInputError) {
       logWarn("FileInputError:store", req, { code: error.code });
-      return sendError(res, 400, error.code, error.message, error.details);
+      return sendError(res, 400, error.code, error.message, {
+        ...error.details,
+        ...(error.hint ? { hint: error.hint } : {}),
+      });
     }
     const errCode =
       error && typeof error === "object" ? (error as { code?: string }).code : undefined;

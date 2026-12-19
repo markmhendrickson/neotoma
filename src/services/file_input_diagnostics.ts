@@ -1,4 +1,8 @@
+import { isIP } from "node:net";
 import { runtimeEnv } from "../config_embedded.js";
+import { isLoopbackHost, resolveBindHostFromEnv } from "../shared/bind_host.js";
+import { isProductionEnvironment } from "../shared/environment.js";
+import { getCallerOnThisMachine } from "./request_locality.js";
 // File-input diagnostics for `store()` / `parse_file()` (#2325)
 //
 // `file_path` is resolved on the *server's* filesystem, never the caller's.
@@ -43,60 +47,81 @@ export const ERR_FILE_CONTENT_NOT_BASE64 = "ERR_FILE_CONTENT_NOT_BASE64";
 export class FileInputError extends Error {
   public readonly code: string;
   public readonly details: Record<string, unknown>;
+  public readonly hint: string | undefined;
 
-  constructor(code: string, message: string, details: Record<string, unknown> = {}) {
+  constructor(code: string, message: string, details: Record<string, unknown> = {}, hint?: string) {
     super(message);
     this.name = "FileInputError";
     this.code = code;
     this.details = details;
+    this.hint = hint;
   }
 }
 
 /**
  * Whether this instance's filesystem is the same one the caller sees.
  *
- * Deliberately a configuration question, not an inference from the request.
- * Inferring from `req.ip` is wrong behind a proxy — every request arrives from
- * the loopback or the proxy's address, so a hosted instance would conclude it
- * was local and keep emitting the misleading error.
+ * A call over HTTP is judged from the connection that carried it (see
+ * `requestArrivedOnThisMachine`): both ends of the socket must be loopback and no
+ * proxy may have marked it as forwarded. The listener's configured address is not
+ * consulted, because an entry point can be bound without it.
  *
  * Resolution order:
  *   1. `NEOTOMA_FILESYSTEM_LOCAL` — explicit operator override, either
  *      direction. An operator running the server co-located with an agent on a
  *      machine we would otherwise judge remote sets `true`; an operator who
  *      wants the honest error locally sets `false`.
- *   2. Otherwise: local when the process is *not* serving as a deployed
- *      instance. `NEOTOMA_BASE_URL` pointing at a non-loopback host, or
- *      `NODE_ENV=production`, both mean callers reach this server over a
- *      network and their `file_path` is meaningless here.
+ *   2. An HTTP call whose connection did not arrive on this machine is remote.
+ *   3. Otherwise: local unless `NEOTOMA_BASE_URL` names a public address or the
+ *      production environment says callers reach this server over a network.
+ *   4. A call with no connection verdict (stdio, CLI) is also judged by where the
+ *      WebSocket bridge or dev proxy is bound: beyond loopback means remote. A
+ *      call whose connection arrived on this machine is not judged by those
+ *      settings, since they describe other listeners.
  *
- * When in doubt this returns `true` (assume local). A false "remote" verdict
- * would reject a `file_path` that would have worked, which is worse than
- * continuing to attempt a read that then fails on its own merits.
+ * A call with no connection (stdio, CLI) is judged by 3 and 4.
  */
-export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv()): boolean {
+export function isFilesystemLocalToCaller(
+  env: NodeJS.ProcessEnv = runtimeEnv(),
+  callerOnThisMachine?: boolean | null
+): boolean {
+  const verdict =
+    callerOnThisMachine === undefined ? getCallerOnThisMachine() : callerOnThisMachine;
   const explicit = env.NEOTOMA_FILESYSTEM_LOCAL;
-  if (explicit !== undefined && explicit !== "") {
-    return !/^(0|false|no|off)$/i.test(explicit.trim());
+  if (explicit?.trim()) {
+    return /^(true|1|yes|on)$/i.test(explicit.trim());
+  }
+
+  // An HTTP call carries its own evidence of where it came from; a call that
+  // does not arrive on this machine cannot name a path on it.
+  if (verdict === false) return false;
+
+  // With no connection to judge, the bridge and proxy settings are the evidence.
+  if (verdict === undefined || verdict === null) {
+    // The WebSocket bridge passes its environment to the MCP process it starts.
+    if (!isLoopbackHost(resolveBindHostFromEnv("NEOTOMA_WS_HOST", env))) return false;
+    // The dev proxy forwards to the loopback listener from its own bind host.
+    if (!isLoopbackHost(resolveBindHostFromEnv("PROXY_HOST", env))) return false;
   }
 
   const baseUrl = env.NEOTOMA_BASE_URL?.trim();
   if (baseUrl) {
     try {
       const host = new URL(baseUrl).hostname.toLowerCase();
-      const isLoopback =
-        host === "localhost" ||
-        host === "127.0.0.1" ||
-        host === "::1" ||
-        host === "[::1]" ||
-        host.endsWith(".localhost");
-      if (!isLoopback) return false;
+      if (
+        host !== "localhost" &&
+        host !== "[::1]" &&
+        host !== "::1" &&
+        !(isIP(host) === 4 && host.startsWith("127."))
+      ) {
+        return false;
+      }
     } catch {
-      // An unparseable base URL tells us nothing; fall through.
+      return false;
     }
   }
 
-  if (env.NODE_ENV === "production") return false;
+  if (isProductionEnvironment(env)) return false;
 
   return true;
 }
@@ -104,19 +129,14 @@ export function isFilesystemLocalToCaller(env: NodeJS.ProcessEnv = runtimeEnv())
 /**
  * The error a remote caller gets for `file_path`.
  *
- * Names the cause (the parameter is server-local) rather than the symptom (a
- * missing file), and names both routes out: upload the bytes for anything
- * large, inline them for anything small.
+ * The message names the failure; the structured hint carries the remedy.
  */
 export function buildFilePathServerLocalError(filePath: string): FileInputError {
   return new FileInputError(
     ERR_FILE_PATH_IS_SERVER_LOCAL,
-    `${ERR_FILE_PATH_IS_SERVER_LOCAL}: 'file_path' is resolved on the server's filesystem, ` +
-      `not the caller's. This instance is remote, so it cannot read your local path ` +
-      `(${filePath}). Upload the bytes instead: POST /sources/upload (multipart/form-data), ` +
-      `then pass the returned source_id to store() — or, for small files, inline them with ` +
-      `file_content (base64) + mime_type.`,
-    { file_path: filePath }
+    `${ERR_FILE_PATH_IS_SERVER_LOCAL}: 'file_path' cannot be read from this request because it resolves on the server's filesystem.`,
+    { file_path: filePath },
+    'Send the file as file_content (base64) with mime_type and source_storage "inline", using the MCP store tool or POST /store.'
   );
 }
 

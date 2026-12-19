@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **925**
-- Backend and repo Vitest files: **871**
+- Total automated test files: **928**
+- Backend and repo Vitest files: **874**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -74,8 +74,8 @@ flowchart TD
 | Source-adjacent tests | 72 |
 | Vitest integration tests | 280 |
 | Vitest CLI tests | 100 |
-| Vitest contract tests | 33 |
-| Vitest security tests | 29 |
+| Vitest contract tests | 34 |
+| Vitest security tests | 31 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -934,11 +934,12 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/contract`
 **Requirements:** Generated contract artifacts present when the suite expects them.
-**Files (33):**
+**Files (34):**
 - `tests/contract/cli_handler_dist_smoke.test.ts`
 - `tests/contract/contract_mapping.test.ts`
 - `tests/contract/contract_mcp_cli_parity.test.ts`
 - `tests/contract/deploy_workflow_config.test.ts`
+- `tests/contract/error_envelope_hint_declared.test.ts`
 - `tests/contract/eval_site_http_ci_wiring.test.ts`
 - `tests/contract/fly_deploy_config.test.ts`
 - `tests/contract/get_entities_alias.test.ts`
@@ -974,12 +975,14 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (29):**
+**Files (31):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
 - `tests/security/ed25519_signed_request_replay.test.ts`
 - `tests/security/exact_identity_transport.test.ts`
+- `tests/security/file_path_mcp_route_locality.test.ts`
+- `tests/security/file_path_request_locality.test.ts`
 - `tests/security/guest_current_view_only.test.ts`
 - `tests/security/guest_entity_list_reads.test.ts`
 - `tests/security/guest_issue_submit_attribution.test.ts`
