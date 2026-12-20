@@ -38,6 +38,10 @@ ROUTE_ENV_VARS = (
     "NEOTOMA_SESSION_DEV_PORT",
     "NEOTOMA_SESSION_PROD_PORT",
     "NEOTOMA_SESSION_ENV",
+    "NEOTOMA_MCP_USE_LOCAL_PORT_FILE",
+    "NEOTOMA_MCP_LOCAL_HTTP_PORT_PROFILE",
+    "NEOTOMA_PROJECT_ROOT",
+    "NEOTOMA_ENV",
 )
 
 PROJECT_URL = "http://project-local.neotoma.invalid:3080"
@@ -199,6 +203,106 @@ class FailClosedTests(RoutingTestCase):
         (self.home / ".config" / "neotoma" / "config.json").mkdir(parents=True)
         self.assert_closed(self.resolve(), "user")
 
+    def test_invalid_explicit_option(self):
+        route = self.routing.resolve_route(cwd=self.cwd, home=self.home, option="not a url")
+        self.assert_closed(route, "option")
+
+    def test_bad_session_port_values_fail_closed(self):
+        # Every session variable, every way of being unusable; never the next
+        # variable, the config or the default.
+        self.write_user(json.dumps({"base_url": USER_URL}))
+        port = self.serve(neotoma_health)
+        bad_values = ("abc", "30 80", "-1", "0", "70000", "3080.5", "\u0663\u0660")
+        for name in (
+            "NEOTOMA_SESSION_API_PORT",
+            "NEOTOMA_SESSION_DEV_PORT",
+            "NEOTOMA_SESSION_PROD_PORT",
+        ):
+            for value in bad_values:
+                with self.subTest(name=name, value=value):
+                    for other in ("NEOTOMA_SESSION_API_PORT", "NEOTOMA_SESSION_DEV_PORT", "NEOTOMA_SESSION_PROD_PORT"):
+                        os.environ.pop(other, None)
+                    if name != "NEOTOMA_SESSION_API_PORT":
+                        # A valid higher-precedence port does not hide the bad one.
+                        os.environ["NEOTOMA_SESSION_API_PORT"] = str(port)
+                    os.environ[name] = value
+                    route = self.resolve()
+                    self.assert_closed(route, "session")
+                    self.assertIn(name, route.error)
+                    self.assertNotIn(value, route.error)
+
+    def test_unrecognized_session_env_fails_closed(self):
+        self.write_user(json.dumps({"base_url": USER_URL}))
+        os.environ["NEOTOMA_SESSION_ENV"] = "staging"
+        route = self.resolve()
+        self.assert_closed(route, "session")
+        self.assertIn("NEOTOMA_SESSION_ENV", route.error)
+        self.assertNotIn("staging", route.error)
+
+    def test_unrecognized_port_file_switch_fails_closed(self):
+        self.write_user(json.dumps({"base_url": USER_URL}))
+        os.environ["NEOTOMA_MCP_USE_LOCAL_PORT_FILE"] = "maybe"
+        self.assert_closed(self.resolve(), "port-file")
+
+    def test_unrecognized_port_file_profile_fails_closed(self):
+        self.write_user(json.dumps({"base_url": USER_URL}))
+        os.environ["NEOTOMA_MCP_USE_LOCAL_PORT_FILE"] = "1"
+        os.environ["NEOTOMA_MCP_LOCAL_HTTP_PORT_PROFILE"] = "staging"
+        self.assert_closed(self.resolve(), "port-file")
+
+    def test_unrecognized_neotoma_env_for_port_file_fails_closed(self):
+        self.write_user(json.dumps({"base_url": USER_URL}))
+        os.environ["NEOTOMA_MCP_USE_LOCAL_PORT_FILE"] = "1"
+        os.environ["NEOTOMA_ENV"] = "staging"
+        self.assert_closed(self.resolve(), "port-file")
+
+    def port_file(self, name="local_http_port_dev"):
+        os.environ["NEOTOMA_MCP_USE_LOCAL_PORT_FILE"] = "1"
+        os.environ["NEOTOMA_PROJECT_ROOT"] = str(self.cwd)
+        path = self.cwd / ".dev-serve" / name
+        path.parent.mkdir(exist_ok=True)
+        return path
+
+    def test_unreadable_port_file_fails_closed(self):
+        self.write_user(json.dumps({"base_url": USER_URL}))
+        self.port_file().mkdir()
+        self.assert_closed(self.resolve(), "port-file")
+
+    def test_malformed_or_out_of_range_port_file_fails_closed(self):
+        self.write_user(json.dumps({"base_url": USER_URL}))
+        path = self.port_file()
+        for content in ("not a port\n", "70000\n", "0\n", "", "3080abc\n"):
+            with self.subTest(content=content):
+                path.write_text(content)
+                route = self.resolve()
+                self.assert_closed(route, "port-file")
+                if content.strip():
+                    self.assertNotIn(content.strip(), route.error)
+
+    def test_port_file_port_not_serving_neotoma_fails_closed(self):
+        self.write_user(json.dumps({"base_url": USER_URL}))
+        self.port_file().write_text(f"{self.serve(not_neotoma)}\n")
+        self.assert_closed(self.resolve(), "port-file")
+
+    def test_live_port_file_port_is_used(self):
+        port = self.serve(neotoma_health)
+        self.port_file().write_text(f"{port}\n")
+        route = self.resolve()
+        self.assertEqual((route.source, route.base_url), ("port-file", f"http://localhost:{port}"))
+
+    def test_unrecognized_preferred_env_in_config_fails_closed(self):
+        self.write_user(json.dumps({"preferred_env": "staging"}))
+        self.assert_closed(self.resolve(), "user")
+
+    def test_non_string_project_root_in_config_fails_closed(self):
+        self.write_user(json.dumps({"base_url": USER_URL, "project_root": 7}))
+        self.assert_closed(self.resolve(), "user")
+
+    def test_malformed_config_is_reported_even_when_a_session_port_wins(self):
+        self.write_project("{ not json")
+        os.environ["NEOTOMA_SESSION_API_PORT"] = str(self.serve(neotoma_health))
+        self.assert_closed(self.resolve(), "project-local")
+
     def test_invalid_base_url_in_config(self):
         self.write_user(json.dumps({"base_url": "ftp://user-level.neotoma.invalid"}))
         self.assert_closed(self.resolve(), "user")
@@ -317,6 +421,20 @@ class HookRoutingTests(RoutingTestCase):
                 self.assertIn("Neotoma recording is off", message)
                 self.assertIn("user config", message)
                 self.assertNotIn("invalid", message)
+
+    def test_every_hook_skips_capture_and_says_so_on_a_bad_session_port(self):
+        os.environ["NEOTOMA_SESSION_API_PORT"] = "70000"
+        for hook, payload in ALL_HOOKS.items():
+            with self.subTest(hook=hook):
+                for f in self.state.iterdir():
+                    f.unlink()
+                code, stdout, _ = self.run_hook(hook, payload, use_real_get_client=True)
+                self.assertEqual(code, 0)
+                self.assertEqual(FakeClientClass.constructed, [])
+                message = system_message(stdout) or ""
+                self.assertEqual(message.count("Neotoma recording is off"), 1)
+                self.assertIn("NEOTOMA_SESSION_API_PORT", message)
+                self.assertNotIn("70000", message)
 
     def test_every_hook_captures_to_the_project_local_address(self):
         self.write_project(json.dumps({"base_url": PROJECT_URL}))
