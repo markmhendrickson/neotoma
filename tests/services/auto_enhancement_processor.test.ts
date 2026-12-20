@@ -568,7 +568,7 @@ describe("AutoEnhancementProcessor", () => {
         });
         queueWith({ ...pendingItem }, [{ error: null }, WRITE_ERROR]);
 
-        expect((await processAutoEnhancementQueue()).skipped).toBe(1);
+        expect(await processAutoEnhancementQueue()).toMatchObject({ failed: 1, skipped: 0 });
         expect(unknownOutcomeLogs(logSpy)).toHaveLength(1);
         expect(String(unknownOutcomeLogs(logSpy)[0][0])).toContain("status skipped");
       });

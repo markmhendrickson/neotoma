@@ -175,8 +175,12 @@ export async function processAutoEnhancementQueue(): Promise<{
               processed_at: new Date().toISOString(),
               error_message: "no misfiled fragments found",
             });
-            if (recorded !== "applied") logUnknownOutcome(item.id, "completed");
-            skipped++;
+            if (recorded !== "applied") {
+              logUnknownOutcome(item.id, "completed");
+              failed++;
+            } else {
+              skipped++;
+            }
             continue;
           }
 
@@ -240,9 +244,14 @@ export async function processAutoEnhancementQueue(): Promise<{
             processed_at: new Date().toISOString(),
             error_message: eligibility.reasoning,
           });
-          if (recorded !== "applied") logUnknownOutcome(item.id, "skipped");
-
-          skipped++;
+          if (recorded !== "applied") {
+            // A status write that failed or changed no row is a failure of
+            // this run, not a skip: the row's outcome was not recorded.
+            logUnknownOutcome(item.id, "skipped");
+            failed++;
+          } else {
+            skipped++;
+          }
           continue;
         }
 
