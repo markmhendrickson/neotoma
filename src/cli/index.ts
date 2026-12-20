@@ -2696,6 +2696,103 @@ function askQuestion(
   });
 }
 
+async function offerFirstRunTranscriptPreview(options: {
+  yes?: boolean;
+  dryRun?: boolean;
+  succeeded: boolean;
+  outputMode: OutputMode;
+}): Promise<void> {
+  const {
+    runFirstRunTranscriptOffer,
+    shouldOfferTranscriptPreview,
+    terminalSafeValue,
+    transcriptStoreBody,
+    snapshotMatchesTranscriptCandidate,
+  } = await import("./first_run_transcript_offer.js");
+  if (
+    !shouldOfferTranscriptPreview({
+      stdinTty: Boolean(process.stdin.isTTY),
+      stdoutTty: Boolean(process.stdout.isTTY),
+      yes: options.yes,
+      dryRun: options.dryRun,
+      json: options.outputMode === "json",
+      succeeded: options.succeeded,
+    })
+  ) {
+    if (options.succeeded && options.outputMode !== "json") {
+      process.stdout.write(
+        "Hint: preview an export with neotoma ingest-transcript <path> --preview.\n"
+      );
+    }
+    return;
+  }
+  try {
+    await runFirstRunTranscriptOffer({
+      ask: askQuestion,
+      write: (line) => process.stdout.write(line),
+      homeDir: os.homedir(),
+      store: async (entities, excerptText, idempotencyKey) => {
+        const api = createApiClient({
+          baseUrl: await resolveBaseUrl(program.opts().baseUrl, await readConfig()),
+          token: await getCliToken(),
+        });
+        const { data, error } = await api.POST("/store", {
+          body: transcriptStoreBody(entities, excerptText, idempotencyKey) as any,
+        });
+        if (error) {
+          throw new Error(
+            `Could not store approved records: ${terminalSafeValue(formatRequestError(error))}`
+          );
+        }
+        const result = data as
+          | {
+              structured?: { entities?: Array<{ entity_id?: string }> };
+              unstructured?: { source_id?: string };
+            }
+          | undefined;
+        return {
+          entityIds: (result?.structured?.entities ?? [])
+            .map((entity) => entity.entity_id)
+            .filter((id): id is string => Boolean(id)),
+          sourceId: result?.unstructured?.source_id ?? "",
+        };
+      },
+      readSource: async (sourceId, excerptText) => {
+        const api = createApiClient({
+          baseUrl: await resolveBaseUrl(program.opts().baseUrl, await readConfig()),
+          token: await getCliToken(),
+        });
+        const { downloadSourceBytes } = await import("./instance_skills_client.js");
+        try {
+          return (await downloadSourceBytes(api, sourceId)).equals(
+            Buffer.from(excerptText, "utf8")
+          );
+        } catch {
+          return false;
+        }
+      },
+      readBack: async (entityId, record) => {
+        const api = createApiClient({
+          baseUrl: await resolveBaseUrl(program.opts().baseUrl, await readConfig()),
+          token: await getCliToken(),
+        });
+        const { data, error } = await api.GET("/entities/{id}", {
+          params: { path: { id: entityId } },
+        });
+        if (error || !data) return false;
+        const snapshot = (data as { snapshot?: Record<string, unknown> }).snapshot;
+        return snapshotMatchesTranscriptCandidate(snapshot, record);
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof InitAbortError)) {
+      process.stderr.write(
+        `Transcript preview ended: ${terminalSafeValue((error as Error).message)}\n`
+      );
+    }
+  }
+}
+
 function askPathQuestion(question: string): Promise<string> {
   return askQuestion(question, { completer: pathPromptCompleter });
 }
@@ -7183,6 +7280,11 @@ NEOTOMA_MCP_TOKEN_ENCRYPTION_KEY=${mcpTokenEncryptionKey}
             }),
           });
         }
+        await offerFirstRunTranscriptPreview({
+          yes: opts.yes,
+          succeeded: true,
+          outputMode,
+        });
         // Release stdin after interactive prompts so Node can exit immediately.
         process.stdin.pause();
         await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
@@ -10564,6 +10666,12 @@ program
     // These are appended after the JSON blob because agents capture full stdout.
     process.stdout.write(`${report.verify_line}\n`);
     process.stdout.write(`${report.privacy_transport_summary}\n`);
+    await offerFirstRunTranscriptPreview({
+      yes: opts.yes,
+      dryRun: opts.dryRun,
+      succeeded: report.overall_ok,
+      outputMode,
+    });
     process.exitCode = exitCode;
   });
 
