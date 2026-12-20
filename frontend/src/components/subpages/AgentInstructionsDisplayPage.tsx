@@ -252,8 +252,12 @@ export function AgentInstructionsDisplayPage() {
         <li className={listItem}>
           <strong className="text-foreground">CLI backup transport.</strong> When MCP is
           available or when reconciling counts with MCP, run CLI reads/writes via API
-          transport (<code>--api-only</code> or explicit <code>--base-url</code>); do not
-          rely on the offline-default transport unless the user requests local data.
+          transport (<code>--api-only</code>, optionally with <code>--base-url</code>); do
+          not rely on the offline-default transport unless the user requests local data.
+          <code>--base-url</code> or <code>NEOTOMA_BASE_URL</code> alone does not select API
+          transport: a remote target on the default local transport is refused unless{" "}
+          <code>--api-only</code> is also passed. Target order: flag, environment, stored
+          config, session port, local fallback.
         </li>
         <li className={listItem}>
           <strong className="text-foreground">Summarization after MCP actions.</strong>{" "}

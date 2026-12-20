@@ -2402,7 +2402,10 @@ const program = new Command();
 program
   .name("neotoma")
   .description("Neotoma CLI")
-  .option("--base-url <url>", "API base URL (default: auto-detect 3180 or 3080)")
+  .option(
+    "--base-url <url>",
+    "API base URL (flag > NEOTOMA_BASE_URL > stored config > session port > auto-detect 3180 or 3080); a remote URL needs --api-only"
+  )
   .option(
     "--offline",
     "Run data commands through in-process local transport (default for data commands; no running API process required)"

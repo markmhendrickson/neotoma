@@ -836,7 +836,9 @@ neotoma --base-url http://127.0.0.1:3080 status
 
 For remote callers, front the service with a reverse proxy (nginx, Caddy,
 cloud load balancer) that terminates TLS and forwards to the loopback
-listener. Remote CLIs must pass `--base-url https://<your-instance-host>` and will
+listener. Remote CLIs must pass `--api-only --base-url https://<your-instance-host>`
+(a remote `--base-url` without `--api-only` is refused on the default local
+transport) and will
 automatically upload source artifacts via `file_content` instead of
 `file_path` (see `docs/developer/cli_reference.md` §Ingest).
 
