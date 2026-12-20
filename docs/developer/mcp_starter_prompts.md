@@ -7,7 +7,7 @@ Placeholders in angle brackets stand for names from your own data. Replace them,
 ## Start here: prompts from your own data
 
 ```
-Look at what you have stored for me in Neotoma: the entity types and how many of each, and a few recent entities. Then suggest four starter prompts that use real names from my data: one lookup, one relationship question, one thing to save, and one scoped summary. Do not invent names. If my data is empty, say so and give the four prompts with placeholders.
+Look at what you have stored for me in Neotoma: the entity types and how many of each, and a few recent entities. Then suggest four starter prompts that use real names from my data: one lookup, one relationship question, one thing to save, and one scoped summary. Do not invent names. Count my data as empty when it holds no domain entities: ignore conversation bookkeeping types such as conversation, conversation_message, agent_message and conversation_turn, and any other type that only records chat turns. If my data is empty, say so and give the four prompts with placeholders.
 ```
 
 To explore your graph, the agent uses existing read tools (`get_entity_type_counts`, `retrieve_entities`, `list_relationships`). The exploration itself makes no domain-data write: it creates or changes none of your contacts, companies, projects or other domain entities.
@@ -46,4 +46,6 @@ This one shows that you decide what is stored. The agent should keep the summary
 
 ## Empty instance
 
-If nothing is stored yet, the lookup and relationship prompts return nothing. Start with "Save something new", then run the lookup on the contact you just saved.
+An instance counts as empty when it holds no domain entities. Conversation bookkeeping does not count: `conversation`, `conversation_message`, `agent_message`, `conversation_turn`, and any other entity type that only records chat turns. A newly connected instance already holds these after the first exchange, because the agent persists each turn. The starter prompt therefore checks the entity-type counts with those types left out. When nothing else remains, the agent reports the instance as empty and gives the four prompts with placeholders.
+
+On an empty instance, the lookup and relationship prompts return nothing. Start with "Save something new", then run the lookup on the contact you just saved.

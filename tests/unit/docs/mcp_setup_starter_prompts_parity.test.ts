@@ -36,6 +36,16 @@ const PROMPT_KIND_PHRASES = [
   "one scoped summary",
 ];
 
+/**
+ * The empty-instance fallback: the starter prompt must tell the agent to leave out
+ * conversation bookkeeping, so a newly connected instance still counts as empty.
+ */
+const EMPTY_FALLBACK_PHRASES = [
+  "conversation bookkeeping",
+  "conversation_message",
+  "agent_message",
+];
+
 function findGuides(dir: string): string[] {
   const abs = path.join(REPO_ROOT, dir);
   const found: string[] = [];
@@ -92,6 +102,11 @@ export function guideProblems(markdown: string): string[] {
       problems.push(`starter prompt fence does not ask for "${phrase}"`);
     }
   }
+  for (const phrase of EMPTY_FALLBACK_PHRASES) {
+    if (!blocks.some((block) => block.includes(phrase))) {
+      problems.push(`starter prompt fence does not exclude "${phrase}" from the empty check`);
+    }
+  }
   if (!body.includes("mcp_starter_prompts.md")) {
     problems.push("after-connect section does not link mcp_starter_prompts.md");
   }
@@ -130,6 +145,18 @@ describe("MCP setup guides: after-connect starter prompts", () => {
       "no copy-paste fence under the after-connect heading"
     );
   });
+
+  it("fails a guide whose starter prompt drops the bookkeeping exclusion", () => {
+    const markdown = readFileSync(
+      path.join(REPO_ROOT, "docs/developer/mcp_cursor_setup.md"),
+      "utf8"
+    );
+    const withoutFallback = markdown.replaceAll("conversation bookkeeping", "chat history");
+    expect(withoutFallback).not.toBe(markdown);
+    expect(guideProblems(withoutFallback)).toEqual([
+      'starter prompt fence does not exclude "conversation bookkeeping" from the empty check',
+    ]);
+  });
 });
 
 describe("MCP starter prompts doc: prompt kinds", () => {
@@ -150,11 +177,17 @@ describe("MCP starter prompts doc: prompt kinds", () => {
   it("its own-data starter prompt asks for every kind", () => {
     const body = sectionBody(markdown, "## Start here: prompts from your own data");
     const blocks = fencedBlocks(body ?? "");
-    for (const phrase of PROMPT_KIND_PHRASES) {
+    for (const phrase of [...PROMPT_KIND_PHRASES, ...EMPTY_FALLBACK_PHRASES]) {
       expect(
         blocks.some((block) => block.includes(phrase)),
         phrase
       ).toBe(true);
     }
+  });
+
+  it("says graph exploration makes no domain-data write but the conversation is still persisted", () => {
+    expect(markdown).not.toContain("It stores nothing.");
+    expect(markdown).toContain("makes no domain-data write");
+    expect(markdown).toContain("The agent still persists the conversation as usual.");
   });
 });
