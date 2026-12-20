@@ -20,10 +20,10 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import _visibility  # noqa: E402
 from _common import (  # noqa: E402
     get_client,
     harness_provenance,
-    log,
     make_idempotency_key,
     read_hook_input,
     write_hook_output,
@@ -32,9 +32,12 @@ from _common import (  # noqa: E402
 
 def main() -> int:
     payload = read_hook_input()
+    _visibility.reset_pending()
+    _visibility.set_session(payload.get("session_id"))
+    _visibility.note_configuration()
     client = get_client()
     if client is None:
-        write_hook_output({})
+        write_hook_output(_visibility.hook_output())
         return 0
 
     session_id = payload.get("session_id") or "claude-code-unknown"
@@ -50,24 +53,21 @@ def main() -> int:
         **harness_provenance({"hook_event": "PreCompact"}),
     }
 
+    _visibility.store_with_health(
+        client,
+        {
+            "entities": [entity],
+            "idempotency_key": make_idempotency_key(
+                session_id, turn_id, f"compact-{int(time.time() * 1000)}"
+            ),
+        },
+    )
     try:
-        client.store(
-            {
-                "entities": [entity],
-                "idempotency_key": make_idempotency_key(
-                    session_id, turn_id, f"compact-{int(time.time() * 1000)}"
-                ),
-            }
-        )
-    except Exception as exc:
-        log("debug", f"PreCompact store failed: {exc}")
-    finally:
-        try:
-            client.close()
-        except Exception:
-            pass
+        client.close()
+    except Exception:
+        pass
 
-    write_hook_output({})
+    write_hook_output(_visibility.hook_output())
     return 0
 
 

@@ -282,7 +282,8 @@ class LocalStateTests(PluginHookTestCase):
         for turn in ("t2", "t3"):
             self.runner.run("post_tool_use", tool_payload(turn=turn), failing)
         state = self.health()
-        self.assertEqual(state["consecutive_failures"], 2)
+        # Two writes per run (tool_invocation and conversation_turn), each counted.
+        self.assertEqual(state["consecutive_failures"], 4)
         self.assertEqual(state["last_failure_class"], "HTTP 503")
         self.assertRegex(state["last_success_at"], TIMESTAMP_RE)  # kept
 
@@ -357,7 +358,8 @@ class CorruptStateTests(PluginHookTestCase):
     def test_a_bad_count_reads_as_zero(self):
         self.write_state('{"consecutive_failures": "abc"}')
         self.runner.run("post_tool_use", tool_payload(), RecordingClient(fail_with=FakeHttpError("x", status=500)))
-        self.assertEqual(self.health()["consecutive_failures"], 1)
+        # The bad count read as 0, then this run's two writes failed.
+        self.assertEqual(self.health()["consecutive_failures"], 2)
 
     def test_text_read_back_is_one_short_printable_line(self):
         (Path(self.state_dir) / "write-health.json").write_text(
@@ -389,7 +391,8 @@ class LogLevelTests(PluginHookTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
         self.assertIsNone(system_message(stdout))
-        self.assertEqual(self.health()["consecutive_failures"], 1)
+        # Two writes per run (tool_invocation and conversation_turn), each counted.
+        self.assertEqual(self.health()["consecutive_failures"], 2)
 
     def test_error_level_also_hides_warnings(self):
         runner = HookRunner(self.state_dir, env={"NEOTOMA_LOG_LEVEL": "error"})

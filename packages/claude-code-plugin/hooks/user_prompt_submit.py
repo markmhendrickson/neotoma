@@ -30,9 +30,10 @@ except ImportError:
     _urllib_request = None  # type: ignore[assignment]
 
 sys.path.insert(0, str(Path(__file__).parent))
+import _visibility  # noqa: E402
 from _common import (  # noqa: E402
-    NEOTOMA_BASE_URL,
     format_failure_hint,
+    capture_base_url,
     get_client,
     harness_provenance,
     log,
@@ -102,9 +103,12 @@ def main() -> int:
     session_id = payload.get("session_id") or "claude-code-unknown"
     turn_id = payload.get("turn_id") or str(int(time.time() * 1000))
 
+    _visibility.reset_pending()
+    _visibility.set_session(payload.get("session_id"))
+    _visibility.note_configuration()
     client = get_client()
     if client is None:
-        write_hook_output({})
+        write_hook_output(_visibility.hook_output())
         return 0
 
     context_sections: list[tuple[str, object]] = []
@@ -128,24 +132,22 @@ def main() -> int:
         log("warn", f"retrieval pass failed: {exc}")
 
     # Persistence safety net — always store the user message
-    try:
-        client.store(
-            {
-                "entities": [
-                    {
-                        "entity_type": "conversation_message",
-                        "role": "user",
-                        "sender_kind": "user",
-                        "content": prompt,
-                        "turn_key": f"{session_id}:{turn_id}",
-                        **harness_provenance({"hook_event": "UserPromptSubmit"}),
-                    }
-                ],
-                "idempotency_key": make_idempotency_key(session_id, turn_id, "user"),
-            }
-        )
-    except Exception as exc:
-        log("warn", f"UserPromptSubmit store failed: {exc}")
+    _visibility.store_with_health(
+        client,
+        {
+            "entities": [
+                {
+                    "entity_type": "conversation_message",
+                    "role": "user",
+                    "sender_kind": "user",
+                    "content": prompt,
+                    "turn_key": f"{session_id}:{turn_id}",
+                    **harness_provenance({"hook_event": "UserPromptSubmit"}),
+                }
+            ],
+            "idempotency_key": make_idempotency_key(session_id, turn_id, "user"),
+        },
+    )
 
     record_conversation_turn(
         client,
@@ -160,7 +162,8 @@ def main() -> int:
     except Exception:
         pass
 
-    mcp_instructions = fetch_mcp_instructions(NEOTOMA_BASE_URL)
+    base_url = capture_base_url()
+    mcp_instructions = fetch_mcp_instructions(base_url) if base_url else None
 
     response: dict[str, object] = {}
     additional: list[str] = []
@@ -175,6 +178,7 @@ def main() -> int:
         additional.append(format_failure_hint(hint))
     if additional:
         response["additionalContext"] = "\n\n".join(s for s in additional if s)
+    response.update(_visibility.hook_output())
     write_hook_output(response)
     return 0
 
