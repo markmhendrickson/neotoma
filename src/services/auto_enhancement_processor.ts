@@ -75,6 +75,22 @@ function logUnknownOutcome(itemId: string, status: unknown): void {
 }
 
 /**
+ * Whether a polled row may be claimed now: a pending row, or a failed row whose
+ * backoff has elapsed. Any other status, including an unrecognized one, is
+ * never run.
+ */
+function isReadyToRun(item: QueueItem, now: number): boolean {
+  if (item.status === "pending") return true;
+  if (item.status !== "failed") return false;
+  if (!item.last_retry_at) return true;
+  const retryAt =
+    Date.parse(item.last_retry_at) +
+    RETRY_BACKOFF_MS * 2 ** Math.max(0, (item.retry_count || 0) - 1);
+  // An unparseable timestamp gives NaN; treat it as still in backoff.
+  return Number.isFinite(retryAt) && retryAt <= now;
+}
+
+/**
  * Process auto-enhancement queue (runs every 30 seconds)
  */
 export async function processAutoEnhancementQueue(): Promise<{
@@ -89,35 +105,46 @@ export async function processAutoEnhancementQueue(): Promise<{
   let skipped = 0;
 
   try {
-    // 1. Get pending items (limit 10 per run)
-    const { data: pendingItems, error: fetchError } = await db
-      .from("auto_enhancement_queue")
-      .select("*")
-      .in("status", ["pending", "failed"])
-      // A row whose retry_count is NULL (column added without a default) has
-      // not been tried yet; `NULL < n` is never true, so select it explicitly.
-      .or(`retry_count.is.null,retry_count.lt.${MAX_RETRIES}`)
-      .order("priority", { ascending: true })
-      .order("created_at", { ascending: true })
-      .limit(BATCH_SIZE);
+    // 1. Collect up to BATCH_SIZE items that are ready to run. Rows still in
+    // backoff are skipped while scanning, so the limit counts only runnable
+    // rows and deferred rows cannot hide a later pending one.
+    const pendingItems: QueueItem[] = [];
+    const now = Date.now();
+    for (let offset = 0; pendingItems.length < BATCH_SIZE; offset += BATCH_SIZE) {
+      const { data: page, error: fetchError } = await db
+        .from("auto_enhancement_queue")
+        .select("*")
+        .in("status", ["pending", "failed"])
+        // A row whose retry_count is NULL (column added without a default) has
+        // not been tried yet; `NULL < n` is never true, so select it explicitly.
+        .or(`retry_count.is.null,retry_count.lt.${MAX_RETRIES}`)
+        .order("priority", { ascending: true })
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(offset, offset + BATCH_SIZE - 1)
+        .limit(BATCH_SIZE);
 
-    if (fetchError || !pendingItems || pendingItems.length === 0) {
+      if (fetchError || !page) {
+        // Rows read on earlier pages are still valid; stop scanning here.
+        if (offset > 0) {
+          logger.error(`[AUTO_ENHANCE_QUEUE] Could not read queue past offset ${offset}`);
+        }
+        break;
+      }
+      for (const item of page as QueueItem[]) {
+        if (pendingItems.length < BATCH_SIZE && isReadyToRun(item, now)) pendingItems.push(item);
+      }
+      if (page.length < BATCH_SIZE) break;
+    }
+
+    if (pendingItems.length === 0) {
       return { processed: 0, succeeded: 0, failed: 0, skipped: 0 };
     }
 
     logger.error(`[AUTO_ENHANCE_QUEUE] Processing ${pendingItems.length} items`);
 
     // 2. Process each item
-    for (const item of pendingItems as QueueItem[]) {
-      if (
-        item.status === "failed" &&
-        item.last_retry_at &&
-        Date.parse(item.last_retry_at) + RETRY_BACKOFF_MS * 2 ** Math.max(0, item.retry_count - 1) >
-          Date.now()
-      ) {
-        continue;
-      }
-
+    for (const item of pendingItems) {
       // Claim the item before doing any work, and only while it is still in
       // the status this run read. Exactly one changed row means this run owns
       // the item; zero means another worker claimed it first, so skip it. A

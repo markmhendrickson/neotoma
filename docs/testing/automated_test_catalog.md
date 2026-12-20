@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **928**
-- Backend and repo Vitest files: **874**
+- Total automated test files: **929**
+- Backend and repo Vitest files: **875**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -70,7 +70,7 @@ flowchart TD
 | Suite | Files |
 |---|---:|
 | Vitest unit tests | 268 |
-| Vitest service tests | 72 |
+| Vitest service tests | 73 |
 | Source-adjacent tests | 72 |
 | Vitest integration tests | 280 |
 | Vitest CLI tests | 100 |
@@ -385,12 +385,13 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/services`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (72):**
+**Files (73):**
 - `tests/services/agent_grant_cross_owner_conflict.test.ts`
 - `tests/services/auto_enhancement_converter_detection.test.ts`
 - `tests/services/auto_enhancement_processor.test.ts`
 - `tests/services/auto_enhancement_queue_conditional_claim.test.ts`
 - `tests/services/auto_enhancement_queue_null_retry.test.ts`
+- `tests/services/auto_enhancement_queue_requeue_status.test.ts`
 - `tests/services/by_id_write_ownership_conflict.test.ts`
 - `tests/services/capability_registry.test.ts`
 - `tests/services/company_resolution.test.ts`

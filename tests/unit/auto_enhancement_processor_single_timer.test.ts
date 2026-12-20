@@ -32,6 +32,7 @@ function spyOnQueuePolls() {
     in: () => emptyQuery,
     or: () => emptyQuery,
     order: () => emptyQuery,
+    range: () => emptyQuery,
     limit: () => Promise.resolve({ data: [], error: null }),
   };
   let polls = 0;
@@ -99,6 +100,7 @@ describe("auto-enhancement processor: one timer per process", () => {
       in: () => query,
       or: () => query,
       order: () => query,
+      range: () => query,
       limit: () => {
         polls++;
         return polls === 1

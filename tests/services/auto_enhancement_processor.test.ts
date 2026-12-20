@@ -82,6 +82,7 @@ describe("AutoEnhancementProcessor", () => {
           return query;
         }),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn(async () => ({
           data:
             selectedStatuses.includes(item.status) && item.retry_count < retryLimit
@@ -135,6 +136,7 @@ describe("AutoEnhancementProcessor", () => {
         in: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({ data: [recentFailure], error: null }),
       };
       mockFrom.mockReturnValue(query);
@@ -160,6 +162,7 @@ describe("AutoEnhancementProcessor", () => {
         in: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({ data: [item], error: null }),
         update: vi.fn().mockReturnThis(),
         eq: vi.fn().mockResolvedValue({ error: null }),
@@ -178,6 +181,7 @@ describe("AutoEnhancementProcessor", () => {
         in: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [],
           error: null,
@@ -211,6 +215,7 @@ describe("AutoEnhancementProcessor", () => {
         in: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
           error: null,
@@ -279,6 +284,7 @@ describe("AutoEnhancementProcessor", () => {
         in: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
           error: null,
@@ -331,6 +337,7 @@ describe("AutoEnhancementProcessor", () => {
         in: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: [queueItem],
           error: null,
@@ -403,6 +410,7 @@ describe("AutoEnhancementProcessor", () => {
         in: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: queueItems,
           error: null,
@@ -454,6 +462,7 @@ describe("AutoEnhancementProcessor", () => {
           in: vi.fn().mockReturnThis(),
           or: vi.fn().mockReturnThis(),
           order: vi.fn().mockReturnThis(),
+          range: vi.fn().mockReturnThis(),
           limit: vi.fn().mockResolvedValue({ data: [item], error: null }),
           update: vi.fn((fields: Record<string, unknown>) => {
             updates.push(fields);
@@ -603,6 +612,7 @@ describe("AutoEnhancementProcessor", () => {
         in: vi.fn().mockReturnThis(),
         or: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
+        range: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({
           data: null,
           error: { message: "Database error" },
