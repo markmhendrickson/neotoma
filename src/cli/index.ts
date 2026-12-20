@@ -67,6 +67,7 @@ import {
 } from "../version_check.js";
 import { compareCliApiCompat } from "../semver_compat.js";
 import { shutdownLocalTransport } from "../shared/local_transport.js";
+import { requireLocalTransportTarget } from "../shared/target_validation.js";
 import { registerMcpProxyCommand } from "./mcp_proxy.js";
 import {
   extractFirstFencedCodeBlock,
@@ -903,18 +904,37 @@ function recordResolvedBaseUrl(url: string): void {
   lastResolvedBaseUrl = url;
 }
 
+/** Exported for the remote-target guard tests (#2462); commands call it via resolveBaseUrl. */
+export async function resolveCliBaseUrl(option?: string, config?: Config): Promise<string> {
+  return resolveBaseUrl(option, config);
+}
+
 async function resolveBaseUrl(option?: string, config?: Config): Promise<string> {
   // Fix #171: when NEOTOMA_FORCE_LOCAL_TRANSPORT=true and no explicit base-url
   // is provided, skip TCP probing entirely and return a localhost fallback.
   // In local-transport mode the HTTP API is never contacted, so probing is
   // not only unnecessary but fails inside sandboxed agent environments.
+  //
+  // Remote-target guard (#2462): on the local transport every configured target
+  // (--base-url > NEOTOMA_BASE_URL > config base_url) is validated before any
+  // fallback. An invalid value fails closed; a remote one is refused, because
+  // the local transport would otherwise read and write the local database while
+  // the user believes they are talking to the remote API. --api-only opts out.
   const forceLocal = process.env.NEOTOMA_FORCE_LOCAL_TRANSPORT === "true";
   const explicitOption = option?.trim();
   const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
-  if (forceLocal && !explicitOption && !(envBaseUrl && envBaseUrl.startsWith("http"))) {
-    const fallback = "http://localhost:3080";
-    recordResolvedBaseUrl(fallback);
-    return fallback;
+  if (forceLocal) {
+    if (explicitOption) {
+      requireLocalTransportTarget(explicitOption, "--base-url");
+    } else if (envBaseUrl) {
+      requireLocalTransportTarget(envBaseUrl, "NEOTOMA_BASE_URL");
+    } else {
+      const configBaseUrl = config?.base_url?.trim();
+      if (configBaseUrl) requireLocalTransportTarget(configBaseUrl, "config base_url");
+      const fallback = "http://localhost:3080";
+      recordResolvedBaseUrl(fallback);
+      return fallback;
+    }
   }
   const url = await resolveBaseUrlInner(option, config);
   recordResolvedBaseUrl(url);

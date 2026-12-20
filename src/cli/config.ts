@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { requireValidTarget } from "../shared/target_validation.js";
 import { readLocalHttpPortFromFile } from "../utils/local_http_port_file.js";
 
 export type Config = {
@@ -447,11 +448,15 @@ function defaultPortForEnv(env: "dev" | "prod"): number {
 export async function resolveBaseUrl(option?: string, _config?: Config): Promise<string> {
   // Precedence: explicit --base-url flag > NEOTOMA_BASE_URL env var > session
   // ports (for in-session commands) > config.json > auto-detect.
-  if (option) return option.replace(/\/$/, "");
+  // Each configured source is validated before any fallback: a set-but-invalid
+  // value fails closed rather than silently falling through to the next source.
+  if (option !== undefined && option.trim() !== "") {
+    return requireValidTarget(option, "--base-url").url;
+  }
 
   const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
-  if (envBaseUrl && envBaseUrl.startsWith("http")) {
-    return envBaseUrl.replace(/\/$/, "");
+  if (envBaseUrl) {
+    return requireValidTarget(envBaseUrl, "NEOTOMA_BASE_URL").url;
   }
 
   const sessionActive = process.env[SESSION_ACTIVE_PORT_ENV];
@@ -482,8 +487,8 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
   if (fromLocalPortFile) return fromLocalPortFile;
 
   const configBaseUrl = _config?.base_url?.trim();
-  if (configBaseUrl && configBaseUrl.startsWith("http")) {
-    return configBaseUrl.replace(/\/$/, "");
+  if (configBaseUrl) {
+    return requireValidTarget(configBaseUrl, "config base_url").url;
   }
 
   const sessionEnv = normalizePreferredEnv(process.env.NEOTOMA_SESSION_ENV);
