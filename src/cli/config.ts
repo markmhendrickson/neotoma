@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { selectConfiguredBaseUrl } from "../shared/base_url_target.js";
 import { ConfigFileError, readConfigFile } from "../shared/config_file.js";
+import { parseEnvSelector } from "../shared/env_selector.js";
 import { readLocalHttpPortFromFile } from "../utils/local_http_port_file.js";
 
 export type Config = {
@@ -430,14 +431,6 @@ export async function detectRunningApiPorts(): Promise<number[]> {
 /** Base URL when detection finds no server. */
 const FALLBACK_BASE_URL = `http://${RESOLVED_API_LOOPBACK_HOST}:3080`;
 
-function normalizePreferredEnv(value: unknown): "dev" | "prod" | null {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "dev" || normalized === "development") return "dev";
-  if (normalized === "prod" || normalized === "production") return "prod";
-  return null;
-}
-
 function defaultPortForEnv(env: "dev" | "prod"): number {
   return env === "prod" ? 3180 : 3080;
 }
@@ -488,9 +481,8 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
     return `http://${RESOLVED_API_LOOPBACK_HOST}:${validSessionPorts[0]}`;
   }
   if (validSessionPorts.length === 2) {
-    const sessionEnv = process.env.NEOTOMA_SESSION_ENV;
     const preferred: "dev" | "prod" =
-      sessionEnv === "dev" || sessionEnv === "prod" ? sessionEnv : "prod";
+      parseEnvSelector(process.env.NEOTOMA_SESSION_ENV, "NEOTOMA_SESSION_ENV") ?? "prod";
     const port = preferred === "dev" ? devPort! : prodPort!;
     return `http://${RESOLVED_API_LOOPBACK_HOST}:${port}`;
   }
@@ -498,8 +490,11 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
   const fromLocalPortFile = await tryResolveBaseUrlFromLocalHttpPortFile(_config);
   if (fromLocalPortFile) return fromLocalPortFile;
 
-  const sessionEnv = normalizePreferredEnv(process.env.NEOTOMA_SESSION_ENV);
-  const configPreferredEnv = normalizePreferredEnv(_config?.preferred_env);
+  const sessionEnv = parseEnvSelector(process.env.NEOTOMA_SESSION_ENV, "NEOTOMA_SESSION_ENV");
+  const configPreferredEnv = parseEnvSelector(
+    _config?.preferred_env,
+    "the stored config preferred_env"
+  );
   const preferredEnv = sessionEnv ?? configPreferredEnv;
   if (preferredEnv) {
     const preferredPort = defaultPortForEnv(preferredEnv);

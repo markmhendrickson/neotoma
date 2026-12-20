@@ -9,6 +9,7 @@
  */
 import fs from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { EnvSelectorError, parseEnvSelector } from "./env_selector.js";
 
 export class ConfigFileError extends Error {
   constructor(
@@ -34,7 +35,8 @@ function readErrorReason(err: unknown): string {
 
 /**
  * Parses config text. Throws `ConfigFileError` unless it is a JSON object whose
- * `base_url` (when present) is a string. The parser's message is not used, as
+ * `base_url` (when present) is a string and whose `preferred_env` (when
+ * present) is a recognized environment. The parser's message is not used, as
  * it can quote file contents.
  */
 export function parseConfigFileText(raw: string, configPath: string): Record<string, unknown> {
@@ -50,6 +52,15 @@ export function parseConfigFileText(raw: string, configPath: string): Record<str
   const baseUrl = (parsed as Record<string, unknown>).base_url;
   if (baseUrl !== undefined && baseUrl !== null && typeof baseUrl !== "string") {
     throw new ConfigFileError(configPath, "its base_url is not a string");
+  }
+  try {
+    parseEnvSelector(
+      (parsed as Record<string, unknown>).preferred_env,
+      "the stored config preferred_env"
+    );
+  } catch (err) {
+    if (!(err instanceof EnvSelectorError)) throw err;
+    throw new ConfigFileError(configPath, "its preferred_env is not dev or prod");
   }
   return parsed as Record<string, unknown>;
 }

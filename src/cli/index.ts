@@ -67,6 +67,7 @@ import {
 } from "../version_check.js";
 import { compareCliApiCompat } from "../semver_compat.js";
 import { shutdownLocalTransport } from "../shared/local_transport.js";
+import { parseEnvSelector } from "../shared/env_selector.js";
 import {
   remoteTargetOnLocalTransportError,
   selectConfiguredBaseUrl,
@@ -19870,9 +19871,15 @@ export async function runCli(argv: string[] = process.argv): Promise<void> {
       serverPolicy === "start" || serverPolicy === "use-existing" || firstUserCommand === "mirror";
 
     // Apply --env early so resolveBaseUrl and use-existing logic respect it for both session and direct commands.
+    // An unrecognized --env is refused rather than ignored, so it cannot fall back to
+    // another selector or the build/port default. `watch --env all` is watch's own option.
     const envOpt = (program.opts() as { env?: string }).env;
-    if (envOpt === "dev" || envOpt === "prod") {
-      process.env.NEOTOMA_SESSION_ENV = envOpt;
+    const envSelection =
+      firstUserCommand === "watch" && envOpt?.trim().toLowerCase() === "all"
+        ? null
+        : parseEnvSelector(envOpt, "--env");
+    if (envSelection) {
+      process.env.NEOTOMA_SESSION_ENV = envSelection;
     }
 
     if (process.stdout.isTTY && !isResetCommand && !isInitCommand) {

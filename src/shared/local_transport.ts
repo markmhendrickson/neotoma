@@ -7,6 +7,7 @@ import createClient from "openapi-fetch";
 import type { paths } from "./openapi_types.js";
 import { isEmbeddedMode, runtimeEnv, userStateDir } from "../config_embedded.js";
 import { readConfigFileSync } from "./config_file.js";
+import { parseEnvSelector, type EnvSelection } from "./env_selector.js";
 import {
   classifyBaseUrlTarget,
   invalidBaseUrlError,
@@ -42,16 +43,18 @@ function portFromBaseUrl(baseUrl?: string): number | null {
 
 /**
  * Reads preferred_env from ~/.config/neotoma/config.json. Returns null when the
- * file is missing or sets no preferred_env; an unreadable or malformed file
- * throws (fail closed) rather than silently choosing the default database.
+ * file is missing or sets no preferred_env; an unreadable or malformed file, or
+ * an unrecognized preferred_env, throws (fail closed) rather than silently
+ * choosing the default database.
  */
 function readPreferredEnvFromCliConfig(): "production" | "development" | null {
   const parsed = readConfigFileSync(join(userStateDir(), "config.json"));
-  const raw = parsed?.preferred_env;
-  const value = typeof raw === "string" ? raw.trim() : undefined;
-  if (value === "prod" || value === "production") return "production";
-  if (value === "dev" || value === "development") return "development";
-  return null;
+  return toTransportEnv(parseEnvSelector(parsed?.preferred_env, "the stored config preferred_env"));
+}
+
+function toTransportEnv(selection: EnvSelection | null): "production" | "development" | null {
+  if (selection === null) return null;
+  return selection === "prod" ? "production" : "development";
 }
 
 /**
@@ -63,22 +66,29 @@ function readPreferredEnvFromCliConfig(): "production" | "development" | null {
  *   5a. Build-origin heuristic: dist/ builds are npm-installed end-user installs → production
  *   5b. Port inference from baseUrl (3180 → production, else development) — source-checkout fallback
  *
+ * Each selector is validated when it is reached: an unrecognized value throws
+ * `EnvSelectorError` naming its source instead of falling through to a later
+ * selector or to the build/port heuristic. Only an absent value falls through.
+ *
  * Exported for unit tests. Do NOT call port inference first — that is the bug this
  * function exists to prevent (silent dev/prod DB file split based on whichever API
  * happens to be running). dist/ builds default to production because an end user who
  * installed Neotoma via npm should never silently hit the development DB.
  */
 export function resolveLocalTransportEnv(baseUrl?: string): "production" | "development" {
-  const explicitEnv = runtimeEnv().NEOTOMA_ENV;
-  if (explicitEnv === "production" || explicitEnv === "development") return explicitEnv;
+  const env = runtimeEnv();
+  const explicitEnv = toTransportEnv(parseEnvSelector(env.NEOTOMA_ENV, "NEOTOMA_ENV"));
+  if (explicitEnv) return explicitEnv;
 
-  const sessionEnv = runtimeEnv().NEOTOMA_SESSION_ENV;
-  if (sessionEnv === "prod") return "production";
-  if (sessionEnv === "dev") return "development";
+  const sessionEnv = toTransportEnv(
+    parseEnvSelector(env.NEOTOMA_SESSION_ENV, "NEOTOMA_SESSION_ENV")
+  );
+  if (sessionEnv) return sessionEnv;
 
-  const preferredEnv = runtimeEnv().NEOTOMA_CLI_PREFERRED_ENV;
-  if (preferredEnv === "prod") return "production";
-  if (preferredEnv === "dev") return "development";
+  const preferredEnv = toTransportEnv(
+    parseEnvSelector(env.NEOTOMA_CLI_PREFERRED_ENV, "NEOTOMA_CLI_PREFERRED_ENV")
+  );
+  if (preferredEnv) return preferredEnv;
 
   const configPreferred = readPreferredEnvFromCliConfig();
   if (configPreferred) return configPreferred;
