@@ -22,8 +22,8 @@ returned by ``hook_output``) which Claude Code shows to the user.
 
 State lives in the existing hook state directory (``NEOTOMA_HOOK_STATE_DIR``,
 default ``~/.neotoma/hook-state``). No credentials are read from any new
-place: configuration is judged only from the two environment variables the
-plugin already reads.
+place. The server address comes from ``_routing``, which follows the CLI's
+config order and fails closed; a failed route is shown by ``note_route_failed``.
 """
 
 from __future__ import annotations
@@ -168,14 +168,22 @@ def _write_health(state: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+class UnexpectedStoreResponse(Exception):
+    """The store call returned without raising but without the expected body."""
+
+
 def classify_failure(exc: BaseException) -> str:
     """Name a failed write by class and HTTP status only.
 
     The exception message is deliberately not used: a transport error message
     can carry the request address, and an HTTP error body can echo the payload.
     """
+    if isinstance(exc, UnexpectedStoreResponse):
+        return "unexpected response"
     status = getattr(exc, "status", None)
     if isinstance(status, int) and not isinstance(status, bool):
+        if 200 <= status < 300:
+            return f"HTTP {status} without a JSON body"
         return f"HTTP {status}"
     name = type(exc).__name__
     lowered = name.lower()
@@ -188,13 +196,15 @@ def classify_failure(exc: BaseException) -> str:
 
 def next_step_hint(failure_class: str) -> str:
     """A short next step chosen by failure class alone."""
-    match = re.fullmatch(r"HTTP (\d{3})", failure_class)
+    match = re.match(r"HTTP (\d{3})", failure_class)
     if match:
         if match.group(1) in ("401", "403"):
             return "Check the token."
         return "Check the server."
     if failure_class in ("network error", "timeout"):
         return "Check that the server is running."
+    if failure_class == "unexpected response":
+        return "Check the server."
     return ""
 
 
@@ -288,14 +298,45 @@ def note_client_unavailable(reason: str | None) -> None:
     )
 
 
+def note_route_failed(reason: str | None) -> None:
+    """Say, once per session, that capture is skipped because routing failed closed.
+
+    ``reason`` comes from ``_routing`` and names a source and a failure kind
+    only, never an address, a path or a token.
+    """
+    detail = f" ({_one_line(reason, 120)})" if reason else ""
+    warn_once(
+        "route_failed",
+        "Neotoma recording is off for this session: the selected Neotoma address "
+        f"could not be used{detail}, so nothing was sent to any other instance. "
+        "Fix NEOTOMA_BASE_URL or the base_url in your Neotoma config, or start the "
+        "session's Neotoma server.",
+    )
+
+
+def note_untrusted_project_config() -> None:
+    """Say, once per session, that a project-local config was ignored."""
+    warn_once(
+        "untrusted_project_config",
+        "Note: the project-local .neotoma/config.json is ignored because its "
+        "directory is owned by another user (the same rule the neotoma CLI applies).",
+    )
+
+
 def note_configuration() -> None:
     """Say, once per session, when the server address or token is not set.
 
-    Judged only from the two environment variables the plugin already reads;
-    no new credential source is consulted and no value is ever printed.
+    The address counts as set when the routing resolver found it anywhere
+    (environment, project-local or user config, session port). No new
+    credential source is consulted and no value is ever printed.
     """
+    import _common
+    import _routing
+
+    if _routing.project_local_untrusted():
+        note_untrusted_project_config()
     parts: list[str] = []
-    address_unset = not (os.environ.get("NEOTOMA_BASE_URL") or "").strip()
+    address_unset = _common.capture_route().source == "default"
     token_unset = not (os.environ.get("NEOTOMA_TOKEN") or "").strip()
     if address_unset:
         parts.append(
@@ -341,8 +382,23 @@ def store_with_health(client: Any, payload: dict[str, Any]) -> bool:
 
     Never raises, never retries. Returns True when the write succeeded.
     """
+    ok, _result = store_with_health_result(client, payload)
+    return ok
+
+
+def store_with_health_result(client: Any, payload: dict[str, Any]) -> tuple[bool, Any]:
+    """``store_with_health`` that also returns the server response on success.
+
+    A write counts as done only when the store returned the expected body, a
+    JSON object. Anything else (an exception, including the client's error
+    for a redirect, an empty or unparseable body or a non-2xx status, or an
+    unexpected result) is a failed write: it is recorded, warned about once
+    and never resets write health.
+    """
     try:
-        client.store(payload)
+        result = client.store(payload)
+        if not isinstance(result, dict):
+            raise UnexpectedStoreResponse()
     except Exception as exc:
         failure_class = classify_failure(exc)
         record_failure(failure_class)
@@ -356,9 +412,9 @@ def store_with_health(client: Any, payload: dict[str, Any]) -> bool:
         from _common import log
 
         log("debug", f"store failed: {failure_class}")
-        return False
+        return False, None
     record_success()
-    return True
+    return True, result
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +473,8 @@ __all__ = [
     "hook_output",
     "note_client_unavailable",
     "note_configuration",
+    "note_route_failed",
+    "note_untrusted_project_config",
     "now_utc_iso",
     "recent_failure_warning",
     "record_failure",
@@ -424,6 +482,7 @@ __all__ = [
     "reset_pending",
     "set_session",
     "store_with_health",
+    "store_with_health_result",
     "warn_if_recently_failing",
     "warn_once",
 ]

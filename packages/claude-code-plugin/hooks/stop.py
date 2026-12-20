@@ -14,10 +14,10 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import _visibility  # noqa: E402
 from _common import (  # noqa: E402
     get_client,
     harness_provenance,
-    log,
     make_idempotency_key,
     read_hook_input,
     record_conversation_turn,
@@ -27,9 +27,12 @@ from _common import (  # noqa: E402
 
 def main() -> int:
     payload = read_hook_input()
+    _visibility.reset_pending()
+    _visibility.set_session(payload.get("session_id"))
+    _visibility.note_configuration()
     client = get_client()
     if client is None:
-        write_hook_output({})
+        write_hook_output(_visibility.hook_output())
         return 0
 
     session_id = payload.get("session_id") or "claude-code-unknown"
@@ -37,7 +40,7 @@ def main() -> int:
     final_text = payload.get("response") or payload.get("assistant_response") or ""
 
     if not final_text:
-        write_hook_output({})
+        write_hook_output(_visibility.hook_output())
         try:
             client.close()
         except Exception:
@@ -54,17 +57,13 @@ def main() -> int:
         **harness_provenance({"hook_event": "Stop"}),
     }
 
-    try:
-        client.store(
-            {
-                "entities": [entity],
-                "idempotency_key": make_idempotency_key(
-                    session_id, turn_id, "assistant"
-                ),
-            }
-        )
-    except Exception as exc:
-        log("debug", f"Stop store failed: {exc}")
+    _visibility.store_with_health(
+        client,
+        {
+            "entities": [entity],
+            "idempotency_key": make_idempotency_key(session_id, turn_id, "assistant"),
+        },
+    )
 
     record_conversation_turn(
         client,
@@ -79,7 +78,7 @@ def main() -> int:
     except Exception:
         pass
 
-    write_hook_output({})
+    write_hook_output(_visibility.hook_output())
     return 0
 
 

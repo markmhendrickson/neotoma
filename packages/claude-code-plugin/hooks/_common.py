@@ -36,7 +36,6 @@ else:
     _CLIENT_IMPORT_ERROR = None
 
 
-NEOTOMA_BASE_URL = os.environ.get("NEOTOMA_BASE_URL", "http://127.0.0.1:3080")
 NEOTOMA_TOKEN = os.environ.get("NEOTOMA_TOKEN") or None
 NEOTOMA_LOG_LEVEL = os.environ.get("NEOTOMA_LOG_LEVEL", "warn").lower()
 
@@ -74,21 +73,56 @@ def write_hook_output(payload: dict[str, Any]) -> None:
         log("warn", f"Failed to write hook output: {exc}")
 
 
-def get_client() -> Any | None:
-    """Construct a NeotomaClient, returning None if the package is missing.
+_route: Any = None
 
-    We do not raise here because that would fail the hook and the user's
-    agent turn. Instead we log a one-line warning the first time.
+
+def capture_route() -> Any:
+    """The resolved capture target for this hook process (see ``_routing``)."""
+    global _route
+    if _route is None:
+        import _routing
+
+        _route = _routing.resolve_route()
+    return _route
+
+
+def capture_base_url() -> str | None:
+    """Base URL to capture to, or None when routing failed closed.
+
+    On a failed route this shows the once-per-session notice, so every caller
+    that would talk to a server reports the skip the same way.
     """
-    if NeotomaClient is None:
+    route = capture_route()
+    if route.base_url is None:
         import _visibility
 
+        _visibility.note_route_failed(route.error)
+        return None
+    return route.base_url
+
+
+def get_client() -> Any | None:
+    """Construct a NeotomaClient for the resolved route, or None.
+
+    None when the bundled client cannot be imported or routing failed closed;
+    each case shows its own once-per-session notice. We do not raise here
+    because that would fail the hook and the user's agent turn.
+    """
+    import _visibility
+
+    if NeotomaClient is None:
         _visibility.note_client_unavailable(_CLIENT_IMPORT_ERROR)
         return None
+    base_url = capture_base_url()
+    if base_url is None:
+        return None
     try:
-        return NeotomaClient(base_url=NEOTOMA_BASE_URL, token=NEOTOMA_TOKEN)
+        return NeotomaClient(base_url=base_url, token=NEOTOMA_TOKEN)
     except Exception as exc:
-        log("warn", f"Failed to construct NeotomaClient: {exc}")
+        _visibility.warn_once(
+            "client_failed",
+            f"Neotoma recording is off: the client could not be created ({type(exc).__name__}).",
+        )
         return None
 
 
@@ -137,7 +171,8 @@ def record_conversation_turn(
 ) -> dict[str, Any] | None:
     """Append an observation to the per-turn ``conversation_turn`` entity.
 
-    Best-effort: transport errors are logged and swallowed.
+    Best-effort: a failed write never raises; it is recorded and shown once
+    per session through ``_visibility.store_with_health_result``.
     """
     if client is None or not session_id or not turn_id:
         return None
@@ -186,19 +221,31 @@ def record_conversation_turn(
         entity["ended_at"] = ended_at
     if extra:
         entity.update(extra)
-    idempotency_key = make_idempotency_key(session_id, turn_id, "turn")
-    try:
-        result = client.store(entities=[entity], idempotency_key=idempotency_key)
-        try:
-            from neotoma_client.helpers import _extract_entities
-            entities_list = _extract_entities(result)
-        except Exception:
-            # Fallback if helpers not available: tolerate both response shapes.
-            entities_list = (result or {}).get("entities") or (result or {}).get("structured", {}).get("entities") or []
-        return {"entity_id": entities_list[0].get("entity_id")} if entities_list else None
-    except Exception as exc:
-        log("debug", f"record_conversation_turn failed: {exc}")
+    import _visibility
+
+    # One write through the shared health path, so a failure is recorded and
+    # shown like every other hook write rather than dropped at debug level.
+    ok, result = _visibility.store_with_health_result(
+        client,
+        {
+            "entities": [entity],
+            "idempotency_key": make_idempotency_key(session_id, turn_id, "turn"),
+        },
+    )
+    if not ok:
         return None
+    try:
+        from neotoma_client.helpers import _extract_entities
+
+        entities_list = _extract_entities(result)
+    except Exception:
+        # Fallback if helpers not available: tolerate both response shapes.
+        entities_list = (
+            (result or {}).get("entities")
+            or (result or {}).get("structured", {}).get("entities")
+            or []
+        )
+    return {"entity_id": entities_list[0].get("entity_id")} if entities_list else None
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +385,7 @@ def _mcp_instructions_cache_path() -> Path:
     """Return the path for caching MCP interaction instructions."""
     import hashlib
 
-    key = hashlib.md5(NEOTOMA_BASE_URL.encode()).hexdigest()[:8]
+    key = hashlib.md5((capture_route().base_url or "").encode()).hexdigest()[:8]
     return _hook_state_dir() / f"mcp-instructions-{key}.txt"
 
 

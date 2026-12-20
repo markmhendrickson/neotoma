@@ -282,7 +282,8 @@ class LocalStateTests(PluginHookTestCase):
         for turn in ("t2", "t3"):
             self.runner.run("post_tool_use", tool_payload(turn=turn), failing)
         state = self.health()
-        self.assertEqual(state["consecutive_failures"], 2)
+        # Two writes per run (tool_invocation and conversation_turn), each counted.
+        self.assertEqual(state["consecutive_failures"], 4)
         self.assertEqual(state["last_failure_class"], "HTTP 503")
         self.assertRegex(state["last_success_at"], TIMESTAMP_RE)  # kept
 
@@ -357,7 +358,8 @@ class CorruptStateTests(PluginHookTestCase):
     def test_a_bad_count_reads_as_zero(self):
         self.write_state('{"consecutive_failures": "abc"}')
         self.runner.run("post_tool_use", tool_payload(), RecordingClient(fail_with=FakeHttpError("x", status=500)))
-        self.assertEqual(self.health()["consecutive_failures"], 1)
+        # The bad count read as 0, then this run's two writes failed.
+        self.assertEqual(self.health()["consecutive_failures"], 2)
 
     def test_text_read_back_is_one_short_printable_line(self):
         (Path(self.state_dir) / "write-health.json").write_text(
@@ -389,7 +391,8 @@ class LogLevelTests(PluginHookTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
         self.assertIsNone(system_message(stdout))
-        self.assertEqual(self.health()["consecutive_failures"], 1)
+        # Two writes per run (tool_invocation and conversation_turn), each counted.
+        self.assertEqual(self.health()["consecutive_failures"], 2)
 
     def test_error_level_also_hides_warnings(self):
         runner = HookRunner(self.state_dir, env={"NEOTOMA_LOG_LEVEL": "error"})
@@ -566,3 +569,245 @@ class SessionIdAndStateDirTests(PluginHookTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------
+# Write health: only a 2xx with a JSON object body counts as written
+# ---------------------------------------------------------------------------
+
+
+class FakeResponse:
+    """Duck-typed ``httpx.Response``: just what ``_parse_response`` reads."""
+
+    def __init__(self, status_code: int, content: bytes = b""):
+        self.status_code = status_code
+        self.content = content
+        self.text = content.decode("utf-8", errors="replace")
+
+    def json(self):
+        return json.loads(self.content)
+
+
+@contextlib.contextmanager
+def bundled_client_module():
+    """Import the bundled ``neotoma_client.client``; stub httpx when absent.
+
+    The stub only satisfies the import. ``_parse_response`` never touches
+    httpx, so the parsing under test is the real code either way.
+    """
+    import types
+
+    saved_path = list(sys.path)
+    stubbed = False
+    sys.path.insert(0, str(HOOKS_DIR))
+    try:
+        import httpx  # noqa: F401
+    except ImportError:
+        stub = types.ModuleType("httpx")
+        for name in ("Client", "AsyncClient", "Response"):
+            setattr(stub, name, type(name, (), {}))
+        stub.HTTPError = type("HTTPError", (Exception,), {})
+        sys.modules["httpx"] = stub
+        stubbed = True
+    for name in [m for m in sys.modules if m == "neotoma_client" or m.startswith("neotoma_client.")]:
+        sys.modules.pop(name)
+    try:
+        yield importlib.import_module("neotoma_client.client")
+    finally:
+        for name in [m for m in sys.modules if m == "neotoma_client" or m.startswith("neotoma_client.")]:
+            sys.modules.pop(name)
+        if stubbed:
+            sys.modules.pop("httpx", None)
+        sys.path[:] = saved_path
+
+
+class ParsedResponseClient(RecordingClient):
+    """Fake client whose ``store`` runs the real ``_parse_response``."""
+
+    def __init__(self, response: FakeResponse):
+        super().__init__()
+        self.response = response
+
+    def store(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        with bundled_client_module() as client_module:
+            return client_module.HttpTransport._parse_response(self.response, "/store")
+
+
+class ReturningClient(RecordingClient):
+    """Fake client whose ``store`` returns ``value`` without raising."""
+
+    def __init__(self, value):
+        super().__init__()
+        self.value = value
+
+    def store(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return self.value
+
+
+NOT_WRITTEN = [
+    ("301 redirect", FakeResponse(301), "HTTP 301"),
+    ("302 redirect", FakeResponse(302), "HTTP 302"),
+    ("204 with empty body", FakeResponse(204), "HTTP 204"),
+    ("200 with empty body", FakeResponse(200), "HTTP 200"),
+    ("200 with unparseable body", FakeResponse(200, b"<html>not json</html>"), "HTTP 200"),
+    ("500", FakeResponse(500, b'{"error": "made up"}'), "HTTP 500"),
+]
+
+
+def response_calls(runner: HookRunner, response: FakeResponse) -> list:
+    """Run one post_tool_use against ``response`` in a scratch state dir; its store calls."""
+    client = ParsedResponseClient(response)
+    with tempfile.TemporaryDirectory() as scratch:
+        HookRunner(scratch, runner.env).run("post_tool_use", tool_payload(session="count"), client)
+    return client.calls
+
+
+class WriteHealthTests(PluginHookTestCase):
+    def succeed_first(self) -> str:
+        self.runner.run("post_tool_use", tool_payload(session="ok"), RecordingClient())
+        return self.health()["last_success_at"]
+
+    def test_parse_response_raises_for_every_non_written_response(self):
+        with bundled_client_module() as client_module:
+            for label, response, failure_class in NOT_WRITTEN:
+                with self.subTest(label):
+                    with self.assertRaises(client_module.NeotomaClientError) as caught:
+                        client_module.HttpTransport._parse_response(response, "/store")
+                    self.assertEqual(caught.exception.status, response.status_code)
+
+    def test_parse_response_returns_the_json_body_of_a_2xx(self):
+        with bundled_client_module() as client_module:
+            body = client_module.HttpTransport._parse_response(
+                FakeResponse(200, b'{"entities": []}'), "/store"
+            )
+        self.assertEqual(body, {"entities": []})
+
+    def test_each_non_written_response_is_a_failed_write_that_keeps_health_failing(self):
+        for index, (label, response, failure_class) in enumerate(NOT_WRITTEN):
+            with self.subTest(label):
+                last_success = self.succeed_first()
+                _, stdout, stderr = self.runner.run(
+                    "post_tool_use",
+                    tool_payload(session=f"bad-{index}"),
+                    ParsedResponseClient(response),
+                )
+                state = self.health()
+                # Every store in the hook run failed; none reset the count.
+                self.assertGreaterEqual(state["consecutive_failures"], 1)
+                self.assertEqual(state["consecutive_failures"], len(response_calls(self.runner, response)))
+                self.assertEqual(state["last_success_at"], last_success)
+                self.assertTrue(state["last_failure_class"].startswith(failure_class))
+                self.assertIn("Neotoma write failed", stderr)
+                self.assertIn(failure_class, system_message(stdout) or "")
+                self.assertIn("Check the server.", stderr)
+
+    def test_a_failed_write_does_not_reset_an_existing_failure_streak(self):
+        self.runner.run("post_tool_use", tool_payload(), ParsedResponseClient(FakeResponse(302)))
+        after_first = self.health()["consecutive_failures"]
+        self.assertGreaterEqual(after_first, 1)
+        self.runner.run("post_tool_use", tool_payload(), ParsedResponseClient(FakeResponse(204)))
+        self.assertGreater(self.health()["consecutive_failures"], after_first)
+        self.assertNotIn("last_success_at", self.health())
+
+    def test_a_2xx_with_a_json_object_is_written(self):
+        self.runner.run(
+            "post_tool_use", tool_payload(), ParsedResponseClient(FakeResponse(200, b'{"entities": []}'))
+        )
+        state = self.health()
+        self.assertEqual(state["consecutive_failures"], 0)
+        self.assertIn("last_success_at", state)
+
+    def test_a_store_returning_no_object_is_a_failed_write(self):
+        for index, value in enumerate((None, [], "ok", 1)):
+            with self.subTest(value=value):
+                _, _, stderr = self.runner.run(
+                    "post_tool_use", tool_payload(session=f"odd-{index}"), ReturningClient(value)
+                )
+                self.assertIn("Neotoma write failed (unexpected response)", stderr)
+        self.assertNotIn("last_success_at", self.health())
+
+    def test_conversation_turn_write_shares_the_rule(self):
+        # The turn writer is the other caller of the health path.
+        with self.runner.load("stop") as (common, _module):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                result = common.record_conversation_turn(
+                    ParsedResponseClient(FakeResponse(301)), session_id="s", turn_id="t"
+                )
+        self.assertIsNone(result)
+        self.assertEqual(self.health()["consecutive_failures"], 1)
+        self.assertNotIn("last_success_at", self.health())
+
+
+class RealTransportTests(PluginHookTestCase):
+    """The real ``HttpTransport`` against a local server; needs httpx."""
+
+    def setUp(self):
+        super().setUp()
+        try:
+            import httpx  # noqa: F401
+        except ImportError:
+            self.skipTest("httpx is not installed; the stdlib tests above cover _parse_response")
+
+    def test_real_transport_raises_for_redirects_empty_bodies_and_errors(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        replies = {
+            "/301": (301, b"", {"Location": "http://127.0.0.1:9/store"}),
+            "/302": (302, b"", {"Location": "http://127.0.0.1:9/store"}),
+            "/204": (204, b"", {}),
+            "/500": (500, b'{"error": "made up"}', {}),
+            "/200": (200, b'{"entities": []}', {}),
+        }
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                status, body, headers = replies[self.path.split("/store")[0]]
+                self.send_response(status)
+                for key, value in headers.items():
+                    self.send_header(key, value)
+                if status != 204:
+                    self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        with bundled_client_module() as client_module:
+            for prefix in ("/301", "/302", "/204", "/500"):
+                with self.subTest(prefix):
+                    transport = client_module.HttpTransport(base_url=f"http://127.0.0.1:{port}{prefix}")
+                    with self.assertRaises(client_module.NeotomaClientError) as caught:
+                        transport.store({"entities": []})
+                    self.assertEqual(caught.exception.status, int(prefix[1:]))
+            transport = client_module.HttpTransport(base_url=f"http://127.0.0.1:{port}/200")
+            self.assertEqual(transport.store({"entities": []}), {"entities": []})
+
+
+def load_tests(loader, standard_tests, pattern):
+    """Also run the routing suite when this file is the one selected.
+
+    CI's baseline job ("Test Claude Code plugin hooks ...") discovers only this
+    file. The routing tests live beside it and import its fakes, so they are
+    added here to run, and fail, in that same step. A discovery pattern that
+    already matches the routing file collects it on its own; skip it then so it
+    does not run twice. An import error is not caught: it fails the run.
+    """
+    from fnmatch import fnmatch
+
+    routing_file = "test_claude_code_plugin_hook_routing.py"
+    if pattern is None or not fnmatch(routing_file, pattern):
+        import test_claude_code_plugin_hook_routing as routing
+
+        standard_tests.addTests(loader.loadTestsFromModule(routing))
+    return standard_tests
