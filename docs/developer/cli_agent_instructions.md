@@ -53,7 +53,7 @@ neotoma entities list --type contact
 neotoma schemas list
 ```
 
-For server commands (`api start`, `api stop`, `api logs`, `watch`), pass `--env dev` or `--env prod`. For data commands, use `--base-url` for a specific target port, `--offline` to force local transport, or `--api-only` to disable fallback.
+For server commands (`api start`, `api stop`, `api logs`, `watch`), pass `--env dev` or `--env prod`. For data commands, use `--offline` to force local transport or `--api-only` to use the API transport without fallback. `--base-url` (or `NEOTOMA_BASE_URL`) picks the target but not the transport: a remote target on the default local transport is refused unless `--api-only` is also passed, so use `--api-only --base-url <url>` for a remote instance. Target order: `--base-url` flag, `NEOTOMA_BASE_URL`, stored config `base_url`, session port, local fallback. An invalid or non-http(s) target, or an unreadable config file, is refused rather than skipped.
 
 **`neotoma dev` / `neotoma prod` are environment shorthands.** They inject `--env dev` or `--env prod` for that invocation.
 
