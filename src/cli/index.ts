@@ -904,6 +904,11 @@ function recordResolvedBaseUrl(url: string): void {
   lastResolvedBaseUrl = url;
 }
 
+/** Exported for the remote-target guard tests (#2462); commands call it via resolveBaseUrl. */
+export async function resolveCliBaseUrl(option?: string, config?: Config): Promise<string> {
+  return resolveBaseUrl(option, config);
+}
+
 async function resolveBaseUrl(option?: string, config?: Config): Promise<string> {
   // Fix #171: when NEOTOMA_FORCE_LOCAL_TRANSPORT=true and no explicit base-url
   // is provided, skip TCP probing entirely and return a localhost fallback.
