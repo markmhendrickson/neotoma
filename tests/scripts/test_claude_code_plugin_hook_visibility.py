@@ -792,3 +792,22 @@ class RealTransportTests(PluginHookTestCase):
                     self.assertEqual(caught.exception.status, int(prefix[1:]))
             transport = client_module.HttpTransport(base_url=f"http://127.0.0.1:{port}/200")
             self.assertEqual(transport.store({"entities": []}), {"entities": []})
+
+
+def load_tests(loader, standard_tests, pattern):
+    """Also run the routing suite when this file is the one selected.
+
+    CI's baseline job ("Test Claude Code plugin hooks ...") discovers only this
+    file. The routing tests live beside it and import its fakes, so they are
+    added here to run, and fail, in that same step. A discovery pattern that
+    already matches the routing file collects it on its own; skip it then so it
+    does not run twice. An import error is not caught: it fails the run.
+    """
+    from fnmatch import fnmatch
+
+    routing_file = "test_claude_code_plugin_hook_routing.py"
+    if pattern is None or not fnmatch(routing_file, pattern):
+        import test_claude_code_plugin_hook_routing as routing
+
+        standard_tests.addTests(loader.loadTestsFromModule(routing))
+    return standard_tests
