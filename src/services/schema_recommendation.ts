@@ -13,6 +13,7 @@ import {
   type SchemaRegistryEntry,
 } from "./schema_registry.js";
 import { logger } from "../utils/logger.js";
+import { classifyQueueStatusForRequeue } from "./auto_enhancement_queue_status.js";
 
 export interface FieldRecommendation {
   field_name: string;
@@ -963,17 +964,39 @@ Return your recommendations in JSON format:
       }
 
       if (existing) {
-        // Update existing entry
-        const { error: updateError } = await db
+        const action = classifyQueueStatusForRequeue(existing.status);
+        // A status outside the known set is left exactly as it is.
+        if (action === "unknown") {
+          logger.error(
+            `[AUTO_ENHANCE] Queue item ${existing.id} has unrecognized status ${JSON.stringify(existing.status)}; left as is`
+          );
+          return;
+        }
+        // An exhausted item must not be re-armed by a later matching write.
+        if (existing.status === "dead") return;
+        // Update existing entry. A pending item stays pending, a failed item
+        // keeps its retry state and an item a worker holds stays processing;
+        // only finished items are re-armed, as fresh rows with retry_count 0.
+        // The write is conditional on the status read above so it cannot
+        // overwrite a transition a worker made in between.
+        const rearm = action === "rearm";
+        const { error: updateError, count } = await db
           .from("auto_enhancement_queue")
           .update({
-            status: "pending", // Reset to pending if it was skipped/failed
+            status: rearm ? "pending" : existing.status,
             frequency_count: options.frequency_count || existing.frequency_count,
+            ...(rearm ? { retry_count: 0, last_retry_at: null } : {}),
           })
-          .eq("id", existing.id);
+          .eq("id", existing.id)
+          .eq("status", existing.status);
 
         if (updateError) {
           throw updateError;
+        }
+        if (count === 0) {
+          logger.error(
+            `[AUTO_ENHANCE] Queue item ${existing.id} changed status concurrently; not updated`
+          );
         }
       } else {
         // Insert new entry
@@ -983,6 +1006,7 @@ Return your recommendations in JSON format:
           user_id: userId,
           status: "pending",
           frequency_count: options.frequency_count,
+          retry_count: 0,
         });
 
         if (insertError) {

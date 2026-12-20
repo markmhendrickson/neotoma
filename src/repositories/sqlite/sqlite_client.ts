@@ -841,6 +841,10 @@ export async function ensureSchema(database: DbDatabase): Promise<void> {
     await addColumnIfMissing(db, "auto_enhancement_queue", "confidence_score", "REAL");
     await addColumnIfMissing(db, "auto_enhancement_queue", "priority", "INTEGER");
     await addColumnIfMissing(db, "auto_enhancement_queue", "retry_count", "INTEGER");
+    // A column added by ALTER has no default, so earlier rows hold NULL.
+    await db
+      .prepare("UPDATE auto_enhancement_queue SET retry_count = 0 WHERE retry_count IS NULL")
+      .run();
     await addColumnIfMissing(db, "auto_enhancement_queue", "processed_at", "TEXT");
     await addColumnIfMissing(db, "auto_enhancement_queue", "last_retry_at", "TEXT");
     await addColumnIfMissing(db, "auto_enhancement_queue", "error_message", "TEXT");

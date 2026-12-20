@@ -15,9 +15,10 @@ vi.mock("../../src/db.js", () => ({
 
 // Mock schema registry
 vi.mock("../../src/services/schema_registry.js", () => ({
-  SchemaRegistryService: vi.fn().mockImplementation(() => ({
-    loadActiveSchema: vi.fn(),
-  })),
+  // A function, not an arrow: the service constructs it with `new`.
+  SchemaRegistryService: vi.fn().mockImplementation(function () {
+    return { loadActiveSchema: vi.fn() };
+  }),
 }));
 
 describe("SchemaRecommendationService", () => {
@@ -32,6 +33,83 @@ describe("SchemaRecommendationService", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe("queueAutoEnhancementCheck", () => {
+    it("does not requeue a dead item", async () => {
+      const query = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        is: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: { id: "dead-item", status: "dead", frequency_count: 1 },
+          error: null,
+        }),
+      };
+      mockFrom.mockReturnValue(query);
+
+      await service.queueAutoEnhancementCheck({
+        entity_type: "example",
+        fragment_key: "synthetic_field",
+        frequency_count: 1,
+      });
+
+      expect(mockFrom).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("queueAutoEnhancementCheck keeps retry state", () => {
+    function queueWith(existing: unknown) {
+      const updates: Record<string, unknown>[] = [];
+      const inserts: Record<string, unknown>[] = [];
+      const query: any = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn((field: string) => (field === "id" ? Promise.resolve({ error: null }) : query)),
+        is: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({ data: existing, error: null }),
+        update: vi.fn((fields: Record<string, unknown>) => {
+          updates.push(fields);
+          return query;
+        }),
+        insert: vi.fn(async (row: Record<string, unknown>) => {
+          inserts.push(row);
+          return { error: null };
+        }),
+      };
+      mockFrom.mockReturnValue(query);
+      return { updates, inserts };
+    }
+
+    it("keeps a failed item failed so its backoff and retry count stand", async () => {
+      const { updates, inserts } = queueWith({
+        id: "failed-item",
+        status: "failed",
+        frequency_count: 1,
+      });
+
+      await service.queueAutoEnhancementCheck({
+        entity_type: "example",
+        fragment_key: "synthetic_field",
+        frequency_count: 2,
+      });
+
+      expect(inserts).toEqual([]);
+      expect(updates).toEqual([{ status: "failed", frequency_count: 2 }]);
+    });
+
+    it("inserts a new item with retry_count 0", async () => {
+      const { updates, inserts } = queueWith(null);
+
+      await service.queueAutoEnhancementCheck({
+        entity_type: "example",
+        fragment_key: "synthetic_field",
+        frequency_count: 1,
+      });
+
+      expect(updates).toEqual([]);
+      expect(inserts).toHaveLength(1);
+      expect(inserts[0]).toEqual(expect.objectContaining({ status: "pending", retry_count: 0 }));
+    });
   });
 
   describe("checkAutoEnhancementEligibility", () => {
@@ -80,19 +158,15 @@ describe("SchemaRecommendationService", () => {
         or: vi.fn().mockReturnThis(),
         data: [],
       };
-      
+
       // Mock raw_fragments query - low frequency
       const mockFragmentsQuery = {
         select: vi.fn().mockReturnThis(),
         eq: vi.fn().mockReturnThis(),
-        data: [
-          { fragment_value: "value1", frequency_count: 1, source_id: "src1" },
-        ],
+        data: [{ fragment_value: "value1", frequency_count: 1, source_id: "src1" }],
       };
 
-      mockFrom
-        .mockReturnValueOnce(mockBlacklistQuery)
-        .mockReturnValueOnce(mockFragmentsQuery);
+      mockFrom.mockReturnValueOnce(mockBlacklistQuery).mockReturnValueOnce(mockFragmentsQuery);
 
       const result = await service.checkAutoEnhancementEligibility({
         entity_type: "transaction",
@@ -112,7 +186,7 @@ describe("SchemaRecommendationService", () => {
         or: vi.fn().mockReturnThis(),
         data: [],
       };
-      
+
       // Mock raw_fragments query - high frequency, multiple sources
       const mockFragmentsQuery = {
         select: vi.fn().mockReturnThis(),
@@ -123,9 +197,7 @@ describe("SchemaRecommendationService", () => {
         ],
       };
 
-      mockFrom
-        .mockReturnValueOnce(mockBlacklistQuery)
-        .mockReturnValueOnce(mockFragmentsQuery);
+      mockFrom.mockReturnValueOnce(mockBlacklistQuery).mockReturnValueOnce(mockFragmentsQuery);
 
       // Mock calculateFieldConfidence to return high confidence
       vi.spyOn(service, "calculateFieldConfidence" as any).mockResolvedValue({
@@ -154,7 +226,7 @@ describe("SchemaRecommendationService", () => {
         or: vi.fn().mockReturnThis(),
         data: [],
       };
-      
+
       // Mock raw_fragments query - single source
       const mockFragmentsQuery = {
         select: vi.fn().mockReturnThis(),
@@ -165,9 +237,7 @@ describe("SchemaRecommendationService", () => {
         ],
       };
 
-      mockFrom
-        .mockReturnValueOnce(mockBlacklistQuery)
-        .mockReturnValueOnce(mockFragmentsQuery);
+      mockFrom.mockReturnValueOnce(mockBlacklistQuery).mockReturnValueOnce(mockFragmentsQuery);
 
       // Mock calculateFieldConfidence to return high confidence
       vi.spyOn(service, "calculateFieldConfidence" as any).mockResolvedValue({
@@ -218,9 +288,7 @@ describe("SchemaRecommendationService", () => {
         ],
       };
 
-      mockFrom
-        .mockReturnValueOnce(mockBlacklistQuery)
-        .mockReturnValueOnce(mockFragmentsQuery);
+      mockFrom.mockReturnValueOnce(mockBlacklistQuery).mockReturnValueOnce(mockFragmentsQuery);
 
       vi.spyOn(service, "calculateFieldConfidence" as any).mockResolvedValue({
         confidence: 0.82,
@@ -281,9 +349,7 @@ describe("SchemaRecommendationService", () => {
         ],
       };
 
-      mockFrom
-        .mockReturnValueOnce(mockBlacklistQuery)
-        .mockReturnValueOnce(mockFragmentsQuery);
+      mockFrom.mockReturnValueOnce(mockBlacklistQuery).mockReturnValueOnce(mockFragmentsQuery);
 
       const result = await service.checkAutoEnhancementEligibility({
         entity_type: "transaction",
@@ -336,9 +402,7 @@ describe("SchemaRecommendationService", () => {
         ],
       };
 
-      mockFrom
-        .mockReturnValueOnce(mockBlacklistQuery)
-        .mockReturnValueOnce(mockFragmentsQuery);
+      mockFrom.mockReturnValueOnce(mockBlacklistQuery).mockReturnValueOnce(mockFragmentsQuery);
 
       const result = await service.checkAutoEnhancementEligibility({
         entity_type: "transaction",
@@ -530,9 +594,7 @@ describe("SchemaRecommendationService", () => {
       const mockFragmentsQuery = {
         select: vi.fn().mockReturnThis(),
         eq: vi.fn().mockReturnThis(),
-        data: [
-          { fragment_value: "value1", frequency_count: 1 },
-        ],
+        data: [{ fragment_value: "value1", frequency_count: 1 }],
       };
 
       mockFrom.mockReturnValueOnce(mockFragmentsQuery);
@@ -758,9 +820,7 @@ describe("SchemaRecommendationService", () => {
         }),
       };
 
-      mockFrom
-        .mockReturnValueOnce(mockRecommendationsQuery)
-        .mockReturnValueOnce(mockInsert);
+      mockFrom.mockReturnValueOnce(mockRecommendationsQuery).mockReturnValueOnce(mockInsert);
 
       const result = await service.autoEnhanceSchema({
         entity_type: "transaction",
