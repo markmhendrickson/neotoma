@@ -10,7 +10,9 @@ Placeholders in angle brackets stand for names from your own data. Replace them,
 Look at what you have stored for me in Neotoma: the entity types and how many of each, and a few recent entities. Then suggest four starter prompts that use real names from my data: one lookup, one relationship question, one thing to save, and one scoped summary. Do not invent names. If my data is empty, say so and give the four prompts with placeholders.
 ```
 
-The agent answers with existing read tools only (`get_entity_type_counts`, `retrieve_entities`, `list_relationships`). It stores nothing.
+To explore your graph, the agent uses existing read tools (`get_entity_type_counts`, `retrieve_entities`, `list_relationships`). The exploration itself makes no domain-data write: it creates or changes none of your contacts, companies, projects or other domain entities.
+
+The agent still persists the conversation as usual. The turn lifecycle in [MCP interaction instructions](mcp/instructions.md) requires it to store the `conversation` and its `conversation_message` turns, and that applies to this prompt like any other.
 
 ## Lookup
 
