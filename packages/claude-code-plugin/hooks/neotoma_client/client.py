@@ -86,24 +86,37 @@ class HttpTransport:
 
     @staticmethod
     def _parse_response(response: httpx.Response, path: str) -> Any:
-        if response.status_code >= 400:
+        """The JSON body of a 2xx response; raise for anything else.
+
+        Only a 2xx with a JSON body counts as success. A redirect (3xx, never
+        followed), an empty or unparseable body (including 204) and any other
+        status raise ``NeotomaClientError`` carrying the status, so a caller
+        never records a write that did not happen.
+        """
+        status = response.status_code
+        if not 200 <= status < 300:
             body: Any = None
             try:
                 body = response.json()
             except Exception:
                 body = response.text
             raise NeotomaClientError(
-                f"Neotoma API {response.status_code} on POST {path}",
-                status=response.status_code,
+                f"Neotoma API {status} on POST {path}",
+                status=status,
                 body=body,
             )
-
-        if response.status_code == 204 or not response.content:
-            return None
+        if not response.content:
+            raise NeotomaClientError(
+                f"Neotoma API {status} on POST {path} returned an empty body",
+                status=status,
+            )
         try:
             return response.json()
-        except Exception:
-            return response.text
+        except Exception as exc:
+            raise NeotomaClientError(
+                f"Neotoma API {status} on POST {path} returned a body that is not JSON",
+                status=status,
+            ) from exc
 
     # ------------------------------------------------------------------
     # Sync API

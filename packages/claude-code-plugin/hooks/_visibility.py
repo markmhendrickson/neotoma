@@ -168,14 +168,22 @@ def _write_health(state: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+class UnexpectedStoreResponse(Exception):
+    """The store call returned without raising but without the expected body."""
+
+
 def classify_failure(exc: BaseException) -> str:
     """Name a failed write by class and HTTP status only.
 
     The exception message is deliberately not used: a transport error message
     can carry the request address, and an HTTP error body can echo the payload.
     """
+    if isinstance(exc, UnexpectedStoreResponse):
+        return "unexpected response"
     status = getattr(exc, "status", None)
     if isinstance(status, int) and not isinstance(status, bool):
+        if 200 <= status < 300:
+            return f"HTTP {status} without a JSON body"
         return f"HTTP {status}"
     name = type(exc).__name__
     lowered = name.lower()
@@ -188,13 +196,15 @@ def classify_failure(exc: BaseException) -> str:
 
 def next_step_hint(failure_class: str) -> str:
     """A short next step chosen by failure class alone."""
-    match = re.fullmatch(r"HTTP (\d{3})", failure_class)
+    match = re.match(r"HTTP (\d{3})", failure_class)
     if match:
         if match.group(1) in ("401", "403"):
             return "Check the token."
         return "Check the server."
     if failure_class in ("network error", "timeout"):
         return "Check that the server is running."
+    if failure_class == "unexpected response":
+        return "Check the server."
     return ""
 
 
@@ -377,9 +387,18 @@ def store_with_health(client: Any, payload: dict[str, Any]) -> bool:
 
 
 def store_with_health_result(client: Any, payload: dict[str, Any]) -> tuple[bool, Any]:
-    """``store_with_health`` that also returns the server response on success."""
+    """``store_with_health`` that also returns the server response on success.
+
+    A write counts as done only when the store returned the expected body, a
+    JSON object. Anything else (an exception, including the client's error
+    for a redirect, an empty or unparseable body or a non-2xx status, or an
+    unexpected result) is a failed write: it is recorded, warned about once
+    and never resets write health.
+    """
     try:
         result = client.store(payload)
+        if not isinstance(result, dict):
+            raise UnexpectedStoreResponse()
     except Exception as exc:
         failure_class = classify_failure(exc)
         record_failure(failure_class)
