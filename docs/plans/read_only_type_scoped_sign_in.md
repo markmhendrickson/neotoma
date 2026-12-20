@@ -20,7 +20,7 @@ Every request resolves a server-side principal containing graph owner, mode, all
 
 ## Authorization gate
 
-A common authorization decision precedes dispatch: the scoped principal may call only operations classified as allowed reads. Every write and every unclassified or new operation is refused. In the first release, refuse writes, sources, files, streams, provenance, interpretations, and graph source projections outright. Keep tenant `user_id` scoping in addition to this gate.
+A common authorization decision precedes dispatch: the scoped principal may call only operations classified as allowed reads after the read-surface note (PR #3025) has merged and its units 5–9 have shipped. Until then, the allowed-read set is empty: refuse every scoped operation except health and the principal's own identity read, including record reads classified as allowed reads by the gate. Every write and every unclassified or new operation is refused. In the first release, refuse writes, sources, files, streams, provenance, interpretations, and graph source projections outright. Keep tenant `user_id` scoping in addition to this gate.
 
 `NEOTOMA_ENFORCE_AGENT_RETRIEVE` continues to control AAuth agent-grant retrieve checks only. Scoped read connections are always enforced, including when that flag is `off` or `audit`; the flag must never disable, audit-only, or widen this sign-in mode.
 
@@ -36,16 +36,26 @@ Issue and revoke of a scoped login each require an authenticated session whose s
 
 Require an explicit nonempty type allowlist, validate it against the schema registry, bind the graph owner from the authenticated session, and set a mandatory expiry. Return the one-time credential only on create; subsequent read-back never re-displays it. The separate grant id is the operator-visible identifier for issue, revoke, and audit; never expose or log the scoped connection id, credential, or digest. Apply the signer check to issuance and scoped-row revocation only; ordinary connection revocation keeps its current behavior. A failed issuance returns no usable credential. A failed revoke reports failure and must not claim completion. Read the stored grant back before returning issuance success, and read the revoked row back before reporting revocation success. A restart reloads grant state from durable storage.
 
+In unit 4, add an operator-facing `DELETE` route keyed by `grant_id` that resolves the scoped connection row internally, applies the same operator-signer check as issue, and records the audit entry by grant id. Declare the route and its mapping in `openapi.yaml`. The existing `connection_id` revoke route refuses scoped rows; it continues to handle ordinary connections.
+
 ## Deferred to the read-surface design note
 
-The separate note owns per-route, tool, and resource projections; schema-driven value classification and the `scoped_safe` attribute; identifier-shape replacement; list, query, sort, and search field limits; mixed merge-chain handling; schema read projection; per-transport refusal tables and message copy; operator `dry_run`, confirmation token, inventory, and status routes; public-route behavior; `/me` identity fields; instruction entrances; and CLI, setup, and client guides. Units 5–9 (reads, schema, relationships, instances, refusals proof, guard, and docs) must not start until that note has merged.
+The separate read-surface note (PR #3025) owns per-route, tool, and resource projections; schema-driven value classification and the `scoped_safe` attribute; identifier-shape replacement; list, query, sort, and search field limits; mixed merge-chain handling; schema read projection; per-transport refusal tables and message copy; operator `dry_run`, confirmation token, inventory, and status routes; public-route behavior; `/me` identity fields; instruction entrances; and CLI, setup, and client guides. Its units 5–9 must not start until that note has merged.
 
 ## Build order and release gate
 
 1. **Columns and principal:** add and validate the scoped columns, digest, and grant id; preserve ordinary rows and lookup behavior.
 2. **Authentication:** implement digest-only scoped lookup and expiry/revocation checks across REST and MCP connection and session paths.
-3. **Gate:** apply the default-deny scoped operation gate, independent of `NEOTOMA_ENFORCE_AGENT_RETRIEVE`, with the first-release outright refusals.
-4. **Issue and revoke:** verify operator signer identity, implement one-time issuance and revocation using the existing connection lifecycle, and read each write back. Create ships last, after units 1–3 and their tests pass. Keep issuance disabled until then.
+3. **Gate and connection inventory:** apply the default-deny scoped operation gate, independent of `NEOTOMA_ENFORCE_AGENT_RETRIEVE`. Until PR #3025 has merged and units 5–9 have shipped, its allowed-read set is empty: health and the principal's own identity read are the only scoped operations permitted. In `listConnections` (`src/services/mcp_oauth.ts`), the connection list route (`src/actions.ts`), and `GET /mcp/oauth/status`, omit the connection id of every scoped row and show only its grant id; do this in unit 3, not with deferred inventory work.
+4. **Issue and revoke:** verify operator signer identity, implement one-time issuance and grant-id `DELETE` revocation using the existing connection lifecycle, and read each write back. Map the new route in `openapi.yaml`, audit by grant id, and refuse scoped rows on the existing connection-id revoke route. Keep create behind a server flag defaulting OFF, or unexposed, in every released build until unit 9 has merged and its coverage guard and type-enforcement effect tests are green. Enabling create requires a separate reviewed change.
+
+Units 5–9 are defined in the read-surface note (PR #3025):
+
+5. **Reads:** specify and implement scoped per-route, tool, and resource read projections and field limits.
+6. **Schema:** enforce schema-driven `scoped_safe` value classification and safe schema reads.
+7. **Relationships:** enforce scoped relationship and mixed merge-chain projections.
+8. **Instances:** cover instance and operator surfaces, refusals, and transport-specific behavior.
+9. **Proof and guidance:** land the coverage guard, type-enforcement effect tests, and client guidance before create can be enabled.
 
 ## Tests for units 1–4
 
@@ -53,7 +63,11 @@ The separate note owns per-route, tool, and resource projections; schema-driven 
 - A stored scoped row has no recoverable credential; digest lookup works, while connection id, session id, grant id, refresh placeholder, missing or mismatched tokens, and cross-domain tokens cannot authenticate it on REST or MCP.
 - Expired, revoked, unreadable, and inconsistent rows fail closed on fresh requests and stale sessions; refresh, reconnection, and restart cannot extend or restore a grant.
 - With the agent-retrieve flag set to `off` and `audit`, scoped writes, unclassified operations, and first-release refused reads remain denied.
+- In units 1–4, a scoped credential is refused on every record read, including a gate-classified allowed read, for a type inside its allowlist and a type outside its allowlist; health and its own identity read remain available.
+- A seeded scoped row's connection id is absent from `listConnections`, the connection list route, and `GET /mcp/oauth/status`; those responses expose its grant id only.
 - Only a verified operator signer can issue or revoke; failed writes are reported as failures, successful writes are read back, the credential is returned once, and logs and audit expose only the grant id.
+- Grant-id `DELETE` revocation works and takes effect on the next request; the existing connection-id revoke route refuses a scoped row, and a non-operator signer cannot revoke by grant id.
+- Create remains disabled in released builds until unit 9 has merged and its coverage guard and type-enforcement effect tests are green; a separate reviewed change enables it.
 
 ## Agent Instructions
 
