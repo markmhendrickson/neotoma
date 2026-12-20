@@ -43,20 +43,45 @@ export function classifyBaseUrlTarget(value: string | null | undefined): BaseUrl
   return isLoopbackHostname(parsed.hostname) ? { kind: "local", url } : { kind: "remote", url };
 }
 
-/** Error for an unusable configured target. The configured value is never included. */
-export function invalidBaseUrlError(source: string): Error {
+/**
+ * Error for an unusable configured target. The configured value is never
+ * included. `inUse` names the higher-precedence source that would otherwise
+ * have been used, so the refusal explains why a valid target did not win.
+ */
+export function invalidBaseUrlError(source: string, inUse?: string): Error {
+  const alsoChecked = inUse
+    ? `Every configured target is checked, not only the one in use (${inUse}). `
+    : "";
   return new Error(
     `The API base URL from ${source} is not a valid http(s) URL (value redacted). ` +
+      alsoChecked +
       `Fix or remove it; Neotoma does not fall back to another target.`
   );
 }
+
+/** Source label for a base URL handed directly to the local transport. */
+export const LOCAL_TRANSPORT_CALLER_SOURCE = "the base URL passed to the local transport";
+
+/** Recovery hint shared by every refusal at the local transport. */
+export const LOCAL_TRANSPORT_RECOVERY_HINT =
+  `Pass --api-only (or set NEOTOMA_API_ONLY=1) to send the command to the remote API, ` +
+  `or unset the remote target (--base-url, NEOTOMA_BASE_URL or the stored config base_url) ` +
+  `to use local storage.`;
 
 /** Error for a remote target reaching the local transport. */
 export function remoteTargetOnLocalTransportError(source: string): Error {
   return new Error(
     `A remote API target is configured via ${source}, but this command would use local storage. ` +
-      `Pass --api-only (or set NEOTOMA_API_ONLY=1) to send it to the remote API, ` +
-      `or remove the remote target to use local storage.`
+      LOCAL_TRANSPORT_RECOVERY_HINT
+  );
+}
+
+/** Error for an unusable target reaching the local transport sink. */
+export function invalidTargetOnLocalTransportError(): Error {
+  return new Error(
+    `The API base URL from ${LOCAL_TRANSPORT_CALLER_SOURCE} is not a valid http(s) URL ` +
+      `(value redacted), so this command cannot use local storage. ` +
+      LOCAL_TRANSPORT_RECOVERY_HINT
   );
 }
 
@@ -89,7 +114,8 @@ export interface SelectedBaseUrlTarget {
  * (> session port > local fallback, which callers apply when this returns null).
  *
  * Every configured value is validated first, so an invalid value is refused
- * even when a higher-precedence value would otherwise win (fail closed). The
+ * even when a higher-precedence value would otherwise win (fail closed); that
+ * refusal names the source in use, so it is clear every target is checked. The
  * target is then selected by precedence. Callers decide what to do with the
  * selected target, e.g. refuse a remote one under the local transport; a
  * lower-precedence remote value never refuses a higher-precedence local one.
@@ -104,9 +130,13 @@ export function selectConfiguredBaseUrl(
     [envValue, "NEOTOMA_BASE_URL"],
     [storedValue, "the stored config base_url"],
   ];
+  let inUse: BaseUrlTargetSource | undefined;
   const validated = sources.map(([value, source]) => {
-    const target = requireValidBaseUrl(value, source);
-    return target ? { ...target, source } : null;
+    const target = classifyBaseUrlTarget(value);
+    if (target === null) return null;
+    if (target.kind === "invalid") throw invalidBaseUrlError(source, inUse);
+    inUse ??= source;
+    return { ...target, source };
   });
   return validated.find((t) => t !== null) ?? null;
 }

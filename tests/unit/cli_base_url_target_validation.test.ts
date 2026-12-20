@@ -256,6 +256,37 @@ describe("target precedence (both resolvers)", () => {
     );
   });
 
+  it("a local flag with an invalid NEOTOMA_BASE_URL: the refusal says every target is checked", async () => {
+    process.env.NEOTOMA_BASE_URL = "ftp://remote.example";
+    const expected =
+      "The API base URL from NEOTOMA_BASE_URL is not a valid http(s) URL (value redacted). " +
+      "Every configured target is checked, not only the one in use (--base-url).";
+    expect(() => resolveForcedLocalBaseUrl("http://127.0.0.1:3180")).toThrow(expected);
+    await expect(resolveBaseUrl("http://127.0.0.1:3180")).rejects.toThrow(expected);
+    expect(() => resolveForcedLocalBaseUrl("http://127.0.0.1:3180")).not.toThrow(/ftp:/);
+  });
+
+  it("a local flag with an invalid stored base_url: the refusal names the stored source and the flag", () => {
+    expect(() =>
+      resolveForcedLocalBaseUrl("http://127.0.0.1:3180", { base_url: "ftp://remote.example" })
+    ).toThrow(
+      "The API base URL from the stored config base_url is not a valid http(s) URL (value redacted). " +
+        "Every configured target is checked, not only the one in use (--base-url)."
+    );
+  });
+
+  it("a local NEOTOMA_BASE_URL with an invalid stored base_url names NEOTOMA_BASE_URL as in use", () => {
+    process.env.NEOTOMA_BASE_URL = "http://localhost:3080";
+    expect(() =>
+      resolveForcedLocalBaseUrl(undefined, { base_url: "ftp://remote.example" })
+    ).toThrow(/not only the one in use \(NEOTOMA_BASE_URL\)/);
+  });
+
+  it("an invalid value with nothing else configured does not claim another target is in use", () => {
+    process.env.NEOTOMA_BASE_URL = "ftp://remote.example";
+    expect(() => resolveForcedLocalBaseUrl(undefined)).not.toThrow(/not only the one in use/);
+  });
+
   it.each([
     ["NEOTOMA_SESSION_API_PORT", "4321"],
     ["NEOTOMA_SESSION_DEV_PORT", "4321"],

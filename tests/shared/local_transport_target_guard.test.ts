@@ -23,6 +23,13 @@ describe("getLocalTransportClient target guard", () => {
       await expect(getLocalTransportClient({ baseUrl })).rejects.toThrow(
         /remote API target is configured.*--api-only/
       );
+      await expect(getLocalTransportClient({ baseUrl })).rejects.toThrow(
+        "A remote API target is configured via the base URL passed to the local transport, " +
+          "but this command would use local storage. " +
+          "Pass --api-only (or set NEOTOMA_API_ONLY=1) to send the command to the remote API, " +
+          "or unset the remote target (--base-url, NEOTOMA_BASE_URL or the stored config base_url) " +
+          "to use local storage."
+      );
     }
   );
 
@@ -34,6 +41,10 @@ describe("getLocalTransportClient target guard", () => {
         (e: Error) => e
       );
       expect(err?.message).toMatch(/not a valid http\(s\) URL \(value redacted\)/);
+      expect(err?.message).toContain("Pass --api-only (or set NEOTOMA_API_ONLY=1)");
+      expect(err?.message).toContain(
+        "or unset the remote target (--base-url, NEOTOMA_BASE_URL or the stored config base_url)"
+      );
       expect(err?.message).not.toContain(baseUrl);
     }
   );

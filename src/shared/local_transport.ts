@@ -9,8 +9,9 @@ import { isEmbeddedMode, runtimeEnv, userStateDir } from "../config_embedded.js"
 import { readConfigFileSync } from "./config_file.js";
 import { parseEnvSelector, type EnvSelection } from "./env_selector.js";
 import {
+  LOCAL_TRANSPORT_CALLER_SOURCE,
   classifyBaseUrlTarget,
-  invalidBaseUrlError,
+  invalidTargetOnLocalTransportError,
   remoteTargetOnLocalTransportError,
 } from "./base_url_target.js";
 
@@ -159,8 +160,10 @@ export async function getLocalTransportClient(options: {
   // at the sink, unless it is local: a remote or unparseable target must never
   // be served silently from local storage, whichever caller got here.
   const target = classifyBaseUrlTarget(options.baseUrl);
-  if (target?.kind === "invalid") throw invalidBaseUrlError("the caller");
-  if (target?.kind === "remote") throw remoteTargetOnLocalTransportError("the caller");
+  if (target?.kind === "invalid") throw invalidTargetOnLocalTransportError();
+  if (target?.kind === "remote") {
+    throw remoteTargetOnLocalTransportError(LOCAL_TRANSPORT_CALLER_SOURCE);
+  }
   const localBaseUrl = await startLocalTransport(options.baseUrl);
   const headers: Record<string, string> = {};
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
