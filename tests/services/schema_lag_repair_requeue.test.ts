@@ -25,7 +25,7 @@ const { queueSchemaLagRepair } = await import("../../src/services/schema_lag_rep
 const LAST_RETRY_AT = "2026-01-01T00:00:00.000Z";
 let dir = "";
 
-async function seedJob(entityType: string, status: string, retryCount: number) {
+async function seedJob(entityType: string, status: string | null, retryCount: number) {
   await state
     .database!.prepare(
       "INSERT INTO auto_enhancement_queue (id, entity_type, fragment_key, user_id, job_type, status, priority, retry_count, last_retry_at) VALUES (?, ?, ?, NULL, 'schema_lag_repair', ?, 50, ?, ?)"
@@ -94,6 +94,30 @@ describe("queueSchemaLagRepair requeue", () => {
       retry_count: 0,
       last_retry_at: null,
     });
+  });
+
+  it.each([
+    ["unrecognized", "archived"],
+    ["empty", ""],
+    ["null", null],
+  ])("leaves a job with an %s status as it is and logs its id", async (label, status) => {
+    const { logger } = await import("../../src/utils/logger.js");
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const entityType = `unknown_status_${label}`;
+    await seedJob(entityType, status, 2);
+
+    await queueSchemaLagRepair(entityType, null);
+
+    expect(await readJob(entityType)).toEqual({
+      status,
+      retry_count: 2,
+      last_retry_at: LAST_RETRY_AT,
+    });
+    const logged = warn.mock.calls.filter((c) =>
+      String(c[0]).includes(`Repair job job-${entityType} has unrecognized status`)
+    );
+    expect(logged).toHaveLength(1);
+    warn.mockRestore();
   });
 
   it("inserts a new job with retry_count 0", async () => {

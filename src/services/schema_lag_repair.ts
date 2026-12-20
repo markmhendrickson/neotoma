@@ -26,6 +26,7 @@ import {
   upsertEntitySnapshotWithEmbedding,
 } from "./entity_snapshot_embedding.js";
 import { logger } from "../utils/logger.js";
+import { classifyQueueStatusForRequeue } from "./auto_enhancement_queue_status.js";
 
 const DEFAULT_USER_ID = "00000000-0000-0000-0000-000000000000";
 const BATCH_SIZE = 100;
@@ -462,8 +463,18 @@ export async function queueSchemaLagRepair(
 
     // Pending and processing jobs are already queued. A failed job is retried
     // by the processor once its backoff elapses, so re-arming it would skip the
-    // backoff; a dead job has exhausted its retries and must stay parked.
-    if (existing && ["pending", "processing", "failed", "dead"].includes(existing.status)) return;
+    // backoff; a dead job has exhausted its retries and must stay parked. A
+    // status outside the known set is left as it is.
+    if (existing) {
+      const action = classifyQueueStatusForRequeue(existing.status);
+      if (action === "keep") return;
+      if (action === "unknown") {
+        logger.warn(
+          `[SCHEMA_LAG_REPAIR] Repair job ${existing.id} has unrecognized status ${JSON.stringify(existing.status)}; left as is`
+        );
+        return;
+      }
+    }
 
     if (existing) {
       // A finished job (completed or skipped) starts over as a fresh job.

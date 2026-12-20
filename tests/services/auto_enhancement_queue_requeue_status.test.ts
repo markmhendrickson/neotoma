@@ -21,6 +21,7 @@ vi.mock("../../src/repositories/db/connection.js", () => ({
 }));
 
 const { schemaRecommendationService } = await import("../../src/services/schema_recommendation.js");
+const { logger } = await import("../../src/utils/logger.js");
 
 let dir = "";
 
@@ -47,7 +48,7 @@ beforeEach(async () => {
   await state.database!.prepare("DELETE FROM auto_enhancement_queue").run();
 });
 
-async function seed(status: string, retryCount: number) {
+async function seed(status: string | null, retryCount: number) {
   await state
     .database!.prepare(
       "INSERT INTO auto_enhancement_queue (id, entity_type, fragment_key, status, retry_count, last_retry_at) VALUES (?, ?, ?, ?, ?, ?)"
@@ -93,6 +94,28 @@ describe("queueAutoEnhancementCheck on an existing row", () => {
     await seed("skipped", 0);
     await queue();
     expect(await rows()).toEqual([{ status: "pending", retry_count: 0 }]);
+  });
+
+  it("re-arms a completed item as a fresh pending row with retry_count 0", async () => {
+    await seed("completed", 2);
+    await queue();
+    expect(await rows()).toEqual([{ status: "pending", retry_count: 0 }]);
+  });
+
+  it.each([
+    ["unrecognized", "archived"],
+    ["empty", ""],
+    ["null", null],
+  ])("leaves an item with an %s status as it is and logs its id", async (_label, status) => {
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => {});
+    await seed(status, 2);
+    await queue();
+    expect(await rows()).toEqual([{ status, retry_count: 2 }]);
+    const logged = errors.mock.calls.filter((c) =>
+      String(c[0]).includes("Queue item row-1 has unrecognized status")
+    );
+    expect(logged).toHaveLength(1);
+    errors.mockRestore();
   });
 });
 
