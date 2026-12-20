@@ -47,7 +47,7 @@ claude plugin install neotoma@neotoma-marketplace
 
 ## Prerequisites
 
-1. A running Neotoma server (default: `http://127.0.0.1:3080`). See [install.md](https://github.com/markmhendrickson/neotoma/blob/main/install.md).
+1. A running Neotoma server (default: `http://localhost:3080`). See [install.md](https://github.com/markmhendrickson/neotoma/blob/main/install.md).
 2. The `neotoma-client` Python package: `pip install neotoma-client`.
 
 ## Configuration
@@ -56,7 +56,7 @@ Environment variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `NEOTOMA_BASE_URL` | `http://127.0.0.1:3080` | Neotoma API root. |
+| `NEOTOMA_BASE_URL` | `http://localhost:3080` | Neotoma API root. |
 | `NEOTOMA_TOKEN` | `dev-local` | Auth token for the Neotoma API. |
 | `NEOTOMA_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, `silent`. |
 

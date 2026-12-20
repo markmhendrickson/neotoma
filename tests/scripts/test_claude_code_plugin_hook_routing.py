@@ -162,7 +162,7 @@ class ResolverOrderTests(RoutingTestCase):
 
     def test_default_when_nothing_is_selected(self):
         route = self.resolve()
-        self.assertEqual((route.source, route.base_url), ("default", "http://127.0.0.1:3080"))
+        self.assertEqual((route.source, route.base_url), ("default", "http://localhost:3080"))
 
 
 class FailClosedTests(RoutingTestCase):
@@ -237,11 +237,13 @@ class SessionPortTests(RoutingTestCase):
         os.environ["NEOTOMA_SESSION_API_PORT"] = str(port)
         self.assertIsNone(self.resolve().base_url)
 
-    def test_user_config_wins_over_session_port(self):
+    def test_session_port_wins_over_user_config(self):
+        # The CLI's resolveBaseUrl order: session ports before config.base_url.
         port = self.serve(neotoma_health)
         os.environ["NEOTOMA_SESSION_API_PORT"] = str(port)
         self.write_user(json.dumps({"base_url": USER_URL}))
-        self.assertEqual(self.resolve().base_url, USER_URL)
+        route = self.resolve()
+        self.assertEqual((route.source, route.base_url), ("session", f"http://localhost:{port}"))
 
 
 class FakeClientClass:
