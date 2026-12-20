@@ -61,15 +61,15 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **929**
-- Backend and repo Vitest files: **875**
+- Total automated test files: **930**
+- Backend and repo Vitest files: **876**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 271 |
+| Vitest unit tests | 272 |
 | Vitest service tests | 69 |
 | Source-adjacent tests | 72 |
 | Vitest integration tests | 280 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (271):**
+**Files (272):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -161,6 +161,7 @@ flowchart TD
 - `tests/unit/cli_base_url_target_validation.test.ts`
 - `tests/unit/cli_bug_fixes.test.ts`
 - `tests/unit/cli_config_read_fail_closed.test.ts`
+- `tests/unit/cli_env_selector_validation.test.ts`
 - `tests/unit/cli_observation_source_flag.test.ts`
 - `tests/unit/cli_schema_register_reducer_config.test.ts`
 - `tests/unit/client_correct.test.ts`
