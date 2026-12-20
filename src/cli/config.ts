@@ -4,6 +4,9 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
+import { selectConfiguredBaseUrl } from "../shared/base_url_target.js";
+import { ConfigFileError, readConfigFile } from "../shared/config_file.js";
+import { parseEnvSelector } from "../shared/env_selector.js";
 import { readLocalHttpPortFromFile } from "../utils/local_http_port_file.js";
 
 export type Config = {
@@ -73,23 +76,27 @@ export async function readEffectiveConfig(
 ): Promise<Config & { _source?: "project-local" | "user" }> {
   const localPath = projectLocalConfigPath(cwd);
   const localDir = path.dirname(path.dirname(localPath)); // parent of .neotoma/
+  // Trust-boundary check: only load project-local config when the containing
+  // directory is owned by the current process uid (mirrors git safe.directory).
+  // A directory owned by a different user is skipped (same as no local file).
+  // Otherwise only a missing file falls through: an unreadable or malformed
+  // project-local file fails closed, as it may carry a target.
+  let dirStat: Awaited<ReturnType<typeof fs.stat>> | null = null;
   try {
-    // Trust-boundary check: only load project-local config when the containing
-    // directory is owned by the current process uid (mirrors git safe.directory).
-    const dirStat = await fs.stat(localDir);
-    const uid = process.getuid?.();
-    if (uid !== undefined && dirStat.uid !== uid) {
-      // Directory owned by a different user — refuse to load project-local config.
-      // Fall through to user-level config silently (same as if the file didn't exist).
-    } else {
-      const raw = await fs.readFile(localPath, "utf-8");
-      const local = JSON.parse(raw) as Config;
+    dirStat = await fs.stat(localDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new ConfigFileError(localPath, "its directory could not be read");
+    }
+  }
+  const uid = process.getuid?.();
+  if (dirStat && (uid === undefined || dirStat.uid === uid)) {
+    const local = (await readConfigFile(localPath)) as (Config & { _source?: unknown }) | null;
+    if (local) {
       // Strip _source so it is not written back through writeConfig paths.
-      const { _source: _, ...rest } = local as Config & { _source?: unknown };
+      const { _source: _, ...rest } = local;
       return { ...rest, _source: "project-local" };
     }
-  } catch {
-    // No project-local config or unreadable; fall through to user-level.
   }
   const userConfig = await readConfig();
   return { ...userConfig, _source: "user" };
@@ -124,13 +131,14 @@ export const BACKGROUND_SERVERS_PATH = path.join(CONFIG_DIR, "background_servers
 /** Default path for CLI stdout/stderr tee when no --log-file is given. Use --no-log-file to disable. */
 export const CLI_LOG_PATH = path.join(CONFIG_DIR, "cli.log");
 
-export async function readConfig(): Promise<Config> {
-  try {
-    const raw = await fs.readFile(CONFIG_PATH, "utf-8");
-    return JSON.parse(raw) as Config;
-  } catch {
-    return {};
-  }
+/**
+ * Reads the user config. A missing file is `{}`; an unreadable or malformed
+ * file throws `ConfigFileError` (naming the file, not its contents) instead of
+ * becoming `{}`, which would silently drop a configured target and fall
+ * through to local storage.
+ */
+export async function readConfig(configPath: string = CONFIG_PATH): Promise<Config> {
+  return ((await readConfigFile(configPath)) as Config | null) ?? {};
 }
 
 export async function writeConfig(next: Config): Promise<void> {
@@ -151,8 +159,12 @@ export function isTokenExpired(config: Config): boolean {
   return Date.now() >= new Date(config.expires_at).getTime();
 }
 
+/** Synchronous target selection (no probing): same order and validation as `resolveBaseUrl`. */
 export function baseUrlFromOption(option?: string, config?: Config): string {
-  return option || config?.base_url || DEFAULT_BASE_URL;
+  return (
+    selectConfiguredBaseUrl(option, process.env.NEOTOMA_BASE_URL, config?.base_url)?.url ??
+    DEFAULT_BASE_URL
+  );
 }
 
 /** Used only for TCP probes; avoids depending on `localhost` resolution. */
@@ -419,40 +431,38 @@ export async function detectRunningApiPorts(): Promise<number[]> {
 /** Base URL when detection finds no server. */
 const FALLBACK_BASE_URL = `http://${RESOLVED_API_LOOPBACK_HOST}:3080`;
 
-function normalizePreferredEnv(value: unknown): "dev" | "prod" | null {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim().toLowerCase();
-  if (normalized === "dev" || normalized === "development") return "dev";
-  if (normalized === "prod" || normalized === "production") return "prod";
-  return null;
-}
-
 function defaultPortForEnv(env: "dev" | "prod"): number {
   return env === "prod" ? 3180 : 3080;
 }
 
 /**
- * Resolves API base URL: --base-url wins; otherwise prefers session server when set.
- * When a session port (NEOTOMA_SESSION_DEV_PORT or NEOTOMA_SESSION_PROD_PORT) is set,
- * uses it exclusively so commands in a session always target the session server.
+ * Resolves API base URL in one documented order: --base-url flag > NEOTOMA_BASE_URL >
+ * stored config base_url > session port > local port file > auto-detect.
+ * When a session port (NEOTOMA_SESSION_DEV_PORT or NEOTOMA_SESSION_PROD_PORT) is set
+ * and no flag, env or stored target is configured, it is used so commands in a
+ * session target the session server.
  * When **`NEOTOMA_MCP_USE_LOCAL_PORT_FILE`** is `1`/`true`/`yes`, reads
  * `<projectRoot>/.dev-serve/local_http_port_<dev|prod>` (or legacy `local_http_port`),
  * matching **`NEOTOMA_MCP_LOCAL_HTTP_PORT_PROFILE`** / **`NEOTOMA_ENV`** (same rules as
  * the MCP signed shim), TCP-probes, and returns `http://localhost:<port>` when
- * listening — after session env and before `config.base_url` / auto-detect.
+ * listening — after session env and before auto-detect.
  * When no session port is set, a session/config preferred env probes the matching
  * default port first. If it is not listening, resolution falls back to multi-instance
  * discovery so commands do not pin themselves to a dead API.
  */
 export async function resolveBaseUrl(option?: string, _config?: Config): Promise<string> {
-  // Precedence: explicit --base-url flag > NEOTOMA_BASE_URL env var > session
-  // ports (for in-session commands) > config.json > auto-detect.
-  if (option) return option.replace(/\/$/, "");
-
-  const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
-  if (envBaseUrl && envBaseUrl.startsWith("http")) {
-    return envBaseUrl.replace(/\/$/, "");
-  }
+  // Precedence (one order for every CLI resolver, see selectConfiguredBaseUrl):
+  // --base-url flag > NEOTOMA_BASE_URL > stored config base_url > session
+  // ports (for in-session commands) > local port file > auto-detect. Every
+  // configured target is validated before any fallback is considered: an
+  // unparseable or non-http(s) value is refused, never skipped. A stored
+  // target (local or remote) is never overridden by an active session port.
+  const configured = selectConfiguredBaseUrl(
+    option,
+    process.env.NEOTOMA_BASE_URL,
+    _config?.base_url
+  );
+  if (configured) return configured.url;
 
   const sessionActive = process.env[SESSION_ACTIVE_PORT_ENV];
   if (sessionActive && /^\d+$/.test(sessionActive)) {
@@ -471,9 +481,8 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
     return `http://${RESOLVED_API_LOOPBACK_HOST}:${validSessionPorts[0]}`;
   }
   if (validSessionPorts.length === 2) {
-    const sessionEnv = process.env.NEOTOMA_SESSION_ENV;
     const preferred: "dev" | "prod" =
-      sessionEnv === "dev" || sessionEnv === "prod" ? sessionEnv : "prod";
+      parseEnvSelector(process.env.NEOTOMA_SESSION_ENV, "NEOTOMA_SESSION_ENV") ?? "prod";
     const port = preferred === "dev" ? devPort! : prodPort!;
     return `http://${RESOLVED_API_LOOPBACK_HOST}:${port}`;
   }
@@ -481,13 +490,11 @@ export async function resolveBaseUrl(option?: string, _config?: Config): Promise
   const fromLocalPortFile = await tryResolveBaseUrlFromLocalHttpPortFile(_config);
   if (fromLocalPortFile) return fromLocalPortFile;
 
-  const configBaseUrl = _config?.base_url?.trim();
-  if (configBaseUrl && configBaseUrl.startsWith("http")) {
-    return configBaseUrl.replace(/\/$/, "");
-  }
-
-  const sessionEnv = normalizePreferredEnv(process.env.NEOTOMA_SESSION_ENV);
-  const configPreferredEnv = normalizePreferredEnv(_config?.preferred_env);
+  const sessionEnv = parseEnvSelector(process.env.NEOTOMA_SESSION_ENV, "NEOTOMA_SESSION_ENV");
+  const configPreferredEnv = parseEnvSelector(
+    _config?.preferred_env,
+    "the stored config preferred_env"
+  );
   const preferredEnv = sessionEnv ?? configPreferredEnv;
   if (preferredEnv) {
     const preferredPort = defaultPortForEnv(preferredEnv);

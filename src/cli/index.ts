@@ -67,6 +67,11 @@ import {
 } from "../version_check.js";
 import { compareCliApiCompat } from "../semver_compat.js";
 import { shutdownLocalTransport } from "../shared/local_transport.js";
+import { parseEnvSelector } from "../shared/env_selector.js";
+import {
+  remoteTargetOnLocalTransportError,
+  selectConfiguredBaseUrl,
+} from "../shared/base_url_target.js";
 import { registerMcpProxyCommand } from "./mcp_proxy.js";
 import {
   extractFirstFencedCodeBlock,
@@ -903,18 +908,36 @@ function recordResolvedBaseUrl(url: string): void {
   lastResolvedBaseUrl = url;
 }
 
-async function resolveBaseUrl(option?: string, config?: Config): Promise<string> {
-  // Fix #171: when NEOTOMA_FORCE_LOCAL_TRANSPORT=true and no explicit base-url
-  // is provided, skip TCP probing entirely and return a localhost fallback.
+const LOCAL_TRANSPORT_FALLBACK_BASE_URL = "http://localhost:3080";
+
+/**
+ * Resolution under the local transport (`NEOTOMA_FORCE_LOCAL_TRANSPORT=true`).
+ * Selects the target by the one documented order first (flag >
+ * NEOTOMA_BASE_URL > stored base_url, see `selectConfiguredBaseUrl`), then:
+ * - an invalid configured value anywhere is refused (fail closed; redacted);
+ * - a remote selected target is refused, because the local transport would
+ *   otherwise silently write to local storage instead of that remote;
+ * - a local selected target is used. A lower-precedence remote value (for
+ *   example a remote stored base_url) never refuses an explicit local flag.
+ * Returns the URL to use, or `null` when full resolution should run.
+ */
+export function resolveForcedLocalBaseUrl(option?: string, config?: Config): string | null {
+  const selected = selectConfiguredBaseUrl(option, process.env.NEOTOMA_BASE_URL, config?.base_url);
+  if (selected?.kind === "remote") throw remoteTargetOnLocalTransportError(selected.source);
+  // Fix #171: with no explicit flag or env target, skip TCP probing entirely.
   // In local-transport mode the HTTP API is never contacted, so probing is
   // not only unnecessary but fails inside sandboxed agent environments.
-  const forceLocal = process.env.NEOTOMA_FORCE_LOCAL_TRANSPORT === "true";
-  const explicitOption = option?.trim();
-  const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
-  if (forceLocal && !explicitOption && !(envBaseUrl && envBaseUrl.startsWith("http"))) {
-    const fallback = "http://localhost:3080";
-    recordResolvedBaseUrl(fallback);
-    return fallback;
+  if (selected && selected.source !== "the stored config base_url") return null;
+  return selected?.url ?? LOCAL_TRANSPORT_FALLBACK_BASE_URL;
+}
+
+async function resolveBaseUrl(option?: string, config?: Config): Promise<string> {
+  if (process.env.NEOTOMA_FORCE_LOCAL_TRANSPORT === "true") {
+    const forced = resolveForcedLocalBaseUrl(option, config);
+    if (forced) {
+      recordResolvedBaseUrl(forced);
+      return forced;
+    }
   }
   const url = await resolveBaseUrlInner(option, config);
   recordResolvedBaseUrl(url);
@@ -1956,13 +1979,19 @@ async function checkApiStatusForIntro(): Promise<{
     const ok = res.ok && data.ok === true;
     return { ok, baseUrl, latencyMs: Date.now() - start };
   } catch (err) {
-    const config = await readConfig().catch(() => ({}) as Config);
-    const baseUrl = (await resolveBaseUrl(program.opts().baseUrl, config)).replace(/\/$/, "");
-    return {
-      ok: false,
-      baseUrl,
-      error: humanReadableApiError(err),
-    };
+    // Re-resolve only to name the target in the status line. An unreadable or
+    // malformed config (or an invalid target) is reported as the error, never
+    // replaced by `{}`, which would show the local fallback as the target.
+    try {
+      const config = await readConfig();
+      const baseUrl = (await resolveBaseUrl(program.opts().baseUrl, config)).replace(/\/$/, "");
+      return { ok: false, baseUrl, error: humanReadableApiError(err) };
+    } catch (resolveErr) {
+      return {
+        ok: false,
+        error: resolveErr instanceof Error ? resolveErr.message : String(resolveErr),
+      };
+    }
   }
 }
 
@@ -2374,7 +2403,10 @@ const program = new Command();
 program
   .name("neotoma")
   .description("Neotoma CLI")
-  .option("--base-url <url>", "API base URL (default: auto-detect 3180 or 3080)")
+  .option(
+    "--base-url <url>",
+    "API base URL (flag > NEOTOMA_BASE_URL > stored config > session port > auto-detect 3180 or 3080); a remote URL needs --api-only"
+  )
   .option(
     "--offline",
     "Run data commands through in-process local transport (default for data commands; no running API process required)"
@@ -19839,9 +19871,15 @@ export async function runCli(argv: string[] = process.argv): Promise<void> {
       serverPolicy === "start" || serverPolicy === "use-existing" || firstUserCommand === "mirror";
 
     // Apply --env early so resolveBaseUrl and use-existing logic respect it for both session and direct commands.
+    // An unrecognized --env is refused rather than ignored, so it cannot fall back to
+    // another selector or the build/port default. `watch --env all` is watch's own option.
     const envOpt = (program.opts() as { env?: string }).env;
-    if (envOpt === "dev" || envOpt === "prod") {
-      process.env.NEOTOMA_SESSION_ENV = envOpt;
+    const envSelection =
+      firstUserCommand === "watch" && envOpt?.trim().toLowerCase() === "all"
+        ? null
+        : parseEnvSelector(envOpt, "--env");
+    if (envSelection) {
+      process.env.NEOTOMA_SESSION_ENV = envSelection;
     }
 
     if (process.stdout.isTTY && !isResetCommand && !isInitCommand) {

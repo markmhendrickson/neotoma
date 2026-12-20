@@ -1,12 +1,19 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { access, mkdir, open } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import createClient from "openapi-fetch";
 import type { paths } from "./openapi_types.js";
 import { isEmbeddedMode, runtimeEnv, userStateDir } from "../config_embedded.js";
+import { readConfigFileSync } from "./config_file.js";
+import { parseEnvSelector, type EnvSelection } from "./env_selector.js";
+import {
+  LOCAL_TRANSPORT_CALLER_SOURCE,
+  classifyBaseUrlTarget,
+  invalidTargetOnLocalTransportError,
+  remoteTargetOnLocalTransportError,
+} from "./base_url_target.js";
 
 type LocalTransportClient = ReturnType<typeof createClient<paths>>;
 
@@ -35,21 +42,20 @@ function portFromBaseUrl(baseUrl?: string): number | null {
   }
 }
 
-/** Reads preferred_env from ~/.config/neotoma/config.json. Returns null on any error. */
+/**
+ * Reads preferred_env from ~/.config/neotoma/config.json. Returns null when the
+ * file is missing or sets no preferred_env; an unreadable or malformed file, or
+ * an unrecognized preferred_env, throws (fail closed) rather than silently
+ * choosing the default database.
+ */
 function readPreferredEnvFromCliConfig(): "production" | "development" | null {
-  try {
-    const configPath = join(userStateDir(), "config.json");
-    if (!existsSync(configPath)) return null;
-    const parsed = JSON.parse(readFileSync(configPath, "utf-8")) as {
-      preferred_env?: string;
-    };
-    const value = parsed.preferred_env?.trim();
-    if (value === "prod" || value === "production") return "production";
-    if (value === "dev" || value === "development") return "development";
-    return null;
-  } catch {
-    return null;
-  }
+  const parsed = readConfigFileSync(join(userStateDir(), "config.json"));
+  return toTransportEnv(parseEnvSelector(parsed?.preferred_env, "the stored config preferred_env"));
+}
+
+function toTransportEnv(selection: EnvSelection | null): "production" | "development" | null {
+  if (selection === null) return null;
+  return selection === "prod" ? "production" : "development";
 }
 
 /**
@@ -61,22 +67,29 @@ function readPreferredEnvFromCliConfig(): "production" | "development" | null {
  *   5a. Build-origin heuristic: dist/ builds are npm-installed end-user installs → production
  *   5b. Port inference from baseUrl (3180 → production, else development) — source-checkout fallback
  *
+ * Each selector is validated when it is reached: an unrecognized value throws
+ * `EnvSelectorError` naming its source instead of falling through to a later
+ * selector or to the build/port heuristic. Only an absent value falls through.
+ *
  * Exported for unit tests. Do NOT call port inference first — that is the bug this
  * function exists to prevent (silent dev/prod DB file split based on whichever API
  * happens to be running). dist/ builds default to production because an end user who
  * installed Neotoma via npm should never silently hit the development DB.
  */
 export function resolveLocalTransportEnv(baseUrl?: string): "production" | "development" {
-  const explicitEnv = runtimeEnv().NEOTOMA_ENV;
-  if (explicitEnv === "production" || explicitEnv === "development") return explicitEnv;
+  const env = runtimeEnv();
+  const explicitEnv = toTransportEnv(parseEnvSelector(env.NEOTOMA_ENV, "NEOTOMA_ENV"));
+  if (explicitEnv) return explicitEnv;
 
-  const sessionEnv = runtimeEnv().NEOTOMA_SESSION_ENV;
-  if (sessionEnv === "prod") return "production";
-  if (sessionEnv === "dev") return "development";
+  const sessionEnv = toTransportEnv(
+    parseEnvSelector(env.NEOTOMA_SESSION_ENV, "NEOTOMA_SESSION_ENV")
+  );
+  if (sessionEnv) return sessionEnv;
 
-  const preferredEnv = runtimeEnv().NEOTOMA_CLI_PREFERRED_ENV;
-  if (preferredEnv === "prod") return "production";
-  if (preferredEnv === "dev") return "development";
+  const preferredEnv = toTransportEnv(
+    parseEnvSelector(env.NEOTOMA_CLI_PREFERRED_ENV, "NEOTOMA_CLI_PREFERRED_ENV")
+  );
+  if (preferredEnv) return preferredEnv;
 
   const configPreferred = readPreferredEnvFromCliConfig();
   if (configPreferred) return configPreferred;
@@ -142,6 +155,14 @@ export async function getLocalTransportClient(options: {
     throw new Error(
       "The local transport is not available in embedded mode: it starts a separate local API process."
     );
+  }
+  // The caller's base URL names the target it meant to reach. Refuse it here,
+  // at the sink, unless it is local: a remote or unparseable target must never
+  // be served silently from local storage, whichever caller got here.
+  const target = classifyBaseUrlTarget(options.baseUrl);
+  if (target?.kind === "invalid") throw invalidTargetOnLocalTransportError();
+  if (target?.kind === "remote") {
+    throw remoteTargetOnLocalTransportError(LOCAL_TRANSPORT_CALLER_SOURCE);
   }
   const localBaseUrl = await startLocalTransport(options.baseUrl);
   const headers: Record<string, string> = {};

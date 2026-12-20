@@ -160,22 +160,84 @@ describe("resolveLocalTransportEnv", () => {
     expect(resolveLocalTransportEnv("http://localhost:3080")).toBe("production");
   });
 
-  it("ignores invalid preferred_env values in config file and falls through to port inference", async () => {
+  it("refuses an unrecognized preferred_env in the config file instead of falling through to port inference", async () => {
     if (!tempHome) throw new Error("tempHome not initialized");
     const configDir = join(tempHome, ".config", "neotoma");
     mkdirSync(configDir, { recursive: true });
-    writeFileSync(join(configDir, "config.json"), JSON.stringify({ preferred_env: "bogus" }));
+    const configPath = join(configDir, "config.json");
+    writeFileSync(configPath, JSON.stringify({ preferred_env: "bogus" }));
     const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
-    expect(resolveLocalTransportEnv("http://localhost:3180")).toBe("production");
+    expect(() => resolveLocalTransportEnv("http://localhost:3180")).toThrow(configPath);
+    expect(() => resolveLocalTransportEnv("http://localhost:3180")).toThrow(
+      /its preferred_env is not dev or prod/
+    );
+    expect(() => resolveLocalTransportEnv("http://localhost:3180")).not.toThrow(/bogus/);
   });
 
-  it("ignores malformed config file and falls through to port inference", async () => {
+  it("refuses an unrecognized preferred_env even on a dist build", async () => {
+    if (!tempHome) throw new Error("tempHome not initialized");
+    const configDir = join(tempHome, ".config", "neotoma");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, "config.json"), JSON.stringify({ preferred_env: "staging" }));
+    process.env.NEOTOMA_TEST_SIMULATE_DIST_BUILD = "1";
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(() => resolveLocalTransportEnv(undefined)).toThrow(/preferred_env is not dev or prod/);
+  });
+
+  it.each([
+    ["NEOTOMA_ENV", "staging"],
+    ["NEOTOMA_SESSION_ENV", "production-ish"],
+    ["NEOTOMA_CLI_PREFERRED_ENV", "prdo"],
+  ] as const)(
+    "refuses an unrecognized %s instead of falling through to later selectors or port inference",
+    async (key, value) => {
+      process.env[key] = value;
+      writeConfigPreferredEnv("dev");
+      const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+      expect(() => resolveLocalTransportEnv("http://localhost:3180")).toThrow(
+        `The environment selected via ${key} is not recognized (value redacted)`
+      );
+      expect(() => resolveLocalTransportEnv("http://localhost:3180")).not.toThrow(value);
+    }
+  );
+
+  it("treats a blank selector as absent and uses the next one", async () => {
+    process.env.NEOTOMA_ENV = "  ";
+    process.env.NEOTOMA_SESSION_ENV = "";
+    process.env.NEOTOMA_CLI_PREFERRED_ENV = "prod";
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(resolveLocalTransportEnv("http://localhost:3080")).toBe("production");
+  });
+
+  it("maps NEOTOMA_ENV=test to 'development', matching the data directory src/config.ts uses", async () => {
+    process.env.NEOTOMA_ENV = "test";
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(resolveLocalTransportEnv("http://localhost:3180")).toBe("development");
+  });
+
+  it("does not accept test from NEOTOMA_SESSION_ENV", async () => {
+    process.env.NEOTOMA_SESSION_ENV = "test";
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(() => resolveLocalTransportEnv("http://localhost:3180")).toThrow(/NEOTOMA_SESSION_ENV/);
+  });
+
+  it("refuses a malformed config file instead of falling through to port inference", async () => {
     if (!tempHome) throw new Error("tempHome not initialized");
     const configDir = join(tempHome, ".config", "neotoma");
     mkdirSync(configDir, { recursive: true });
     writeFileSync(join(configDir, "config.json"), "{not valid json");
     const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
-    expect(resolveLocalTransportEnv("http://localhost:3180")).toBe("production");
+    expect(() => resolveLocalTransportEnv("http://localhost:3180")).toThrow(/not valid JSON/);
+  });
+
+  it("an explicit NEOTOMA_ENV still wins without reading a malformed config file", async () => {
+    if (!tempHome) throw new Error("tempHome not initialized");
+    const configDir = join(tempHome, ".config", "neotoma");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(join(configDir, "config.json"), "{not valid json");
+    process.env.NEOTOMA_ENV = "development";
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(resolveLocalTransportEnv("http://localhost:3180")).toBe("development");
   });
 
   // NEOTOMA_TEST_SIMULATE_DIST_BUILD is an internal test hook only. It allows these
@@ -212,5 +274,19 @@ describe("resolveLocalTransportEnv", () => {
     process.env.NEOTOMA_TEST_SIMULATE_DIST_BUILD = "1";
     const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
     expect(resolveLocalTransportEnv("http://localhost:3080")).toBe("development");
+  });
+
+  it("fails closed on a malformed config file instead of choosing the default database", async () => {
+    const configPath = writeConfigPreferredEnv("prod");
+    writeFileSync(configPath, '{"preferred_env": "prod", SECRET-CONTENT');
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(() => resolveLocalTransportEnv("http://localhost:3080")).toThrow(configPath);
+    expect(() => resolveLocalTransportEnv("http://localhost:3080")).toThrow(/not valid JSON/);
+    expect(() => resolveLocalTransportEnv("http://localhost:3080")).not.toThrow(/SECRET-CONTENT/);
+  });
+
+  it("treats a missing config file as no preference", async () => {
+    const { resolveLocalTransportEnv } = await import("../../src/shared/local_transport.ts");
+    expect(() => resolveLocalTransportEnv("http://localhost:3080")).not.toThrow();
   });
 });
