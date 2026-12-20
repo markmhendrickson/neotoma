@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **931**
-- Backend and repo Vitest files: **877**
+- Total automated test files: **932**
+- Backend and repo Vitest files: **878**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -71,7 +71,7 @@ flowchart TD
 |---|---:|
 | Vitest unit tests | 268 |
 | Vitest service tests | 75 |
-| Source-adjacent tests | 72 |
+| Source-adjacent tests | 73 |
 | Vitest integration tests | 280 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
@@ -467,12 +467,13 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- src`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (72):**
+**Files (73):**
 - `src/cli/parse_cli_corrected_value.test.ts`
 - `src/crypto/crypto.test.ts`
 - `src/proxy/mcp_stdio_proxy.test.ts`
 - `src/record_types.test.ts`
 - `src/release_notes_enrichment.test.ts`
+- `src/repositories/sqlite/__tests__/local_db_adapter_update_count.test.ts`
 - `src/repositories/sqlite/__tests__/local_db_adapter.test.ts`
 - `src/repositories/sqlite/__tests__/reference_storage.test.ts`
 - `src/semver_compat.test.ts`
