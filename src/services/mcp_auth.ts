@@ -166,7 +166,7 @@ export async function assertNoScopedCredentialInRequest(request: {
   for (const candidate of candidates) {
     const values = Array.isArray(candidate) ? candidate : [candidate];
     for (const value of values) {
-      if (typeof value === "string" && await bearerIsScopedCredential(value)) {
+      if (typeof value === "string" && (await bearerIsScopedCredential(value))) {
         throw new ScopedReadNotPermittedError();
       }
     }
