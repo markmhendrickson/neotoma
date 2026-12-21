@@ -2248,9 +2248,16 @@ export async function isScopedConnectionIdentifier(connectionId: string): Promis
  * const connections = await listConnections("44e026a5-...");
  * // connections: [{ connectionId: "cursor-...", clientName: "Cursor", ... }]
  */
-export async function listConnections(userId: string): Promise<
+export async function listConnections(
+  userId: string
+): Promise<
   Array<
-    | { connectionId: string; clientName: string | null; createdAt: string; lastUsedAt: string | null }
+    | {
+        connectionId: string;
+        clientName: string | null;
+        createdAt: string;
+        lastUsedAt: string | null;
+      }
     | { grantId: string; clientName: string | null; createdAt: string; lastUsedAt: string | null }
   >
 > {

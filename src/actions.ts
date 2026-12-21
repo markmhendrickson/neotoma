@@ -412,12 +412,7 @@ app.use(async (req, res, next) => {
       return sendError(res, 403, error.code, error.message);
     }
     if (error instanceof ScopedConnectionInvalidError) {
-      return sendError(
-        res,
-        401,
-        "AUTH_INVALID",
-        "Unauthorized - invalid authentication token"
-      );
+      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
     }
     return next(error);
   }
@@ -600,12 +595,7 @@ app.use(async (req, res, next) => {
       return sendError(res, 403, error.code, error.message);
     }
     if (error instanceof ScopedConnectionInvalidError) {
-      return sendError(
-        res,
-        401,
-        "AUTH_INVALID",
-        "Unauthorized - invalid authentication token"
-      );
+      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
     }
     return next(error);
   }
