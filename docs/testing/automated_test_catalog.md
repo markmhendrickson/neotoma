@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **929**
-- Backend and repo Vitest files: **875**
+- Total automated test files: **930**
+- Backend and repo Vitest files: **876**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -70,7 +70,7 @@ flowchart TD
 | Suite | Files |
 |---|---:|
 | Vitest unit tests | 269 |
-| Vitest service tests | 69 |
+| Vitest service tests | 70 |
 | Source-adjacent tests | 74 |
 | Vitest integration tests | 281 |
 | Vitest CLI tests | 100 |
@@ -418,6 +418,7 @@ flowchart TD
 - `tests/services/flat_packed_detection.test.ts`
 - `tests/services/interpretation.test.ts`
 - `tests/services/mcp_auth.test.ts`
+- `tests/services/mcp_oauth_remote_inventory.test.ts`
 - `tests/services/observation_identity.test.ts`
 - `tests/services/payload_identity.test.ts`
 - `tests/services/payload_schema.test.ts`

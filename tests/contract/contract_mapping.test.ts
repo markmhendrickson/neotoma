@@ -54,6 +54,25 @@ describe("contract mappings", () => {
     ]);
     expect(status["403"].description).toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
     expect(list["403"].description).toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
+    for (const responses of [
+      status,
+      list,
+      spec.paths["/mcp/oauth/connections/{connection_id}"].delete.responses,
+      spec.paths["/mcp/oauth/authorization-details"].get.responses,
+    ]) {
+      for (const code of ["401", "403"]) {
+        expect(responses[code].content["application/json"].schema.$ref).toBe(
+          "#/components/schemas/ErrorEnvelope"
+        );
+      }
+      expect(responses["403"].description).toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
+    }
+    expect(
+      spec.paths["/mcp"].post.responses["401"].content["application/json"].schema.oneOf
+    ).toEqual([
+      { $ref: "#/components/schemas/McpJsonRpcResponse" },
+      { $ref: "#/components/schemas/OAuthInvalidTokenEnvelope" },
+    ]);
   });
 
   it("covers all OpenAPI operationIds", async () => {

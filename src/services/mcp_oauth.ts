@@ -2185,38 +2185,22 @@ export async function getConnectionStatus(
 export async function getConnectionInventoryIdentifier(
   connectionId: string
 ): Promise<{ connection_id: string } | { grant_id: string; status: "active" | "expired" }> {
-  const grantLookup = /^grant_[a-z0-9]+$/.test(connectionId);
   validateConnectionId(connectionId);
+  // Remote storage has only ordinary connections. Preserve the existing
+  // status query's remote column list in getConnectionStatus.
+  if (!isLocalBackend) return { connection_id: connectionId };
+  const grantLookup = /^grant_[a-z0-9]+$/.test(connectionId);
   const columns =
     "access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id, revoked_at";
   let row: Record<string, unknown> | null | undefined;
-  if (isLocalBackend) {
-    const localDb = await getDb();
+  const localDb = await getDb();
+  row = (await localDb
+    .prepare(`SELECT ${columns} FROM mcp_oauth_connections WHERE connection_id = ?`)
+    .get(connectionId)) as Record<string, unknown> | undefined;
+  if (!row && grantLookup) {
     row = (await localDb
-      .prepare(`SELECT ${columns} FROM mcp_oauth_connections WHERE connection_id = ?`)
+      .prepare(`SELECT ${columns} FROM mcp_oauth_connections WHERE grant_id = ?`)
       .get(connectionId)) as Record<string, unknown> | undefined;
-    if (!row && grantLookup) {
-      row = (await localDb
-        .prepare(`SELECT ${columns} FROM mcp_oauth_connections WHERE grant_id = ?`)
-        .get(connectionId)) as Record<string, unknown> | undefined;
-    }
-  } else {
-    const result = await db
-      .from("mcp_oauth_connections")
-      .select(columns)
-      .eq("connection_id", connectionId)
-      .maybeSingle();
-    if (result.error) throw result.error;
-    row = result.data as unknown as Record<string, unknown> | null;
-    if (!row && grantLookup) {
-      const grantResult = await db
-        .from("mcp_oauth_connections")
-        .select(columns)
-        .eq("grant_id", connectionId)
-        .maybeSingle();
-      if (grantResult.error) throw grantResult.error;
-      row = grantResult.data as unknown as Record<string, unknown> | null;
-    }
   }
   if (row && !isOrdinaryConnectionRow(row)) {
     if (typeof row.grant_id !== "string" || !/^grant_[a-z0-9]+$/.test(row.grant_id)) {
@@ -2271,7 +2255,7 @@ export async function listConnections(userId: string): Promise<
   } else {
     const result = await db
       .from("mcp_oauth_connections")
-      .select(columns)
+      .select("connection_id, client_name, created_at, last_used_at")
       .eq("user_id", userId)
       .is("revoked_at", null)
       .order("created_at", { ascending: false });

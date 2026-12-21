@@ -167,6 +167,15 @@ export async function assertNoScopedCredentialInRequest(request: {
     const values = Array.isArray(candidate) ? candidate : [candidate];
     for (const value of values) {
       if (typeof value === "string" && (await bearerIsScopedCredential(value))) {
+        // A digest match owns this credential even when the grant is unusable.
+        // Resolve validity before choosing the refusal code.
+        let principal: ScopedReadPrincipal | null;
+        try {
+          principal = await resolveScopedReadPrincipal(value);
+        } catch {
+          throw new ScopedConnectionInvalidError();
+        }
+        if (!principal) throw new ScopedConnectionInvalidError();
         throw new ScopedReadNotPermittedError();
       }
     }

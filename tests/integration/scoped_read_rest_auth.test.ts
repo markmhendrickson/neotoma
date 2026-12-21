@@ -216,14 +216,29 @@ describe("scoped read sign-in authentication (REST)", () => {
     await db
       .prepare("UPDATE mcp_oauth_connections SET revoked_at = ? WHERE id = ?")
       .run(new Date().toISOString(), rowId);
-    expect((await get("/me", auth)).status).toBe(403);
+    expect((await get("/me", auth)).status).toBe(401);
   });
 
   it("refuses an expired grant", async () => {
     const past = new Date(Date.now() - DAY_MS).toISOString();
     await insertScoped({ grant_expires_at: past, access_token_expires_at: past });
-    expect((await get("/me", { Authorization: `Bearer ${scopedToken}` })).status).toBe(403);
+    expect((await get("/me", { Authorization: `Bearer ${scopedToken}` })).status).toBe(401);
   });
+
+  it.each([
+    ["valid", {}, 403, "AUTH_SCOPED_READ_NOT_PERMITTED"],
+    ["expired", { grant_expires_at: "2000-01-01T00:00:00.000Z" }, 401, "AUTH_INVALID"],
+    ["revoked", { revoked_at: "2000-01-01T00:00:00.000Z" }, 401, "AUTH_INVALID"],
+    ["partial", { allowed_entity_types: null }, 401, "AUTH_INVALID"],
+  ])(
+    "uses the correct REST refusal for a %s scoped match",
+    async (_state, overrides, status, code) => {
+      await insertScoped(overrides);
+      const response = await get("/me", { Authorization: `Bearer ${scopedToken}` });
+      expect(response.status).toBe(status);
+      expect((await response.json()).error_code).toBe(code);
+    }
+  );
 
   it("refuses the grant id and connection id as bearers", async () => {
     await insertScoped();
@@ -364,6 +379,16 @@ describe("scoped read sign-in authentication (REST)", () => {
     expect(response.status).toBe(403);
   });
 
+  it("refuses an expired scoped token in a guest query despite an ordinary bearer", async () => {
+    await insertScoped({ grant_expires_at: "2000-01-01T00:00:00.000Z" });
+    await insertOrdinary();
+    const response = await get(`/me?access_token=${encodeURIComponent(scopedToken)}`, {
+      Authorization: `Bearer ${ordinaryToken}`,
+    });
+    expect(response.status).toBe(401);
+    expect((await response.json()).error_code).toBe("AUTH_INVALID");
+  });
+
   it("refuses a scoped cookie despite an ordinary bearer", async () => {
     await insertScoped();
     await insertOrdinary();
@@ -427,6 +452,18 @@ describe("scoped read sign-in authentication (REST)", () => {
 });
 
 describe("scoped read sign-in authentication (MCP over HTTP)", () => {
+  it.each([
+    ["valid", {}],
+    ["expired", { grant_expires_at: "2000-01-01T00:00:00.000Z" }],
+    ["revoked", { revoked_at: "2000-01-01T00:00:00.000Z" }],
+    ["partial", { allowed_entity_types: null }],
+  ])("refuses a %s scoped match with invalid_token", async (_state, overrides) => {
+    await insertScoped(overrides);
+    const response = await mcpInitialize({ Authorization: `Bearer ${scopedToken}` });
+    expect(response.status).toBe(401);
+    expect((await response.json()).error).toBe("invalid_token");
+  });
+
   it("refuses the scoped row's connection id alone", async () => {
     await insertScoped();
     const res = await mcpInitialize({ "X-Connection-Id": connectionId });

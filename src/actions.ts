@@ -2471,7 +2471,10 @@ app.all("/mcp", async (req, res) => {
     try {
       await assertNoScopedCredentialInRequest(req);
     } catch (error) {
-      if (error instanceof ScopedReadNotPermittedError) {
+      if (
+        error instanceof ScopedReadNotPermittedError ||
+        error instanceof ScopedConnectionInvalidError
+      ) {
         return res.status(401).json({ error: "invalid_token" });
       }
       throw error;
@@ -4260,6 +4263,9 @@ app.get("/mcp/oauth/status", async (req, res) => {
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
     logError("MCPOAuthStatus", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -4289,6 +4295,9 @@ app.get("/mcp/oauth/connections", async (req, res) => {
   } catch (error: any) {
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
     }
     logError("MCPOAuthListConnections", req, error);
     return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
@@ -4320,6 +4329,9 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
   } catch (error: any) {
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
     }
     logError("MCPOAuthRevokeConnection", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
@@ -4373,6 +4385,9 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
   } catch (error: any) {
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
     }
     logError("MCPOAuthAuthorizationDetails", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
@@ -5175,6 +5190,9 @@ export async function restAuthMiddleware(
   } catch (error) {
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
     }
     throw error;
   }
