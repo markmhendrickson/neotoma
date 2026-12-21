@@ -70,12 +70,12 @@ flowchart TD
 | Suite | Files |
 |---|---:|
 | Vitest unit tests | 269 |
-| Vitest service tests | 70 |
-| Source-adjacent tests | 74 |
-| Vitest integration tests | 281 |
+| Vitest service tests | 71 |
+| Source-adjacent tests | 73 |
+| Vitest integration tests | 280 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
-| Vitest security tests | 29 |
+| Vitest security tests | 30 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -386,7 +386,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/services`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (69):**
+**Files (71):**
 - `tests/services/agent_grant_cross_owner_conflict.test.ts`
 - `tests/services/auto_enhancement_converter_detection.test.ts`
 - `tests/services/auto_enhancement_processor.test.ts`
@@ -440,6 +440,7 @@ flowchart TD
 - `tests/services/schema_seeding_fresh_instance_gap.test.ts`
 - `tests/services/schema_seeding_preserves_custom_identity.test.ts`
 - `tests/services/schema_stored_pattern_load.test.ts`
+- `tests/services/scoped_read_authentication.test.ts`
 - `tests/services/session_seed_schema.test.ts`
 - `tests/services/store_condition_identity.test.ts`
 - `tests/services/store_condition_keys.test.ts`
@@ -463,7 +464,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- src`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (74):**
+**Files (73):**
 - `src/cli/parse_cli_corrected_value.test.ts`
 - `src/crypto/crypto.test.ts`
 - `src/proxy/mcp_stdio_proxy.test.ts`
@@ -484,7 +485,6 @@ flowchart TD
 - `src/services/__tests__/override_validation.test.ts`
 - `src/services/__tests__/raw_storage_reference.test.ts`
 - `src/services/__tests__/schema_icon_service.test.ts`
-- `src/services/__tests__/scoped_read_authentication.test.ts`
 - `src/services/__tests__/scoped_read_connection.test.ts`
 - `src/services/__tests__/sightings_schema.test.ts`
 - `src/services/__tests__/tunnel_oauth.test.ts`
@@ -544,7 +544,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (281):**
+**Files (280):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -758,7 +758,6 @@ flowchart TD
 - `tests/integration/schema_recommendation_integration.test.ts`
 - `tests/integration/schema_scope_resolution_parity.test.ts`
 - `tests/integration/schema_scope_surface_parity.test.ts`
-- `tests/integration/scoped_read_rest_auth.test.ts`
 - `tests/integration/sdk_client_correct_http.test.ts`
 - `tests/integration/sdk_client_correct_types.test.ts`
 - `tests/integration/seed_then_works_at_e2e.test.ts`
@@ -979,7 +978,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (29):**
+**Files (30):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
@@ -999,6 +998,7 @@ flowchart TD
 - `tests/security/sandbox_mode_resolver.test.ts`
 - `tests/security/schema_pattern_bounds.test.ts`
 - `tests/security/schemas_per_type_scope_guard.test.ts`
+- `tests/security/scoped_read_rest_auth.test.ts`
 - `tests/security/scoped_source_and_relationship_reads.test.ts`
 - `tests/security/sort_by_sql_injection.test.ts`
 - `tests/security/ssrf_guarded_fetch_redirects.test.ts`

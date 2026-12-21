@@ -2,20 +2,21 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { AsyncSqliteDatabase } from "../../repositories/sqlite/sqlite_driver.js";
-import { ensureSchema } from "../../repositories/sqlite/sqlite_client.js";
+import { AsyncSqliteDatabase } from "../../src/repositories/sqlite/sqlite_driver.js";
+import { ensureSchema } from "../../src/repositories/sqlite/sqlite_client.js";
 
 const holder: { db: AsyncSqliteDatabase | null } = { db: null };
-vi.mock("../../repositories/db/connection.js", () => ({
+vi.mock("../../src/repositories/db/connection.js", () => ({
   getDb: async () => holder.db,
   clearDbCache: () => {},
 }));
 
-const { validateSessionToken, resolveScopedReadPrincipal } = await import("../mcp_auth.js");
+const { validateSessionToken, resolveScopedReadPrincipal } =
+  await import("../../src/services/mcp_auth.js");
 const { getAccessTokenForConnection, refreshAccessToken, validateTokenAndGetConnectionId } =
-  await import("../mcp_oauth.js");
+  await import("../../src/services/mcp_oauth.js");
 const { scopedTokenDigest, ScopedConnectionInvalidError } =
-  await import("../scoped_read_connection.js");
+  await import("../../src/services/scoped_read_connection.js");
 
 const SCOPED_TOKEN = "synthetic-scoped-credential-0001";
 const DAY_MS = 24 * 60 * 60 * 1000;
