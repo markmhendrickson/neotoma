@@ -14,7 +14,12 @@ import { clearDbCache, getDb } from "../repositories/db/connection.js";
 import type { LocalDbClient } from "../repositories/sqlite/local_db_adapter.js";
 import type { DbConnection } from "../repositories/db/driver.js";
 import { runtimeEnv } from "../config_embedded.js";
-import { isOrdinaryConnectionRow } from "./scoped_read_connection.js";
+import {
+  DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+  isCanonicalGrantId,
+  isOrdinaryConnectionRow,
+  parseScopedColumns,
+} from "./scoped_read_connection.js";
 import { ScopedReadNotPermittedError } from "./mcp_auth.js";
 
 // Cached service role client instance
@@ -2197,6 +2202,51 @@ export async function getConnectionStatus(
   return "active";
 }
 
+/** Public status lookup uses the operator-visible identifier, never the scoped connection id. */
+export async function getScopedGrantStatus(grantId: string): Promise<"active" | "expired"> {
+  if (!isCanonicalGrantId(grantId)) {
+    throw createOAuthError.stateInvalid("grant_id is not a valid grant identifier");
+  }
+  if (!isLocalBackend) return "expired";
+  const localDb = await getDb();
+  const row = (await localDb
+    .prepare(
+      "SELECT access_mode, allowed_entity_types, token_digest, grant_id, revoked_at, grant_expires_at, access_token_expires_at FROM mcp_oauth_connections WHERE grant_id = ?"
+    )
+    .get(grantId)) as
+    | {
+        access_mode: string | null;
+        allowed_entity_types: string | null;
+        token_digest: string | null;
+        grant_id: string | null;
+        revoked_at: string | null;
+        grant_expires_at: string | null;
+        access_token_expires_at: string | null;
+      }
+    | undefined;
+  if (!row || row.revoked_at !== null) return "expired";
+  try {
+    // Same validity rule as authentication (resolveScopedReadPrincipal), so a grant is reported
+    // active only when its credential would be accepted.
+    return parseScopedColumns(row, DEFAULT_SCOPED_READ_LIFETIME_DAYS, new Date())
+      ? "active"
+      : "expired";
+  } catch {
+    return "expired";
+  }
+}
+
+export async function isScopedConnectionIdentifier(connectionId: string): Promise<boolean> {
+  if (!isLocalBackend) return false;
+  const localDb = await getDb();
+  const row = (await localDb
+    .prepare(
+      "SELECT access_mode, grant_id, allowed_entity_types, grant_expires_at, token_digest FROM mcp_oauth_connections WHERE connection_id = ?"
+    )
+    .get(connectionId)) as Record<string, unknown> | undefined;
+  return Boolean(row && Object.values(row).some((value) => value !== null));
+}
+
 /**
  * List user's MCP connections
  *
@@ -2209,27 +2259,79 @@ export async function getConnectionStatus(
  * const connections = await listConnections("44e026a5-...");
  * // connections: [{ connectionId: "cursor-...", clientName: "Cursor", ... }]
  */
+/** A stored scoped connection row is malformed, so the inventory cannot be produced safely. */
+export class ConnectionInventoryInvalidError extends Error {
+  constructor() {
+    super(
+      "Connection inventory is unavailable because a stored connection record is invalid. No connection details are shown."
+    );
+    this.name = "ConnectionInventoryInvalidError";
+  }
+}
+
 export async function listConnections(userId: string): Promise<
-  Array<{
-    connectionId: string;
-    clientName: string | null;
-    createdAt: string;
-    lastUsedAt: string | null;
-  }>
+  Array<
+    | {
+        connectionId: string;
+        clientName: string | null;
+        createdAt: string;
+        lastUsedAt: string | null;
+      }
+    | { grantId: string; clientName: string | null; createdAt: string; lastUsedAt: string | null }
+  >
 > {
+  const project = (conn: {
+    connection_id: string;
+    grant_id: string | null;
+    access_mode: string | null;
+    allowed_entity_types: string | null;
+    grant_expires_at: string | null;
+    access_token_expires_at?: string | null;
+    token_digest: string | null;
+    client_name: string | null;
+    created_at: string;
+    last_used_at: string | null;
+  }) => {
+    const scoped = [
+      conn.grant_id,
+      conn.access_mode,
+      conn.allowed_entity_types,
+      conn.grant_expires_at,
+      conn.token_digest,
+    ].some((value) => value !== null);
+    if (scoped) {
+      // Validate the complete scoped row with the authentication rule before projecting it, so a
+      // malformed row (missing types, noncanonical grant id, bad digest or expiry) fails closed.
+      // Expiry is not judged here: an expired but unrevoked grant stays listed so it can be revoked.
+      const expiry = Date.parse(conn.grant_expires_at ?? "");
+      if (Number.isNaN(expiry)) throw new ConnectionInventoryInvalidError();
+      try {
+        parseScopedColumns(
+          { ...conn, access_token_expires_at: conn.access_token_expires_at ?? null },
+          DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+          new Date(expiry - 1)
+        );
+      } catch {
+        throw new ConnectionInventoryInvalidError();
+      }
+    }
+    const shared = {
+      clientName: conn.client_name,
+      createdAt: conn.created_at,
+      lastUsedAt: conn.last_used_at,
+    };
+    return scoped
+      ? { grantId: conn.grant_id!, ...shared }
+      : { connectionId: conn.connection_id, ...shared };
+  };
   if (isLocalBackend) {
     const db = await getDb();
     const rows = await db
       .prepare(
-        "SELECT connection_id, client_name, created_at, last_used_at FROM mcp_oauth_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
+        "SELECT connection_id, grant_id, access_mode, allowed_entity_types, grant_expires_at, access_token_expires_at, token_digest, client_name, created_at, last_used_at FROM mcp_oauth_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
       )
       .all(userId);
-    return (rows || []).map((conn: any) => ({
-      connectionId: conn.connection_id,
-      clientName: conn.client_name,
-      createdAt: conn.created_at,
-      lastUsedAt: conn.last_used_at,
-    }));
+    return (rows || []).map((conn: any) => project(conn));
   }
 
   const { data: connections, error } = await db

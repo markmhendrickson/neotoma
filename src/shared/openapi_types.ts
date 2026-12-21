@@ -5399,10 +5399,16 @@ export interface components {
       /** Format: date-time */
       expires_at?: string;
     };
-    OAuthStatusResponse: {
-      status?: string;
-      connection_id?: string;
-    };
+    /** @description Ordinary connections return connection_id; scoped grants return grant_id instead. */
+    OAuthStatusResponse:
+      | {
+          status: string;
+          connection_id: string;
+        }
+      | {
+          status: string;
+          grant_id: string;
+        };
   };
   responses: {
     /** @description A guest link was presented and is not valid: unknown, malformed, expired, revoked, deleted, or sent to a route that does not accept links. The cause is not reported. The holder needs a new link; for a rendered page, call `publish_rendered_page` again. */
@@ -5941,8 +5947,11 @@ export interface operations {
   };
   mcpOAuthStatus: {
     parameters: {
-      query: {
-        connection_id: string;
+      query?: {
+        /** @description Ordinary connection identifier. Supply exactly one of connection_id and grant_id. */
+        connection_id?: string;
+        /** @description Scoped grant identifier for status lookup; never use its private connection id. */
+        grant_id?: string;
       };
       header?: never;
       path?: never;
@@ -5968,6 +5977,24 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description The status could not be read (DB_QUERY_FAILED); never reported as active */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
     };
   };
   mcpOAuthListConnections: {
@@ -5986,9 +6013,20 @@ export interface operations {
         };
         content: {
           "application/json": {
-            connections?: {
-              [key: string]: unknown;
-            }[];
+            connections?: (
+              | {
+                  connectionId: string;
+                  clientName?: string | null;
+                  createdAt: string;
+                  lastUsedAt?: string | null;
+                }
+              | {
+                  grantId: string;
+                  clientName?: string | null;
+                  createdAt: string;
+                  lastUsedAt?: string | null;
+                }
+            )[];
           };
         };
       };
@@ -6003,6 +6041,15 @@ export interface operations {
       };
       /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description A stored connection record is invalid, so the inventory is unavailable (DB_QUERY_FAILED); no connection details are shown */
+      500: {
         headers: {
           [name: string]: unknown;
         };

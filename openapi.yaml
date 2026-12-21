@@ -3997,12 +3997,20 @@ components:
           type: string
           format: date-time
     OAuthStatusResponse:
-      type: object
-      properties:
-        status:
-          type: string
-        connection_id:
-          type: string
+      description: Ordinary connections return connection_id; scoped grants return grant_id instead.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [status, connection_id]
+          properties:
+            status: { type: string }
+            connection_id: { type: string }
+        - type: object
+          additionalProperties: false
+          required: [status, grant_id]
+          properties:
+            status: { type: string }
+            grant_id: { type: string }
 paths:
   /get_file_url:
     get:
@@ -4497,7 +4505,13 @@ paths:
       parameters:
         - in: query
           name: connection_id
-          required: true
+          description: Ordinary connection identifier. Supply exactly one of connection_id and grant_id.
+          required: false
+          schema: { type: string }
+        - in: query
+          name: grant_id
+          description: Scoped grant identifier for status lookup; never use its private connection id.
+          required: false
           schema: { type: string }
       responses:
         "200":
@@ -4507,6 +4521,16 @@ paths:
               schema: { $ref: "#/components/schemas/OAuthStatusResponse" }
         "400":
           description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "500":
+          description: The status could not be read (DB_QUERY_FAILED); never reported as active
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -4526,8 +4550,25 @@ paths:
                   connections:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      oneOf:
+                        - type: object
+                          description: Ordinary connection
+                          additionalProperties: false
+                          required: [connectionId, createdAt]
+                          properties:
+                            connectionId: { type: string }
+                            clientName: { type: string, nullable: true }
+                            createdAt: { type: string }
+                            lastUsedAt: { type: string, nullable: true }
+                        - type: object
+                          description: Scoped grant; private connection id and token material are omitted
+                          additionalProperties: false
+                          required: [grantId, createdAt]
+                          properties:
+                            grantId: { type: string }
+                            clientName: { type: string, nullable: true }
+                            createdAt: { type: string }
+                            lastUsedAt: { type: string, nullable: true }
         "401":
           description: Unauthorized
           content:
@@ -4535,6 +4576,11 @@ paths:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "403":
           description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "500":
+          description: A stored connection record is invalid, so the inventory is unavailable (DB_QUERY_FAILED); no connection details are shown
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }

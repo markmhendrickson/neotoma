@@ -136,3 +136,44 @@ describe("request --operation guest subscription parity", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
+
+describe("request --operation scoped grant status parity", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    process.exitCode = undefined;
+  });
+
+  it("sends grant_id for a scoped status lookup and prints no connection id", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      expect(requestUrl(input)).toContain("/mcp/oauth/status?grant_id=grant_synthetic");
+      return new Response(JSON.stringify({ status: "active", grant_id: "grant_synthetic" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const stdout: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
+      stdout.push(String(chunk));
+      return true;
+    });
+    const { runCli } = await loadCli();
+    await runCli([
+      "node",
+      "neotoma",
+      "--json",
+      "--base-url",
+      "http://127.0.0.1:39999",
+      "request",
+      "--operation",
+      "mcpOAuthStatus",
+      "--skip-auth",
+      "--query",
+      JSON.stringify({ grant_id: "grant_synthetic" }),
+    ]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(stdout.join("")).toContain("grant_synthetic");
+    expect(stdout.join("")).not.toContain("connection_id");
+  });
+});
