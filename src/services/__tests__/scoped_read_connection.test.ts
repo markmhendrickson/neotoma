@@ -120,22 +120,56 @@ describe("scoped read connection columns", () => {
     ).toEqual({ mode: "read_only_types", allowedEntityTypes: ["issue", "person"], expiresAt });
   });
 
+  it("serializes a valid alternate expiry spelling to the canonical instant", () => {
+    const columns = serializeScope(
+      ["issue"],
+      "2026-12-21T01:00:00+01:00",
+      DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+      (type) => type === "issue",
+      now
+    );
+    expect(columns.grant_expires_at).toBe(expiresAt);
+    expect(
+      parseScopedColumns(
+        {
+          ...columns,
+          access_token_expires_at: columns.grant_expires_at,
+          token_digest: base.token_digest,
+          grant_id: base.grant_id,
+        },
+        DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+        now
+      )
+    ).toEqual({ mode: "read_only_types", allowedEntityTypes: ["issue"], expiresAt });
+  });
+
   it.each([
     { access_mode: "other" },
     { allowed_entity_types: "[]" },
     { allowed_entity_types: "{}" },
     { allowed_entity_types: '["person","issue"]' },
     { allowed_entity_types: '["issue","issue"]' },
+    { allowed_entity_types: '["issue", "person"]' },
+    { allowed_entity_types: '["\\u0069ssue","person"]' },
     { allowed_entity_types: "invalid" },
     { grant_expires_at: null },
     { grant_expires_at: "2026-12-19T00:00:00.000Z" },
     { grant_expires_at: "2026-12-21" },
     { grant_expires_at: "2026-02-30T00:00:00Z" },
     { grant_expires_at: "2027-04-01T00:00:00.000Z" },
+    { grant_expires_at: "2026-12-21T00:00:00Z", access_token_expires_at: expiresAt },
+    {
+      grant_expires_at: "2026-12-21T01:00:00+01:00",
+      access_token_expires_at: "2026-12-21T01:00:00+01:00",
+    },
     { token_digest: null },
     { token_digest: "not-a-digest" },
+    { token_digest: "A".repeat(64) },
+    { token_digest: "a".repeat(63) },
     { grant_id: null },
     { grant_id: "" },
+    { grant_id: " grant_1 " },
+    { grant_id: "grant_1\n" },
     { access_token_expires_at: null },
     { access_token_expires_at: "2026-12-22T00:00:00.000Z" },
   ])("rejects malformed or partial scoped columns: %o", (change) => {

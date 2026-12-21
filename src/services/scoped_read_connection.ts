@@ -28,6 +28,7 @@ export interface ScopedColumns {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ABSOLUTE_INSTANT =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
+const CANONICAL_GRANT_ID = /^grant_[a-z0-9]+$/;
 
 function expiryTime(value: unknown, maxLifetimeDays: number, now: Date): number {
   const parts = typeof value === "string" ? ABSOLUTE_INSTANT.exec(value) : null;
@@ -95,14 +96,18 @@ export function parseScopedColumns(
     types.length === 0 ||
     !types.every((type) => typeof type === "string" && type.length > 0) ||
     types.some((type, index) => index > 0 && types[index - 1] >= type) ||
+    row.allowed_entity_types !== JSON.stringify(types) ||
     typeof row.token_digest !== "string" ||
     !/^[a-f0-9]{64}$/.test(row.token_digest) ||
     typeof row.grant_id !== "string" ||
-    row.grant_id.trim().length === 0
+    !CANONICAL_GRANT_ID.test(row.grant_id)
   ) {
     throw new ScopedConnectionInvalidError();
   }
   expiryTime(row.grant_expires_at, maxLifetimeDays, now);
+  if (row.grant_expires_at !== new Date(row.grant_expires_at as string).toISOString()) {
+    throw new ScopedConnectionInvalidError();
+  }
   if (row.access_token_expires_at !== row.grant_expires_at) {
     throw new ScopedConnectionInvalidError();
   }
@@ -132,6 +137,6 @@ export function serializeScope(
   return {
     access_mode: "read_only_types",
     allowed_entity_types: JSON.stringify(sorted),
-    grant_expires_at: expiresAt,
+    grant_expires_at: new Date(expiresAt).toISOString(),
   };
 }
