@@ -126,12 +126,17 @@ interface LocalConnectionRow {
    *  written before the migration, where identity comes from `user_id`. */
   authenticated_user_id?: string | null;
   authenticated_email?: string | null;
+  access_mode: string | null;
+  allowed_entity_types: string | null;
+  grant_expires_at: string | null;
+  token_digest: string | null;
+  grant_id: string | null;
 }
 
 /** Columns every LocalConnectionRow SELECT reads. Kept in one place so adding a
  *  column cannot silently miss one of the three lookup helpers. */
 const LOCAL_CONNECTION_COLUMNS =
-  "id, user_id, connection_id, refresh_token, access_token, access_token_expires_at, client_name, last_used_at, created_at, revoked_at, authenticated_user_id, authenticated_email";
+  "id, user_id, connection_id, refresh_token, access_token, access_token_expires_at, client_name, last_used_at, created_at, revoked_at, authenticated_user_id, authenticated_email, access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id";
 
 function nowIso(): string {
   return new Date().toISOString();
