@@ -29,12 +29,14 @@ describe("scoped read connection columns", () => {
     const db = new AsyncSqliteDatabase(path.join(dir, "existing.db"));
     try {
       await db
-        .prepare(`CREATE TABLE mcp_oauth_connections (
+        .prepare(
+          `CREATE TABLE mcp_oauth_connections (
           id TEXT PRIMARY KEY, user_id TEXT NOT NULL, connection_id TEXT NOT NULL,
           refresh_token TEXT NOT NULL, access_token TEXT, access_token_expires_at TEXT,
           client_name TEXT, last_used_at TEXT, created_at TEXT, revoked_at TEXT,
           authenticated_user_id TEXT, authenticated_email TEXT
-        )`)
+        )`
+        )
         .run();
       await db
         .prepare(
