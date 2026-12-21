@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **926**
-- Backend and repo Vitest files: **872**
+- Total automated test files: **927**
+- Backend and repo Vitest files: **873**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -71,7 +71,7 @@ flowchart TD
 |---|---:|
 | Vitest unit tests | 269 |
 | Vitest service tests | 69 |
-| Source-adjacent tests | 72 |
+| Source-adjacent tests | 73 |
 | Vitest integration tests | 280 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
@@ -462,7 +462,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- src`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (72):**
+**Files (73):**
 - `src/cli/parse_cli_corrected_value.test.ts`
 - `src/crypto/crypto.test.ts`
 - `src/proxy/mcp_stdio_proxy.test.ts`
@@ -482,6 +482,7 @@ flowchart TD
 - `src/services/__tests__/overflow_sink.test.ts`
 - `src/services/__tests__/override_validation.test.ts`
 - `src/services/__tests__/raw_storage_reference.test.ts`
+- `src/services/__tests__/scoped_read_connection.test.ts`
 - `src/services/__tests__/schema_icon_service.test.ts`
 - `src/services/__tests__/sightings_schema.test.ts`
 - `src/services/__tests__/tunnel_oauth.test.ts`
