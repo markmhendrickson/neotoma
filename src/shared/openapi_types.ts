@@ -5705,14 +5705,17 @@ export interface operations {
        * @description Authentication required or credential invalid (`-32001`). On the
        *     2026-07-28 path this includes a credential that passed the gate but
        *     resolved to no user (`error.data.error_code` `MCP_AUTH_CONNECTION_INVALID`
-       *     or `MCP_AUTH_UNRESOLVED`), returned before any method runs.
+       *     or `MCP_AUTH_UNRESOLVED`), returned before any method runs. A scoped
+       *     credential refused before admission returns OAuth `invalid_token`.
        */
       401: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["McpJsonRpcResponse"];
+          "application/json":
+            | components["schemas"]["McpJsonRpcResponse"]
+            | components["schemas"]["OAuthInvalidTokenEnvelope"];
         };
       };
       /**
@@ -5995,7 +5998,16 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Error"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -6020,6 +6032,24 @@ export interface operations {
           "application/json": {
             success?: boolean;
           };
+        };
+      };
+      /** @description Invalid or expired credential */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -6277,6 +6307,24 @@ export interface operations {
         };
         content: {
           "application/json": Record<string, never>;
+        };
+      };
+      /** @description Invalid or expired credential */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

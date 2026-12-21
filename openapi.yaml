@@ -4269,10 +4269,14 @@ paths:
             Authentication required or credential invalid (`-32001`). On the
             2026-07-28 path this includes a credential that passed the gate but
             resolved to no user (`error.data.error_code` `MCP_AUTH_CONNECTION_INVALID`
-            or `MCP_AUTH_UNRESOLVED`), returned before any method runs.
+            or `MCP_AUTH_UNRESOLVED`), returned before any method runs. A scoped
+            credential refused before admission returns OAuth `invalid_token`.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/McpJsonRpcResponse" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/McpJsonRpcResponse"
+                  - $ref: "#/components/schemas/OAuthInvalidTokenEnvelope"
         "404":
           description: |
             Modern: `-32601` method not found. Legacy: unknown or expired `Mcp-Session-Id`
@@ -4528,7 +4532,12 @@ paths:
           description: Unauthorized
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /mcp/oauth/connections/{connection_id}:
     delete:
@@ -4549,6 +4558,16 @@ paths:
                 properties:
                   success:
                     type: boolean
+        "401":
+          description: Invalid or expired credential
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /.well-known/oauth-authorization-server:
     get:
@@ -4754,6 +4773,16 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: Invalid or expired credential
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /auth/dev-signin:
     post:
