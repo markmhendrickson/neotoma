@@ -610,7 +610,11 @@ export function isRedirectUriAllowedForTunnel(redirectUri: string, selfHost?: st
     // checked only after every pre-existing rule has already declined.
     if (isRedirectUriInConfiguredAllowlist(redirectUri)) return true;
     if (
+      protocol === "https:" &&
       (host === "claude.ai" || host === "www.claude.ai") &&
+      url.port === "" &&
+      !url.username &&
+      !url.password &&
       (url.pathname === "/api/mcp/auth_callback" ||
         url.pathname === "/api/mcp/auth_callback/" ||
         url.pathname === "/api/mcp/oauth/callback" ||
