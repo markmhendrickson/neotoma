@@ -3620,13 +3620,36 @@ app.post("/mcp/oauth/key-auth", express.urlencoded({ extended: true }), async (r
 });
 
 /**
- * Sign out: end the OAuth key-session on the server and clear its cookie.
+ * Sign out: revoke the caller's OAuth connection when a bearer is supplied,
+ * then end the key-session and clear its cookie.
  * POST only, so a plain link or image load cannot sign someone out; the
  * cookie's SameSite=Lax already keeps it off cross-site POSTs. Idempotent: a
  * request with no session, or an already-ended one, still gets the cookie
  * cleared and the same response.
  */
-app.post("/mcp/oauth/sign-out", (req, res) => {
+app.post("/mcp/oauth/sign-out", async (req, res) => {
+  const authorization = req.headers.authorization;
+  if (authorization) {
+    if (!authorization.startsWith("Bearer ") || !authorization.slice(7).trim()) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid bearer token");
+    }
+    const { validateTokenAndGetConnectionId, revokeConnection } = await import(
+      "./services/mcp_oauth.js"
+    );
+    let connection: { connectionId: string; userId: string };
+    try {
+      connection = await validateTokenAndGetConnectionId(authorization.slice(7), true);
+    } catch (error) {
+      logError("MCPOAuthSignOut", req, error);
+      return sendError(res, 401, "AUTH_INVALID", "Invalid OAuth access token");
+    }
+    try {
+      await revokeConnection(connection.connectionId, connection.userId);
+    } catch (error) {
+      logError("MCPOAuthSignOut", req, error);
+      return sendError(res, 500, "DB_QUERY_FAILED", "Could not end OAuth connection");
+    }
+  }
   endOAuthKeySession(req, res);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Type", "text/html; charset=utf-8");
