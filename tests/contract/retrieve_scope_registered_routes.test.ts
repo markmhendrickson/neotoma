@@ -7,10 +7,13 @@
 
 import { describe, expect, it } from "vitest";
 import { app } from "../../src/actions.js";
+import { NEOTOMA_TOOL_NAMES } from "../../src/tool_definitions.js";
+import { OPENAPI_OPERATION_MAPPINGS } from "../../src/shared/contract_mappings.js";
 import { extractRoutes } from "../../src/services/route_shadowing.js";
 import {
   UNDECLARED_ROUTE_RETRIEVE_CLASS,
   findUnclassifiedRegisteredRoutes,
+  findUnclassified,
   retrieveGateTargetForRequest,
 } from "../../src/shared/retrieve_scope_classification.js";
 
@@ -24,6 +27,16 @@ describe("retrieve scope registered-route guard", () => {
 
   it("classifies every registered route", () => {
     expect(findUnclassifiedRegisteredRoutes(routes)).toEqual([]);
+  });
+
+  it("keeps the scoped gate inventory complete across live routes and MCP tools", () => {
+    expect(findUnclassifiedRegisteredRoutes(routes)).toEqual([]);
+    expect(
+      findUnclassified(
+        OPENAPI_OPERATION_MAPPINGS.map((m) => m.operationId),
+        [...NEOTOMA_TOOL_NAMES]
+      )
+    ).toEqual({ operations: [], tools: [] });
   });
 
   it("fails on a deliberately unclassified registered route", () => {

@@ -36,6 +36,8 @@ Instance skills / scripts (CLI-only, no MCP tool — materialization writes to t
 
 ## Transport and environment
 
+Scoped read connections appear in the operator connection list by `grantId` only. Look up their status with `request --operation mcpOAuthStatus` using `grant_id`; ordinary connections continue to use `connection_id`. Scoped credentials currently permit only public `GET /health`; report other refusals without trying another transport or credential. The canonical rule is in the MCP instruction block under `[SCOPED READ CONNECTION STATUS]`.
+
 - **When MCP is available (installed and running):** Prefer **MCP** for Neotoma operations (**`store`**, `create_relationship`, retrieval tools, etc.) per the MCP instruction block. Deprecated aliases `store_structured` / `store_unstructured` still work but map to the same **`store`** handler.
 - **When both neotoma-dev and neotoma MCP servers are configured:** Default to **neotoma** (production) for retrieval/store/instruction precedence. Use **neotoma-dev** only when the user explicitly requests development behavior or the task is clearly dev-only.
 - **When MCP is not available:** Use the **Neotoma CLI** as backup. Data commands are offline-first with in-process local transport by default. Use `--api-only` to require remote API; `--offline` forces local transport. For server commands (`api start`, `api stop`, `api logs`, `watch`), always pass `--env dev` or `--env prod`.
