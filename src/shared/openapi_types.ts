@@ -5401,8 +5401,14 @@ export interface components {
     };
     /** @description Ordinary connections return connection_id; scoped grants return grant_id instead. */
     OAuthStatusResponse:
-      | { status: string; connection_id: string }
-      | { status: string; grant_id: string };
+      | {
+          status: string;
+          connection_id: string;
+        }
+      | {
+          status: string;
+          grant_id: string;
+        };
   };
   responses: {
     /** @description A guest link was presented and is not valid: unknown, malformed, expired, revoked, deleted, or sent to a route that does not accept links. The cause is not reported. The holder needs a new link; for a rendered page, call `publish_rendered_page` again. */
@@ -5941,7 +5947,7 @@ export interface operations {
   };
   mcpOAuthStatus: {
     parameters: {
-      query: {
+      query?: {
         /** @description Ordinary connection identifier. Supply exactly one of connection_id and grant_id. */
         connection_id?: string;
         /** @description Scoped grant identifier for status lookup; never use its private connection id. */
