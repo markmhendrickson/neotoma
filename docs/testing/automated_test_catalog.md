@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **927**
-- Backend and repo Vitest files: **873**
+- Total automated test files: **929**
+- Backend and repo Vitest files: **875**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -71,8 +71,8 @@ flowchart TD
 |---|---:|
 | Vitest unit tests | 269 |
 | Vitest service tests | 69 |
-| Source-adjacent tests | 73 |
-| Vitest integration tests | 280 |
+| Source-adjacent tests | 74 |
+| Vitest integration tests | 281 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
 | Vitest security tests | 29 |
@@ -462,7 +462,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- src`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (73):**
+**Files (74):**
 - `src/cli/parse_cli_corrected_value.test.ts`
 - `src/crypto/crypto.test.ts`
 - `src/proxy/mcp_stdio_proxy.test.ts`
@@ -482,8 +482,9 @@ flowchart TD
 - `src/services/__tests__/overflow_sink.test.ts`
 - `src/services/__tests__/override_validation.test.ts`
 - `src/services/__tests__/raw_storage_reference.test.ts`
-- `src/services/__tests__/scoped_read_connection.test.ts`
 - `src/services/__tests__/schema_icon_service.test.ts`
+- `src/services/__tests__/scoped_read_authentication.test.ts`
+- `src/services/__tests__/scoped_read_connection.test.ts`
 - `src/services/__tests__/sightings_schema.test.ts`
 - `src/services/__tests__/tunnel_oauth.test.ts`
 - `src/services/access_policy.test.ts`
@@ -542,7 +543,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (280):**
+**Files (281):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -756,6 +757,7 @@ flowchart TD
 - `tests/integration/schema_recommendation_integration.test.ts`
 - `tests/integration/schema_scope_resolution_parity.test.ts`
 - `tests/integration/schema_scope_surface_parity.test.ts`
+- `tests/integration/scoped_read_rest_auth.test.ts`
 - `tests/integration/sdk_client_correct_http.test.ts`
 - `tests/integration/sdk_client_correct_types.test.ts`
 - `tests/integration/seed_then_works_at_e2e.test.ts`

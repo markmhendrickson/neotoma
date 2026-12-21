@@ -1,4 +1,5 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { ScopedConnectionInvalidError } from "./services/scoped_read_connection.js";
 import {
   assertCurrentAgentMayStoreEntityTypes,
   assertStoreEntityTypesNamed,
@@ -5304,6 +5305,20 @@ async function restAuthMiddleware(
   // Bearer is present so agents holding an active grant can reach
   // direct write routes (`/store`, `/observations/create`,
   // `/create_relationship`, `/correct`) without OAuth/Bearer.
+  // A scoped read credential on the request cannot be broadened by a second
+  // credential: refuse the combination instead of admitting the other one.
+  if (getAAuthAdmissionFromRequest(req)?.admitted && headerAuth.startsWith("Bearer ")) {
+    const { bearerIsScopedCredential } = await import("./services/mcp_auth.js");
+    if (await bearerIsScopedCredential(headerAuth.slice("Bearer ".length).trim())) {
+      logWarn("AuthScopedReadRefused", req, { reason: "combined_credential" });
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "This scoped read sign-in is not permitted to call this operation"
+      );
+    }
+  }
   if (stampAdmittedAAuthPrincipal(req)) return next();
 
   // Bearer required for remaining paths (Ed25519, OAuth)
@@ -5469,6 +5484,22 @@ async function restAuthMiddleware(
     try {
       const { validateSessionToken } = await import("./services/mcp_auth.js");
       const validated = await validateSessionToken(bearerToken);
+      if (validated.scopedRead) {
+        // Scoped read credential: the principal is resolved from the stored row
+        // on this request and exposed on the request context. Until the scoped
+        // operation gate lands, no operation is permitted for it, so the
+        // request is refused here rather than run with owner-wide access.
+        stampUserPrincipal(req, validated.userId);
+        (req as any).scopedReadPrincipal = validated.scopedRead;
+        setRequestAuthMethod(req, "scoped_read");
+        logWarn("AuthScopedReadRefused", req, { grant_id: validated.scopedRead.grantId });
+        return sendError(
+          res,
+          403,
+          "AUTH_SCOPED_READ_NOT_PERMITTED",
+          "This scoped read sign-in is not permitted to call this operation"
+        );
+      }
       // Attach user_id and email to request for user-scoped queries and /me.
       // The stamped principal remains the GRAPH SCOPE user_id — data scoping
       // must not move to the per-email identity (#2228). The identity fields
@@ -5485,6 +5516,12 @@ async function restAuthMiddleware(
         `[Auth] ${req.method} ${req.path} auth_method=session_bearer user_id=${validated.userId}`
       );
     } catch (authError) {
+      // A scoped credential whose row is invalid, expired or revoked (or whose
+      // lookup failed) is refused outright: no guest-token or sandbox fallback.
+      if (authError instanceof ScopedConnectionInvalidError) {
+        logWarn("AuthScopedReadInvalid", req);
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+      }
       if (await maybeStampGuestPrincipal(req)) {
         setRequestAuthMethod(req, "guest_capability");
         logger.info(`[Auth] ${req.method} ${req.path} auth_method=guest_capability`);

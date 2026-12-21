@@ -1,3 +1,5 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+
 export const DEFAULT_SCOPED_READ_LIFETIME_DAYS = 30;
 export const MAX_SCOPED_READ_LIFETIME_DAYS = 90;
 
@@ -139,4 +141,45 @@ export function serializeScope(
     allowed_entity_types: JSON.stringify(sorted),
     grant_expires_at: new Date(expiresAt).toISOString(),
   };
+}
+
+const SCOPED_COLUMN_KEYS = [
+  "access_mode",
+  "allowed_entity_types",
+  "grant_expires_at",
+  "token_digest",
+  "grant_id",
+] as const;
+
+/**
+ * A connection row is ordinary only when every scoped column is absent. Any
+ * row carrying a scoped value, valid or partial, belongs to the scoped lookup
+ * domain and must never authenticate through an ordinary lookup (connection
+ * id, access token, refresh token).
+ */
+export function isOrdinaryConnectionRow(row: Partial<Record<string, unknown>>): boolean {
+  return SCOPED_COLUMN_KEYS.every((key) => row[key] === null || row[key] === undefined);
+}
+
+/** SHA-256 hex digest of a presented scoped credential. */
+export function scopedTokenDigest(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+/** Constant-time comparison of two hex digests. */
+export function digestsMatch(presented: string, stored: unknown): boolean {
+  if (typeof stored !== "string" || !/^[a-f0-9]{64}$/.test(stored)) return false;
+  if (!/^[a-f0-9]{64}$/.test(presented)) return false;
+  return timingSafeEqual(Buffer.from(presented, "hex"), Buffer.from(stored, "hex"));
+}
+
+/**
+ * Server-side principal for a scoped read connection, resolved on every
+ * request. `revoked` is always false on a resolved principal: a revoked row
+ * fails authentication instead of producing one.
+ */
+export interface ScopedReadPrincipal extends ScopedReadScope {
+  graphOwner: string;
+  grantId: string;
+  revoked: false;
 }

@@ -14,6 +14,7 @@ import { clearDbCache, getDb } from "../repositories/db/connection.js";
 import type { LocalDbClient } from "../repositories/sqlite/local_db_adapter.js";
 import type { DbConnection } from "../repositories/db/driver.js";
 import { runtimeEnv } from "../config_embedded.js";
+import { isOrdinaryConnectionRow } from "./scoped_read_connection.js";
 
 // Cached service role client instance
 let cachedServiceRoleClient: LocalDbClient | null = null;
@@ -344,6 +345,18 @@ async function redeemLocalOAuthCode(code: string, codeVerifier?: string): Promis
   return row.connection_id;
 }
 
+/**
+ * Ordinary lookups (connection id, access token, refresh token) never resolve a
+ * scoped or partially scoped row: a scoped row authenticates only through its
+ * credential digest (`validateSessionToken`), and refresh never touches it.
+ */
+function ordinaryRowOrNull(row: unknown): LocalConnectionRow | null {
+  if (!row) return null;
+  return isOrdinaryConnectionRow(row as Record<string, unknown>)
+    ? (row as LocalConnectionRow)
+    : null;
+}
+
 async function getLocalConnectionById(connectionId: string): Promise<LocalConnectionRow | null> {
   const db = await getDb();
   const row = await db
@@ -351,7 +364,7 @@ async function getLocalConnectionById(connectionId: string): Promise<LocalConnec
       `SELECT ${LOCAL_CONNECTION_COLUMNS} FROM mcp_oauth_connections WHERE connection_id = ? AND revoked_at IS NULL`
     )
     .get(connectionId);
-  return row ? (row as LocalConnectionRow) : null;
+  return ordinaryRowOrNull(row);
 }
 
 async function getLocalConnectionByAccessToken(
@@ -363,7 +376,7 @@ async function getLocalConnectionByAccessToken(
       `SELECT ${LOCAL_CONNECTION_COLUMNS} FROM mcp_oauth_connections WHERE access_token = ? AND revoked_at IS NULL`
     )
     .get(accessToken);
-  return row ? (row as LocalConnectionRow) : null;
+  return ordinaryRowOrNull(row);
 }
 
 async function getLocalConnectionByRefreshToken(
@@ -375,7 +388,7 @@ async function getLocalConnectionByRefreshToken(
       `SELECT ${LOCAL_CONNECTION_COLUMNS} FROM mcp_oauth_connections WHERE refresh_token = ? AND revoked_at IS NULL`
     )
     .get(refreshToken);
-  return row ? (row as LocalConnectionRow) : null;
+  return ordinaryRowOrNull(row);
 }
 
 async function upsertLocalConnection(payload: {
@@ -1799,7 +1812,8 @@ export async function getAccessTokenForConnection(connectionId: string): Promise
     .is("revoked_at", null)
     .single();
 
-  if (error || !connection) {
+  // A connection id never authenticates a scoped row.
+  if (error || !connection || !isOrdinaryConnectionRow(connection)) {
     logger.error(
       `[MCP OAuth] Connection not found (${connectionIdForLog(connectionId)}) (storage: ${config.storageBackend}). Re-run neotoma auth login to create a connection for this backend.`
     );
@@ -1921,7 +1935,8 @@ export async function refreshAccessToken(refreshToken: string): Promise<OAuthTok
     .is("revoked_at", null)
     .single();
 
-  if (error || !connection) {
+  // Refresh never touches a scoped row (its refresh column is a placeholder).
+  if (error || !connection || !isOrdinaryConnectionRow(connection)) {
     throw createOAuthError.connectionNotFound("Connection not found for refresh token");
   }
 
