@@ -2259,6 +2259,16 @@ export async function isScopedConnectionIdentifier(connectionId: string): Promis
  * const connections = await listConnections("44e026a5-...");
  * // connections: [{ connectionId: "cursor-...", clientName: "Cursor", ... }]
  */
+/** A stored scoped connection row is malformed, so the inventory cannot be produced safely. */
+export class ConnectionInventoryInvalidError extends Error {
+  constructor() {
+    super(
+      "Connection inventory is unavailable because a stored connection record is invalid. No connection details are shown."
+    );
+    this.name = "ConnectionInventoryInvalidError";
+  }
+}
+
 export async function listConnections(userId: string): Promise<
   Array<
     | {
@@ -2294,7 +2304,7 @@ export async function listConnections(userId: string): Promise<
       // malformed row (missing types, noncanonical grant id, bad digest or expiry) fails closed.
       // Expiry is not judged here: an expired but unrevoked grant stays listed so it can be revoked.
       const expiry = Date.parse(conn.grant_expires_at ?? "");
-      if (Number.isNaN(expiry)) throw new ScopedReadNotPermittedError();
+      if (Number.isNaN(expiry)) throw new ConnectionInventoryInvalidError();
       try {
         parseScopedColumns(
           { ...conn, access_token_expires_at: conn.access_token_expires_at ?? null },
@@ -2302,7 +2312,7 @@ export async function listConnections(userId: string): Promise<
           new Date(expiry - 1)
         );
       } catch {
-        throw new ScopedReadNotPermittedError();
+        throw new ConnectionInventoryInvalidError();
       }
     }
     const shared = {

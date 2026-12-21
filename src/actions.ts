@@ -4285,7 +4285,12 @@ app.get("/mcp/oauth/status", async (req, res) => {
     const { connection_id, grant_id } = req.query;
 
     if ((connection_id ? 1 : 0) + (grant_id ? 1 : 0) !== 1) {
-      return sendError(res, 400, "VALIDATION_MISSING_FIELD", "Provide connection_id or grant_id");
+      return sendError(
+        res,
+        400,
+        "VALIDATION_MISSING_FIELD",
+        "Provide exactly one of connection_id or grant_id"
+      );
     }
 
     const { getConnectionStatus, getScopedGrantStatus, isScopedConnectionIdentifier } =
@@ -4335,8 +4340,20 @@ app.get("/mcp/oauth/connections", async (req, res) => {
     const { userId } = await validateOwnerSessionToken(token);
 
     // List connections
-    const { listConnections } = await import("./services/mcp_oauth.js");
-    const connections = await listConnections(userId);
+    const { listConnections, ConnectionInventoryInvalidError } =
+      await import("./services/mcp_oauth.js");
+    let connections;
+    try {
+      connections = await listConnections(userId);
+    } catch (inventoryError) {
+      // A malformed stored record is a server-side data problem, not a permission refusal: the
+      // operator's credentials are valid, so say the inventory is unavailable.
+      if (inventoryError instanceof ConnectionInventoryInvalidError) {
+        logError("MCPOAuthListConnections", req, inventoryError);
+        return sendError(res, 500, "DB_QUERY_FAILED", inventoryError.message);
+      }
+      throw inventoryError;
+    }
 
     return res.json({ connections });
   } catch (error: any) {

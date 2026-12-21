@@ -19,13 +19,13 @@ import {
   completeLocalAuthorization,
   createLocalAuthorizationRequest,
   getAccessTokenForConnection,
+  ConnectionInventoryInvalidError,
   listConnections,
   refreshAccessToken,
   revokeConnection,
 } from "../../src/services/mcp_oauth.js";
 import {
   assertNoScopedCredentialInRequest,
-  ScopedReadNotPermittedError,
   resolveScopedReadPrincipal,
 } from "../../src/services/mcp_auth.js";
 
@@ -237,13 +237,15 @@ describe("scoped read sign-in authentication (REST)", () => {
         .get(rowId)) as { user_id: string };
       await insertOrdinary(row.user_id);
       await expect(listConnections(row.user_id)).rejects.toBeInstanceOf(
-        ScopedReadNotPermittedError
+        ConnectionInventoryInvalidError
       );
       const list = await get("/mcp/oauth/connections", {
         Authorization: `Bearer ${ordinaryToken}`,
       });
-      expect(list.status).toBe(403);
+      expect(list.status).toBe(500);
       const text = JSON.stringify(await list.json());
+      expect(text).toContain("DB_QUERY_FAILED");
+      expect(text).not.toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
       expect(text).not.toContain(connectionId);
       expect(text).not.toContain("token_digest");
       expect(text).not.toContain("refresh_placeholder");
@@ -262,6 +264,87 @@ describe("scoped read sign-in authentication (REST)", () => {
     expect(await listConnections(row.user_id)).toContainEqual(
       expect.objectContaining({ grantId: row.grant_id })
     );
+  });
+
+  it("explains that exactly one status key is required when both or neither are given", async () => {
+    for (const query of ["connection_id=a&grant_id=grant_a", ""]) {
+      const response = await get(`/mcp/oauth/status?${query}`);
+      expect(response.status, query).toBe(400);
+      expect(JSON.stringify(await response.json()), query).toContain("exactly one of");
+    }
+  });
+
+  it("reports an unknown or revoked grant as expired, and an error when the status read fails", async () => {
+    await insertScoped();
+    const db = await getDb();
+    const row = (await db
+      .prepare("SELECT grant_id FROM mcp_oauth_connections WHERE id = ?")
+      .get(rowId)) as { grant_id: string };
+    const unknown = await get(`/mcp/oauth/status?grant_id=grant_unknown${rowId}`);
+    expect(unknown.status).toBe(200);
+    expect((await unknown.json()).status).toBe("expired");
+
+    const original = db.prepare.bind(db);
+    const spy = vi.spyOn(db, "prepare").mockImplementation(((sql: string) => {
+      if (String(sql).includes("WHERE grant_id = ?")) throw new Error("synthetic read failure");
+      return original(sql);
+    }) as typeof db.prepare);
+    try {
+      const failed = await get(`/mcp/oauth/status?grant_id=${row.grant_id}`);
+      expect(failed.status).toBe(500);
+      const text = JSON.stringify(await failed.json());
+      expect(text).toContain("DB_QUERY_FAILED");
+      expect(text).not.toContain("active");
+    } finally {
+      spy.mockRestore();
+    }
+
+    await db
+      .prepare("UPDATE mcp_oauth_connections SET revoked_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), rowId);
+    const revoked = await get(`/mcp/oauth/status?grant_id=${row.grant_id}`);
+    expect(revoked.status).toBe(200);
+    expect((await revoked.json()).status).toBe("expired");
+  });
+
+  it.each(["access_token", "guest_access_token"])(
+    "refuses a scoped credential in the JSON body field %s beside an ordinary bearer",
+    async (field) => {
+      await insertScoped();
+      await insertOrdinary();
+      for (const path of ["/store", "/entities/query"]) {
+        const response = await fetch(`${API_BASE}${path}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${ordinaryToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ [field]: scopedToken, entities: [], entity_type: "issue" }),
+        });
+        expect(response.status, `${field} ${path}`).toBe(403);
+        expect((await response.json()).error_code, `${field} ${path}`).toBe(
+          "AUTH_SCOPED_READ_NOT_PERMITTED"
+        );
+      }
+      const mcp = await fetch(`${API_BASE}/mcp`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${ordinaryToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", [field]: scopedToken }),
+      });
+      expect(mcp.status, `${field} /mcp`).toBe(403);
+    }
+  );
+
+  it("refuses a revoked scoped credential in the JSON body as invalid, not as a permission error", async () => {
+    await insertScoped({ revoked_at: "2000-01-01T00:00:00.000Z" });
+    const response = await fetch(`${API_BASE}/store`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ access_token: scopedToken, entities: [] }),
+    });
+    expect(response.status).toBe(401);
+    expect((await response.json()).error_code).toBe("AUTH_INVALID");
   });
 
   it.each(["off", "audit", "enforce"])(
