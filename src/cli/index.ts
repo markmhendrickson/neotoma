@@ -66,7 +66,11 @@ import {
   formatUpgradeCommand,
 } from "../version_check.js";
 import { compareCliApiCompat } from "../semver_compat.js";
-import { shutdownLocalTransport } from "../shared/local_transport.js";
+import {
+  assertLocalTransportTargetIsLocal,
+  isLocalhostUrl,
+  shutdownLocalTransport,
+} from "../shared/local_transport.js";
 import { registerMcpProxyCommand } from "./mcp_proxy.js";
 import {
   extractFirstFencedCodeBlock,
@@ -903,18 +907,37 @@ function recordResolvedBaseUrl(url: string): void {
   lastResolvedBaseUrl = url;
 }
 
+/**
+ * Forced-local-transport resolution: returns the localhost fallback, or null when
+ * an explicit `--base-url` / `NEOTOMA_BASE_URL` must go through normal resolution.
+ *
+ * A remote target (flag, env, or the stored `config.base_url`) is checked before
+ * the local default is returned, so it is refused rather than silently replaced
+ * by local storage (#2462). Exported for unit tests.
+ */
+export function resolveForcedLocalBaseUrl(option?: string, config?: Config): string | null {
+  const explicitOption = option?.trim();
+  const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
+  const envTarget = envBaseUrl && /^http/i.test(envBaseUrl) ? envBaseUrl : undefined;
+  const storedBaseUrl = config?.base_url?.trim();
+  const storedTarget = storedBaseUrl && /^http/i.test(storedBaseUrl) ? storedBaseUrl : undefined;
+  // A remote target never falls back to local storage (#2462): fail loudly instead.
+  assertLocalTransportTargetIsLocal(explicitOption || envTarget || storedTarget);
+  if (explicitOption || envTarget) return null;
+  return "http://localhost:3080";
+}
+
 async function resolveBaseUrl(option?: string, config?: Config): Promise<string> {
   // Fix #171: when NEOTOMA_FORCE_LOCAL_TRANSPORT=true and no explicit base-url
   // is provided, skip TCP probing entirely and return a localhost fallback.
   // In local-transport mode the HTTP API is never contacted, so probing is
   // not only unnecessary but fails inside sandboxed agent environments.
-  const forceLocal = process.env.NEOTOMA_FORCE_LOCAL_TRANSPORT === "true";
-  const explicitOption = option?.trim();
-  const envBaseUrl = process.env.NEOTOMA_BASE_URL?.trim();
-  if (forceLocal && !explicitOption && !(envBaseUrl && envBaseUrl.startsWith("http"))) {
-    const fallback = "http://localhost:3080";
-    recordResolvedBaseUrl(fallback);
-    return fallback;
+  if (process.env.NEOTOMA_FORCE_LOCAL_TRANSPORT === "true") {
+    const fallback = resolveForcedLocalBaseUrl(option, config);
+    if (fallback) {
+      recordResolvedBaseUrl(fallback);
+      return fallback;
+    }
   }
   const url = await resolveBaseUrlInner(option, config);
   recordResolvedBaseUrl(url);
@@ -927,15 +950,7 @@ async function resolveBaseUrl(option?: string, config?: Config): Promise<string>
  * cannot (e.g. remote API deployments) and must receive file_content upload.
  */
 export function isLocalhostBaseUrl(baseUrl: string): boolean {
-  try {
-    const u = new URL(baseUrl);
-    // URL.hostname preserves brackets for IPv6 (`[::1]`); strip them before
-    // comparing so IPv6 localhost matches cleanly.
-    const host = u.hostname.replace(/^\[|\]$/g, "");
-    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0";
-  } catch {
-    return false;
-  }
+  return isLocalhostUrl(baseUrl);
 }
 
 function resolveCurrentDataDir(): string | null {
@@ -2374,7 +2389,10 @@ const program = new Command();
 program
   .name("neotoma")
   .description("Neotoma CLI")
-  .option("--base-url <url>", "API base URL (default: auto-detect 3180 or 3080)")
+  .option(
+    "--base-url <url>",
+    "API base URL (default: auto-detect 3180 or 3080). A remote URL needs --api-only on data commands"
+  )
   .option(
     "--offline",
     "Run data commands through in-process local transport (default for data commands; no running API process required)"

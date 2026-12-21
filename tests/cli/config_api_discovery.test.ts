@@ -207,6 +207,38 @@ describe("CLI API discovery", () => {
     }
   });
 
+  it("resolveBaseUrl honours a stored remote base_url before the local port file", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "neotoma-cli-portfile-remote-"));
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200);
+      res.end();
+    });
+    try {
+      process.env.NEOTOMA_MCP_USE_LOCAL_PORT_FILE = "true";
+      process.env.NEOTOMA_PROJECT_ROOT = tmp;
+      await new Promise<void>((resolve, reject) => {
+        server.listen(0, "127.0.0.1", () => resolve());
+        server.once("error", reject);
+      });
+      const addr = server.address();
+      const dynamicPort =
+        typeof addr === "object" && addr && "port" in addr ? (addr as { port: number }).port : 0;
+      expect(dynamicPort).toBeGreaterThan(0);
+      const portFile = path.join(tmp, ".dev-serve", "local_http_port");
+      await fs.mkdir(path.dirname(portFile), { recursive: true });
+      await fs.writeFile(portFile, `${dynamicPort}\n`, "utf-8");
+      mockHttpHealth({ 3080: true, 3180: true });
+      const resolved = await resolveBaseUrl(undefined, {
+        project_root: tmp,
+        base_url: "https://hosted.example.com/",
+      });
+      expect(resolved).toBe("https://hosted.example.com");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await fs.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("detectRunningApiPorts returns healthy discovered ports", async () => {
     process.env.NEOTOMA_API_PORTS = "9090";
     mockHttpHealth({
