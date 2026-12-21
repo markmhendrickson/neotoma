@@ -4235,9 +4235,8 @@ app.get("/mcp/oauth/status", async (req, res) => {
       return sendError(res, 400, "VALIDATION_MISSING_FIELD", "connection_id is required");
     }
 
-    const { getConnectionStatus, getConnectionInventoryIdentifier } = await import(
-      "./services/mcp_oauth.js"
-    );
+    const { getConnectionStatus, getConnectionInventoryIdentifier } =
+      await import("./services/mcp_oauth.js");
     const identifier = await getConnectionInventoryIdentifier(connection_id);
     const status =
       "status" in identifier ? identifier.status : await getConnectionStatus(connection_id);

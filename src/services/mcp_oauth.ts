@@ -2185,7 +2185,8 @@ export async function getConnectionInventoryIdentifier(
 ): Promise<{ connection_id: string } | { grant_id: string; status: "active" | "expired" }> {
   const grantLookup = /^grant_[a-z0-9]+$/.test(connectionId);
   validateConnectionId(connectionId);
-  const columns = "access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id, revoked_at";
+  const columns =
+    "access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id, revoked_at";
   let row: Record<string, unknown> | null | undefined;
   if (isLocalBackend) {
     const localDb = await getDb();
