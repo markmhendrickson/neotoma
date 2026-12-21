@@ -8,11 +8,14 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { createServer } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { app } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
+import { listConnections } from "../../src/services/mcp_oauth.js";
 
 const API_PORT = 18493;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
@@ -56,7 +59,7 @@ async function insertScoped(overrides: Record<string, unknown> = {}): Promise<vo
     .run(...keys.map((key) => row[key]));
 }
 
-async function insertOrdinary(): Promise<void> {
+async function insertOrdinary(userId: string = randomUUID()): Promise<void> {
   const db = await getDb();
   await db
     .prepare(
@@ -66,7 +69,7 @@ async function insertOrdinary(): Promise<void> {
     )
     .run(
       `ord_${rowId}`,
-      randomUUID(),
+      userId,
       `ord_${connectionId}`,
       `ord_refresh_${rowId}`,
       ordinaryToken,
@@ -142,6 +145,60 @@ describe("scoped read sign-in authentication (REST)", () => {
     }
   );
 
+  it.each([
+    ["GET", "/mcp/oauth/connections"],
+    ["DELETE", "/mcp/oauth/connections/ordinary-target"],
+    ["GET", "/mcp/oauth/authorization-details?authorization_id=any"],
+    ["GET", "/me"],
+  ])("refuses a scoped bearer at %s %s before owner access", async (method, path) => {
+    await insertScoped();
+    const response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${scopedToken}` },
+    });
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error_code?: string }).error_code).toBe(
+      "AUTH_SCOPED_READ_NOT_PERMITTED"
+    );
+  });
+
+  it("exposes only grant ids for scoped inventory rows on each surface", async () => {
+    const owner = randomUUID();
+    await insertScoped({ user_id: owner });
+    await insertOrdinary(owner);
+    const grantId = `grant_${rowId}`;
+    const rows = await listConnections(owner);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ grantId }),
+        expect.objectContaining({ connectionId: `ord_${connectionId}` }),
+      ])
+    );
+    const scopedRow = rows.find((row) => row.grantId === grantId);
+    expect(scopedRow).not.toHaveProperty("connectionId");
+    expect(JSON.stringify(scopedRow)).not.toContain(connectionId);
+    expect(JSON.stringify(rows)).not.toContain("token_digest");
+    expect(JSON.stringify(rows)).not.toContain(`refresh_placeholder_${rowId}`);
+
+    const listResponse = await get("/mcp/oauth/connections", {
+      Authorization: `Bearer ${ordinaryToken}`,
+    });
+    expect(listResponse.status).toBe(200);
+    const listed = (await listResponse.json()) as { connections: typeof rows };
+    expect(listed.connections).toEqual(rows);
+
+    const scopedStatus = await get(`/mcp/oauth/status?connection_id=${connectionId}`);
+    expect(scopedStatus.status).toBe(200);
+    expect(await scopedStatus.json()).toEqual({ status: "active", grant_id: grantId });
+    const grantStatus = await get(`/mcp/oauth/status?connection_id=${grantId}`);
+    expect(await grantStatus.json()).toEqual({ status: "active", grant_id: grantId });
+    const ordinaryStatus = await get(`/mcp/oauth/status?connection_id=ord_${connectionId}`);
+    expect(await ordinaryStatus.json()).toEqual({
+      status: "active",
+      connection_id: `ord_${connectionId}`,
+    });
+  });
+
   it("answers public liveness as for a request with no credential", async () => {
     await insertScoped();
     const anonymous = await get("/health");
@@ -199,5 +256,25 @@ describe("scoped read sign-in authentication (MCP over HTTP)", () => {
     await insertScoped();
     const res = await mcpInitialize({ Authorization: `Bearer ${scopedToken}` });
     expect(res.status).toBe(401);
+  });
+});
+
+describe("owner-session caller inventory", () => {
+  it("routes every production session-token call through the owner-only helper", () => {
+    const sources = readdirSync(resolve(process.cwd(), "src"), { recursive: true })
+      .map((entry) => `src/${entry}`)
+      .filter((entry) => entry.endsWith(".ts") && !entry.includes("/__tests__/") && !entry.endsWith(".test.ts"));
+    const calls = sources.flatMap((file) => {
+      const content = readFileSync(resolve(process.cwd(), file), "utf8");
+      return [...content.matchAll(/\bvalidateSessionToken\s*\(/g)].map(
+        (match) => `${file}:${match.index}`
+      );
+    });
+    const service = readFileSync(resolve(process.cwd(), "src/services/mcp_auth.ts"), "utf8");
+    expect(calls).toHaveLength(2); // definition and the single guarded invocation
+    expect(calls.every((call) => call.startsWith("src/services/mcp_auth.ts:"))).toBe(true);
+    expect(service).toMatch(
+      /validateOwnerSessionToken[\s\S]*?validateSessionToken\(token\)[\s\S]*?validated\.scopedRead/
+    );
   });
 });

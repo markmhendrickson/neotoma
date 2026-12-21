@@ -1,5 +1,6 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import { ScopedConnectionInvalidError } from "./services/scoped_read_connection.js";
+import { ScopedReadNotPermittedError } from "./services/mcp_auth.js";
 import {
   assertCurrentAgentMayStoreEntityTypes,
   assertStoreEntityTypesNamed,
@@ -4234,10 +4235,14 @@ app.get("/mcp/oauth/status", async (req, res) => {
       return sendError(res, 400, "VALIDATION_MISSING_FIELD", "connection_id is required");
     }
 
-    const { getConnectionStatus } = await import("./services/mcp_oauth.js");
-    const status = await getConnectionStatus(connection_id);
+    const { getConnectionStatus, getConnectionInventoryIdentifier } = await import(
+      "./services/mcp_oauth.js"
+    );
+    const identifier = await getConnectionInventoryIdentifier(connection_id);
+    const status =
+      "status" in identifier ? identifier.status : await getConnectionStatus(connection_id);
 
-    return res.json({ status, connection_id });
+    return res.json({ status, ...identifier });
   } catch (error: any) {
     logError("MCPOAuthStatus", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
@@ -4256,8 +4261,8 @@ app.get("/mcp/oauth/connections", async (req, res) => {
     const token = authHeader.substring(7);
 
     // Validate token and get user
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    const { userId } = await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    const { userId } = await validateOwnerSessionToken(token);
 
     // List connections
     const { listConnections } = await import("./services/mcp_oauth.js");
@@ -4265,6 +4270,9 @@ app.get("/mcp/oauth/connections", async (req, res) => {
 
     return res.json({ connections });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
     logError("MCPOAuthListConnections", req, error);
     return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
   }
@@ -4283,8 +4291,8 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
     const { connection_id } = req.params;
 
     // Validate token and get user
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    const { userId } = await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    const { userId } = await validateOwnerSessionToken(token);
 
     // Revoke connection
     const { revokeConnection } = await import("./services/mcp_oauth.js");
@@ -4292,6 +4300,9 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
 
     return res.json({ success: true });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
     logError("MCPOAuthRevokeConnection", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -4318,8 +4329,8 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
     }
 
     // Validate token and get user (ensures user is authenticated)
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    await validateOwnerSessionToken(token);
 
     const db = await getDb();
     const stateData = (await db
@@ -4341,6 +4352,9 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
       redirect_uri: stateData.redirect_uri,
     });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
     logError("MCPOAuthAuthorizationDetails", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -5482,24 +5496,8 @@ async function restAuthMiddleware(
   } else {
     // Try to validate as session token
     try {
-      const { validateSessionToken } = await import("./services/mcp_auth.js");
-      const validated = await validateSessionToken(bearerToken);
-      if (validated.scopedRead) {
-        // Scoped read credential: the principal is resolved from the stored row
-        // on this request and exposed on the request context. Until the scoped
-        // operation gate lands, no operation is permitted for it, so the
-        // request is refused here rather than run with owner-wide access.
-        stampUserPrincipal(req, validated.userId);
-        (req as any).scopedReadPrincipal = validated.scopedRead;
-        setRequestAuthMethod(req, "scoped_read");
-        logWarn("AuthScopedReadRefused", req, { grant_id: validated.scopedRead.grantId });
-        return sendError(
-          res,
-          403,
-          "AUTH_SCOPED_READ_NOT_PERMITTED",
-          "This scoped read sign-in is not permitted to call this operation"
-        );
-      }
+      const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+      const validated = await validateOwnerSessionToken(bearerToken);
       // Attach user_id and email to request for user-scoped queries and /me.
       // The stamped principal remains the GRAPH SCOPE user_id — data scoping
       // must not move to the per-email identity (#2228). The identity fields
@@ -5518,6 +5516,9 @@ async function restAuthMiddleware(
     } catch (authError) {
       // A scoped credential whose row is invalid, expired or revoked (or whose
       // lookup failed) is refused outright: no guest-token or sandbox fallback.
+      if (authError instanceof ScopedReadNotPermittedError) {
+        return sendError(res, 403, authError.code, authError.message);
+      }
       if (authError instanceof ScopedConnectionInvalidError) {
         logWarn("AuthScopedReadInvalid", req);
         return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");

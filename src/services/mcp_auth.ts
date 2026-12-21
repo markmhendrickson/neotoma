@@ -118,6 +118,22 @@ export async function bearerIsScopedCredential(token: string): Promise<boolean> 
   }
 }
 
+export class ScopedReadNotPermittedError extends Error {
+  readonly code = "AUTH_SCOPED_READ_NOT_PERMITTED";
+
+  constructor() {
+    super("This scoped read sign-in is not permitted to call this operation");
+    this.name = "ScopedReadNotPermittedError";
+  }
+}
+
+/** Owner-only authentication entrance. Scoped credentials must never become owner sessions. */
+export async function validateOwnerSessionToken(token: string): Promise<ValidatedUser> {
+  const validated = await validateSessionToken(token);
+  if (validated.scopedRead) throw new ScopedReadNotPermittedError();
+  return validated;
+}
+
 /**
  * Validate a session token and extract user information.
  *

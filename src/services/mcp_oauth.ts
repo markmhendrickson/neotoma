@@ -2179,6 +2179,61 @@ export async function getConnectionStatus(
   return "active";
 }
 
+/** Public identifier for a connection status response. Scoped rows expose only the grant id. */
+export async function getConnectionInventoryIdentifier(
+  connectionId: string
+): Promise<{ connection_id: string } | { grant_id: string; status: "active" | "expired" }> {
+  const grantLookup = /^grant_[a-z0-9]+$/.test(connectionId);
+  validateConnectionId(connectionId);
+  const columns = "access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id, revoked_at";
+  let row: Record<string, unknown> | null | undefined;
+  if (isLocalBackend) {
+    const localDb = await getDb();
+    row = (await localDb
+      .prepare(`SELECT ${columns} FROM mcp_oauth_connections WHERE connection_id = ?`)
+      .get(connectionId)) as Record<string, unknown> | undefined;
+    if (!row && grantLookup) {
+      row = (await localDb
+        .prepare(`SELECT ${columns} FROM mcp_oauth_connections WHERE grant_id = ?`)
+        .get(connectionId)) as Record<string, unknown> | undefined;
+    }
+  } else {
+    const result = await db
+      .from("mcp_oauth_connections")
+      .select(columns)
+      .eq("connection_id", connectionId)
+      .maybeSingle();
+    if (result.error) throw result.error;
+    row = result.data as unknown as Record<string, unknown> | null;
+    if (!row && grantLookup) {
+      const grantResult = await db
+        .from("mcp_oauth_connections")
+        .select(columns)
+        .eq("grant_id", connectionId)
+        .maybeSingle();
+      if (grantResult.error) throw grantResult.error;
+      row = grantResult.data as unknown as Record<string, unknown> | null;
+    }
+  }
+  if (row && !isOrdinaryConnectionRow(row)) {
+    if (typeof row.grant_id !== "string" || !/^grant_[a-z0-9]+$/.test(row.grant_id)) {
+      throw new Error("Scoped connection has no valid grant id");
+    }
+    return {
+      grant_id: row.grant_id,
+      status:
+        row.revoked_at ||
+        typeof row.grant_expires_at !== "string" ||
+        !Number.isFinite(Date.parse(row.grant_expires_at)) ||
+        Date.parse(row.grant_expires_at) <= Date.now()
+          ? "expired"
+          : "active",
+    };
+  }
+  if (grantLookup) return { grant_id: connectionId, status: "expired" };
+  return { connection_id: connectionId };
+}
+
 /**
  * List user's MCP connections
  *
@@ -2193,52 +2248,50 @@ export async function getConnectionStatus(
  */
 export async function listConnections(userId: string): Promise<
   Array<{
-    connectionId: string;
+    connectionId?: string;
+    grantId?: string;
     clientName: string | null;
     createdAt: string;
     lastUsedAt: string | null;
   }>
 > {
+  const columns =
+    "connection_id, client_name, created_at, last_used_at, access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id";
+  let rows: Array<Record<string, unknown>>;
   if (isLocalBackend) {
-    const db = await getDb();
-    const rows = await db
+    const localDb = await getDb();
+    rows = (await localDb
       .prepare(
-        "SELECT connection_id, client_name, created_at, last_used_at FROM mcp_oauth_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
+        `SELECT ${columns} FROM mcp_oauth_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`
       )
-      .all(userId);
-    return (rows || []).map((conn: any) => ({
-      connectionId: conn.connection_id,
-      clientName: conn.client_name,
-      createdAt: conn.created_at,
-      lastUsedAt: conn.last_used_at,
-    }));
+      .all(userId)) as Array<Record<string, unknown>>;
+  } else {
+    const result = await db
+      .from("mcp_oauth_connections")
+      .select(columns)
+      .eq("user_id", userId)
+      .is("revoked_at", null)
+      .order("created_at", { ascending: false });
+    if (result.error) {
+      logger.error(`[MCP OAuth] Failed to list connections: ${result.error.message}`);
+      throw createOAuthError.connectionNotFound("Failed to list MCP connections");
+    }
+    rows = (result.data || []) as unknown as Array<Record<string, unknown>>;
   }
-
-  const { data: connections, error } = await db
-    .from("mcp_oauth_connections")
-    .select("connection_id, client_name, created_at, last_used_at")
-    .eq("user_id", userId)
-    .is("revoked_at", null)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    logger.error(`[MCP OAuth] Failed to list connections: ${error.message}`);
-    throw createOAuthError.connectionNotFound("Failed to list MCP connections");
-  }
-
-  return (connections || []).map(
-    (conn: {
-      connection_id: string;
-      client_name: string | null;
-      created_at: string;
-      last_used_at: string | null;
-    }) => ({
-      connectionId: conn.connection_id,
-      clientName: conn.client_name,
-      createdAt: conn.created_at,
-      lastUsedAt: conn.last_used_at,
-    })
-  );
+  return rows.map((row) => {
+    const common = {
+      clientName: row.client_name as string | null,
+      createdAt: row.created_at as string,
+      lastUsedAt: row.last_used_at as string | null,
+    };
+    if (isOrdinaryConnectionRow(row)) {
+      return { connectionId: row.connection_id as string, ...common };
+    }
+    if (typeof row.grant_id !== "string" || !/^grant_[a-z0-9]+$/.test(row.grant_id)) {
+      throw new Error("Scoped connection has no valid grant id");
+    }
+    return { grantId: row.grant_id, ...common };
+  });
 }
 
 /**
