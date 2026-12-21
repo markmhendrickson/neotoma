@@ -38,14 +38,12 @@ describe("contract mappings", () => {
     expect(status["200"].content["application/json"].schema.$ref).toBe(
       "#/components/schemas/OAuthStatusResponse"
     );
-    expect(spec.components.schemas.OAuthStatusResponse.oneOf).toEqual([
-      { $ref: "#/components/schemas/OAuthOrdinaryStatusResponse" },
-      { $ref: "#/components/schemas/OAuthScopedStatusResponse" },
-    ]);
+    expect(spec.components.schemas.OAuthStatusResponse.$ref).toBe(
+      "#/components/schemas/OAuthOrdinaryStatusResponse"
+    );
     expect(spec.components.schemas.OAuthOrdinaryStatusResponse.required).toContain(
       "connection_id"
     );
-    expect(spec.components.schemas.OAuthScopedStatusResponse.required).toContain("grant_id");
     expect(
       list["200"].content["application/json"].schema.properties.connections.items.oneOf
     ).toEqual([

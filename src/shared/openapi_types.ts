@@ -5399,19 +5399,11 @@ export interface components {
       /** Format: date-time */
       expires_at?: string;
     };
-    /** @description Ordinary connection or scoped grant status. */
-    OAuthStatusResponse:
-      | components["schemas"]["OAuthOrdinaryStatusResponse"]
-      | components["schemas"]["OAuthScopedStatusResponse"];
+    OAuthStatusResponse: components["schemas"]["OAuthOrdinaryStatusResponse"];
     OAuthOrdinaryStatusResponse: {
       /** @enum {string} */
       status: "pending" | "active" | "expired";
       connection_id: string;
-    };
-    OAuthScopedStatusResponse: {
-      /** @enum {string} */
-      status: "active" | "expired";
-      grant_id: string;
     };
     OAuthOrdinaryConnection: {
       connectionId: string;

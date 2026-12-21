@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-const remote = vi.hoisted(() => ({ selects: [] as string[] }));
+const remote = vi.hoisted(() => ({
+  selects: [] as string[],
+  revokeRow: null as Record<string, unknown> | null,
+  updates: 0,
+}));
 
 vi.mock("../../src/config.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/config.js")>();
@@ -10,8 +14,23 @@ vi.mock("../../src/config.js", async (importOriginal) => {
 vi.mock("../../src/db.js", () => ({
   db: {
     from: () => ({
+      update: () => ({
+        eq: () => ({
+          eq: async () => {
+            remote.updates++;
+            return { error: null };
+          },
+        }),
+      }),
       select: (columns: string) => {
         remote.selects.push(columns);
+        if (columns === "*") {
+          return {
+            eq: () => ({
+              eq: () => ({ maybeSingle: async () => ({ data: remote.revokeRow, error: null }) }),
+            }),
+          };
+        }
         return {
           eq: () => ({
             single: async () => ({ data: { revoked_at: null }, error: null }),
@@ -37,16 +56,13 @@ vi.mock("../../src/db.js", () => ({
 }));
 
 import {
-  getConnectionInventoryIdentifier,
   getConnectionStatus,
   listConnections,
+  revokeConnection,
 } from "../../src/services/mcp_oauth.js";
 
 describe("remote OAuth inventory", () => {
   it("uses only remote-schema columns for ordinary status and list requests", async () => {
-    expect(await getConnectionInventoryIdentifier("ordinary-connection")).toEqual({
-      connection_id: "ordinary-connection",
-    });
     expect(await getConnectionStatus("ordinary-connection")).toBe("active");
     expect(await listConnections("owner-id")).toEqual([
       {
@@ -63,5 +79,18 @@ describe("remote OAuth inventory", () => {
     expect(remote.selects.join(",")).not.toMatch(
       /access_mode|allowed_entity_types|grant_expires_at|token_digest|grant_id/
     );
+  });
+
+  it("refuses remote connection-id revocation for scoped rows", async () => {
+    remote.revokeRow = { access_mode: "read_only_types" };
+    remote.updates = 0;
+    await expect(revokeConnection("scoped-connection", "owner-id")).rejects.toMatchObject({
+      code: "AUTH_SCOPED_READ_NOT_PERMITTED",
+    });
+    expect(remote.updates).toBe(0);
+
+    remote.revokeRow = { access_mode: null };
+    await revokeConnection("ordinary-connection", "owner-id");
+    expect(remote.updates).toBe(1);
   });
 });

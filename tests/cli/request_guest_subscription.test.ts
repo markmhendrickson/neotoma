@@ -148,9 +148,9 @@ describe("OAuth inventory CLI request surface", () => {
   const cases: Array<[string, string[], string, unknown]> = [
     [
       "mcpOAuthStatus",
-      ["--query", JSON.stringify({ connection_id: "grant_abc" })],
-      "/mcp/oauth/status?connection_id=grant_abc",
-      { status: "active", grant_id: "grant_abc" },
+      ["--query", JSON.stringify({ connection_id: "ordinary_abc" })],
+      "/mcp/oauth/status?connection_id=ordinary_abc",
+      { status: "active", connection_id: "ordinary_abc" },
     ],
     [
       "mcpOAuthListConnections",
@@ -197,6 +197,8 @@ describe("OAuth inventory CLI request surface", () => {
       ...flags,
     ]);
     expect(fetchMock).toHaveBeenCalledOnce();
-    expect(output.join("")).toContain("grant_abc");
+    expect(output.join("")).toContain(
+      operation === "mcpOAuthStatus" ? "ordinary_abc" : "grant_abc"
+    );
   });
 });

@@ -15,6 +15,7 @@ import type { LocalDbClient } from "../repositories/sqlite/local_db_adapter.js";
 import type { DbConnection } from "../repositories/db/driver.js";
 import { runtimeEnv } from "../config_embedded.js";
 import { isOrdinaryConnectionRow } from "./scoped_read_connection.js";
+import { ScopedReadNotPermittedError } from "./mcp_auth.js";
 
 // Cached service role client instance
 let cachedServiceRoleClient: LocalDbClient | null = null;
@@ -357,6 +358,18 @@ function ordinaryRowOrNull(row: unknown): LocalConnectionRow | null {
     : null;
 }
 
+async function assertOrdinaryLocalConnectionId(connectionId: string): Promise<void> {
+  const localDb = await getDb();
+  const row = await localDb
+    .prepare(
+      "SELECT access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id FROM mcp_oauth_connections WHERE connection_id = ?"
+    )
+    .get(connectionId);
+  if (row && !isOrdinaryConnectionRow(row as Record<string, unknown>)) {
+    throw new ScopedReadNotPermittedError();
+  }
+}
+
 async function getLocalConnectionById(connectionId: string): Promise<LocalConnectionRow | null> {
   const db = await getDb();
   const row = await db
@@ -405,6 +418,7 @@ async function upsertLocalConnection(payload: {
   authenticatedEmail?: string | null;
 }): Promise<void> {
   const db = await getDb();
+  await assertOrdinaryLocalConnectionId(payload.connectionId);
   const existing = await getLocalConnectionById(payload.connectionId);
   if (existing) {
     // A refresh (which carries no identity) must not erase the identity a
@@ -457,6 +471,7 @@ async function upsertLocalConnection(payload: {
 
 async function updateLocalConnectionLastUsed(connectionId: string): Promise<void> {
   const db = await getDb();
+  await assertOrdinaryLocalConnectionId(connectionId);
   await db
     .prepare("UPDATE mcp_oauth_connections SET last_used_at = ? WHERE connection_id = ?")
     .run(nowIso(), connectionId);
@@ -464,6 +479,7 @@ async function updateLocalConnectionLastUsed(connectionId: string): Promise<void
 
 async function revokeLocalConnection(connectionId: string, userId: string): Promise<void> {
   const db = await getDb();
+  await assertOrdinaryLocalConnectionId(connectionId);
   await db
     .prepare(
       "UPDATE mcp_oauth_connections SET revoked_at = ? WHERE connection_id = ? AND user_id = ?"
@@ -2181,46 +2197,6 @@ export async function getConnectionStatus(
   return "active";
 }
 
-/** Public identifier for a connection status response. Scoped rows expose only the grant id. */
-export async function getConnectionInventoryIdentifier(
-  connectionId: string
-): Promise<{ connection_id: string } | { grant_id: string; status: "active" | "expired" }> {
-  validateConnectionId(connectionId);
-  // Remote storage has only ordinary connections. Preserve the existing
-  // status query's remote column list in getConnectionStatus.
-  if (!isLocalBackend) return { connection_id: connectionId };
-  const grantLookup = /^grant_[a-z0-9]+$/.test(connectionId);
-  const columns =
-    "access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id, revoked_at";
-  let row: Record<string, unknown> | null | undefined;
-  const localDb = await getDb();
-  row = (await localDb
-    .prepare(`SELECT ${columns} FROM mcp_oauth_connections WHERE connection_id = ?`)
-    .get(connectionId)) as Record<string, unknown> | undefined;
-  if (!row && grantLookup) {
-    row = (await localDb
-      .prepare(`SELECT ${columns} FROM mcp_oauth_connections WHERE grant_id = ?`)
-      .get(connectionId)) as Record<string, unknown> | undefined;
-  }
-  if (row && !isOrdinaryConnectionRow(row)) {
-    if (typeof row.grant_id !== "string" || !/^grant_[a-z0-9]+$/.test(row.grant_id)) {
-      throw new Error("Scoped connection has no valid grant id");
-    }
-    return {
-      grant_id: row.grant_id,
-      status:
-        row.revoked_at ||
-        typeof row.grant_expires_at !== "string" ||
-        !Number.isFinite(Date.parse(row.grant_expires_at)) ||
-        Date.parse(row.grant_expires_at) <= Date.now()
-          ? "expired"
-          : "active",
-    };
-  }
-  if (grantLookup && !row) return { grant_id: connectionId, status: "expired" };
-  return { connection_id: connectionId };
-}
-
 /**
  * List user's MCP connections
  *
@@ -2307,6 +2283,19 @@ export async function revokeConnection(connectionId: string, userId: string): Pr
       success: true,
     });
     return;
+  }
+
+  const { data: existing, error: readError } = await db
+    .from("mcp_oauth_connections")
+    .select("*")
+    .eq("connection_id", connectionId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (readError) {
+    throw createOAuthError.connectionNotFound(`Failed to read connection: ${readError.message}`);
+  }
+  if (existing && !isOrdinaryConnectionRow(existing)) {
+    throw new ScopedReadNotPermittedError();
   }
 
   const { error } = await db

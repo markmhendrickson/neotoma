@@ -3997,10 +3997,7 @@ components:
           type: string
           format: date-time
     OAuthStatusResponse:
-      description: Ordinary connection or scoped grant status.
-      oneOf:
-        - $ref: "#/components/schemas/OAuthOrdinaryStatusResponse"
-        - $ref: "#/components/schemas/OAuthScopedStatusResponse"
+      $ref: "#/components/schemas/OAuthOrdinaryStatusResponse"
     OAuthOrdinaryStatusResponse:
       type: object
       required: [status, connection_id]
@@ -4010,16 +4007,6 @@ components:
           type: string
           enum: [pending, active, expired]
         connection_id:
-          type: string
-    OAuthScopedStatusResponse:
-      type: object
-      required: [status, grant_id]
-      additionalProperties: false
-      properties:
-        status:
-          type: string
-          enum: [active, expired]
-        grant_id:
           type: string
     OAuthOrdinaryConnection:
       type: object

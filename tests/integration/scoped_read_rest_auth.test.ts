@@ -15,7 +15,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { app, restAuthMiddleware } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
-import { getConnectionInventoryIdentifier, listConnections } from "../../src/services/mcp_oauth.js";
+import {
+  completeLocalAuthorization,
+  createLocalAuthorizationRequest,
+  getAccessTokenForConnection,
+  listConnections,
+  refreshAccessToken,
+  revokeConnection,
+} from "../../src/services/mcp_oauth.js";
 import { assertNoScopedCredentialInRequest } from "../../src/services/mcp_auth.js";
 
 const API_PORT = 18493;
@@ -190,14 +197,104 @@ describe("scoped read sign-in authentication (REST)", () => {
 
     const scopedStatus = await get(`/mcp/oauth/status?connection_id=${connectionId}`);
     expect(scopedStatus.status).toBe(200);
-    expect(await scopedStatus.json()).toEqual({ status: "active", grant_id: grantId });
+    expect(await scopedStatus.json()).toEqual({ status: "expired", connection_id: connectionId });
     const grantStatus = await get(`/mcp/oauth/status?connection_id=${grantId}`);
-    expect(await grantStatus.json()).toEqual({ status: "active", grant_id: grantId });
+    expect(await grantStatus.json()).toEqual({ status: "expired", connection_id: grantId });
     const ordinaryStatus = await get(`/mcp/oauth/status?connection_id=ord_${connectionId}`);
     expect(await ordinaryStatus.json()).toEqual({
       status: "active",
       connection_id: `ord_${connectionId}`,
     });
+  });
+
+  it("refuses connection-id revocation of a scoped row and permits an ordinary row", async () => {
+    const owner = randomUUID();
+    await insertScoped({ user_id: owner });
+    await insertOrdinary(owner);
+    await expect(revokeConnection(connectionId, owner)).rejects.toMatchObject({
+      code: "AUTH_SCOPED_READ_NOT_PERMITTED",
+    });
+
+    const scopedDelete = await fetch(`${API_BASE}/mcp/oauth/connections/${connectionId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${ordinaryToken}` },
+    });
+    expect(scopedDelete.status).toBe(403);
+    expect(((await scopedDelete.json()) as { error_code: string }).error_code).toBe(
+      "AUTH_SCOPED_READ_NOT_PERMITTED"
+    );
+
+    const db = await getDb();
+    const scoped = (await db
+      .prepare("SELECT revoked_at FROM mcp_oauth_connections WHERE connection_id = ?")
+      .get(connectionId)) as { revoked_at: string | null };
+    expect(scoped.revoked_at).toBeNull();
+
+    const ordinaryDelete = await fetch(`${API_BASE}/mcp/oauth/connections/ord_${connectionId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${ordinaryToken}` },
+    });
+    expect(ordinaryDelete.status).toBe(200);
+    const ordinary = (await db
+      .prepare("SELECT revoked_at FROM mcp_oauth_connections WHERE connection_id = ?")
+      .get(`ord_${connectionId}`)) as { revoked_at: string | null };
+    expect(ordinary.revoked_at).not.toBeNull();
+  });
+
+  it("keeps scoped rows out of connection-id updates and token rotation", async () => {
+    const owner = randomUUID();
+    await insertScoped({ user_id: owner });
+    await insertOrdinary(owner);
+    const scopedRequest = await createLocalAuthorizationRequest({
+      connectionId,
+      redirectUri: "cursor://oauth",
+      clientState: "scoped-test",
+      codeChallenge: "test-challenge",
+    });
+    await expect(completeLocalAuthorization(scopedRequest.state, owner)).rejects.toMatchObject({
+      code: "AUTH_SCOPED_READ_NOT_PERMITTED",
+    });
+    const db = await getDb();
+    const scoped = (await db
+      .prepare(
+        "SELECT refresh_token, access_token, revoked_at FROM mcp_oauth_connections WHERE connection_id = ?"
+      )
+      .get(connectionId)) as {
+      refresh_token: string;
+      access_token: string | null;
+      revoked_at: string | null;
+    };
+    expect(scoped).toEqual({
+      refresh_token: `refresh_placeholder_${rowId}`,
+      access_token: null,
+      revoked_at: null,
+    });
+    await expect(getAccessTokenForConnection(connectionId)).rejects.toMatchObject({
+      code: "OAUTH_CONNECTION_NOT_FOUND",
+    });
+    await expect(refreshAccessToken(`refresh_placeholder_${rowId}`)).rejects.toMatchObject({
+      code: "OAUTH_CONNECTION_NOT_FOUND",
+    });
+
+    const ordinaryId = `ord_${connectionId}`;
+    const ordinaryRequest = await createLocalAuthorizationRequest({
+      connectionId: ordinaryId,
+      redirectUri: "cursor://oauth",
+      clientState: "ordinary-test",
+      codeChallenge: "test-challenge",
+    });
+    await completeLocalAuthorization(ordinaryRequest.state, owner);
+    const resolved = await getAccessTokenForConnection(ordinaryId);
+    expect(resolved.userId).toBe(owner);
+    const ordinary = (await db
+      .prepare(
+        "SELECT refresh_token, last_used_at FROM mcp_oauth_connections WHERE connection_id = ?"
+      )
+      .get(ordinaryId)) as { refresh_token: string; last_used_at: string | null };
+    expect(ordinary.last_used_at).not.toBeNull();
+    expect((await refreshAccessToken(ordinary.refresh_token)).access_token).toMatch(
+      /^local_access_/
+    );
   });
 
   it("answers public liveness as for a request with no credential", async () => {
@@ -431,9 +528,6 @@ describe("scoped read sign-in authentication (REST)", () => {
     await db
       .prepare("UPDATE mcp_oauth_connections SET connection_id = ? WHERE id = ?")
       .run("grant_abc", `ord_${rowId}`);
-    expect(await getConnectionInventoryIdentifier("grant_abc")).toEqual({
-      connection_id: "grant_abc",
-    });
     const response = await get("/mcp/oauth/status?connection_id=grant_abc");
     expect(await response.json()).toEqual({ status: "active", connection_id: "grant_abc" });
   });
