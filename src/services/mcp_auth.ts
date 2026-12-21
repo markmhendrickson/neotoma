@@ -5,6 +5,7 @@
  */
 
 import { getDb } from "../repositories/db/connection.js";
+import { config } from "../config.js";
 import { getSharedGraphUserId } from "./google_oidc.js";
 import { getLocalAuthUserById } from "./local_auth.js";
 import { getOrCreateMemberAttributionId } from "./member_attribution.js";
@@ -122,9 +123,61 @@ export class ScopedReadNotPermittedError extends Error {
   readonly code = "AUTH_SCOPED_READ_NOT_PERMITTED";
 
   constructor() {
-    super("This scoped read sign-in is not permitted to call this operation");
+    super("Scoped read operations are not enabled on this server yet");
     this.name = "ScopedReadNotPermittedError";
   }
+}
+
+/** Check every presented credential before another admission path can stamp an owner. */
+export async function assertNoScopedCredentialInRequest(request: {
+  headers: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  body?: unknown;
+  cookies?: Record<string, unknown>;
+}): Promise<"valid" | "malformed_authorization"> {
+  const rawHeaders = [request.headers.authorization, request.headers.Authorization].filter(
+    (value) => value !== undefined
+  );
+  const headers = rawHeaders.flatMap((value) =>
+    typeof value === "string"
+      ? [value]
+      : Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === "string")
+        : []
+  );
+  const bearerMatches = headers.flatMap((header) => [
+    ...header.matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi),
+  ]);
+  const malformedAuthorization =
+    rawHeaders.some((value) => typeof value !== "string") ||
+    headers.some((header) => /^Bearer\b/i.test(header) && !/^Bearer [^\s,;]+$/.test(header));
+  // Remote storage has no scoped columns. Only syntax is checked there.
+  if (config.storageBackend !== "local") {
+    return malformedAuthorization ? "malformed_authorization" : "valid";
+  }
+  const body =
+    request.body && typeof request.body === "object"
+      ? (request.body as Record<string, unknown>)
+      : {};
+  const candidates: unknown[] = [
+    ...bearerMatches.map((match) => match[1]),
+    request.query?.access_token,
+    body.access_token,
+    body.guest_access_token,
+    ...Object.values(request.cookies ?? {}),
+  ];
+  for (const candidate of candidates) {
+    const values = Array.isArray(candidate) ? candidate : [candidate];
+    for (const value of values) {
+      if (typeof value === "string" && await bearerIsScopedCredential(value)) {
+        throw new ScopedReadNotPermittedError();
+      }
+    }
+  }
+  if (malformedAuthorization) {
+    return "malformed_authorization";
+  }
+  return "valid";
 }
 
 /** Owner-only authentication entrance. Scoped credentials must never become owner sessions. */
@@ -158,6 +211,10 @@ export async function validateOwnerSessionToken(token: string): Promise<Validate
  * @throws Error if the token is unknown, revoked, or expired
  */
 export async function validateSessionToken(token: string): Promise<ValidatedUser> {
+  // Resolve the digest first so an ordinary access-token collision cannot
+  // broaden a scoped credential into an owner session.
+  const scopedRead = await resolveScopedReadPrincipal(token);
+  if (scopedRead) return { userId: scopedRead.graphOwner, scopedRead };
   const db = await getDb();
   const connection = (await db
     .prepare(
@@ -176,19 +233,6 @@ export async function validateSessionToken(token: string): Promise<ValidatedUser
   // lookup, even if its access_token column holds a placeholder.
   if (connection && !isOrdinaryConnectionRow(connection as Record<string, unknown>)) {
     throw new ScopedConnectionInvalidError();
-  }
-
-  if (!connection) {
-    // Scoped lookup domain. A matched-but-unusable scoped row throws here
-    // rather than falling through to "Invalid session token".
-    let scopedRead: ScopedReadPrincipal | null;
-    try {
-      scopedRead = await resolveScopedReadPrincipal(token);
-    } catch {
-      // A failed scoped lookup rejects authentication; it never falls back.
-      throw new ScopedConnectionInvalidError();
-    }
-    if (scopedRead) return { userId: scopedRead.graphOwner, scopedRead };
   }
 
   if (!connection?.user_id) {

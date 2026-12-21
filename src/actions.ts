@@ -1,6 +1,9 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import { ScopedConnectionInvalidError } from "./services/scoped_read_connection.js";
-import { ScopedReadNotPermittedError } from "./services/mcp_auth.js";
+import {
+  assertNoScopedCredentialInRequest,
+  ScopedReadNotPermittedError,
+} from "./services/mcp_auth.js";
 import {
   assertCurrentAgentMayStoreEntityTypes,
   assertStoreEntityTypesNamed,
@@ -2464,6 +2467,19 @@ app.all("/mcp", async (req, res) => {
     let bearerValidated = false;
     let primaryBearerValidated = false;
 
+    // A second credential must not turn a scoped bearer into an owner session.
+    try {
+      const credentialState = await assertNoScopedCredentialInRequest(req);
+      if (credentialState === "malformed_authorization") {
+        return res.status(401).json({ error: "invalid_token" });
+      }
+    } catch (error) {
+      if (error instanceof ScopedReadNotPermittedError) {
+        return res.status(401).json({ error: "invalid_token" });
+      }
+      throw error;
+    }
+
     // Development connection identities are assigned by this gate, not by the
     // client. A client-sent value is honoured only where the gate would assign
     // the same identity itself: a local caller in development mode. Anywhere
@@ -4229,6 +4245,9 @@ app.post("/mcp/oauth/register", oauthRegisterLimit, async (req, res) => {
 // Get connection status
 app.get("/mcp/oauth/status", async (req, res) => {
   try {
+    if ((await assertNoScopedCredentialInRequest(req)) === "malformed_authorization") {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid Authorization header");
+    }
     const { connection_id } = req.query;
 
     if (!connection_id || typeof connection_id !== "string") {
@@ -4243,6 +4262,9 @@ app.get("/mcp/oauth/status", async (req, res) => {
 
     return res.json({ status, ...identifier });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
     logError("MCPOAuthStatus", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -4251,6 +4273,7 @@ app.get("/mcp/oauth/status", async (req, res) => {
 // List user's MCP connections (authenticated)
 app.get("/mcp/oauth/connections", async (req, res) => {
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -4280,6 +4303,7 @@ app.get("/mcp/oauth/connections", async (req, res) => {
 // Revoke MCP connection (authenticated)
 app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -4314,6 +4338,7 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
     `[MCP OAuth] Authorization details request: authorization_id=${req.query.authorization_id}`
   );
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -5128,7 +5153,7 @@ installInspectorSpaShellEarly(app, runtimeEnv(), logger);
  * of a real response (cookies, `res.locals`, headers set for later handlers):
  * only the `next()` call and the principal it establishes reach the route.
  */
-async function restAuthMiddleware(
+export async function restAuthMiddleware(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction
@@ -5148,6 +5173,19 @@ async function restAuthMiddleware(
   }
 
   const headerAuth = (req.headers.authorization || req.headers.Authorization || "") as string;
+
+  // Run before local, sandbox cookie, AAuth, guest and connection admissions.
+  try {
+    const credentialState = await assertNoScopedCredentialInRequest(req);
+    if (credentialState === "malformed_authorization") {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid Authorization header");
+    }
+  } catch (error) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    throw error;
+  }
 
   // Local mode: when storage is local and request is from localhost, no Bearer → default user.
   // In local_sandbox mode (_localSandboxActive) use the per-install fingerprinted principal
@@ -5318,20 +5356,6 @@ async function restAuthMiddleware(
   // Bearer is present so agents holding an active grant can reach
   // direct write routes (`/store`, `/observations/create`,
   // `/create_relationship`, `/correct`) without OAuth/Bearer.
-  // A scoped read credential on the request cannot be broadened by a second
-  // credential: refuse the combination instead of admitting the other one.
-  if (getAAuthAdmissionFromRequest(req)?.admitted && headerAuth.startsWith("Bearer ")) {
-    const { bearerIsScopedCredential } = await import("./services/mcp_auth.js");
-    if (await bearerIsScopedCredential(headerAuth.slice("Bearer ".length).trim())) {
-      logWarn("AuthScopedReadRefused", req, { reason: "combined_credential" });
-      return sendError(
-        res,
-        403,
-        "AUTH_SCOPED_READ_NOT_PERMITTED",
-        "This scoped read sign-in is not permitted to call this operation"
-      );
-    }
-  }
   if (stampAdmittedAAuthPrincipal(req)) return next();
 
   // Bearer required for remaining paths (Ed25519, OAuth)

@@ -5399,9 +5399,35 @@ export interface components {
       /** Format: date-time */
       expires_at?: string;
     };
-    OAuthStatusResponse: {
-      status?: string;
-      connection_id?: string;
+    /** @description Ordinary connection or scoped grant status. */
+    OAuthStatusResponse:
+      | components["schemas"]["OAuthOrdinaryStatusResponse"]
+      | components["schemas"]["OAuthScopedStatusResponse"];
+    OAuthOrdinaryStatusResponse: {
+      /** @enum {string} */
+      status: "pending" | "active" | "expired";
+      connection_id: string;
+    };
+    OAuthScopedStatusResponse: {
+      /** @enum {string} */
+      status: "active" | "expired";
+      grant_id: string;
+    };
+    OAuthOrdinaryConnection: {
+      connectionId: string;
+      clientName: string | null;
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      lastUsedAt: string | null;
+    };
+    OAuthScopedConnection: {
+      grantId: string;
+      clientName: string | null;
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      lastUsedAt: string | null;
     };
   };
   responses: {
@@ -5965,6 +5991,24 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      /** @description Malformed Authorization header */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
     };
   };
   mcpOAuthListConnections: {
@@ -5983,9 +6027,10 @@ export interface operations {
         };
         content: {
           "application/json": {
-            connections?: {
-              [key: string]: unknown;
-            }[];
+            connections?: (
+              | components["schemas"]["OAuthOrdinaryConnection"]
+              | components["schemas"]["OAuthScopedConnection"]
+            )[];
           };
         };
       };
@@ -5996,6 +6041,15 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Error"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

@@ -27,6 +27,35 @@ function collectOperationIds(spec: OpenApiSpec): string[] {
 }
 
 describe("contract mappings", () => {
+  it("declares distinct ordinary and scoped OAuth inventory responses and denial", async () => {
+    const raw = await fs.readFile(path.resolve(process.cwd(), "openapi.yaml"), "utf-8");
+    const spec = yaml.load(raw) as {
+      paths: Record<string, Record<string, { responses: Record<string, any> }>>;
+      components: { schemas: Record<string, any> };
+    };
+    const status = spec.paths["/mcp/oauth/status"].get.responses;
+    const list = spec.paths["/mcp/oauth/connections"].get.responses;
+    expect(status["200"].content["application/json"].schema.$ref).toBe(
+      "#/components/schemas/OAuthStatusResponse"
+    );
+    expect(spec.components.schemas.OAuthStatusResponse.oneOf).toEqual([
+      { $ref: "#/components/schemas/OAuthOrdinaryStatusResponse" },
+      { $ref: "#/components/schemas/OAuthScopedStatusResponse" },
+    ]);
+    expect(spec.components.schemas.OAuthOrdinaryStatusResponse.required).toContain(
+      "connection_id"
+    );
+    expect(spec.components.schemas.OAuthScopedStatusResponse.required).toContain("grant_id");
+    expect(
+      list["200"].content["application/json"].schema.properties.connections.items.oneOf
+    ).toEqual([
+      { $ref: "#/components/schemas/OAuthOrdinaryConnection" },
+      { $ref: "#/components/schemas/OAuthScopedConnection" },
+    ]);
+    expect(status["403"].description).toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
+    expect(list["403"].description).toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
+  });
+
   it("covers all OpenAPI operationIds", async () => {
     const openApiPath = path.resolve(process.cwd(), "openapi.yaml");
     const raw = await fs.readFile(openApiPath, "utf-8");

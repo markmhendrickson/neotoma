@@ -11,11 +11,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { createServer } from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { app } from "../../src/actions.js";
+import { app, restAuthMiddleware } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
-import { listConnections } from "../../src/services/mcp_oauth.js";
+import { getConnectionInventoryIdentifier, listConnections } from "../../src/services/mcp_oauth.js";
 
 const API_PORT = 18493;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
@@ -215,13 +215,13 @@ describe("scoped read sign-in authentication (REST)", () => {
     await db
       .prepare("UPDATE mcp_oauth_connections SET revoked_at = ? WHERE id = ?")
       .run(new Date().toISOString(), rowId);
-    expect((await get("/me", auth)).status).toBe(401);
+    expect((await get("/me", auth)).status).toBe(403);
   });
 
   it("refuses an expired grant", async () => {
     const past = new Date(Date.now() - DAY_MS).toISOString();
     await insertScoped({ grant_expires_at: past, access_token_expires_at: past });
-    expect((await get("/me", { Authorization: `Bearer ${scopedToken}` })).status).toBe(401);
+    expect((await get("/me", { Authorization: `Bearer ${scopedToken}` })).status).toBe(403);
   });
 
   it("refuses the grant id and connection id as bearers", async () => {
@@ -233,6 +233,129 @@ describe("scoped read sign-in authentication (REST)", () => {
   it("keeps an ordinary session bearer working", async () => {
     await insertOrdinary();
     expect((await get("/me", { Authorization: `Bearer ${ordinaryToken}` })).status).toBe(200);
+  });
+
+  it("refuses a scoped bearer before AAuth admission can stamp a principal or call next", async () => {
+    await insertScoped();
+    const next = vi.fn();
+    const json = vi.fn();
+    const status = vi.fn(() => ({ json }));
+    const request = {
+      method: "GET",
+      path: "/me",
+      headers: { authorization: `Bearer ${scopedToken}` },
+      query: {},
+      body: {},
+      cookies: {},
+      authenticatedUserId: "admitted-owner",
+      aauthAdmission: { admitted: true, user_id: "admitted-owner" },
+    };
+    await restAuthMiddleware(request as any, { status } as any, next);
+    expect(status).toHaveBeenCalledWith(403);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      error_code: "AUTH_SCOPED_READ_NOT_PERMITTED",
+    });
+    expect(request).not.toHaveProperty("principal");
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  const restMixedCases: Array<[string, (token: string) => Record<string, string>]> = [
+    [
+      "AAuth-style extra fields",
+      (token: string) => ({ Authorization: `Bearer ${token}, Signature value` }),
+    ],
+    [
+      "connection id header",
+      (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        "X-Connection-Id": "other-connection",
+      }),
+    ],
+    [
+      "cookie",
+      (token: string) => ({ Authorization: `Bearer ${token}`, Cookie: "session=other-session" }),
+    ],
+    [
+      "session id",
+      (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        "Mcp-Session-Id": "other-session",
+      }),
+    ],
+  ];
+
+  it.each(restMixedCases)("refuses scoped bearer with %s on REST", async (_name, headers) => {
+    await insertScoped();
+    const response = await get("/me", headers(scopedToken));
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error_code?: string }).error_code).toBe(
+      "AUTH_SCOPED_READ_NOT_PERMITTED"
+    );
+  });
+
+  it("refuses a scoped token in a guest query despite an ordinary bearer", async () => {
+    await insertScoped();
+    await insertOrdinary();
+    const response = await get(`/me?access_token=${encodeURIComponent(scopedToken)}`, {
+      Authorization: `Bearer ${ordinaryToken}`,
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("refuses a scoped cookie despite an ordinary bearer", async () => {
+    await insertScoped();
+    await insertOrdinary();
+    const response = await get("/me", {
+      Authorization: `Bearer ${ordinaryToken}`,
+      Cookie: `neotoma_session=${scopedToken}`,
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("checks both Authorization header variants before AAuth admission", async () => {
+    await insertScoped();
+    const next = vi.fn();
+    const json = vi.fn();
+    const status = vi.fn(() => ({ json }));
+    await restAuthMiddleware(
+      {
+        method: "GET",
+        path: "/me",
+        headers: {
+          authorization: `Bearer ${ordinaryToken}`,
+          Authorization: `Bearer ${scopedToken}`,
+        },
+        query: {},
+        body: {},
+        cookies: {},
+        authenticatedUserId: "admitted-owner",
+        aauthAdmission: { admitted: true, user_id: "admitted-owner" },
+      } as any,
+      { status } as any,
+      next
+    );
+    expect(status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("keeps a grant-shaped ordinary connection id ordinary", async () => {
+    await insertOrdinary();
+    const db = await getDb();
+    await db
+      .prepare("UPDATE mcp_oauth_connections SET connection_id = ? WHERE id = ?")
+      .run("grant_abc", `ord_${rowId}`);
+    expect(await getConnectionInventoryIdentifier("grant_abc")).toEqual({
+      connection_id: "grant_abc",
+    });
+    const response = await get("/mcp/oauth/status?connection_id=grant_abc");
+    expect(await response.json()).toEqual({ status: "active", connection_id: "grant_abc" });
+  });
+
+  it("rejects extra Authorization fields on the status route", async () => {
+    const response = await get("/mcp/oauth/status?connection_id=grant_abc", {
+      Authorization: "Bearer ordinary, Signature other",
+    });
+    expect(response.status).toBe(401);
   });
 });
 
@@ -256,6 +379,35 @@ describe("scoped read sign-in authentication (MCP over HTTP)", () => {
     await insertScoped();
     const res = await mcpInitialize({ Authorization: `Bearer ${scopedToken}` });
     expect(res.status).toBe(401);
+  });
+
+  const mcpMixedCases: Array<[string, (token: string) => Record<string, string>]> = [
+    [
+      "connection id",
+      (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        "X-Connection-Id": `ord_${connectionId}`,
+      }),
+    ],
+    [
+      "session id",
+      (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        "Mcp-Session-Id": "other-session",
+      }),
+    ],
+    ["extra fields", (token: string) => ({ Authorization: `Bearer ${token}, Signature value` })],
+    [
+      "cookie",
+      (token: string) => ({ Authorization: `Bearer ${token}`, Cookie: "session=other-session" }),
+    ],
+  ];
+
+  it.each(mcpMixedCases)("refuses a scoped bearer paired with %s", async (_name, headers) => {
+    await insertScoped();
+    if (_name === "connection id") await insertOrdinary();
+    const response = await mcpInitialize(headers(scopedToken));
+    expect(response.status).toBe(401);
   });
 });
 

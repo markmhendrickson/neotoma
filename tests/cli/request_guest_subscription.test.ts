@@ -136,3 +136,67 @@ describe("request --operation guest subscription parity", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
+
+describe("OAuth inventory CLI request surface", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    delete process.env.NEOTOMA_BEARER_TOKEN;
+    process.exitCode = undefined;
+  });
+
+  const cases: Array<[string, string[], string, unknown]> = [
+    [
+      "mcpOAuthStatus",
+      ["--query", JSON.stringify({ connection_id: "grant_abc" })],
+      "/mcp/oauth/status?connection_id=grant_abc",
+      { status: "active", grant_id: "grant_abc" },
+    ],
+    [
+      "mcpOAuthListConnections",
+      [],
+      "/mcp/oauth/connections",
+      {
+        connections: [
+          {
+            grantId: "grant_abc",
+            clientName: null,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            lastUsedAt: null,
+          },
+        ],
+      },
+    ],
+  ];
+
+  it.each(cases)("uses request --operation for %s", async (operation, flags, path, payload) => {
+    process.env.NEOTOMA_BEARER_TOKEN = "synthetic-owner-token";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      expect(requestUrl(input)).toContain(path);
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const output: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
+      output.push(String(chunk));
+      return true;
+    });
+    const { runCli } = await loadCli();
+    await runCli([
+      "node",
+      "neotoma",
+      "--json",
+      "--base-url",
+      "http://127.0.0.1:39999",
+      "request",
+      "--operation",
+      operation,
+      ...flags,
+    ]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(output.join("")).toContain("grant_abc");
+  });
+});

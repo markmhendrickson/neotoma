@@ -3997,12 +3997,48 @@ components:
           type: string
           format: date-time
     OAuthStatusResponse:
+      description: Ordinary connection or scoped grant status.
+      oneOf:
+        - $ref: "#/components/schemas/OAuthOrdinaryStatusResponse"
+        - $ref: "#/components/schemas/OAuthScopedStatusResponse"
+    OAuthOrdinaryStatusResponse:
       type: object
+      required: [status, connection_id]
+      additionalProperties: false
       properties:
         status:
           type: string
+          enum: [pending, active, expired]
         connection_id:
           type: string
+    OAuthScopedStatusResponse:
+      type: object
+      required: [status, grant_id]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [active, expired]
+        grant_id:
+          type: string
+    OAuthOrdinaryConnection:
+      type: object
+      required: [connectionId, clientName, createdAt, lastUsedAt]
+      additionalProperties: false
+      properties:
+        connectionId: { type: string }
+        clientName: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+    OAuthScopedConnection:
+      type: object
+      required: [grantId, clientName, createdAt, lastUsedAt]
+      additionalProperties: false
+      properties:
+        grantId: { type: string }
+        clientName: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
 paths:
   /get_file_url:
     get:
@@ -4506,6 +4542,16 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "401":
+          description: Malformed Authorization header
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /mcp/oauth/connections:
     get:
@@ -4522,13 +4568,19 @@ paths:
                   connections:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      oneOf:
+                        - $ref: "#/components/schemas/OAuthOrdinaryConnection"
+                        - $ref: "#/components/schemas/OAuthScopedConnection"
         "401":
           description: Unauthorized
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /mcp/oauth/connections/{connection_id}:
     delete:

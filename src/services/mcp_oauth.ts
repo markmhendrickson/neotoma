@@ -2080,6 +2080,8 @@ export async function validateTokenAndGetConnectionId(
   accessToken: string
 ): Promise<{ connectionId: string; userId: string }> {
   if (isLocalBackend) {
+    const { bearerIsScopedCredential, ScopedReadNotPermittedError } = await import("./mcp_auth.js");
+    if (await bearerIsScopedCredential(accessToken)) throw new ScopedReadNotPermittedError();
     const connection = await getLocalConnectionByAccessToken(accessToken);
     if (!connection) {
       throw createOAuthError.connectionNotFound("Connection not found for access token");
@@ -2231,7 +2233,7 @@ export async function getConnectionInventoryIdentifier(
           : "active",
     };
   }
-  if (grantLookup) return { grant_id: connectionId, status: "expired" };
+  if (grantLookup && !row) return { grant_id: connectionId, status: "expired" };
   return { connection_id: connectionId };
 }
 

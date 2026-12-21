@@ -103,6 +103,17 @@ describe("scoped read authentication", () => {
     expect(validated.scopedRead).toBeUndefined();
   });
 
+  it("keeps a scoped digest authoritative when an ordinary row has the same access token", async () => {
+    await insertScoped();
+    await insertOrdinary();
+    await holder
+      .db!.prepare("UPDATE mcp_oauth_connections SET access_token = ? WHERE id = ?")
+      .run(SCOPED_TOKEN, "row_ordinary");
+    const validated = await validateSessionToken(SCOPED_TOKEN);
+    expect(validated.scopedRead?.grantId).toBe("grant_abc123");
+    await expect(validateTokenAndGetConnectionId(SCOPED_TOKEN)).rejects.toThrow();
+  });
+
   it.each([
     ["connection id", "conn_scoped"],
     ["grant id", "grant_abc123"],
