@@ -418,7 +418,7 @@ flowchart TD
 - `tests/services/flat_packed_detection.test.ts`
 - `tests/services/interpretation.test.ts`
 - `tests/services/mcp_auth.test.ts`
-- `tests/services/mcp_oauth_remote_inventory.test.ts`
+- `tests/services/mcp_oauth_remote_revoke.test.ts`
 - `tests/services/observation_identity.test.ts`
 - `tests/services/payload_identity.test.ts`
 - `tests/services/payload_schema.test.ts`

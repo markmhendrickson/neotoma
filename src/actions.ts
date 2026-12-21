@@ -4245,7 +4245,6 @@ app.post("/mcp/oauth/register", oauthRegisterLimit, async (req, res) => {
 // Get connection status
 app.get("/mcp/oauth/status", async (req, res) => {
   try {
-    await assertNoScopedCredentialInRequest(req);
     const { connection_id } = req.query;
 
     if (!connection_id || typeof connection_id !== "string") {
@@ -4254,14 +4253,9 @@ app.get("/mcp/oauth/status", async (req, res) => {
 
     const { getConnectionStatus } = await import("./services/mcp_oauth.js");
     const status = await getConnectionStatus(connection_id);
+
     return res.json({ status, connection_id });
   } catch (error: any) {
-    if (error instanceof ScopedReadNotPermittedError) {
-      return sendError(res, 403, error.code, error.message);
-    }
-    if (error instanceof ScopedConnectionInvalidError) {
-      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
-    }
     logError("MCPOAuthStatus", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }

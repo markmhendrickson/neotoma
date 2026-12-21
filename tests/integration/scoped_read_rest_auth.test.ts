@@ -19,7 +19,6 @@ import {
   completeLocalAuthorization,
   createLocalAuthorizationRequest,
   getAccessTokenForConnection,
-  listConnections,
   refreshAccessToken,
   revokeConnection,
 } from "../../src/services/mcp_oauth.js";
@@ -168,43 +167,6 @@ describe("scoped read sign-in authentication (REST)", () => {
     expect(((await response.json()) as { error_code?: string }).error_code).toBe(
       "AUTH_SCOPED_READ_NOT_PERMITTED"
     );
-  });
-
-  it("exposes only grant ids for scoped inventory rows on each surface", async () => {
-    const owner = randomUUID();
-    await insertScoped({ user_id: owner });
-    await insertOrdinary(owner);
-    const grantId = `grant_${rowId}`;
-    const rows = await listConnections(owner);
-    expect(rows).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ grantId }),
-        expect.objectContaining({ connectionId: `ord_${connectionId}` }),
-      ])
-    );
-    const scopedRow = rows.find((row) => row.grantId === grantId);
-    expect(scopedRow).not.toHaveProperty("connectionId");
-    expect(JSON.stringify(scopedRow)).not.toContain(connectionId);
-    expect(JSON.stringify(rows)).not.toContain("token_digest");
-    expect(JSON.stringify(rows)).not.toContain(`refresh_placeholder_${rowId}`);
-
-    const listResponse = await get("/mcp/oauth/connections", {
-      Authorization: `Bearer ${ordinaryToken}`,
-    });
-    expect(listResponse.status).toBe(200);
-    const listed = (await listResponse.json()) as { connections: typeof rows };
-    expect(listed.connections).toEqual(rows);
-
-    const scopedStatus = await get(`/mcp/oauth/status?connection_id=${connectionId}`);
-    expect(scopedStatus.status).toBe(200);
-    expect(await scopedStatus.json()).toEqual({ status: "expired", connection_id: connectionId });
-    const grantStatus = await get(`/mcp/oauth/status?connection_id=${grantId}`);
-    expect(await grantStatus.json()).toEqual({ status: "expired", connection_id: grantId });
-    const ordinaryStatus = await get(`/mcp/oauth/status?connection_id=ord_${connectionId}`);
-    expect(await ordinaryStatus.json()).toEqual({
-      status: "active",
-      connection_id: `ord_${connectionId}`,
-    });
   });
 
   it("refuses connection-id revocation of a scoped row and permits an ordinary row", async () => {
@@ -372,11 +334,6 @@ describe("scoped read sign-in authentication (REST)", () => {
         "X-Connection-Id": `ord_${connectionId}`,
       })).status
     ).toBe(200);
-    expect(
-      (await get("/mcp/oauth/status?connection_id=ord_" + connectionId, {
-        Authorization: `Bearer ${ordinaryToken}, Signature synthetic-admission`,
-      })).status
-    ).toBe(200);
   });
 
   it("still catches scoped digests in case-insensitive, spaced Authorization shapes", async () => {
@@ -520,28 +477,6 @@ describe("scoped read sign-in authentication (REST)", () => {
     );
     expect(status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
-  });
-
-  it("keeps a grant-shaped ordinary connection id ordinary", async () => {
-    await insertOrdinary();
-    const db = await getDb();
-    await db
-      .prepare("UPDATE mcp_oauth_connections SET connection_id = ? WHERE id = ?")
-      .run("grant_abc", `ord_${rowId}`);
-    const response = await get("/mcp/oauth/status?connection_id=grant_abc");
-    expect(await response.json()).toEqual({ status: "active", connection_id: "grant_abc" });
-  });
-
-  it("keeps extra Authorization fields on the status route when no scoped digest matches", async () => {
-    await insertOrdinary();
-    const response = await get(`/mcp/oauth/status?connection_id=ord_${connectionId}`, {
-      Authorization: "Bearer ordinary, Signature other",
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      status: "active",
-      connection_id: `ord_${connectionId}`,
-    });
   });
 });
 

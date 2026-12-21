@@ -3997,35 +3997,12 @@ components:
           type: string
           format: date-time
     OAuthStatusResponse:
-      $ref: "#/components/schemas/OAuthOrdinaryStatusResponse"
-    OAuthOrdinaryStatusResponse:
       type: object
-      required: [status, connection_id]
-      additionalProperties: false
       properties:
         status:
           type: string
-          enum: [pending, active, expired]
         connection_id:
           type: string
-    OAuthOrdinaryConnection:
-      type: object
-      required: [connectionId, clientName, createdAt, lastUsedAt]
-      additionalProperties: false
-      properties:
-        connectionId: { type: string }
-        clientName: { type: string, nullable: true }
-        createdAt: { type: string, format: date-time }
-        lastUsedAt: { type: string, format: date-time, nullable: true }
-    OAuthScopedConnection:
-      type: object
-      required: [grantId, clientName, createdAt, lastUsedAt]
-      additionalProperties: false
-      properties:
-        grantId: { type: string }
-        clientName: { type: string, nullable: true }
-        createdAt: { type: string, format: date-time }
-        lastUsedAt: { type: string, format: date-time, nullable: true }
 paths:
   /get_file_url:
     get:
@@ -4533,16 +4510,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
-        "401":
-          description: Invalid or expired credential
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
-        "403":
-          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /mcp/oauth/connections:
     get:
@@ -4559,9 +4526,8 @@ paths:
                   connections:
                     type: array
                     items:
-                      oneOf:
-                        - $ref: "#/components/schemas/OAuthOrdinaryConnection"
-                        - $ref: "#/components/schemas/OAuthScopedConnection"
+                      type: object
+                      additionalProperties: true
         "401":
           description: Unauthorized
           content:

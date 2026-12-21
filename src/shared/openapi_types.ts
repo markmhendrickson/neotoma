@@ -5399,27 +5399,9 @@ export interface components {
       /** Format: date-time */
       expires_at?: string;
     };
-    OAuthStatusResponse: components["schemas"]["OAuthOrdinaryStatusResponse"];
-    OAuthOrdinaryStatusResponse: {
-      /** @enum {string} */
-      status: "pending" | "active" | "expired";
-      connection_id: string;
-    };
-    OAuthOrdinaryConnection: {
-      connectionId: string;
-      clientName: string | null;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      lastUsedAt: string | null;
-    };
-    OAuthScopedConnection: {
-      grantId: string;
-      clientName: string | null;
-      /** Format: date-time */
-      createdAt: string;
-      /** Format: date-time */
-      lastUsedAt: string | null;
+    OAuthStatusResponse: {
+      status?: string;
+      connection_id?: string;
     };
   };
   responses: {
@@ -5986,24 +5968,6 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
-      /** @description Invalid or expired credential */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
-      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
     };
   };
   mcpOAuthListConnections: {
@@ -6022,10 +5986,9 @@ export interface operations {
         };
         content: {
           "application/json": {
-            connections?: (
-              | components["schemas"]["OAuthOrdinaryConnection"]
-              | components["schemas"]["OAuthScopedConnection"]
-            )[];
+            connections?: {
+              [key: string]: unknown;
+            }[];
           };
         };
       };
