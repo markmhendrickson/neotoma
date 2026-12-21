@@ -4290,7 +4290,16 @@ app.get("/mcp/oauth/status", async (req, res) => {
 
     const { getConnectionStatus, getScopedGrantStatus, isScopedConnectionIdentifier } =
       await import("./services/mcp_oauth.js");
+    const { isCanonicalGrantId } = await import("./services/scoped_read_connection.js");
     if (typeof grant_id === "string") {
+      if (!isCanonicalGrantId(grant_id)) {
+        return sendError(
+          res,
+          400,
+          "VALIDATION_INVALID_FIELD",
+          "grant_id is not a valid grant identifier"
+        );
+      }
       const status = await getScopedGrantStatus(grant_id);
       return res.json({ status, grant_id });
     }

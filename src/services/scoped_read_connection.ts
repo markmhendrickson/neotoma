@@ -32,6 +32,11 @@ const ABSOLUTE_INSTANT =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
 const CANONICAL_GRANT_ID = /^grant_[a-z0-9]+$/;
 
+/** True when the value has the canonical shape of an issued scoped read grant identifier. */
+export function isCanonicalGrantId(value: unknown): value is string {
+  return typeof value === "string" && CANONICAL_GRANT_ID.test(value);
+}
+
 function expiryTime(value: unknown, maxLifetimeDays: number, now: Date): number {
   const parts = typeof value === "string" ? ABSOLUTE_INSTANT.exec(value) : null;
   if (

@@ -14,7 +14,12 @@ import { clearDbCache, getDb } from "../repositories/db/connection.js";
 import type { LocalDbClient } from "../repositories/sqlite/local_db_adapter.js";
 import type { DbConnection } from "../repositories/db/driver.js";
 import { runtimeEnv } from "../config_embedded.js";
-import { isOrdinaryConnectionRow, parseScopedColumns } from "./scoped_read_connection.js";
+import {
+  DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+  isCanonicalGrantId,
+  isOrdinaryConnectionRow,
+  parseScopedColumns,
+} from "./scoped_read_connection.js";
 import { ScopedReadNotPermittedError } from "./mcp_auth.js";
 
 // Cached service role client instance
@@ -2199,7 +2204,9 @@ export async function getConnectionStatus(
 
 /** Public status lookup uses the operator-visible identifier, never the scoped connection id. */
 export async function getScopedGrantStatus(grantId: string): Promise<"active" | "expired"> {
-  validateConnectionId(grantId);
+  if (!isCanonicalGrantId(grantId)) {
+    throw createOAuthError.stateInvalid("grant_id is not a valid grant identifier");
+  }
   if (!isLocalBackend) return "expired";
   const localDb = await getDb();
   const row = (await localDb
@@ -2219,7 +2226,11 @@ export async function getScopedGrantStatus(grantId: string): Promise<"active" | 
     | undefined;
   if (!row || row.revoked_at !== null) return "expired";
   try {
-    return parseScopedColumns(row, 90, new Date()) ? "active" : "expired";
+    // Same validity rule as authentication (resolveScopedReadPrincipal), so a grant is reported
+    // active only when its credential would be accepted.
+    return parseScopedColumns(row, DEFAULT_SCOPED_READ_LIFETIME_DAYS, new Date())
+      ? "active"
+      : "expired";
   } catch {
     return "expired";
   }
@@ -2265,6 +2276,7 @@ export async function listConnections(userId: string): Promise<
     access_mode: string | null;
     allowed_entity_types: string | null;
     grant_expires_at: string | null;
+    access_token_expires_at?: string | null;
     token_digest: string | null;
     client_name: string | null;
     created_at: string;
@@ -2277,8 +2289,21 @@ export async function listConnections(userId: string): Promise<
       conn.grant_expires_at,
       conn.token_digest,
     ].some((value) => value !== null);
-    if (scoped && (conn.access_mode !== "read_only_types" || !conn.grant_id)) {
-      throw new ScopedReadNotPermittedError();
+    if (scoped) {
+      // Validate the complete scoped row with the authentication rule before projecting it, so a
+      // malformed row (missing types, noncanonical grant id, bad digest or expiry) fails closed.
+      // Expiry is not judged here: an expired but unrevoked grant stays listed so it can be revoked.
+      const expiry = Date.parse(conn.grant_expires_at ?? "");
+      if (Number.isNaN(expiry)) throw new ScopedReadNotPermittedError();
+      try {
+        parseScopedColumns(
+          { ...conn, access_token_expires_at: conn.access_token_expires_at ?? null },
+          DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+          new Date(expiry - 1)
+        );
+      } catch {
+        throw new ScopedReadNotPermittedError();
+      }
     }
     const shared = {
       clientName: conn.client_name,
@@ -2293,7 +2318,7 @@ export async function listConnections(userId: string): Promise<
     const db = await getDb();
     const rows = await db
       .prepare(
-        "SELECT connection_id, grant_id, access_mode, allowed_entity_types, grant_expires_at, token_digest, client_name, created_at, last_used_at FROM mcp_oauth_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
+        "SELECT connection_id, grant_id, access_mode, allowed_entity_types, grant_expires_at, access_token_expires_at, token_digest, client_name, created_at, last_used_at FROM mcp_oauth_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
       )
       .all(userId);
     return (rows || []).map((conn: any) => project(conn));
