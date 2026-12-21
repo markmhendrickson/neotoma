@@ -1485,7 +1485,7 @@ export const ENTITY_SCHEMAS: Record<string, EntitySchema> = {
 
   message: {
     entity_type: "message",
-    schema_version: "1.0",
+    schema_version: "2.0",
     metadata: {
       label: "Message",
       description: "Generic messages (DMs, SMS, chat) without email-specific structure.",
@@ -1508,12 +1508,13 @@ export const ENTITY_SCHEMAS: Record<string, EntitySchema> = {
         import_date: { type: "date", required: false },
         import_source_file: { type: "string", required: false },
       },
-      // R2: thread_id+sent_at disambiguates within a thread; fall back to
-      // sender+sent_at which uniquely identifies most single-channel chats.
+      // When sent_at is date-only, the resolver also hashes body into either
+      // composite identity. Full timestamps retain their existing identity.
       canonical_name_fields: [
         { composite: ["thread_id", "sender", "sent_at"] },
         { composite: ["sender", "sent_at"] },
       ],
+      date_only_identity_digest: { date_field: "sent_at", content_field: "body" },
       content_field: "body",
     },
     reducer_config: {

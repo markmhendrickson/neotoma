@@ -184,6 +184,7 @@ _Last updated: 2026-01-29T00:00:00.000Z_
 
 ### message
 - **v1.0** **(active)**: 2026-01-08
+- **v2.0** (registration pending): 2026-12-14 — date-only `sent_at` identity includes a body digest; see `docs/migrations/message_date_only_identity_v2.md`.
 
 ### note
 - **v1.0** **(active)**: 2026-01-08
