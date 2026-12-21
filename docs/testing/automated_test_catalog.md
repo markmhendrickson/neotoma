@@ -73,7 +73,7 @@ flowchart TD
 | Vitest service tests | 69 |
 | Source-adjacent tests | 73 |
 | Vitest integration tests | 280 |
-| Vitest CLI tests | 100 |
+| Vitest CLI tests | 101 |
 | Vitest contract tests | 33 |
 | Vitest security tests | 29 |
 | Vitest subscription tests | 7 |
@@ -829,7 +829,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/cli`
 **Requirements:** Basic `.env`; some tests provision temp config homes automatically.
-**Files (100):**
+**Files (101):**
 - `tests/cli/api_client_offline_fallback.test.ts`
 - `tests/cli/backup_verify.test.ts`
 - `tests/cli/cli_aauth_bearer.test.ts`
@@ -899,6 +899,7 @@ flowchart TD
 - `tests/cli/docs_cli_commands.test.ts`
 - `tests/cli/eval_backup_cli_boundary.test.ts`
 - `tests/cli/extract_user_cli_args.test.ts`
+- `tests/cli/first_run_transcript_offer.test.ts`
 - `tests/cli/ingest_agent_sessions.test.ts`
 - `tests/cli/instance_scripts.test.ts`
 - `tests/cli/instance_skills_client.test.ts`

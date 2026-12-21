@@ -378,6 +378,7 @@ At the `neotoma>` prompt, type a command such as `storage info` or `api status`,
 ### Initialization
 
 - `neotoma init`: Initialize Neotoma for first-time use. Creates data directories, initializes the SQLite database, and can prompt to create encryption keys for privacy-first mode. Default flow is auto-detection-first: if a source checkout is detected, init targets project `.env`; otherwise it configures user `.env` at `~/.config/neotoma/.env` without prompting for a source path. Source-path prompts only appear in personalization mode. In interactive mode (TTY), init can prompt to set `OPENAI_API_KEY` for LLM extraction. Init can also delegate harness setup through the same MCP and CLI instruction path used by `neotoma setup`.
+  - At the end of interactive `init` or `setup`, the CLI offers a read-only preview of a selected ChatGPT export or local assistant transcript. It previews up to three conversations, lists explicit `Person:`, `Project:`, and `Decision:` mentions with their source, and stores nothing. Files over 8 MiB are skipped. `--yes` and non-TTY runs print a preview command hint instead of prompting. Run `neotoma ingest-transcript <path>` to inspect the full transcript and follow its store instructions.
   - `--data-dir <path>`: Custom data directory path. Default: `./data` (if in repo) or `~/neotoma/data` (if installed globally).
   - `--force`: Overwrite existing configuration.
   - `--skip-db`: Skip database initialization.

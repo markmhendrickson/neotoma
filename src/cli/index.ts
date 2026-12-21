@@ -7183,6 +7183,24 @@ NEOTOMA_MCP_TOKEN_ENCRYPTION_KEY=${mcpTokenEncryptionKey}
             }),
           });
         }
+        if (
+          Boolean(opts.interactive || opts.advanced) &&
+          !opts.yes &&
+          process.stdin.isTTY &&
+          process.stdout.isTTY &&
+          outputMode === "pretty"
+        ) {
+          const { offerFirstRunTranscriptPreview } = await import("./first_run_transcript_offer.js");
+          await offerFirstRunTranscriptPreview({
+            homeDir: process.env.HOME ?? process.env.USERPROFILE ?? "",
+            ask: askQuestion,
+            write: (line) => process.stdout.write(line),
+          });
+        } else if (outputMode === "pretty") {
+          process.stdout.write(
+            "To preview your ChatGPT export or local assistant history, run neotoma ingest-transcript <path> --preview --limit 3.\n"
+          );
+        }
         // Release stdin after interactive prompts so Node can exit immediately.
         process.stdin.pause();
         await new Promise<void>((resolve) => process.stdout.write("", () => resolve()));
@@ -10564,6 +10582,25 @@ program
     // These are appended after the JSON blob because agents capture full stdout.
     process.stdout.write(`${report.verify_line}\n`);
     process.stdout.write(`${report.privacy_transport_summary}\n`);
+    if (
+      exitCode === 0 &&
+      !opts.yes &&
+      !opts.dryRun &&
+      process.stdin.isTTY &&
+      process.stdout.isTTY &&
+      outputMode === "pretty"
+    ) {
+      const { offerFirstRunTranscriptPreview } = await import("./first_run_transcript_offer.js");
+      await offerFirstRunTranscriptPreview({
+        homeDir: process.env.HOME ?? process.env.USERPROFILE ?? "",
+        ask: askQuestion,
+        write: (line) => process.stdout.write(line),
+      });
+    } else if (exitCode === 0 && outputMode === "pretty") {
+      process.stdout.write(
+        "To preview your ChatGPT export or local assistant history, run neotoma ingest-transcript <path> --preview --limit 3.\n"
+      );
+    }
     process.exitCode = exitCode;
   });
 
