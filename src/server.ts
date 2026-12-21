@@ -2645,22 +2645,6 @@ export class NeotomaServer {
     return this.buildTextResponse(result);
   }
 
-  /**
-   * Validate session token and extract user_id
-   * @param token - access_token (JWT)
-   * @returns user_id extracted from token
-   * @throws McpError if token is invalid
-   */
-  private async validateSessionToken(token: string): Promise<string> {
-    try {
-      const { validateSessionToken } = await import("./services/mcp_auth.js");
-      const { userId } = await validateSessionToken(token);
-      return userId;
-    } catch (error: any) {
-      throw new McpError(ErrorCode.InvalidParams, `Invalid session token: ${error.message}`);
-    }
-  }
-
   private setupToolHandlers(): void {
     this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
       // Check authentication - try to get userId from request context if instance-level isn't set

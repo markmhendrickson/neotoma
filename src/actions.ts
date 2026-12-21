@@ -1,4 +1,9 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { ScopedConnectionInvalidError } from "./services/scoped_read_connection.js";
+import {
+  assertNoScopedCredentialInRequest,
+  ScopedReadNotPermittedError,
+} from "./services/mcp_auth.js";
 import {
   assertCurrentAgentMayStoreEntityTypes,
   assertStoreEntityTypesNamed,
@@ -2462,6 +2467,19 @@ app.all("/mcp", async (req, res) => {
     let bearerValidated = false;
     let primaryBearerValidated = false;
 
+    // A second credential must not turn a scoped bearer into an owner session.
+    try {
+      await assertNoScopedCredentialInRequest(req);
+    } catch (error) {
+      if (
+        error instanceof ScopedReadNotPermittedError ||
+        error instanceof ScopedConnectionInvalidError
+      ) {
+        return res.status(401).json({ error: "invalid_token" });
+      }
+      throw error;
+    }
+
     // Development connection identities are assigned by this gate, not by the
     // client. A client-sent value is honoured only where the gate would assign
     // the same identity itself: a local caller in development mode. Anywhere
@@ -4246,6 +4264,7 @@ app.get("/mcp/oauth/status", async (req, res) => {
 // List user's MCP connections (authenticated)
 app.get("/mcp/oauth/connections", async (req, res) => {
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -4255,8 +4274,8 @@ app.get("/mcp/oauth/connections", async (req, res) => {
     const token = authHeader.substring(7);
 
     // Validate token and get user
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    const { userId } = await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    const { userId } = await validateOwnerSessionToken(token);
 
     // List connections
     const { listConnections } = await import("./services/mcp_oauth.js");
@@ -4264,6 +4283,12 @@ app.get("/mcp/oauth/connections", async (req, res) => {
 
     return res.json({ connections });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
     logError("MCPOAuthListConnections", req, error);
     return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
   }
@@ -4272,6 +4297,7 @@ app.get("/mcp/oauth/connections", async (req, res) => {
 // Revoke MCP connection (authenticated)
 app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -4282,8 +4308,8 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
     const { connection_id } = req.params;
 
     // Validate token and get user
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    const { userId } = await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    const { userId } = await validateOwnerSessionToken(token);
 
     // Revoke connection
     const { revokeConnection } = await import("./services/mcp_oauth.js");
@@ -4291,6 +4317,12 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
 
     return res.json({ success: true });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
     logError("MCPOAuthRevokeConnection", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -4303,6 +4335,7 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
     `[MCP OAuth] Authorization details request: authorization_id=${req.query.authorization_id}`
   );
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -4317,8 +4350,8 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
     }
 
     // Validate token and get user (ensures user is authenticated)
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    await validateOwnerSessionToken(token);
 
     const db = await getDb();
     const stateData = (await db
@@ -4340,6 +4373,12 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
       redirect_uri: stateData.redirect_uri,
     });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
     logError("MCPOAuthAuthorizationDetails", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -5114,7 +5153,7 @@ installInspectorSpaShellEarly(app, runtimeEnv(), logger);
  * of a real response (cookies, `res.locals`, headers set for later handlers):
  * only the `next()` call and the principal it establishes reach the route.
  */
-async function restAuthMiddleware(
+export async function restAuthMiddleware(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction
@@ -5134,6 +5173,19 @@ async function restAuthMiddleware(
   }
 
   const headerAuth = (req.headers.authorization || req.headers.Authorization || "") as string;
+
+  // Run before local, sandbox cookie, AAuth, guest and connection admissions.
+  try {
+    await assertNoScopedCredentialInRequest(req);
+  } catch (error) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    throw error;
+  }
 
   // Local mode: when storage is local and request is from localhost, no Bearer → default user.
   // In local_sandbox mode (_localSandboxActive) use the per-install fingerprinted principal
@@ -5467,8 +5519,8 @@ async function restAuthMiddleware(
   } else {
     // Try to validate as session token
     try {
-      const { validateSessionToken } = await import("./services/mcp_auth.js");
-      const validated = await validateSessionToken(bearerToken);
+      const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+      const validated = await validateOwnerSessionToken(bearerToken);
       // Attach user_id and email to request for user-scoped queries and /me.
       // The stamped principal remains the GRAPH SCOPE user_id — data scoping
       // must not move to the per-email identity (#2228). The identity fields
@@ -5485,6 +5537,15 @@ async function restAuthMiddleware(
         `[Auth] ${req.method} ${req.path} auth_method=session_bearer user_id=${validated.userId}`
       );
     } catch (authError) {
+      // A scoped credential whose row is invalid, expired or revoked (or whose
+      // lookup failed) is refused outright: no guest-token or sandbox fallback.
+      if (authError instanceof ScopedReadNotPermittedError) {
+        return sendError(res, 403, authError.code, authError.message);
+      }
+      if (authError instanceof ScopedConnectionInvalidError) {
+        logWarn("AuthScopedReadInvalid", req);
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+      }
       if (await maybeStampGuestPrincipal(req)) {
         setRequestAuthMethod(req, "guest_capability");
         logger.info(`[Auth] ${req.method} ${req.path} auth_method=guest_capability`);

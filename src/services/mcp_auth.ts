@@ -5,9 +5,19 @@
  */
 
 import { getDb } from "../repositories/db/connection.js";
+import { config } from "../config.js";
 import { getSharedGraphUserId } from "./google_oidc.js";
 import { getLocalAuthUserById } from "./local_auth.js";
 import { getOrCreateMemberAttributionId } from "./member_attribution.js";
+import {
+  DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+  digestsMatch,
+  isOrdinaryConnectionRow,
+  parseScopedColumns,
+  ScopedConnectionInvalidError,
+  scopedTokenDigest,
+  type ScopedReadPrincipal,
+} from "./scoped_read_connection.js";
 
 export interface ValidatedUser {
   /**
@@ -38,6 +48,145 @@ export interface ValidatedUser {
    * `userId`, which on a shared graph names the owner, not the author.
    */
   actorId?: string;
+  /**
+   * Set only when the bearer is a scoped read credential. Resolved from the
+   * stored row on every call; never cached, never derived from the request.
+   */
+  scopedRead?: ScopedReadPrincipal;
+}
+
+/**
+ * Authenticate a bearer against the scoped lookup domain: the SHA-256 digest
+ * of the presented credential, compared in constant time with `token_digest`.
+ * Returns null only when no row carries that digest. Any matched row that is
+ * invalid, partial, expired (`grant_expires_at` is authoritative) or revoked
+ * throws, so the caller cannot fall back to another bearer interpretation.
+ */
+export async function resolveScopedReadPrincipal(
+  token: string,
+  now: Date = new Date()
+): Promise<ScopedReadPrincipal | null> {
+  const digest = scopedTokenDigest(token);
+  const db = await getDb();
+  const row = (await db
+    .prepare(
+      "SELECT user_id, access_token_expires_at, revoked_at, access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id FROM mcp_oauth_connections WHERE token_digest = ?"
+    )
+    .get(digest)) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  if (!digestsMatch(digest, row.token_digest)) throw new ScopedConnectionInvalidError();
+  if (row.revoked_at !== null && row.revoked_at !== undefined) {
+    throw new ScopedConnectionInvalidError();
+  }
+  if (typeof row.user_id !== "string" || row.user_id.length === 0) {
+    throw new ScopedConnectionInvalidError();
+  }
+  const scope = parseScopedColumns(
+    {
+      access_mode: row.access_mode,
+      allowed_entity_types: row.allowed_entity_types,
+      grant_expires_at: row.grant_expires_at,
+      token_digest: row.token_digest,
+      grant_id: row.grant_id,
+      access_token_expires_at: row.access_token_expires_at,
+    },
+    DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+    now
+  );
+  if (!scope) throw new ScopedConnectionInvalidError();
+  return {
+    ...scope,
+    graphOwner: row.user_id,
+    grantId: row.grant_id as string,
+    revoked: false,
+  };
+}
+
+/**
+ * True when the bearer's digest names any scoped row, live or not. A failed
+ * lookup answers true so callers fail closed.
+ */
+export async function bearerIsScopedCredential(token: string): Promise<boolean> {
+  if (!token) return false;
+  try {
+    const db = await getDb();
+    const row = await db
+      .prepare("SELECT 1 AS hit FROM mcp_oauth_connections WHERE token_digest = ?")
+      .get(scopedTokenDigest(token));
+    return Boolean(row);
+  } catch {
+    return true;
+  }
+}
+
+export class ScopedReadNotPermittedError extends Error {
+  readonly code = "AUTH_SCOPED_READ_NOT_PERMITTED";
+
+  constructor() {
+    super("Scoped read operations are not enabled on this server yet");
+    this.name = "ScopedReadNotPermittedError";
+  }
+}
+
+/** Check every presented credential before another admission path can stamp an owner. */
+export async function assertNoScopedCredentialInRequest(request: {
+  headers: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  body?: unknown;
+  cookies?: Record<string, unknown>;
+}): Promise<void> {
+  const rawHeaders = [request.headers.authorization, request.headers.Authorization].filter(
+    (value) => value !== undefined
+  );
+  const headers = rawHeaders.flatMap((value) =>
+    typeof value === "string"
+      ? [value]
+      : Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === "string")
+        : []
+  );
+  const bearerMatches = headers.flatMap((header) => [
+    ...header.matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi),
+  ]);
+  // Remote storage has no scoped columns; leave admission to the existing path.
+  if (config.storageBackend !== "local") {
+    return;
+  }
+  const body =
+    request.body && typeof request.body === "object"
+      ? (request.body as Record<string, unknown>)
+      : {};
+  const candidates: unknown[] = [
+    ...bearerMatches.map((match) => match[1]),
+    request.query?.access_token,
+    body.access_token,
+    body.guest_access_token,
+    ...Object.values(request.cookies ?? {}),
+  ];
+  for (const candidate of candidates) {
+    const values = Array.isArray(candidate) ? candidate : [candidate];
+    for (const value of values) {
+      if (typeof value === "string" && (await bearerIsScopedCredential(value))) {
+        // A digest match owns this credential even when the grant is unusable.
+        // Resolve validity before choosing the refusal code.
+        let principal: ScopedReadPrincipal | null;
+        try {
+          principal = await resolveScopedReadPrincipal(value);
+        } catch {
+          throw new ScopedConnectionInvalidError();
+        }
+        if (!principal) throw new ScopedConnectionInvalidError();
+        throw new ScopedReadNotPermittedError();
+      }
+    }
+  }
+}
+
+/** Owner-only authentication entrance. Scoped credentials must never become owner sessions. */
+export async function validateOwnerSessionToken(token: string): Promise<ValidatedUser> {
+  const validated = await validateSessionToken(token);
+  if (validated.scopedRead) throw new ScopedReadNotPermittedError();
+  return validated;
 }
 
 /**
@@ -64,10 +213,14 @@ export interface ValidatedUser {
  * @throws Error if the token is unknown, revoked, or expired
  */
 export async function validateSessionToken(token: string): Promise<ValidatedUser> {
+  // Resolve the digest first so an ordinary access-token collision cannot
+  // broaden a scoped credential into an owner session.
+  const scopedRead = await resolveScopedReadPrincipal(token);
+  if (scopedRead) return { userId: scopedRead.graphOwner, scopedRead };
   const db = await getDb();
   const connection = (await db
     .prepare(
-      "SELECT user_id, access_token_expires_at, authenticated_user_id, authenticated_email FROM mcp_oauth_connections WHERE access_token = ? AND revoked_at IS NULL"
+      "SELECT user_id, access_token_expires_at, authenticated_user_id, authenticated_email, access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id FROM mcp_oauth_connections WHERE access_token = ? AND revoked_at IS NULL"
     )
     .get(token)) as
     | {
@@ -77,6 +230,12 @@ export async function validateSessionToken(token: string): Promise<ValidatedUser
         authenticated_email?: string | null;
       }
     | undefined;
+
+  // A scoped row never authenticates through the ordinary access_token
+  // lookup, even if its access_token column holds a placeholder.
+  if (connection && !isOrdinaryConnectionRow(connection as Record<string, unknown>)) {
+    throw new ScopedConnectionInvalidError();
+  }
 
   if (!connection?.user_id) {
     // Fail closed: a bearer that matches no live connection is not a valid

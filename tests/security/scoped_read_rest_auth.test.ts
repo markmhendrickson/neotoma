@@ -1,0 +1,565 @@
+/**
+ * Read-only scoped sign-in, authentication step: a scoped read credential is
+ * resolved on every REST and MCP-over-HTTP request from its stored row, by
+ * digest only, and fails closed. Until the scoped operation gate lands, a
+ * resolved scoped principal is refused on every authenticated route; public
+ * liveness is unaffected. Drives the real Express app over HTTP with synthetic
+ * rows only.
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { createServer } from "node:http";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { app, restAuthMiddleware } from "../../src/actions.js";
+import { getDb } from "../../src/repositories/db/connection.js";
+import {
+  completeLocalAuthorization,
+  createLocalAuthorizationRequest,
+  getAccessTokenForConnection,
+  refreshAccessToken,
+  revokeConnection,
+} from "../../src/services/mcp_oauth.js";
+import { assertNoScopedCredentialInRequest } from "../../src/services/mcp_auth.js";
+
+const API_PORT = 18493;
+const API_BASE = `http://127.0.0.1:${API_PORT}`;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+let httpServer: ReturnType<typeof createServer>;
+let scopedToken: string;
+let connectionId: string;
+let rowId: string;
+let ordinaryToken: string;
+const savedRetrieve = process.env.NEOTOMA_ENFORCE_AGENT_RETRIEVE;
+
+function digest(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+async function insertScoped(overrides: Record<string, unknown> = {}): Promise<void> {
+  const db = await getDb();
+  const expiresAt = new Date(Date.now() + 5 * DAY_MS).toISOString();
+  const row: Record<string, unknown> = {
+    id: rowId,
+    user_id: randomUUID(),
+    connection_id: connectionId,
+    refresh_token: `refresh_placeholder_${rowId}`,
+    access_token: null,
+    access_token_expires_at: expiresAt,
+    created_at: new Date().toISOString(),
+    revoked_at: null,
+    access_mode: "read_only_types",
+    allowed_entity_types: '["issue","task"]',
+    grant_expires_at: expiresAt,
+    token_digest: digest(scopedToken),
+    grant_id: `grant_${rowId.replace(/[^a-z0-9]/g, "")}`,
+    ...overrides,
+  };
+  const keys = Object.keys(row);
+  await db
+    .prepare(
+      `INSERT INTO mcp_oauth_connections (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`
+    )
+    .run(...keys.map((key) => row[key]));
+}
+
+async function insertOrdinary(userId: string = randomUUID()): Promise<void> {
+  const db = await getDb();
+  await db
+    .prepare(
+      `INSERT INTO mcp_oauth_connections
+       (id, user_id, connection_id, refresh_token, access_token, access_token_expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      `ord_${rowId}`,
+      userId,
+      `ord_${connectionId}`,
+      `ord_refresh_${rowId}`,
+      ordinaryToken,
+      new Date(Date.now() + DAY_MS).toISOString(),
+      new Date().toISOString()
+    );
+}
+
+function get(path: string, headers: Record<string, string> = {}): Promise<Response> {
+  return fetch(`${API_BASE}${path}`, { headers });
+}
+
+function mcpInitialize(headers: Record<string, string>): Promise<Response> {
+  return fetch(`${API_BASE}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "scoped-test", version: "0" },
+      },
+    }),
+  });
+}
+
+beforeAll(async () => {
+  httpServer = createServer(app);
+  await new Promise<void>((resolve) => httpServer.listen(API_PORT, "127.0.0.1", resolve));
+});
+
+afterAll(async () => {
+  if (savedRetrieve === undefined) delete process.env.NEOTOMA_ENFORCE_AGENT_RETRIEVE;
+  else process.env.NEOTOMA_ENFORCE_AGENT_RETRIEVE = savedRetrieve;
+  await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+});
+
+beforeEach(() => {
+  const suffix = randomUUID().replace(/-/g, "").slice(0, 12);
+  scopedToken = `synthetic-scoped-${suffix}-${randomUUID()}`;
+  connectionId = `scoped-conn-${suffix}`;
+  rowId = `row${suffix}`;
+  ordinaryToken = `synthetic-ordinary-${suffix}`;
+});
+
+describe("scoped read sign-in authentication (REST)", () => {
+  it.each(["off", "audit", "enforce"])(
+    "resolves the scoped principal and refuses reads and writes with agent-retrieve=%s",
+    async (mode) => {
+      process.env.NEOTOMA_ENFORCE_AGENT_RETRIEVE = mode;
+      await insertScoped();
+      const auth = { Authorization: `Bearer ${scopedToken}` };
+      const me = await get("/me", auth);
+      expect(me.status).toBe(403);
+      expect(((await me.json()) as { error_code?: string }).error_code).toBe(
+        "AUTH_SCOPED_READ_NOT_PERMITTED"
+      );
+      const entities = await get("/entities?entity_type=issue", auth);
+      expect(entities.status).toBe(403);
+      const write = await fetch(`${API_BASE}/store`, {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json" },
+        body: JSON.stringify({ entities: [{ entity_type: "issue", title: "synthetic" }] }),
+      });
+      expect(write.status).toBe(403);
+    }
+  );
+
+  it.each([
+    ["GET", "/mcp/oauth/connections"],
+    ["DELETE", "/mcp/oauth/connections/ordinary-target"],
+    ["GET", "/mcp/oauth/authorization-details?authorization_id=any"],
+    ["GET", "/me"],
+  ])("refuses a scoped bearer at %s %s before owner access", async (method, path) => {
+    await insertScoped();
+    const response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${scopedToken}` },
+    });
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error_code?: string }).error_code).toBe(
+      "AUTH_SCOPED_READ_NOT_PERMITTED"
+    );
+  });
+
+  it("refuses connection-id revocation of a scoped row and permits an ordinary row", async () => {
+    const owner = randomUUID();
+    await insertScoped({ user_id: owner });
+    await insertOrdinary(owner);
+    await expect(revokeConnection(connectionId, owner)).rejects.toMatchObject({
+      code: "AUTH_SCOPED_READ_NOT_PERMITTED",
+    });
+
+    const scopedDelete = await fetch(`${API_BASE}/mcp/oauth/connections/${connectionId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${ordinaryToken}` },
+    });
+    expect(scopedDelete.status).toBe(403);
+    expect(((await scopedDelete.json()) as { error_code: string }).error_code).toBe(
+      "AUTH_SCOPED_READ_NOT_PERMITTED"
+    );
+
+    const db = await getDb();
+    const scoped = (await db
+      .prepare("SELECT revoked_at FROM mcp_oauth_connections WHERE connection_id = ?")
+      .get(connectionId)) as { revoked_at: string | null };
+    expect(scoped.revoked_at).toBeNull();
+
+    const ordinaryDelete = await fetch(`${API_BASE}/mcp/oauth/connections/ord_${connectionId}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${ordinaryToken}` },
+    });
+    expect(ordinaryDelete.status).toBe(200);
+    const ordinary = (await db
+      .prepare("SELECT revoked_at FROM mcp_oauth_connections WHERE connection_id = ?")
+      .get(`ord_${connectionId}`)) as { revoked_at: string | null };
+    expect(ordinary.revoked_at).not.toBeNull();
+  });
+
+  it("keeps scoped rows out of connection-id updates and token rotation", async () => {
+    const owner = randomUUID();
+    await insertScoped({ user_id: owner });
+    await insertOrdinary(owner);
+    const scopedRequest = await createLocalAuthorizationRequest({
+      connectionId,
+      redirectUri: "cursor://oauth",
+      clientState: "scoped-test",
+      codeChallenge: "test-challenge",
+    });
+    await expect(completeLocalAuthorization(scopedRequest.state, owner)).rejects.toMatchObject({
+      code: "AUTH_SCOPED_READ_NOT_PERMITTED",
+    });
+    const db = await getDb();
+    const scoped = (await db
+      .prepare(
+        "SELECT refresh_token, access_token, revoked_at FROM mcp_oauth_connections WHERE connection_id = ?"
+      )
+      .get(connectionId)) as {
+      refresh_token: string;
+      access_token: string | null;
+      revoked_at: string | null;
+    };
+    expect(scoped).toEqual({
+      refresh_token: `refresh_placeholder_${rowId}`,
+      access_token: null,
+      revoked_at: null,
+    });
+    await expect(getAccessTokenForConnection(connectionId)).rejects.toMatchObject({
+      code: "OAUTH_CONNECTION_NOT_FOUND",
+    });
+    await expect(refreshAccessToken(`refresh_placeholder_${rowId}`)).rejects.toMatchObject({
+      code: "OAUTH_CONNECTION_NOT_FOUND",
+    });
+
+    const ordinaryId = `ord_${connectionId}`;
+    const ordinaryRequest = await createLocalAuthorizationRequest({
+      connectionId: ordinaryId,
+      redirectUri: "cursor://oauth",
+      clientState: "ordinary-test",
+      codeChallenge: "test-challenge",
+    });
+    await completeLocalAuthorization(ordinaryRequest.state, owner);
+    const resolved = await getAccessTokenForConnection(ordinaryId);
+    expect(resolved.userId).toBe(owner);
+    const ordinary = (await db
+      .prepare(
+        "SELECT refresh_token, last_used_at FROM mcp_oauth_connections WHERE connection_id = ?"
+      )
+      .get(ordinaryId)) as { refresh_token: string; last_used_at: string | null };
+    expect(ordinary.last_used_at).not.toBeNull();
+    expect((await refreshAccessToken(ordinary.refresh_token)).access_token).toMatch(
+      /^local_access_/
+    );
+  });
+
+  it("answers public liveness as for a request with no credential", async () => {
+    await insertScoped();
+    const anonymous = await get("/health");
+    const scoped = await get("/health", { Authorization: `Bearer ${scopedToken}` });
+    expect(scoped.status).toBe(anonymous.status);
+    expect(scoped.status).toBe(200);
+  });
+
+  it("refuses a revoked grant on the next request without a guest fallback", async () => {
+    await insertScoped();
+    const auth = { Authorization: `Bearer ${scopedToken}` };
+    expect((await get("/me", auth)).status).toBe(403);
+    const db = await getDb();
+    await db
+      .prepare("UPDATE mcp_oauth_connections SET revoked_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), rowId);
+    expect((await get("/me", auth)).status).toBe(401);
+  });
+
+  it("refuses an expired grant", async () => {
+    const past = new Date(Date.now() - DAY_MS).toISOString();
+    await insertScoped({ grant_expires_at: past, access_token_expires_at: past });
+    expect((await get("/me", { Authorization: `Bearer ${scopedToken}` })).status).toBe(401);
+  });
+
+  it.each([
+    ["valid", {}, 403, "AUTH_SCOPED_READ_NOT_PERMITTED"],
+    ["expired", { grant_expires_at: "2000-01-01T00:00:00.000Z" }, 401, "AUTH_INVALID"],
+    ["revoked", { revoked_at: "2000-01-01T00:00:00.000Z" }, 401, "AUTH_INVALID"],
+    ["partial", { allowed_entity_types: null }, 401, "AUTH_INVALID"],
+  ])(
+    "uses the correct REST refusal for a %s scoped match",
+    async (_state, overrides, status, code) => {
+      await insertScoped(overrides);
+      const response = await get("/me", { Authorization: `Bearer ${scopedToken}` });
+      expect(response.status).toBe(status);
+      expect((await response.json()).error_code).toBe(code);
+    }
+  );
+
+  it("refuses the grant id and connection id as bearers", async () => {
+    await insertScoped();
+    expect((await get("/me", { Authorization: `Bearer grant_${rowId}` })).status).toBe(401);
+    expect((await get("/me", { Authorization: `Bearer ${connectionId}` })).status).toBe(401);
+  });
+
+  it("keeps an ordinary session bearer working", async () => {
+    await insertOrdinary();
+    expect((await get("/me", { Authorization: `Bearer ${ordinaryToken}` })).status).toBe(200);
+  });
+
+  it("keeps the replay harness's empty Bearer header on the local admission path", async () => {
+    expect((await get("/me", { authorization: "Bearer " })).status).toBe(200);
+    await expect(assertNoScopedCredentialInRequest({ headers: {} })).resolves.toBeUndefined();
+  });
+
+  it("lets ordinary header shapes reach their existing admission paths", async () => {
+    await insertOrdinary();
+    const ordinaryHeaders = [
+      { authorization: `bearer ${ordinaryToken}` },
+      { authorization: `Bearer  ${ordinaryToken} ` },
+      { authorization: `Bearer ${ordinaryToken}`, "X-Connection-Id": `ord_${connectionId}` },
+      { authorization: `Bearer ${ordinaryToken}, Signature synthetic-admission` },
+    ];
+    for (const headers of ordinaryHeaders) {
+      await expect(assertNoScopedCredentialInRequest({ headers })).resolves.toBeUndefined();
+    }
+    expect((await get("/me", { authorization: `bearer ${ordinaryToken}` })).status).toBe(200);
+    expect((await get("/me", { authorization: `Bearer  ${ordinaryToken} ` })).status).toBe(200);
+    expect(
+      (await get("/me", {
+        Authorization: `Bearer ${ordinaryToken}`,
+        "X-Connection-Id": `ord_${connectionId}`,
+      })).status
+    ).toBe(200);
+  });
+
+  it("still catches scoped digests in case-insensitive, spaced Authorization shapes", async () => {
+    await insertScoped();
+    for (const authorization of [
+      `bearer ${scopedToken}`,
+      `Bearer  ${scopedToken} `,
+      `Bearer ${scopedToken}, Signature synthetic-admission`,
+    ]) {
+      await expect(
+        assertNoScopedCredentialInRequest({ headers: { authorization } })
+      ).rejects.toMatchObject({ code: "AUTH_SCOPED_READ_NOT_PERMITTED" });
+    }
+  });
+
+  it("keeps ordinary Bearer plus AAuth admission on the admitted owner path", async () => {
+    const next = vi.fn();
+    const request = {
+      method: "GET",
+      path: "/me",
+      headers: { authorization: "Bearer synthetic-ordinary, Signature synthetic-admission" },
+      query: {},
+      body: {},
+      cookies: {},
+      authenticatedUserId: "admitted-owner",
+      aauthAdmission: { admitted: true, user_id: "admitted-owner" },
+    };
+    await restAuthMiddleware(request as any, {} as any, next);
+    expect(next).toHaveBeenCalledOnce();
+    expect(request.authenticatedUserId).toBe("admitted-owner");
+  });
+
+  it("refuses a scoped bearer before AAuth admission can stamp a principal or call next", async () => {
+    await insertScoped();
+    const next = vi.fn();
+    const json = vi.fn();
+    const status = vi.fn(() => ({ json }));
+    const request = {
+      method: "GET",
+      path: "/me",
+      headers: { authorization: `Bearer ${scopedToken}` },
+      query: {},
+      body: {},
+      cookies: {},
+      authenticatedUserId: "admitted-owner",
+      aauthAdmission: { admitted: true, user_id: "admitted-owner" },
+    };
+    await restAuthMiddleware(request as any, { status } as any, next);
+    expect(status).toHaveBeenCalledWith(403);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      error_code: "AUTH_SCOPED_READ_NOT_PERMITTED",
+    });
+    expect(request).not.toHaveProperty("principal");
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  const restMixedCases: Array<[string, (token: string) => Record<string, string>]> = [
+    [
+      "AAuth-style extra fields",
+      (token: string) => ({ Authorization: `Bearer ${token}, Signature value` }),
+    ],
+    [
+      "connection id header",
+      (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        "X-Connection-Id": "other-connection",
+      }),
+    ],
+    [
+      "cookie",
+      (token: string) => ({ Authorization: `Bearer ${token}`, Cookie: "session=other-session" }),
+    ],
+    [
+      "session id",
+      (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        "Mcp-Session-Id": "other-session",
+      }),
+    ],
+  ];
+
+  it.each(restMixedCases)("refuses scoped bearer with %s on REST", async (_name, headers) => {
+    await insertScoped();
+    const response = await get("/me", headers(scopedToken));
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error_code?: string }).error_code).toBe(
+      "AUTH_SCOPED_READ_NOT_PERMITTED"
+    );
+  });
+
+  it("refuses a scoped token in a guest query despite an ordinary bearer", async () => {
+    await insertScoped();
+    await insertOrdinary();
+    const response = await get(`/me?access_token=${encodeURIComponent(scopedToken)}`, {
+      Authorization: `Bearer ${ordinaryToken}`,
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("refuses an expired scoped token in a guest query despite an ordinary bearer", async () => {
+    await insertScoped({ grant_expires_at: "2000-01-01T00:00:00.000Z" });
+    await insertOrdinary();
+    const response = await get(`/me?access_token=${encodeURIComponent(scopedToken)}`, {
+      Authorization: `Bearer ${ordinaryToken}`,
+    });
+    expect(response.status).toBe(401);
+    expect((await response.json()).error_code).toBe("AUTH_INVALID");
+  });
+
+  it("refuses a scoped cookie despite an ordinary bearer", async () => {
+    await insertScoped();
+    await insertOrdinary();
+    const response = await get("/me", {
+      Authorization: `Bearer ${ordinaryToken}`,
+      Cookie: `neotoma_session=${scopedToken}`,
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("checks both Authorization header variants before AAuth admission", async () => {
+    await insertScoped();
+    const next = vi.fn();
+    const json = vi.fn();
+    const status = vi.fn(() => ({ json }));
+    await restAuthMiddleware(
+      {
+        method: "GET",
+        path: "/me",
+        headers: {
+          authorization: `Bearer ${ordinaryToken}`,
+          Authorization: `Bearer ${scopedToken}`,
+        },
+        query: {},
+        body: {},
+        cookies: {},
+        authenticatedUserId: "admitted-owner",
+        aauthAdmission: { admitted: true, user_id: "admitted-owner" },
+      } as any,
+      { status } as any,
+      next
+    );
+    expect(status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+});
+
+describe("scoped read sign-in authentication (MCP over HTTP)", () => {
+  it.each([
+    ["valid", {}],
+    ["expired", { grant_expires_at: "2000-01-01T00:00:00.000Z" }],
+    ["revoked", { revoked_at: "2000-01-01T00:00:00.000Z" }],
+    ["partial", { allowed_entity_types: null }],
+  ])("refuses a %s scoped match with invalid_token", async (_state, overrides) => {
+    await insertScoped(overrides);
+    const response = await mcpInitialize({ Authorization: `Bearer ${scopedToken}` });
+    expect(response.status).toBe(401);
+    expect((await response.json()).error).toBe("invalid_token");
+  });
+
+  it("refuses the scoped row's connection id alone", async () => {
+    await insertScoped();
+    const res = await mcpInitialize({ "X-Connection-Id": connectionId });
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses the connection id paired with a mismatched token", async () => {
+    await insertScoped();
+    const res = await mcpInitialize({
+      "X-Connection-Id": connectionId,
+      Authorization: "Bearer synthetic-mismatched-token",
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("does not open an owner-wide MCP session with the scoped credential", async () => {
+    await insertScoped();
+    const res = await mcpInitialize({ Authorization: `Bearer ${scopedToken}` });
+    expect(res.status).toBe(401);
+  });
+
+  const mcpMixedCases: Array<[string, (token: string) => Record<string, string>]> = [
+    [
+      "connection id",
+      (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        "X-Connection-Id": `ord_${connectionId}`,
+      }),
+    ],
+    [
+      "session id",
+      (token: string) => ({
+        Authorization: `Bearer ${token}`,
+        "Mcp-Session-Id": "other-session",
+      }),
+    ],
+    ["extra fields", (token: string) => ({ Authorization: `Bearer ${token}, Signature value` })],
+    [
+      "cookie",
+      (token: string) => ({ Authorization: `Bearer ${token}`, Cookie: "session=other-session" }),
+    ],
+  ];
+
+  it.each(mcpMixedCases)("refuses a scoped bearer paired with %s", async (_name, headers) => {
+    await insertScoped();
+    if (_name === "connection id") await insertOrdinary();
+    const response = await mcpInitialize(headers(scopedToken));
+    expect(response.status).toBe(401);
+  });
+});
+
+describe("owner-session caller inventory", () => {
+  it("routes every production session-token call through the owner-only helper", () => {
+    const sources = readdirSync(resolve(process.cwd(), "src"), { recursive: true })
+      .map((entry) => `src/${entry}`)
+      .filter((entry) => entry.endsWith(".ts") && !entry.includes("/__tests__/") && !entry.endsWith(".test.ts"));
+    const calls = sources.flatMap((file) => {
+      const content = readFileSync(resolve(process.cwd(), file), "utf8");
+      return [...content.matchAll(/\bvalidateSessionToken\s*\(/g)].map(
+        (match) => `${file}:${match.index}`
+      );
+    });
+    const service = readFileSync(resolve(process.cwd(), "src/services/mcp_auth.ts"), "utf8");
+    expect(calls).toHaveLength(2); // definition and the single guarded invocation
+    expect(calls.every((call) => call.startsWith("src/services/mcp_auth.ts:"))).toBe(true);
+    expect(service).toMatch(
+      /validateOwnerSessionToken[\s\S]*?validateSessionToken\(token\)[\s\S]*?validated\.scopedRead/
+    );
+  });
+});

@@ -27,6 +27,38 @@ function collectOperationIds(spec: OpenApiSpec): string[] {
 }
 
 describe("contract mappings", () => {
+  it("declares scoped authentication refusals without inventory response variants", async () => {
+    const raw = await fs.readFile(path.resolve(process.cwd(), "openapi.yaml"), "utf-8");
+    const spec = yaml.load(raw) as {
+      paths: Record<string, Record<string, { responses: Record<string, any> }>>;
+      components: { schemas: Record<string, any> };
+    };
+    const status = spec.paths["/mcp/oauth/status"].get.responses;
+    const list = spec.paths["/mcp/oauth/connections"].get.responses;
+    expect(status["403"]).toBeUndefined();
+    expect(spec.components.schemas.OAuthStatusResponse.properties.connection_id.type).toBe("string");
+    expect(list["200"].content["application/json"].schema.properties.connections.items).toEqual({
+      type: "object",
+      additionalProperties: true,
+    });
+    for (const responses of [
+      list,
+      spec.paths["/mcp/oauth/connections/{connection_id}"].delete.responses,
+      spec.paths["/mcp/oauth/authorization-details"].get.responses,
+    ]) {
+      expect(responses["403"].description).toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
+      expect(responses["403"].content["application/json"].schema.$ref).toBe(
+        "#/components/schemas/ErrorEnvelope"
+      );
+    }
+    expect(
+      spec.paths["/mcp"].post.responses["401"].content["application/json"].schema.oneOf
+    ).toEqual([
+      { $ref: "#/components/schemas/McpJsonRpcResponse" },
+      { $ref: "#/components/schemas/OAuthInvalidTokenEnvelope" },
+    ]);
+  });
+
   it("covers all OpenAPI operationIds", async () => {
     const openApiPath = path.resolve(process.cwd(), "openapi.yaml");
     const raw = await fs.readFile(openApiPath, "utf-8");
