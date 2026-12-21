@@ -16,6 +16,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { app, restAuthMiddleware } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import { getConnectionInventoryIdentifier, listConnections } from "../../src/services/mcp_oauth.js";
+import { assertNoScopedCredentialInRequest } from "../../src/services/mcp_auth.js";
 
 const API_PORT = 18493;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
@@ -235,6 +236,67 @@ describe("scoped read sign-in authentication (REST)", () => {
     expect((await get("/me", { Authorization: `Bearer ${ordinaryToken}` })).status).toBe(200);
   });
 
+  it("keeps the replay harness's empty Bearer header on the local admission path", async () => {
+    expect((await get("/me", { authorization: "Bearer " })).status).toBe(200);
+    await expect(assertNoScopedCredentialInRequest({ headers: {} })).resolves.toBeUndefined();
+  });
+
+  it("lets ordinary header shapes reach their existing admission paths", async () => {
+    await insertOrdinary();
+    const ordinaryHeaders = [
+      { authorization: `bearer ${ordinaryToken}` },
+      { authorization: `Bearer  ${ordinaryToken} ` },
+      { authorization: `Bearer ${ordinaryToken}`, "X-Connection-Id": `ord_${connectionId}` },
+      { authorization: `Bearer ${ordinaryToken}, Signature synthetic-admission` },
+    ];
+    for (const headers of ordinaryHeaders) {
+      await expect(assertNoScopedCredentialInRequest({ headers })).resolves.toBeUndefined();
+    }
+    expect((await get("/me", { authorization: `bearer ${ordinaryToken}` })).status).toBe(200);
+    expect((await get("/me", { authorization: `Bearer  ${ordinaryToken} ` })).status).toBe(200);
+    expect(
+      (await get("/me", {
+        Authorization: `Bearer ${ordinaryToken}`,
+        "X-Connection-Id": `ord_${connectionId}`,
+      })).status
+    ).toBe(200);
+    expect(
+      (await get("/mcp/oauth/status?connection_id=ord_" + connectionId, {
+        Authorization: `Bearer ${ordinaryToken}, Signature synthetic-admission`,
+      })).status
+    ).toBe(200);
+  });
+
+  it("still catches scoped digests in case-insensitive, spaced Authorization shapes", async () => {
+    await insertScoped();
+    for (const authorization of [
+      `bearer ${scopedToken}`,
+      `Bearer  ${scopedToken} `,
+      `Bearer ${scopedToken}, Signature synthetic-admission`,
+    ]) {
+      await expect(
+        assertNoScopedCredentialInRequest({ headers: { authorization } })
+      ).rejects.toMatchObject({ code: "AUTH_SCOPED_READ_NOT_PERMITTED" });
+    }
+  });
+
+  it("keeps ordinary Bearer plus AAuth admission on the admitted owner path", async () => {
+    const next = vi.fn();
+    const request = {
+      method: "GET",
+      path: "/me",
+      headers: { authorization: "Bearer synthetic-ordinary, Signature synthetic-admission" },
+      query: {},
+      body: {},
+      cookies: {},
+      authenticatedUserId: "admitted-owner",
+      aauthAdmission: { admitted: true, user_id: "admitted-owner" },
+    };
+    await restAuthMiddleware(request as any, {} as any, next);
+    expect(next).toHaveBeenCalledOnce();
+    expect(request.authenticatedUserId).toBe("admitted-owner");
+  });
+
   it("refuses a scoped bearer before AAuth admission can stamp a principal or call next", async () => {
     await insertScoped();
     const next = vi.fn();
@@ -351,11 +413,16 @@ describe("scoped read sign-in authentication (REST)", () => {
     expect(await response.json()).toEqual({ status: "active", connection_id: "grant_abc" });
   });
 
-  it("rejects extra Authorization fields on the status route", async () => {
-    const response = await get("/mcp/oauth/status?connection_id=grant_abc", {
+  it("keeps extra Authorization fields on the status route when no scoped digest matches", async () => {
+    await insertOrdinary();
+    const response = await get(`/mcp/oauth/status?connection_id=ord_${connectionId}`, {
       Authorization: "Bearer ordinary, Signature other",
     });
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      status: "active",
+      connection_id: `ord_${connectionId}`,
+    });
   });
 });
 

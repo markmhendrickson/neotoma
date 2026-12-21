@@ -2469,10 +2469,7 @@ app.all("/mcp", async (req, res) => {
 
     // A second credential must not turn a scoped bearer into an owner session.
     try {
-      const credentialState = await assertNoScopedCredentialInRequest(req);
-      if (credentialState === "malformed_authorization") {
-        return res.status(401).json({ error: "invalid_token" });
-      }
+      await assertNoScopedCredentialInRequest(req);
     } catch (error) {
       if (error instanceof ScopedReadNotPermittedError) {
         return res.status(401).json({ error: "invalid_token" });
@@ -4245,9 +4242,7 @@ app.post("/mcp/oauth/register", oauthRegisterLimit, async (req, res) => {
 // Get connection status
 app.get("/mcp/oauth/status", async (req, res) => {
   try {
-    if ((await assertNoScopedCredentialInRequest(req)) === "malformed_authorization") {
-      return sendError(res, 401, "AUTH_INVALID", "Invalid Authorization header");
-    }
+    await assertNoScopedCredentialInRequest(req);
     const { connection_id } = req.query;
 
     if (!connection_id || typeof connection_id !== "string") {
@@ -5176,10 +5171,7 @@ export async function restAuthMiddleware(
 
   // Run before local, sandbox cookie, AAuth, guest and connection admissions.
   try {
-    const credentialState = await assertNoScopedCredentialInRequest(req);
-    if (credentialState === "malformed_authorization") {
-      return sendError(res, 401, "AUTH_INVALID", "Invalid Authorization header");
-    }
+    await assertNoScopedCredentialInRequest(req);
   } catch (error) {
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);

@@ -134,7 +134,7 @@ export async function assertNoScopedCredentialInRequest(request: {
   query?: Record<string, unknown>;
   body?: unknown;
   cookies?: Record<string, unknown>;
-}): Promise<"valid" | "malformed_authorization"> {
+}): Promise<void> {
   const rawHeaders = [request.headers.authorization, request.headers.Authorization].filter(
     (value) => value !== undefined
   );
@@ -148,12 +148,9 @@ export async function assertNoScopedCredentialInRequest(request: {
   const bearerMatches = headers.flatMap((header) => [
     ...header.matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi),
   ]);
-  const malformedAuthorization =
-    rawHeaders.some((value) => typeof value !== "string") ||
-    headers.some((header) => /^Bearer\b/i.test(header) && !/^Bearer [^\s,;]+$/.test(header));
-  // Remote storage has no scoped columns. Only syntax is checked there.
+  // Remote storage has no scoped columns; leave admission to the existing path.
   if (config.storageBackend !== "local") {
-    return malformedAuthorization ? "malformed_authorization" : "valid";
+    return;
   }
   const body =
     request.body && typeof request.body === "object"
@@ -174,10 +171,6 @@ export async function assertNoScopedCredentialInRequest(request: {
       }
     }
   }
-  if (malformedAuthorization) {
-    return "malformed_authorization";
-  }
-  return "valid";
 }
 
 /** Owner-only authentication entrance. Scoped credentials must never become owner sessions. */
