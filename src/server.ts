@@ -210,7 +210,9 @@ import {
   extractFirstFencedCodeBlock,
   readMcpInstructionsMarkdown,
   resolveNeotomaPackageRoot,
+  selectMcpInstructions,
 } from "./mcp_instruction_doc.js";
+import type { ValidatedUser } from "./services/mcp_auth.js";
 import {
   addIssueMessage,
   getIssueStatus,
@@ -469,6 +471,20 @@ export class NeotomaServer {
       if (text) return text;
     }
     return MCP_INTERACTION_INSTRUCTIONS_FALLBACK;
+  }
+
+  private getScopedInteractionInstructions(principal: ValidatedUser): string {
+    for (const root of [config.projectRoot, resolveNeotomaPackageRoot()]) {
+      const markdown = readMcpInstructionsMarkdown(root);
+      if (markdown) {
+        try {
+          return selectMcpInstructions(markdown, principal, "");
+        } catch {
+          // A readable but incomplete local copy does not override the bundled source.
+        }
+      }
+    }
+    throw new Error("Scoped read instructions unavailable");
   }
 
   private getUnauthenticatedInstructions(): {
@@ -877,7 +893,7 @@ export class NeotomaServer {
    */
   private statelessRequestAuthenticated = false;
 
-  async buildDiscoverResult(): Promise<Record<string, unknown>> {
+  async buildDiscoverResult(principal?: ValidatedUser): Promise<Record<string, unknown>> {
     // Rules come only from the identity THIS request's credentials resolved
     // to (see handleStatelessRequest). An authenticated request whose user id
     // cannot be resolved reports the rules as unknown, never as none.
@@ -885,7 +901,9 @@ export class NeotomaServer {
     // would (same composition, so the two cannot drift); an unauthenticated
     // build carries no per-user rules or skills, only the fixed notice.
     let instructions: string;
-    if (this.statelessRequestAuthenticated) {
+    if (principal?.scopedRead) {
+      instructions = this.getScopedInteractionInstructions(principal);
+    } else if (this.statelessRequestAuthenticated) {
       const lookupUserId = await this.resolveInstructionLookupUserId();
       instructions = (
         await this.composeSessionInstructions(this.getMcpInteractionInstructions(), lookupUserId)
@@ -1243,7 +1261,18 @@ export class NeotomaServer {
     }
   }
 
-  private async buildAuthenticatedInitializeResponse(updateNotice: string | null) {
+  private async buildAuthenticatedInitializeResponse(
+    updateNotice: string | null,
+    principal?: ValidatedUser
+  ) {
+    if (principal?.scopedRead) {
+      return {
+        protocolVersion: "2025-11-25",
+        capabilities: { ...NEOTOMA_MCP_DECLARED_CAPABILITIES },
+        serverInfo: { name: "neotoma", version: readPackageVersion(config.projectRoot) },
+        instructions: this.getScopedInteractionInstructions(principal),
+      };
+    }
     const baseInstructions = updateNotice
       ? `${updateNotice}\n\n${this.getMcpInteractionInstructions()}`
       : this.getMcpInteractionInstructions();
@@ -1309,6 +1338,12 @@ export class NeotomaServer {
   async buildInstructionsForUser(userId: string | null): Promise<string> {
     return (await this.composeSessionInstructions(this.getMcpInteractionInstructions(), userId))
       .instructions;
+  }
+
+  /** Shared server payload selection for a resolved authentication principal. */
+  async buildInstructionsForPrincipal(principal: ValidatedUser): Promise<string> {
+    if (principal.scopedRead) return this.getScopedInteractionInstructions(principal);
+    return this.buildInstructionsForUser(principal.userId);
   }
 
   /**

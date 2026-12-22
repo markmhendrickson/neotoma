@@ -38,6 +38,32 @@ export function extractFirstFencedCodeBlock(markdown: string): string | null {
   return text || null;
 }
 
+const SCOPED_START = "<!-- SCOPED_READ_INSTRUCTIONS_START -->";
+const SCOPED_END = "<!-- SCOPED_READ_INSTRUCTIONS_END -->";
+
+/** The scoped variant is independently delimited; the first fence remains ordinary. */
+export function extractScopedReadInstructions(markdown: string): string | null {
+  const start = markdown.indexOf(SCOPED_START);
+  const end = markdown.indexOf(SCOPED_END, start + SCOPED_START.length);
+  if (start < 0 || end < 0 || markdown.indexOf(SCOPED_START, start + 1) >= 0) return null;
+  const section = markdown.slice(start + SCOPED_START.length, end).trim();
+  const match = section.match(/^```\s*\n([\s\S]*?)\n```$/);
+  return match?.[1]?.trim() || null;
+}
+
+/** Select from authenticated server identity, never from a requested mode or user id. */
+export function selectMcpInstructions(
+  markdown: string | null,
+  principal: { scopedRead?: { mode: "read_only_types" } } | null,
+  ordinaryInstructions: string
+): string {
+  if (!principal) throw new Error("Instruction principal unavailable");
+  if (!principal.scopedRead) return ordinaryInstructions;
+  const scoped = markdown && extractScopedReadInstructions(markdown);
+  if (!scoped) throw new Error("Scoped read instructions unavailable");
+  return scoped;
+}
+
 export function readMcpInstructionsMarkdown(packageRoot: string): string | null {
   try {
     return readFileSync(mcpInstructionsPath(packageRoot), "utf-8");

@@ -410,6 +410,7 @@ app.use(cookieParser());
 // other handler can answer. Public liveness ignores credentials by design.
 app.use(async (req, res, next) => {
   if (req.method === "GET" && req.path === "/health") return next();
+  if (req.method === "GET" && req.path === "/mcp-interaction-instructions") return next();
   try {
     await assertNoScopedCredentialInRequest(req);
     return next();
@@ -1282,7 +1283,31 @@ app.get("/mcp-interaction-instructions", async (req, res) => {
     extractFirstFencedCodeBlock,
     resolveNeotomaPackageRoot,
     composeInstructions,
+    selectMcpInstructions,
   } = await import("./mcp_instruction_doc.js");
+
+  const bearer = req.headers.authorization;
+  if (bearer?.startsWith("Bearer ")) {
+    try {
+      const { validateSessionToken } = await import("./services/mcp_auth.js");
+      const principal = await validateSessionToken(bearer.slice(7).trim());
+      if (principal.scopedRead) {
+        // A scoped principal receives only the fixed canonical variant.
+        const markdown = readMcpInstructionsMarkdown(resolveNeotomaPackageRoot());
+        const instructions = selectMcpInstructions(markdown, principal, "");
+        res.setHeader("Vary", "Authorization");
+        res.setHeader("Cache-Control", "private");
+        res.type("text/plain").send(instructions);
+        return;
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === "Scoped read instructions unavailable") {
+        return sendError(res, 503, "INSTRUCTIONS_UNAVAILABLE", error.message);
+      }
+      // An invalid credential cannot fall through to ordinary instructions.
+      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+    }
+  }
 
   let text: string | null = null;
   for (const root of [config.projectRoot, resolveNeotomaPackageRoot()]) {
