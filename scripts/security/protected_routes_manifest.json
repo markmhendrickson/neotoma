@@ -970,6 +970,32 @@
       ]
     },
     {
+      "path": "/mcp/oauth/scoped-grants",
+      "method": "POST",
+      "operation_id": "mcpOAuthIssueScopedGrant",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
+      "path": "/mcp/oauth/scoped-grants/{grant_id}",
+      "method": "DELETE",
+      "operation_id": "mcpOAuthRevokeScopedGrant",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
       "path": "/mcp/oauth/sign-out",
       "method": "POST",
       "operation_id": "mcpOAuthSignOut",
@@ -1862,7 +1888,7 @@
     {
       "path": "/ready",
       "method": "GET",
-      "reason": "503 is /ready's designed response when the database read fails or times out — it is the entire point of the endpoint, not an auth outcome. Without this override, deployed_probes.sh scores a legitimately degraded instance as a security failure, which is both a false alarm and a way to train operators to ignore the probe report. Auth posture is unchanged: the route is public by design and never returns 401.",
+      "reason": "503 is /ready's designed response when the database read fails or times out \u2014 it is the entire point of the endpoint, not an auth outcome. Without this override, deployed_probes.sh scores a legitimately degraded instance as a security failure, which is both a false alarm and a way to train operators to ignore the probe report. Auth posture is unchanged: the route is public by design and never returns 401.",
       "fields": {
         "expected_no_auth_status": [
           200,

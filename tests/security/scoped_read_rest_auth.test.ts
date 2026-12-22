@@ -13,7 +13,7 @@ import { resolve } from "node:path";
 import { createServer } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { app, restAuthMiddleware } from "../../src/actions.js";
+import { app, hasOperatorSigner, restAuthMiddleware } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import {
   completeLocalAuthorization,
@@ -21,6 +21,8 @@ import {
   getAccessTokenForConnection,
   ConnectionInventoryInvalidError,
   listConnections,
+  issueScopedReadGrant,
+  revokeScopedReadGrant,
   refreshAccessToken,
   revokeConnection,
 } from "../../src/services/mcp_oauth.js";
@@ -28,6 +30,7 @@ import {
   assertNoScopedCredentialInRequest,
   resolveScopedReadPrincipal,
 } from "../../src/services/mcp_auth.js";
+import { schemaRegistry } from "../../src/services/schema_registry.js";
 
 const API_PORT = 18493;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
@@ -135,6 +138,75 @@ beforeEach(() => {
 });
 
 describe("scoped read sign-in authentication (REST)", () => {
+  it("requires a verified operator signer tier for both grant operations", () => {
+    for (const tier of [undefined, "anonymous", "unverified_client", "software"]) {
+      expect(hasOperatorSigner({ attributionDecision: tier ? { signature_present: true, signature_verified: true, resolved_tier: tier } : undefined } as any)).toBe(false);
+    }
+    for (const tier of ["operator_attested", "hardware"]) {
+      expect(hasOperatorSigner({ attributionDecision: { signature_present: true, signature_verified: true, resolved_tier: tier } } as any)).toBe(true);
+      expect(hasOperatorSigner({ attributionDecision: { signature_present: true, signature_verified: false, resolved_tier: tier } } as any)).toBe(false);
+    }
+  });
+
+  it("issues a one-time digest-backed grant, then revokes it by grant id", async () => {
+    const owner = randomUUID();
+    const lookup = vi.spyOn(schemaRegistry, "loadActiveSchema").mockResolvedValue({} as any);
+    try {
+      const issued = await issueScopedReadGrant(owner, ["task", "issue"]);
+      expect(issued.allowed_entity_types).toEqual(["issue", "task"]);
+      expect(issued.grant_id).toMatch(/^grant_[a-z0-9]+$/);
+      const db = await getDb();
+      const stored = await db.prepare("SELECT user_id, access_token, token_digest, grant_expires_at, access_token_expires_at FROM mcp_oauth_connections WHERE grant_id = ?").get(issued.grant_id) as Record<string, unknown>;
+      expect(stored.user_id).toBe(owner);
+      expect(stored.access_token).toBeNull();
+      expect(stored.token_digest).toBe(digest(issued.credential));
+      expect(stored.grant_expires_at).toBe(issued.expires_at);
+      expect(stored.access_token_expires_at).toBe(issued.expires_at);
+      expect(await resolveScopedReadPrincipal(issued.credential)).toMatchObject({ graphOwner: owner, grantId: issued.grant_id });
+      expect(await listConnections(owner)).toContainEqual(expect.objectContaining({ grantId: issued.grant_id }));
+      expect(JSON.stringify(await listConnections(owner))).not.toContain(issued.credential);
+      await expect(issueScopedReadGrant(owner, ["issue"], 91)).rejects.toThrow();
+      lookup.mockResolvedValueOnce(null);
+      await expect(issueScopedReadGrant(owner, ["unknown_type"])).rejects.toThrow();
+      await expect(revokeScopedReadGrant(issued.grant_id, randomUUID())).rejects.toThrow();
+      expect(await resolveScopedReadPrincipal(issued.credential)).not.toBeNull();
+      await revokeScopedReadGrant(issued.grant_id, owner);
+      await expect(resolveScopedReadPrincipal(issued.credential)).rejects.toThrow();
+      await expect(revokeScopedReadGrant(issued.grant_id, owner)).rejects.toThrow();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("keeps issuance disabled and refuses unsigned issue, revoke and scoped writes", async () => {
+    const unauthenticated = await fetch(`${API_BASE}/mcp/oauth/scoped-grants`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowed_entity_types: ["issue"] }),
+    });
+    expect(unauthenticated.status).toBe(401);
+    await insertOrdinary();
+    const issue = await fetch(`${API_BASE}/mcp/oauth/scoped-grants`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ordinaryToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ allowed_entity_types: ["issue"] }),
+    });
+    expect(issue.status).toBe(403);
+    const invalid = await fetch(`${API_BASE}/mcp/oauth/scoped-grants`, {
+      method: "POST", headers: { Authorization: "Bearer synthetic-invalid", "Content-Type": "application/json" },
+      body: JSON.stringify({ allowed_entity_types: ["issue"] }),
+    });
+    expect(invalid.status).toBe(401);
+    const revoke = await fetch(`${API_BASE}/mcp/oauth/scoped-grants/grant_synthetic`, {
+      method: "DELETE", headers: { Authorization: `Bearer ${ordinaryToken}` },
+    });
+    expect(revoke.status).toBe(403);
+    await insertScoped();
+    const scopedWrite = await fetch(`${API_BASE}/mcp/oauth/scoped-grants`, {
+      method: "POST", headers: { Authorization: `Bearer ${scopedToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ allowed_entity_types: ["issue"] }),
+    });
+    expect(scopedWrite.status).toBe(403);
+  });
   it("refuses reads inside and outside the allowlist, unknown routes, and identity", async () => {
     await insertScoped();
     const auth = { Authorization: `Bearer ${scopedToken}` };

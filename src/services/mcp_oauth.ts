@@ -20,6 +20,9 @@ import {
   isOrdinaryConnectionRow,
   parseScopedColumns,
   parseUsableScopedRow,
+  scopedTokenDigest,
+  serializeScope,
+  MAX_SCOPED_READ_LIFETIME_DAYS,
 } from "./scoped_read_connection.js";
 import { ScopedReadNotPermittedError } from "./mcp_auth.js";
 
@@ -486,11 +489,94 @@ async function updateLocalConnectionLastUsed(connectionId: string): Promise<void
 async function revokeLocalConnection(connectionId: string, userId: string): Promise<void> {
   const db = await getDb();
   await assertOrdinaryLocalConnectionId(connectionId);
-  await db
+  const result = await db
     .prepare(
       "UPDATE mcp_oauth_connections SET revoked_at = ? WHERE connection_id = ? AND user_id = ?"
     )
     .run(nowIso(), connectionId, userId);
+  if (!result.changes) throw createOAuthError.connectionNotFound("Connection not found");
+}
+
+/** Issue a credential only after its complete scoped row is durably readable. */
+export async function issueScopedReadGrant(
+  userId: string,
+  types: string[],
+  durationDays = DEFAULT_SCOPED_READ_LIFETIME_DAYS
+): Promise<{ grant_id: string; credential: string; allowed_entity_types: string[]; expires_at: string }> {
+  if (
+    !Number.isInteger(durationDays) ||
+    durationDays < 1 ||
+    durationDays > MAX_SCOPED_READ_LIFETIME_DAYS ||
+    !userId
+  ) {
+    throw new ScopedReadNotPermittedError();
+  }
+  const { schemaRegistry } = await import("./schema_registry.js");
+  const registered = new Set<string>();
+  for (const type of types ?? []) {
+    if (typeof type !== "string" || !(await schemaRegistry.loadActiveSchema(type, userId))) {
+      throw new ScopedReadNotPermittedError();
+    }
+    registered.add(type);
+  }
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + durationDays * 86400000).toISOString();
+  const scope = serializeScope(types, expiresAt, MAX_SCOPED_READ_LIFETIME_DAYS, (type) => registered.has(type), now);
+  const credential = randomBytes(32).toString("base64url");
+  const id = randomUUID();
+  const grantId = `grant_${randomBytes(16).toString("hex")}`;
+  const connectionId = `scoped_${randomBytes(16).toString("hex")}`;
+  const refreshPlaceholder = `scoped_refresh_${randomBytes(32).toString("hex")}`;
+  const createdAt = now.toISOString();
+  const row = {
+    id,
+    user_id: userId,
+    connection_id: connectionId,
+    refresh_token: refreshPlaceholder,
+    access_token: null,
+    access_token_expires_at: scope.grant_expires_at,
+    created_at: createdAt,
+    revoked_at: null,
+    token_digest: scopedTokenDigest(credential),
+    grant_id: grantId,
+    ...scope,
+  };
+  if (isLocalBackend) {
+    const localDb = await getDb();
+    await localDb.transaction(async (tx) => {
+      await tx.prepare(`INSERT INTO mcp_oauth_connections (${Object.keys(row).join(", ")}) VALUES (${Object.keys(row).map(() => "?").join(", ")})`).run(...Object.values(row));
+      const stored = await tx.prepare(`SELECT ${LOCAL_CONNECTION_COLUMNS} FROM mcp_oauth_connections WHERE grant_id = ? AND user_id = ?`).get(grantId, userId);
+      if (!stored || (stored as typeof row).token_digest !== row.token_digest) throw new Error("Scoped grant read-back failed");
+      parseUsableScopedRow(stored as typeof row, new Date());
+    });
+  } else {
+    const { error } = await db.from("mcp_oauth_connections").insert(row);
+    if (error) throw error;
+    const { data: stored, error: readError } = await db.from("mcp_oauth_connections").select("*").eq("grant_id", grantId).eq("user_id", userId).single();
+    if (readError || !stored || stored.token_digest !== row.token_digest) throw new Error("Scoped grant read-back failed");
+    parseUsableScopedRow(stored, new Date());
+  }
+  auditLog("scoped_grant_issued", { grantId, success: true });
+  return { grant_id: grantId, credential, allowed_entity_types: JSON.parse(scope.allowed_entity_types as string), expires_at: scope.grant_expires_at as string };
+}
+
+/** Revoke by the operator-facing grant id; never disclose the private connection id. */
+export async function revokeScopedReadGrant(grantId: string, userId: string): Promise<void> {
+  if (!isCanonicalGrantId(grantId) || !userId) throw new ScopedReadNotPermittedError();
+  const revokedAt = new Date().toISOString();
+  if (isLocalBackend) {
+    const localDb = await getDb();
+    const result = await localDb.prepare("UPDATE mcp_oauth_connections SET revoked_at = ? WHERE grant_id = ? AND user_id = ? AND access_mode = 'read_only_types' AND revoked_at IS NULL").run(revokedAt, grantId, userId);
+    if (!result.changes) throw createOAuthError.connectionNotFound("Scoped grant not found");
+    const stored = await localDb.prepare("SELECT revoked_at FROM mcp_oauth_connections WHERE grant_id = ? AND user_id = ?").get(grantId, userId) as { revoked_at: string } | undefined;
+    if (stored?.revoked_at !== revokedAt) throw new Error("Scoped grant revoke read-back failed");
+  } else {
+    const { data, error } = await db.from("mcp_oauth_connections").update({ revoked_at: revokedAt }).eq("grant_id", grantId).eq("user_id", userId).eq("access_mode", "read_only_types").is("revoked_at", null).select("grant_id");
+    if (error || data?.length !== 1) throw createOAuthError.connectionNotFound("Scoped grant not found");
+    const { data: stored, error: readError } = await db.from("mcp_oauth_connections").select("revoked_at").eq("grant_id", grantId).eq("user_id", userId).single();
+    if (readError || stored?.revoked_at !== revokedAt) throw new Error("Scoped grant revoke read-back failed");
+  }
+  auditLog("scoped_grant_revoked", { grantId, success: true });
 }
 
 /**
@@ -2208,7 +2294,18 @@ export async function getScopedGrantStatus(grantId: string): Promise<"active" | 
   if (!isCanonicalGrantId(grantId)) {
     throw createOAuthError.stateInvalid("grant_id is not a valid grant identifier");
   }
-  if (!isLocalBackend) return "expired";
+  if (!isLocalBackend) {
+    const { data: row, error } = await db.from("mcp_oauth_connections")
+      .select("user_id, access_mode, allowed_entity_types, token_digest, grant_id, revoked_at, grant_expires_at, access_token_expires_at")
+      .eq("grant_id", grantId).single();
+    if (error || !row) return "expired";
+    try {
+      parseUsableScopedRow(row, new Date());
+      return "active";
+    } catch {
+      return "expired";
+    }
+  }
   const localDb = await getDb();
   const row = (await localDb
     .prepare(
@@ -2337,7 +2434,7 @@ export async function listConnections(userId: string): Promise<
 
   const { data: connections, error } = await db
     .from("mcp_oauth_connections")
-    .select("connection_id, client_name, created_at, last_used_at")
+    .select("connection_id, grant_id, access_mode, allowed_entity_types, grant_expires_at, access_token_expires_at, token_digest, client_name, created_at, last_used_at")
     .eq("user_id", userId)
     .is("revoked_at", null)
     .order("created_at", { ascending: false });
@@ -2347,19 +2444,7 @@ export async function listConnections(userId: string): Promise<
     throw createOAuthError.connectionNotFound("Failed to list MCP connections");
   }
 
-  return (connections || []).map(
-    (conn: {
-      connection_id: string;
-      client_name: string | null;
-      created_at: string;
-      last_used_at: string | null;
-    }) => ({
-      connectionId: conn.connection_id,
-      clientName: conn.client_name,
-      createdAt: conn.created_at,
-      lastUsedAt: conn.last_used_at,
-    })
-  );
+  return (connections || []).map((conn: any) => project(conn));
 }
 
 /**
@@ -2390,16 +2475,25 @@ export async function revokeConnection(connectionId: string, userId: string): Pr
     return;
   }
 
-  const { error } = await db
+  const { data: existing, error: existingError } = await db.from("mcp_oauth_connections")
+    .select("access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id")
+    .eq("connection_id", connectionId).eq("user_id", userId).single();
+  if (existingError || !existing) throw createOAuthError.connectionNotFound("Connection not found");
+  if (!isOrdinaryConnectionRow(existing)) throw new ScopedReadNotPermittedError();
+  const revokedAt = new Date().toISOString();
+  const { data: changed, error } = await db
     .from("mcp_oauth_connections")
-    .update({ revoked_at: new Date().toISOString() })
+    .update({ revoked_at: revokedAt })
     .eq("connection_id", connectionId)
-    .eq("user_id", userId);
+    .eq("user_id", userId).select("connection_id");
 
-  if (error) {
-    logger.error(`[MCP OAuth] Failed to revoke connection: ${error.message}`);
-    throw createOAuthError.connectionNotFound(`Failed to revoke connection: ${error.message}`);
+  if (error || changed?.length !== 1) {
+    logger.error(`[MCP OAuth] Failed to revoke connection: ${error?.message ?? "no row changed"}`);
+    throw createOAuthError.connectionNotFound("Failed to revoke connection");
   }
+  const { data: confirmed, error: confirmError } = await db.from("mcp_oauth_connections")
+    .select("revoked_at").eq("connection_id", connectionId).eq("user_id", userId).single();
+  if (confirmError || confirmed?.revoked_at !== revokedAt) throw new Error("Connection revoke read-back failed");
 
   logger.info(`[MCP OAuth] Connection revoked (${connectionIdForLog(connectionId)})`);
 

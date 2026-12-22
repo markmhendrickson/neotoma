@@ -32,7 +32,7 @@ describe("contract mappings", () => {
     const spec = yaml.load(raw) as {
       paths: Record<
         string,
-        Record<string, { responses: Record<string, any>; parameters: Array<{ name: string }> }>
+        Record<string, { responses: Record<string, any>; parameters: Array<{ name: string }>; requestBody: any }>
       >;
       components: { schemas: Record<string, any> };
     };
@@ -60,6 +60,9 @@ describe("contract mappings", () => {
     expect(variants[1].properties.connectionId).toBeUndefined();
     expect(variants[1].properties.token_digest).toBeUndefined();
     expect(variants[1].properties.refresh_token).toBeUndefined();
+    expect(spec.paths["/mcp/oauth/scoped-grants"].post.requestBody.content["application/json"].schema.required).toContain("allowed_entity_types");
+    expect(spec.paths["/mcp/oauth/scoped-grants"].post.responses["201"].content["application/json"].schema.required).toContain("credential");
+    expect(spec.paths["/mcp/oauth/scoped-grants/{grant_id}"].delete.parameters.map((p) => p.name)).toContain("grant_id");
     for (const responses of [
       list,
       spec.paths["/mcp/oauth/connections/{connection_id}"].delete.responses,
