@@ -1300,15 +1300,29 @@ app.get("/mcp-interaction-instructions", async (req, res) => {
       if (await bearerIsScopedCredential(token)) scopedTokens.push(token);
     }
     if (scopedTokens.length > 0) {
-      if (bearerTokens.length !== 1 || req.headers["x-connection-id"]) {
+      const exactBearer = typeof bearer === "string" && /^Bearer\s+([^\s,;]+)$/i.exec(bearer);
+      if (
+        bearerTokens.length !== 1 ||
+        !exactBearer ||
+        exactBearer[1] !== scopedTokens[0] ||
+        req.headers["x-connection-id"]
+      ) {
         return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
       }
+      let principal: Awaited<ReturnType<typeof validateSessionToken>>;
       try {
-        const principal = await validateSessionToken(scopedTokens[0]);
-        if (!principal.scopedRead) {
+        principal = await validateSessionToken(scopedTokens[0]);
+      } catch (error) {
+        if (error instanceof ScopedConnectionInvalidError) {
           return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
         }
-        // A scoped principal receives only the fixed canonical variant.
+        return sendError(res, 503, "AUTH_UNAVAILABLE", "Authentication status unavailable");
+      }
+      if (!principal.scopedRead) {
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+      }
+      // A scoped principal receives only the fixed canonical variant.
+      try {
         const instructions = await new NeotomaServer().buildInstructionsForPrincipal(principal);
         res.setHeader("Vary", "Authorization");
         res.setHeader("Cache-Control", "private");
@@ -1318,8 +1332,7 @@ app.get("/mcp-interaction-instructions", async (req, res) => {
         if (error instanceof ScopedInstructionsUnavailableError) {
           return sendError(res, 503, "INSTRUCTIONS_UNAVAILABLE", error.message);
         }
-        // An invalid credential cannot fall through to ordinary instructions.
-        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+        return sendError(res, 503, "INSTRUCTIONS_UNAVAILABLE", "Instructions unavailable");
       }
     }
     try {
