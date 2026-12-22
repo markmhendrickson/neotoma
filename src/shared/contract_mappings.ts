@@ -22,7 +22,7 @@ export interface OpenApiOperationMapping {
  * operations (docs/plans/read_only_type_scoped_sign_in_read_surfaces.md).
  */
 const SCOPED_READ_NOTE =
-  "Read-only scoped sign-in (when the instance opts in): answers only allowed record types, with source-free projected values; missing and out-of-scope named records answer one generic 404 (ScopedReadNotFound).";
+  "Read-only scoped sign-in (when the instance opts in): the REST route answers only allowed record types, with source-free projected values; missing and out-of-scope named records answer one generic 404 (ScopedReadNotFound). The MCP tool still refuses scoped credentials until the scoped MCP unit (unit 11).";
 
 export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   {

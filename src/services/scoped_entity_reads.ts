@@ -409,6 +409,19 @@ function redactIds(value: string): string {
   return value.replace(ID_SHAPED, REDACTED_ID);
 }
 
+/**
+ * Whether a stored canonical name matches `term` as the scoped response shows
+ * it: identifier-shaped text is replaced first, so a match can never depend on
+ * text the response hides. Case-insensitive; `exact` is whole-name equality,
+ * otherwise a substring test.
+ */
+function nameMatches(name: string | null, term: string, exact: boolean): boolean {
+  if (name === null) return false;
+  const shown = redactIds(name).toLowerCase();
+  const wanted = term.toLowerCase();
+  return exact ? shown === wanted : shown.includes(wanted);
+}
+
 async function liveDefinition(
   entityType: string,
   userId: string
@@ -592,6 +605,8 @@ async function listEntities(
   // Search matches the canonical name only, and only for types whose name is
   // classified exposable for this grant; stored field text is never searched.
   // A search on no such type evaluates nothing and says so (it is not a miss).
+  // The name is matched as returned (identifier-shaped text replaced), so text
+  // that the response hides cannot change which records match.
   const searched = search ? await nameSearchableTypes(effective, userId, safe) : [];
   if (search) {
     if (searched.length === 0) {
@@ -599,31 +614,45 @@ async function listEntities(
     } else {
       where.push(`e.entity_type IN (${placeholders(searched)})`);
       params.push(...searched);
-      where.push("LOWER(e.canonical_name) LIKE ? ESCAPE '\\'");
-      params.push(`%${search.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
     }
   }
   const whereSql = where.join(" AND ");
-  const countRow = (await db
-    .prepare(`${cte.sql} SELECT COUNT(*) AS total FROM entities e WHERE ${whereSql}`)
-    .get(...cte.params, ...params)) as { total?: number } | undefined;
-  if (!countRow || typeof countRow.total !== "number") {
-    throw new Error("scoped entity count unavailable");
+  let total: number;
+  let rows: EntityRow[];
+  if (search && searched.length > 0) {
+    const candidates = (await db
+      .prepare(
+        `${cte.sql} SELECT e.id, e.entity_type, e.canonical_name, e.merged_to_entity_id
+         FROM entities e WHERE ${whereSql}
+         ORDER BY e.created_at DESC, e.id ASC`
+      )
+      .all(...cte.params, ...params)) as EntityRow[];
+    const matched = candidates.filter((row) => nameMatches(row.canonical_name, search, false));
+    total = matched.length;
+    rows = matched.slice(page.offset, page.offset + page.limit);
+  } else {
+    const countRow = (await db
+      .prepare(`${cte.sql} SELECT COUNT(*) AS total FROM entities e WHERE ${whereSql}`)
+      .get(...cte.params, ...params)) as { total?: number } | undefined;
+    if (!countRow || typeof countRow.total !== "number") {
+      throw new Error("scoped entity count unavailable");
+    }
+    total = countRow.total;
+    rows = (await db
+      .prepare(
+        `${cte.sql} SELECT e.id, e.entity_type, e.canonical_name, e.merged_to_entity_id
+         FROM entities e WHERE ${whereSql}
+         ORDER BY e.created_at DESC, e.id ASC LIMIT ? OFFSET ?`
+      )
+      .all(...cte.params, ...params, page.limit, page.offset)) as EntityRow[];
   }
-  const rows = (await db
-    .prepare(
-      `${cte.sql} SELECT e.id, e.entity_type, e.canonical_name, e.merged_to_entity_id
-       FROM entities e WHERE ${whereSql}
-       ORDER BY e.created_at DESC, e.id ASC LIMIT ? OFFSET ?`
-    )
-    .all(...cte.params, ...params, page.limit, page.offset)) as EntityRow[];
   const entities = [];
   for (const row of rows) entities.push(await projectEntity(db, row, userId, safe));
   return {
     status: 200,
     body: {
       entities,
-      total: countRow.total,
+      total,
       limit: page.limit,
       offset: page.offset,
       ...(search
@@ -812,26 +841,24 @@ async function retrieveByIdentifier(
     const cte = taintedCte(userId, allowed);
     const where = `e.user_id = ? AND e.merged_to_entity_id IS NULL
          AND e.entity_type IN (${placeholders(nameTypes)})
-         AND e.id NOT IN (SELECT root FROM tainted)
-         AND LOWER(e.canonical_name) = ?`;
-    const whereParams = [userId, ...nameTypes, identifier.toLowerCase()];
-    const countRow = (await db
-      .prepare(`${cte.sql} SELECT COUNT(*) AS total FROM entities e WHERE ${where}`)
-      .get(...cte.params, ...whereParams)) as { total?: number } | undefined;
-    if (!countRow || typeof countRow.total !== "number") {
-      throw new Error("scoped identifier count unavailable");
-    }
-    total = countRow.total;
-    const rows = (await db
+         AND e.id NOT IN (SELECT root FROM tainted)`;
+    const candidates = (await db
       .prepare(
         `${cte.sql} SELECT e.id, e.entity_type, e.canonical_name, e.merged_to_entity_id
          FROM entities e
          WHERE ${where}
-         ORDER BY e.entity_type ASC, e.id ASC LIMIT ?`
+         ORDER BY e.entity_type ASC, e.id ASC`
       )
-      .all(...cte.params, ...whereParams, page.limit)) as EntityRow[];
+      .all(...cte.params, userId, ...nameTypes)) as EntityRow[];
+    // Exact match on the name as returned (identifier-shaped text replaced), so
+    // hidden text cannot change which records match; the total counts every
+    // match before the limit.
+    const matched = candidates.filter((row) => nameMatches(row.canonical_name, identifier, true));
+    total = matched.length;
     entities = [];
-    for (const row of rows) entities.push(await projectEntity(db, row, userId, safe));
+    for (const row of matched.slice(0, page.limit)) {
+      entities.push(await projectEntity(db, row, userId, safe));
+    }
   }
   return {
     status: 200,

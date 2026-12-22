@@ -945,4 +945,46 @@ describe("scoped read sign-in: issuance-time safe-field sets and identifier repl
       expect(byName.scoped_match_fields, label).toEqual(["entity_id"]);
     }
   });
+
+  it("matches names and lookups on the text the response shows, never on text it hides", async () => {
+    const hidden = entId();
+    const hiddenHex = hidden.slice(4);
+    const id = entId();
+    const name = `Sigma ${hidden} ${rowId}`;
+    await insertEntity(id, "project", name, owner, null, { name });
+    const open = principal({ project: ["name", "canonical_name"] }, ["issue", "task", "project"]);
+    const call = (method: string, path: string, body?: unknown) =>
+      handleScopedEntityRead(open, { method, path, query: {}, body });
+    const search = async (term: string) =>
+      (await call("POST", "/entities/query", { entity_type: "project", search: term })).body as {
+        total: number;
+        entities: Array<{ entity_id: string; canonical_name: string }>;
+      };
+
+    // The response shows `Sigma [identifier] <row>`; that is what matches.
+    const shown = await search("sigma [identifier]");
+    expect(shown.total).toBe(1);
+    expect(shown.entities[0].canonical_name).toBe(`Sigma [identifier] ${rowId}`);
+    expect((await search(`sigma [identifier] ${rowId}`)).total).toBe(1);
+    // Hidden text, in whole or in part, matches nothing and changes no count.
+    for (const term of [hidden, hidden.toUpperCase(), hiddenHex, hiddenHex.slice(0, 8), "ent_"]) {
+      const result = await search(term);
+      expect(result.total, term).toBe(0);
+      expect(result.entities, term).toEqual([]);
+    }
+    expect(JSON.stringify(await search("sigma"))).not.toContain(hiddenHex);
+
+    // The same rule applies to the exact-name lookup.
+    const lookup = async (identifier: string) =>
+      (
+        await call("POST", "/retrieve_entity_by_identifier", {
+          identifier,
+          entity_type: "project",
+        })
+      ).body as { total: number; entities: Array<{ canonical_name: string }> };
+    expect((await lookup(name)).total).toBe(0);
+    const byShown = await lookup(`Sigma [identifier] ${rowId}`);
+    expect(byShown.total).toBe(1);
+    expect(byShown.entities[0].canonical_name).toBe(`Sigma [identifier] ${rowId}`);
+  });
 });
