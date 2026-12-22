@@ -170,13 +170,16 @@ describe("scoped grant issue and revoke over HTTP", () => {
       grantId: body.grant_id,
       graphOwner: owner,
     });
-    const refused = await request("GET", "/entities?entity_type=issue", {
+    const refused = await request("GET", "/entities?entity_type=secret_note", {
       bearer: body.credential,
     });
-    expect(refused.status).toBe(403);
-    expect(((await refused.json()) as { error_code?: string }).error_code).toBe(
-      "AUTH_SCOPED_READ_NOT_PERMITTED"
-    );
+    // Scoped reads are on with issuing; an excluded type filter answers the
+    // generic not-found rather than naming the type as refused.
+    expect(refused.status).toBe(404);
+    expect(await refused.json()).toEqual({
+      error_code: "RESOURCE_NOT_FOUND",
+      message: "Not found or not available to this sign-in",
+    });
 
     const revoked = await revoke("operator-key", body.grant_id);
     expect(revoked.status).toBe(200);

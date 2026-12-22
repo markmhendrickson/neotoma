@@ -30,6 +30,19 @@ components:
         AUTH_SIGNATURE_REPLAYED, AUTH_SIGNATURE_MALFORMED;
         403 AUTH_INVALID). See docs/subsystems/auth.md.
   responses:
+    ScopedReadNotFound:
+      description: >
+        Generic not-found. For a read-only scoped sign-in every named lookup
+        (entity, snapshot, observations, rendered forms, field provenance,
+        exact-id identifier lookup) answers this exact body, with no timestamp,
+        whether the record is missing, outside the sign-in's allowed types, or
+        in a mixed or undecidable merge chain. An explicit entity_type filter
+        naming an unregistered or excluded type answers it too. Scoped reads
+        are reachable only when the instance has opted in to scoped grants.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ScopedReadNotFoundBody"
     GuestTokenInvalid:
       description: >
         A guest link was presented and is not valid: unknown, malformed, expired,
@@ -61,6 +74,17 @@ components:
                     type: string
                     enum: [GUEST_TOKEN_SCOPE]
   schemas:
+    ScopedReadNotFoundBody:
+      type: object
+      additionalProperties: false
+      required: [error_code, message]
+      properties:
+        error_code:
+          type: string
+          enum: [RESOURCE_NOT_FOUND]
+        message:
+          type: string
+          enum: ["Not found or not available to this sign-in"]
     ExactIdentityRead:
       type: object
       additionalProperties: false
@@ -5123,6 +5147,7 @@ paths:
             `{"status":{"op":"eq","value":"active"}}`.
           schema: { type: string }
       responses:
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity list
           content:
@@ -5358,6 +5383,7 @@ paths:
                           - contains_word
                       value: {}
       responses:
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity list
           content:
@@ -5473,7 +5499,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EntitySnapshot" }
         "404":
-          description: Entity not found
+          description: Entity not found. For a read-only scoped sign-in, a missing record, a record outside its allowed types, a mixed or undecidable merge chain, and an explicit entity_type filter naming an unregistered or excluded type all answer this same generic not-found (see ScopedReadNotFound).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -5514,7 +5540,7 @@ paths:
         "403":
           $ref: "#/components/responses/GuestTokenScope"
         "404":
-          description: Entity not found or not a rendered_page
+          description: Entity not found or not a rendered_page. For a read-only scoped sign-in, a missing record, a record outside its allowed types, a mixed or undecidable merge chain, and an explicit entity_type filter naming an unregistered or excluded type all answer this same generic not-found (see ScopedReadNotFound).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -5559,7 +5585,7 @@ paths:
                     items:
                       $ref: "#/components/schemas/Observation"
         "404":
-          description: Entity not found or deleted
+          description: Entity not found or deleted. For a read-only scoped sign-in, a missing record, a record outside its allowed types, a mixed or undecidable merge chain, and an explicit entity_type filter naming an unregistered or excluded type all answer this same generic not-found (see ScopedReadNotFound).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -5981,6 +6007,7 @@ paths:
           required: false
           schema: { type: integer }
       responses:
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
           content:
@@ -6033,6 +6060,7 @@ paths:
                     ISO 8601 timestamp. Return only observations whose
                     observed_at is greater than or equal to this value.
       responses:
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
           content:
@@ -7355,6 +7383,7 @@ paths:
                     deterministic markdown for KV-cache stability. `json` returns the raw
                     snapshot payload for programmatic callers.
       responses:
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity snapshot
           content:
@@ -7389,6 +7418,7 @@ paths:
                     ISO 8601 timestamp. Return only observations whose
                     observed_at is greater than or equal to this value.
       responses:
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
           content:
@@ -7424,7 +7454,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/FieldProvenanceResponse"
         "404":
-          description: Entity or field unavailable, including a cross-owner miss.
+          description: Entity or field unavailable, including a cross-owner miss. For a read-only scoped sign-in, a missing record, a record outside its allowed types, a mixed or undecidable merge chain, and an explicit entity_type filter naming an unregistered or excluded type all answer this same generic not-found (see ScopedReadNotFound).
           content:
             application/json:
               schema:
@@ -7902,6 +7932,7 @@ paths:
                     Maximum observations to attach per entity when
                     include_observations is true. Ignored otherwise.
       responses:
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity search results
           content:

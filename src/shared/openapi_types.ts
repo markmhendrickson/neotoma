@@ -2678,6 +2678,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    ScopedReadNotFoundBody: {
+      /** @enum {string} */
+      error_code: "RESOURCE_NOT_FOUND";
+      /** @enum {string} */
+      message: "Not found or not available to this sign-in";
+    };
     ExactIdentityRead: {
       /** @enum {string} */
       version: "1";
@@ -5451,6 +5457,15 @@ export interface components {
         };
   };
   responses: {
+    /** @description Generic not-found. For a read-only scoped sign-in every named lookup (entity, snapshot, observations, rendered forms, field provenance, exact-id identifier lookup) answers this exact body, with no timestamp, whether the record is missing, outside the sign-in's allowed types, or in a mixed or undecidable merge chain. An explicit entity_type filter naming an unregistered or excluded type answers it too. Scoped reads are reachable only when the instance has opted in to scoped grants. */
+    ScopedReadNotFound: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        "application/json": components["schemas"]["ScopedReadNotFoundBody"];
+      };
+    };
     /** @description A guest link was presented and is not valid: unknown, malformed, expired, revoked, deleted, or sent to a route that does not accept links. The cause is not reported. The holder needs a new link; for a rendered page, call `publish_rendered_page` again. */
     GuestTokenInvalid: {
       headers: {
@@ -6731,6 +6746,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   queryEntities: {
@@ -6975,6 +6991,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getEntityById: {
@@ -7004,7 +7021,7 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found */
+      /** @description Entity not found. For a read-only scoped sign-in, a missing record, a record outside its allowed types, a mixed or undecidable merge chain, and an explicit entity_type filter naming an unregistered or excluded type all answer this same generic not-found (see ScopedReadNotFound). */
       404: {
         headers: {
           [name: string]: unknown;
@@ -7040,7 +7057,7 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found or not a rendered_page */
+      /** @description Entity not found or not a rendered_page. For a read-only scoped sign-in, a missing record, a record outside its allowed types, a mixed or undecidable merge chain, and an explicit entity_type filter naming an unregistered or excluded type all answer this same generic not-found (see ScopedReadNotFound). */
       404: {
         headers: {
           [name: string]: unknown;
@@ -7090,7 +7107,7 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found or deleted */
+      /** @description Entity not found or deleted. For a read-only scoped sign-in, a missing record, a record outside its allowed types, a mixed or undecidable merge chain, and an explicit entity_type filter naming an unregistered or excluded type all answer this same generic not-found (see ScopedReadNotFound). */
       404: {
         headers: {
           [name: string]: unknown;
@@ -7448,6 +7465,7 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   queryObservations: {
@@ -7501,6 +7519,7 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getRecordActivity: {
@@ -8587,6 +8606,7 @@ export interface operations {
           "application/json": components["schemas"]["EntitySnapshot"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   listObservationsForEntity: {
@@ -8627,6 +8647,7 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getFieldProvenance: {
@@ -8654,7 +8675,7 @@ export interface operations {
           "application/json": components["schemas"]["FieldProvenanceResponse"];
         };
       };
-      /** @description Entity or field unavailable, including a cross-owner miss. */
+      /** @description Entity or field unavailable, including a cross-owner miss. For a read-only scoped sign-in, a missing record, a record outside its allowed types, a mixed or undecidable merge chain, and an explicit entity_type filter naming an unregistered or excluded type all answer this same generic not-found (see ScopedReadNotFound). */
       404: {
         headers: {
           [name: string]: unknown;
@@ -9081,6 +9102,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   identifyEntityBySignals: {
