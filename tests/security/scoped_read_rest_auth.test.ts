@@ -138,6 +138,53 @@ beforeEach(() => {
 });
 
 describe("scoped read sign-in authentication (REST)", () => {
+  it("serves the fixed scoped instructions without the ordinary store-first block", async () => {
+    await insertScoped();
+    const response = await get("/mcp-interaction-instructions", {
+      Authorization: `Bearer ${scopedToken}`,
+    });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain("This login is read-only");
+    expect(body).toContain("Never attempt a write, store, or correct");
+    expect(body).toContain("error.data.error_code");
+    expect(body).toContain("GET /mcp/oauth/status using grant_id");
+    expect(body).toContain("Do not retry or work around it");
+    expect(body).not.toContain("[TURN LIFECYCLE]");
+    expect(body).not.toContain("[STANDING RULES]");
+  });
+
+  it("keeps ordinary instructions and refuses an expired scoped principal", async () => {
+    await insertOrdinary();
+    const ordinary = await get("/mcp-interaction-instructions", {
+      Authorization: `Bearer ${ordinaryToken}`,
+    });
+    expect(ordinary.status).toBe(200);
+    const ordinaryText = await ordinary.text();
+    expect(ordinaryText).toContain("[TURN LIFECYCLE]");
+
+    await insertScoped({ grant_expires_at: "2000-01-01T00:00:00.000Z" });
+    const expired = await get("/mcp-interaction-instructions", {
+      Authorization: `Bearer ${scopedToken}`,
+    });
+    expect(expired.status).toBe(401);
+    expect(await expired.text()).not.toContain("[TURN LIFECYCLE]");
+    const ordinaryAgain = await get("/mcp-interaction-instructions", {
+      Authorization: `Bearer ${ordinaryToken}`,
+    });
+    expect(await ordinaryAgain.text()).toBe(ordinaryText);
+  });
+
+  it("does not use ordinary instructions when scoped and ordinary bearers are mixed", async () => {
+    await insertScoped();
+    await insertOrdinary();
+    const response = await get("/mcp-interaction-instructions", {
+      Authorization: `Bearer ${ordinaryToken}, Bearer ${scopedToken}`,
+    });
+    expect(response.status).toBe(401);
+    expect(await response.text()).not.toContain("[TURN LIFECYCLE]");
+  });
+
   it("requires a verified signer whose key the instance operator declared", () => {
     const saved = process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS;
     const req = (verified: boolean, thumbprint?: string, tier = "operator_attested") =>

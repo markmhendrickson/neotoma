@@ -210,6 +210,7 @@ import {
   extractFirstFencedCodeBlock,
   readMcpInstructionsMarkdown,
   resolveNeotomaPackageRoot,
+  ScopedInstructionsUnavailableError,
   selectMcpInstructions,
 } from "./mcp_instruction_doc.js";
 import type { ValidatedUser } from "./services/mcp_auth.js";
@@ -479,12 +480,13 @@ export class NeotomaServer {
       if (markdown) {
         try {
           return selectMcpInstructions(markdown, principal, "");
-        } catch {
+        } catch (error) {
+          if (!(error instanceof ScopedInstructionsUnavailableError)) throw error;
           // A readable but incomplete local copy does not override the bundled source.
         }
       }
     }
-    throw new Error("Scoped read instructions unavailable");
+    throw new ScopedInstructionsUnavailableError();
   }
 
   private getUnauthenticatedInstructions(): {

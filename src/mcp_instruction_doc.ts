@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ValidatedUser } from "./services/mcp_auth.js";
 
 /** Relative to Neotoma package root (npm package or source checkout). */
 export const MCP_INSTRUCTIONS_DOC_SEGMENTS = [
@@ -41,11 +42,25 @@ export function extractFirstFencedCodeBlock(markdown: string): string | null {
 const SCOPED_START = "<!-- SCOPED_READ_INSTRUCTIONS_START -->";
 const SCOPED_END = "<!-- SCOPED_READ_INSTRUCTIONS_END -->";
 
+export class ScopedInstructionsUnavailableError extends Error {
+  constructor() {
+    super("Scoped read instructions unavailable");
+    this.name = "ScopedInstructionsUnavailableError";
+  }
+}
+
 /** The scoped variant is independently delimited; the first fence remains ordinary. */
 export function extractScopedReadInstructions(markdown: string): string | null {
   const start = markdown.indexOf(SCOPED_START);
   const end = markdown.indexOf(SCOPED_END, start + SCOPED_START.length);
-  if (start < 0 || end < 0 || markdown.indexOf(SCOPED_START, start + 1) >= 0) return null;
+  if (
+    start < 0 ||
+    end < 0 ||
+    markdown.indexOf(SCOPED_START, start + SCOPED_START.length) >= 0 ||
+    markdown.indexOf(SCOPED_END, end + SCOPED_END.length) >= 0
+  ) {
+    return null;
+  }
   const section = markdown.slice(start + SCOPED_START.length, end).trim();
   const match = section.match(/^```\s*\n([\s\S]*?)\n```$/);
   return match?.[1]?.trim() || null;
@@ -54,13 +69,18 @@ export function extractScopedReadInstructions(markdown: string): string | null {
 /** Select from authenticated server identity, never from a requested mode or user id. */
 export function selectMcpInstructions(
   markdown: string | null,
-  principal: { scopedRead?: { mode: "read_only_types" } } | null,
+  principal: ValidatedUser | null,
   ordinaryInstructions: string
 ): string {
-  if (!principal) throw new Error("Instruction principal unavailable");
+  if (!principal || typeof principal.userId !== "string" || !principal.userId) {
+    throw new Error("Instruction principal unavailable");
+  }
   if (!principal.scopedRead) return ordinaryInstructions;
+  if (principal.scopedRead.mode !== "read_only_types") {
+    throw new Error("Instruction principal unavailable");
+  }
   const scoped = markdown && extractScopedReadInstructions(markdown);
-  if (!scoped) throw new Error("Scoped read instructions unavailable");
+  if (!scoped) throw new ScopedInstructionsUnavailableError();
   return scoped;
 }
 

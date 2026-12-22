@@ -407,7 +407,8 @@ export function getResolvedServerMode(): NeotomaSandboxModeName | null {
 export const app = express();
 app.use(cookieParser());
 // Resolve scoped credentials before CORS preflight, static routes, or any
-// other handler can answer. Public liveness ignores credentials by design.
+// other handler can answer. Public liveness ignores credentials by design;
+// the instruction route validates the scoped principal itself before serving.
 app.use(async (req, res, next) => {
   if (req.method === "GET" && req.path === "/health") return next();
   if (req.method === "GET" && req.path === "/mcp-interaction-instructions") return next();
@@ -1283,29 +1284,54 @@ app.get("/mcp-interaction-instructions", async (req, res) => {
     extractFirstFencedCodeBlock,
     resolveNeotomaPackageRoot,
     composeInstructions,
-    selectMcpInstructions,
+    ScopedInstructionsUnavailableError,
   } = await import("./mcp_instruction_doc.js");
 
   const bearer = req.headers.authorization;
-  if (bearer?.startsWith("Bearer ")) {
-    try {
-      const { validateSessionToken } = await import("./services/mcp_auth.js");
-      const principal = await validateSessionToken(bearer.slice(7).trim());
-      if (principal.scopedRead) {
+  if (config.storageBackend === "local") {
+    const { bearerIsScopedCredential, validateSessionToken } =
+      await import("./services/mcp_auth.js");
+    const bearerTokens =
+      typeof bearer === "string"
+        ? [...bearer.matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi)].map((match) => match[1])
+        : [];
+    const scopedTokens: string[] = [];
+    for (const token of bearerTokens) {
+      if (await bearerIsScopedCredential(token)) scopedTokens.push(token);
+    }
+    if (scopedTokens.length > 0) {
+      if (bearerTokens.length !== 1 || req.headers["x-connection-id"]) {
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+      }
+      try {
+        const principal = await validateSessionToken(scopedTokens[0]);
+        if (!principal.scopedRead) {
+          return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+        }
         // A scoped principal receives only the fixed canonical variant.
-        const markdown = readMcpInstructionsMarkdown(resolveNeotomaPackageRoot());
-        const instructions = selectMcpInstructions(markdown, principal, "");
+        const instructions = await new NeotomaServer().buildInstructionsForPrincipal(principal);
         res.setHeader("Vary", "Authorization");
         res.setHeader("Cache-Control", "private");
         res.type("text/plain").send(instructions);
         return;
+      } catch (error) {
+        if (error instanceof ScopedInstructionsUnavailableError) {
+          return sendError(res, 503, "INSTRUCTIONS_UNAVAILABLE", error.message);
+        }
+        // An invalid credential cannot fall through to ordinary instructions.
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
       }
+    }
+    try {
+      await assertNoScopedCredentialInRequest(req);
     } catch (error) {
-      if (error instanceof Error && error.message === "Scoped read instructions unavailable") {
-        return sendError(res, 503, "INSTRUCTIONS_UNAVAILABLE", error.message);
+      if (
+        error instanceof ScopedReadNotPermittedError ||
+        error instanceof ScopedConnectionInvalidError
+      ) {
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
       }
-      // An invalid credential cannot fall through to ordinary instructions.
-      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+      throw error;
     }
   }
 

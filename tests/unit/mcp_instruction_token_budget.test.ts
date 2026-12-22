@@ -142,54 +142,58 @@ function servedFullBlock(): string {
 }
 
 describe("MCP instruction payload token budgets (#2431)", () => {
+  const scopedPrincipal = {
+    userId: "synthetic-owner",
+    scopedRead: {
+      mode: "read_only_types" as const,
+      allowedEntityTypes: ["issue"],
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      graphOwner: "synthetic-owner",
+      grantId: "synthetic-grant",
+      revoked: false as const,
+    },
+  };
+
   it("selects the canonical scoped payload without ordinary store-first instructions", () => {
     const markdown = readMcpInstructionsMarkdown(resolveNeotomaPackageRoot());
     expect(markdown).toBeTruthy();
     const scoped = extractScopedReadInstructions(markdown!);
     expect(scoped).toBeTruthy();
-    const served = selectMcpInstructions(
-      markdown,
-      { scopedRead: { mode: "read_only_types" } },
-      servedFullBlock()
-    );
+    const served = selectMcpInstructions(markdown, scopedPrincipal, servedFullBlock());
     expect(served).toBe(scoped);
     expect(served).toContain("This login is read-only");
     expect(served).toContain("grant_id");
     expect(served).toContain("error.data.error_code");
     expect(served).not.toContain("[TURN LIFECYCLE]");
-    expect(selectMcpInstructions(markdown, {}, servedFullBlock())).toBe(servedFullBlock());
-    expect(() => selectMcpInstructions(null, { scopedRead: { mode: "read_only_types" } }, ""))
-      .toThrow("Scoped read instructions unavailable");
+    expect(selectMcpInstructions(markdown, { userId: "synthetic-owner" }, servedFullBlock())).toBe(
+      servedFullBlock()
+    );
+    expect(() => selectMcpInstructions(markdown, null, servedFullBlock())).toThrow(
+      "Instruction principal unavailable"
+    );
+    expect(() => selectMcpInstructions(null, scopedPrincipal, "")).toThrow(
+      "Scoped read instructions unavailable"
+    );
   });
 
   it("serves identical scoped payloads on the server instruction builders", async () => {
-    const principal = {
-      userId: "synthetic-owner",
-      scopedRead: {
-        mode: "read_only_types" as const,
-        allowedEntityTypes: ["issue"],
-        expiresAt: "2099-01-01T00:00:00.000Z",
-        graphOwner: "synthetic-owner",
-        grantId: "synthetic-grant",
-        revoked: false as const,
-      },
-    };
     const server = new NeotomaServer();
-    const http = await server.buildInstructionsForPrincipal(principal);
-    const discover = await server.buildDiscoverResult(principal);
+    const http = await server.buildInstructionsForPrincipal(scopedPrincipal);
+    const discover = await server.buildDiscoverResult(scopedPrincipal);
     const initialize = await (
       server as unknown as {
         buildAuthenticatedInitializeResponse: (
           notice: null,
-          identity: typeof principal
+          identity: typeof scopedPrincipal
         ) => Promise<{ instructions: string }>;
       }
-    ).buildAuthenticatedInitializeResponse(null, principal);
+    ).buildAuthenticatedInitializeResponse(null, scopedPrincipal);
     expect(http).toBe(discover.instructions);
     expect(http).toBe(initialize.instructions);
     expect(http).toContain("grant_id");
     expect(http).not.toContain("[TURN LIFECYCLE]");
   });
+
   it("the served full block stays within its character budget", () => {
     const body = servedFullBlock();
     expect(

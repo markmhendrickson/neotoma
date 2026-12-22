@@ -2,7 +2,7 @@
 
 ## Scope
 
-Instruction text the Neotoma MCP server sends to clients so agents know how to use MCP actions. The server loads this file at runtime and ships the first fenced code block verbatim; edits here take effect without code changes in `src/server.ts`. For user-facing docs see `docs/specs/MCP_SPEC.md` and `docs/developer/mcp_overview.md`.
+Instruction text the Neotoma MCP server sends to clients so agents know how to use MCP actions. The first fenced code block is the ordinary variant. The separately marked scoped read block is served to a scoped read principal. For user-facing docs see `docs/specs/MCP_SPEC.md` and `docs/developer/mcp_overview.md`.
 
 ## Instructions (content sent to clients)
 
