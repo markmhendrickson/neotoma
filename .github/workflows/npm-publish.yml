@@ -29,7 +29,10 @@ name: npm publish
 #   That needs a trusted publisher entry on the npm package settings for this
 #   repository and this workflow file (an account-level setting made by the
 #   package owner with two-factor), npm CLI 11.5.1 or later and Node 22.14 or
-#   later. If that attempt fails AND the repository secret NPM_TOKEN exists, the
+#   later. When adding the entry, tick "Allowed actions" > direct `npm publish`:
+#   entries created after 3 September 2026 default to stage-only publishing, and
+#   this workflow calls `npm publish`, so an entry without that box ticked fails
+#   the OIDC attempt and the run stays on the token bridge. If that attempt fails AND the repository secret NPM_TOKEN exists, the
 #   step publishes once with the token instead. If it fails and there is no
 #   token, the run fails. Which path published is written to the job summary.
 #   Once a release has published through OIDC, delete NPM_TOKEN: bypass-2FA
@@ -166,8 +169,12 @@ jobs:
           fi
           npm publish --provenance --access public
 
+      # always() so this runs after a failed token attempt too (a step without a
+      # status function is skipped once an earlier step failed, which would hide
+      # the failure from the job summary). It reports the outcome and fails the
+      # run unless one path published.
       - name: Record which authentication path published
-        if: steps.published.outputs.already == 'false'
+        if: always() && steps.published.outputs.already == 'false'
         env:
           OIDC_OUTCOME: ${{ steps.oidc.outcome }}
           TOKEN_OUTCOME: ${{ steps.token.outcome }}
@@ -178,7 +185,8 @@ jobs:
           elif [ "$TOKEN_OUTCOME" = "success" ]; then
             echo "Published through the NPM_TOKEN bridge; trusted publishing failed (see the step above)." | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "FAIL: neither trusted publishing nor the token published." >&2
+            MSG="FAIL: neither trusted publishing nor the token published (trusted publishing: ${OIDC_OUTCOME:-did not run}; token: ${TOKEN_OUTCOME:-did not run})."
+            echo "$MSG" | tee -a "$GITHUB_STEP_SUMMARY" >&2
             exit 1
           fi
 
