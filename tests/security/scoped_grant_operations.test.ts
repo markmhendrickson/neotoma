@@ -170,7 +170,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
       grantId: body.grant_id,
       graphOwner: owner,
     });
-    const refused = await request("GET", "/entities?entity_type=issue", {
+    const refused = await request("GET", "/entities?entity_type=secret_note", {
       bearer: body.credential,
     });
     expect(refused.status).toBe(403);

@@ -183,7 +183,7 @@ describe("scoped grant issuance against a stored instance policy", () => {
       grantId: body.grant_id,
       graphOwner: owner,
     });
-    const refused = await fetch(`${API_BASE}/entities?entity_type=issue`, {
+    const refused = await fetch(`${API_BASE}/entities?entity_type=secret_note`, {
       headers: { Authorization: `Bearer ${body.credential}` },
     });
     expect(refused.status).toBe(403);

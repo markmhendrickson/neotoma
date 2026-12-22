@@ -240,11 +240,11 @@ describe("scoped read sign-in authentication (REST)", () => {
     });
     expect(scopedWrite.status).toBe(403);
   });
-  it("refuses reads inside and outside the allowlist, unknown routes, and identity", async () => {
+  it("refuses reads outside the allowlist, unknown routes, and identity", async () => {
     await insertScoped();
     const auth = { Authorization: `Bearer ${scopedToken}` };
+    // Allowed-type entity reads are covered in scoped_read_entity_reads.test.ts.
     for (const path of [
-      "/entities?entity_type=issue",
       "/entities?entity_type=secret_note",
       "/me",
       "/session",
@@ -508,7 +508,7 @@ describe("scoped read sign-in authentication (REST)", () => {
       expect(((await me.json()) as { error_code?: string }).error_code).toBe(
         "AUTH_SCOPED_READ_NOT_PERMITTED"
       );
-      const entities = await get("/entities?entity_type=issue", auth);
+      const entities = await get("/entities?entity_type=secret_note", auth);
       expect(entities.status).toBe(403);
       const write = await fetch(`${API_BASE}/store`, {
         method: "POST",

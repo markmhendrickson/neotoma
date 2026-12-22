@@ -5,9 +5,16 @@ import {
   ScopedGrantAlreadyRevokedError,
   ScopedGrantNotFoundError,
   ScopedGrantRequestError,
+  type ScopedReadPrincipal,
 } from "./services/scoped_read_connection.js";
 import {
+  handleScopedEntityRead,
+  isScopedEntityReadRoute,
+  SCOPED_REFUSAL_CODE,
+} from "./services/scoped_entity_reads.js";
+import {
   assertNoScopedCredentialInRequest,
+  resolveScopedReadBearer,
   ScopedReadNotPermittedError,
 } from "./services/mcp_auth.js";
 import {
@@ -411,6 +418,15 @@ app.use(cookieParser());
 app.use(async (req, res, next) => {
   if (req.method === "GET" && req.path === "/health") return next();
   try {
+    // A classified scoped read is answered after body parsing, from the
+    // scoped principal alone; every other scoped request is refused here.
+    if (isScopedEntityReadRoute(req.method, req.path)) {
+      const principal = await resolveScopedReadBearer(req);
+      if (principal) {
+        res.locals.scopedReadPrincipal = principal;
+        return next();
+      }
+    }
     await assertNoScopedCredentialInRequest(req);
     return next();
   } catch (error) {
@@ -604,6 +620,32 @@ app.use(async (req, res, next) => {
       return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
     }
     return next(error);
+  }
+});
+// Scoped read principal (stamped above): answer from the type-scoped read
+// service and never fall through to the owner handlers.
+app.use(async (req, res, next) => {
+  const principal = res.locals.scopedReadPrincipal as ScopedReadPrincipal | undefined;
+  if (!principal) return next();
+  try {
+    const result = await handleScopedEntityRead(principal, {
+      method: req.method,
+      path: req.path,
+      query: req.query as Record<string, unknown>,
+      body: req.body,
+    });
+    if (result.contentType) {
+      res.setHeader("Content-Type", result.contentType);
+      return res.status(result.status).send(result.body as string);
+    }
+    if (result.status >= 400) {
+      const body = result.body as { error_code: string; message: string };
+      return sendError(res, result.status, body.error_code, body.message);
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    logError("ScopedEntityRead", req, error);
+    return sendError(res, 403, SCOPED_REFUSAL_CODE, "Scoped read could not be authorized");
   }
 });
 app.use(unknownFieldsGuard);
