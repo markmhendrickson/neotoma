@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -33,6 +34,17 @@ describe("buildStorageDisclosure (#2071)", () => {
       data_dir: base.dataDir,
       db_path: base.sqlitePath,
     });
+  });
+
+  it("a relative sqlite path is reported as the absolute file the server opens", () => {
+    for (const dbBackend of ["sqlite", "libsql"] as const) {
+      const out = buildStorageDisclosure(
+        { includePaths: true },
+        { ...base, dbBackend, dbUrl: "", sqlitePath: "data/relative.db" },
+      );
+      expect(out?.db_path, dbBackend).toBe(path.resolve("data/relative.db"));
+      expect(path.isAbsolute(out?.db_path ?? ""), dbBackend).toBe(true);
+    }
   });
 
   it("libsql with a file: URL: db_path is that file and the URL is not remote", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { storageDetailMessage } from "./storage_detail";
+import { storageDetailMessage } from "../../inspector/src/components/layout/storage_detail";
 
 describe("storageDetailMessage", () => {
   it("names a remote database as remote, not as a hidden local file", () => {

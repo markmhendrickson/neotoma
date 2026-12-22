@@ -87,6 +87,9 @@ describe("neotoma instructions print with standing rules", { timeout: 180_000 },
     expect(stdout).toContain(`> ${RULE_TWO}`);
     expect(stdout).toContain("[TURN LIFECYCLE]");
     expect(stderr.trim().split("\n").pop()).toContain("composed for the configured identity");
+    // The remote-database write guard (#2071) must reach the served text.
+    expect(stdout).toContain("storage.db_url_configured");
+    expect(stdout).toContain("confirm the database URL with the operator before writing");
 
     const served = await fetch(`${server.baseUrl}/mcp-interaction-instructions`, {
       headers: { Authorization: `Bearer ${server.token}` },
@@ -104,5 +107,8 @@ describe("neotoma instructions print with standing rules", { timeout: 180_000 },
     expect(stdout).not.toContain(RULE_ONE);
     expect(stdout).toContain("[TURN LIFECYCLE]");
     expect(stderr.trim().split("\n").pop()).toContain("global instructions");
+    // The remote-database write guard (#2071) must reach the served text.
+    expect(stdout).toContain("storage.db_url_configured");
+    expect(stdout).toContain("confirm the database URL with the operator before writing");
   });
 });

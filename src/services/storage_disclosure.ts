@@ -60,7 +60,9 @@ function activeDatabaseIsRemote(cfg: StorageDisclosureConfig): boolean {
  * database is remote. Uses the opener's own conversion (`fileUrlToPath`).
  */
 function resolveDbPath(cfg: StorageDisclosureConfig): string | undefined {
-  if (cfg.dbBackend !== "libsql" || !cfg.dbUrl) return cfg.sqlitePath;
+  // `NEOTOMA_SQLITE_PATH` may be relative; the opener resolves it against the
+  // working directory, so the disclosed path is that absolute file.
+  if (cfg.dbBackend !== "libsql" || !cfg.dbUrl) return path.resolve(cfg.sqlitePath);
   if (!isLocalFileDbUrl(cfg.dbUrl)) return undefined;
   return path.resolve(fileUrlToPath(cfg.dbUrl));
 }
