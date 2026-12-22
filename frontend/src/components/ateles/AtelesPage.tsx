@@ -115,7 +115,7 @@ export function AtelesPage() {
           </p>
         </section>
       </main>
-      <SiteFooter routePath="/ateles" />
+      <SiteFooter routePath="/ateles" spanishAvailable={false} />
     </div>
   );
 }

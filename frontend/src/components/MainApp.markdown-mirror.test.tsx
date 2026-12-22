@@ -138,6 +138,7 @@ describe("MainApp full-page Markdown source bindings", () => {
     ["/markdown", "/"],
     ["/markdown/", "/"],
     ["/markdown/install", "/install"],
+    ["/markdown/ateles", "/ateles"],
     ["/markdown/privacy", "/privacy"],
     ["/markdown/sandbox/terms-of-use/", "/sandbox/terms-of-use"],
   ])("preserves ordinary wildcard route %s", async (route, source) => {
