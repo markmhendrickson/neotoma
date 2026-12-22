@@ -1027,10 +1027,14 @@ describe("owner-session caller inventory", () => {
       );
     });
     const service = readFileSync(resolve(process.cwd(), "src/services/mcp_auth.ts"), "utf8");
-    expect(calls).toHaveLength(2); // definition and the single guarded invocation
+    // The definition and the two guarded entrances (owner-only and scoped-only), all in the service.
+    expect(calls).toHaveLength(3);
     expect(calls.every((call) => call.startsWith("src/services/mcp_auth.ts:"))).toBe(true);
     expect(service).toMatch(
       /validateOwnerSessionToken[\s\S]*?validateSessionToken\(token\)[\s\S]*?validated\.scopedRead/
+    );
+    expect(service).toMatch(
+      /validateScopedSessionToken[\s\S]*?validateSessionToken\(token\)[\s\S]*?!validated\.scopedRead[\s\S]*?ScopedConnectionInvalidError/
     );
   });
 });

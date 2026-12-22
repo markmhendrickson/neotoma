@@ -189,6 +189,17 @@ export async function validateOwnerSessionToken(token: string): Promise<Validate
 }
 
 /**
+ * Scoped-principal authentication entrance, the counterpart of validateOwnerSessionToken: it
+ * accepts only a live scoped read credential and refuses every other principal, so a route that
+ * serves scoped callers cannot be reached with an owner session by mistake.
+ */
+export async function validateScopedSessionToken(token: string): Promise<ValidatedUser> {
+  const validated = await validateSessionToken(token);
+  if (!validated.scopedRead) throw new ScopedConnectionInvalidError();
+  return validated;
+}
+
+/**
  * Validate a session token and extract user information.
  *
  * A session token is valid only if it maps to a live (non-revoked, unexpired)

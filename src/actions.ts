@@ -1289,7 +1289,7 @@ app.get("/mcp-interaction-instructions", async (req, res) => {
 
   const bearer = req.headers.authorization;
   if (config.storageBackend === "local") {
-    const { bearerIsScopedCredential, validateSessionToken } =
+    const { bearerIsScopedCredential, validateScopedSessionToken } =
       await import("./services/mcp_auth.js");
     const bearerTokens =
       typeof bearer === "string"
@@ -1309,17 +1309,14 @@ app.get("/mcp-interaction-instructions", async (req, res) => {
       ) {
         return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
       }
-      let principal: Awaited<ReturnType<typeof validateSessionToken>>;
+      let principal: Awaited<ReturnType<typeof validateScopedSessionToken>>;
       try {
-        principal = await validateSessionToken(scopedTokens[0]);
+        principal = await validateScopedSessionToken(scopedTokens[0]);
       } catch (error) {
         if (error instanceof ScopedConnectionInvalidError) {
           return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
         }
         return sendError(res, 503, "AUTH_UNAVAILABLE", "Authentication status unavailable");
-      }
-      if (!principal.scopedRead) {
-        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
       }
       // A scoped principal receives only the fixed canonical variant.
       try {
