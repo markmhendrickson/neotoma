@@ -48,12 +48,12 @@ export function SidebarUserFooter({ collapsed }: SidebarUserFooterProps) {
   const isHealthy = health.data?.ok === true;
   const viteInspectorEnv = getInspectorEnvironment();
   const inspectorEnv = resolveInspectorBadgeEnvironment(serverInfo.data?.neotoma_env, viteInspectorEnv);
-  const sqlitePath = me.data.storage?.sqlite_db;
+  const dbPath = me.data.storage?.db_path;
   const dataDir = me.data.storage?.data_dir;
-  const storageLabel = sqlitePath
-    ? fileBasename(sqlitePath)
+  const storageLabel = dbPath
+    ? fileBasename(dbPath)
     : me.data.storage?.storage_backend
-      ? me.data.storage.storage_backend
+      ? `${me.data.storage.storage_backend}${me.data.storage.db_url_configured ? " (remote)" : ""}`
       : "remote";
   const apiTargetRaw = isProxyDefaultEnabled() ? `proxy /api -> ${getDefaultApiUrl()}` : getApiUrl();
   const apiTarget = apiTargetRaw.trim() ? apiTargetRaw : "Not configured (set in Settings)";
@@ -161,9 +161,9 @@ export function SidebarUserFooter({ collapsed }: SidebarUserFooterProps) {
                   <span className="text-muted-foreground">Storage: </span>
                   <span className="capitalize">{storageLabel}</span>
                 </p>
-                {sqlitePath ? (
+                {dbPath ? (
                   <>
-                    <p className="break-all font-mono text-muted-foreground">{sqlitePath}</p>
+                    <p className="break-all font-mono text-muted-foreground">{dbPath}</p>
                     {dataDir ? (
                       <p className="break-all font-mono text-muted-foreground">
                         <span>Data dir: </span>

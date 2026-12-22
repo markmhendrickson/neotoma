@@ -680,9 +680,13 @@ export interface UserInfo {
   /** True when the graph being operated on is not the signed-in user's own. */
   shared_graph?: boolean;
   storage?: {
-    storage_backend: string;
+    /** Active database driver (#2071). */
+    storage_backend: "sqlite" | "libsql";
+    /** True when a remote database URL is configured; the URL is never returned. */
+    db_url_configured?: boolean;
     data_dir?: string;
-    sqlite_db?: string;
+    /** Absolute database file path; local requests only, omitted when remote. */
+    db_path?: string;
   };
   /**
    * Boot-resolved server mode. Always set when the server has completed

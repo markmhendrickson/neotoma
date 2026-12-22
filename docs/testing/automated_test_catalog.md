@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **930**
-- Backend and repo Vitest files: **876**
+- Total automated test files: **937**
+- Backend and repo Vitest files: **883**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -72,10 +72,10 @@ flowchart TD
 | Vitest unit tests | 269 |
 | Vitest service tests | 71 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 280 |
+| Vitest integration tests | 281 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
-| Vitest security tests | 30 |
+| Vitest security tests | 36 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -416,6 +416,7 @@ flowchart TD
 - `tests/services/file_text_extraction.test.ts`
 - `tests/services/finances_field_mapping.test.ts`
 - `tests/services/flat_packed_detection.test.ts`
+- `tests/services/instance_policy_scoped_bound.test.ts`
 - `tests/services/interpretation.test.ts`
 - `tests/services/mcp_auth.test.ts`
 - `tests/services/observation_identity.test.ts`
@@ -543,7 +544,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (280):**
+**Files (281):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -656,6 +657,7 @@ flowchart TD
 - `tests/integration/inspector_skinning.test.ts`
 - `tests/integration/instance_policy_db_enforcement.test.ts`
 - `tests/integration/instance_policy_entity_id_surface_parity.test.ts`
+- `tests/integration/instance_policy_grant_bound_surface_parity.test.ts`
 - `tests/integration/instance_policy_set_entity_id_surface_parity.test.ts`
 - `tests/integration/instance_skills_initialize_effect.test.ts`
 - `tests/integration/instructions_session_index.test.ts`
@@ -977,7 +979,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (30):**
+**Files (36):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
@@ -997,6 +999,12 @@ flowchart TD
 - `tests/security/sandbox_mode_resolver.test.ts`
 - `tests/security/schema_pattern_bounds.test.ts`
 - `tests/security/schemas_per_type_scope_guard.test.ts`
+- `tests/security/scoped_connections_remote_route.test.ts`
+- `tests/security/scoped_grant_operations.test.ts`
+- `tests/security/scoped_grant_policy_http.test.ts`
+- `tests/security/scoped_grant_real_verifier.test.ts`
+- `tests/security/scoped_grant_remote_branch.test.ts`
+- `tests/security/scoped_grant_status_remote_route.test.ts`
 - `tests/security/scoped_read_rest_auth.test.ts`
 - `tests/security/scoped_source_and_relationship_reads.test.ts`
 - `tests/security/sort_by_sql_injection.test.ts`

@@ -37,15 +37,15 @@ describe("get_authenticated_user surfaces active environment (#1905)", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       user_id?: string;
-      storage?: { storage_backend?: string; environment?: string; sqlite_db?: string };
+      storage?: { storage_backend?: string; environment?: string; db_path?: string };
     };
     // Local (SQLite) backend must report which environment it resolved to.
-    expect(body.storage?.storage_backend).toBe("local");
+    expect(["sqlite", "libsql"]).toContain(body.storage?.storage_backend);
     expect(body.storage?.environment).toBeDefined();
     expect(["development", "production"]).toContain(body.storage?.environment);
     // The db path should be consistent with the reported environment (dev DB
     // is neotoma.db; prod DB is neotoma.prod.db) — this is the split a caller
     // needs to see.
-    expect(body.storage?.sqlite_db).toBeDefined();
+    expect(body.storage?.db_path).toBeDefined();
   });
 });
