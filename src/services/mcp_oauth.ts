@@ -2392,8 +2392,10 @@ export async function getScopedGrantStatus(grantId: string): Promise<"active" | 
         "user_id, access_mode, allowed_entity_types, token_digest, grant_id, revoked_at, grant_expires_at, access_token_expires_at"
       )
       .eq("grant_id", grantId)
-      .single();
-    if (error || !row) return "expired";
+      .maybeSingle();
+    // A failed read is not a known outcome; only a confirmed missing row is reported as expired.
+    if (error) throw error;
+    if (!row) return "expired";
     try {
       parseUsableScopedRow(row, new Date());
       return "active";

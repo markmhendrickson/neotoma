@@ -243,15 +243,19 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     operationId: "mcpOAuthIssueScopedGrant",
     method: "post",
     path: "/mcp/oauth/scoped-grants",
-    adapter: "cli",
-    cliCommand: "request --operation mcpOAuthIssueScopedGrant",
+    adapter: "infra",
+    notes:
+      "REST only: needs an owner bearer and a signature from a key the operator declares, which the " +
+      "CLI request command does not send together.",
   },
   {
     operationId: "mcpOAuthRevokeScopedGrant",
     method: "delete",
     path: "/mcp/oauth/scoped-grants/{grant_id}",
-    adapter: "cli",
-    cliCommand: "request --operation mcpOAuthRevokeScopedGrant",
+    adapter: "infra",
+    notes:
+      "REST only: needs an owner bearer and a signature from a key the operator declares, which the " +
+      "CLI request command does not send together.",
   },
   {
     operationId: "queryEntities",

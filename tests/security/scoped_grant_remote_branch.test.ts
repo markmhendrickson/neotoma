@@ -15,6 +15,8 @@ const fake = vi.hoisted(() => ({
   updateData: [] as Array<Record<string, unknown>>,
   lookupRows: [] as Array<Record<string, unknown>>,
   readBackWrong: false,
+  statusRow: null as Record<string, unknown> | null,
+  statusError: null as unknown,
 }));
 
 vi.mock("../../src/config.js", async (importOriginal) => {
@@ -33,7 +35,7 @@ vi.mock("../../src/services/instance_policy.js", async (importOriginal) => {
 vi.mock("../../src/db.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/db.js")>();
   const chain = (op: "insert" | "update" | "select", payload?: Record<string, unknown>) => {
-    const state = { single: false, selected: false };
+    const state = { single: false, maybe: false, selected: false };
     const result = () => {
       if (op === "insert") {
         fake.inserted = payload ?? null;
@@ -43,6 +45,7 @@ vi.mock("../../src/db.js", async (importOriginal) => {
         fake.updated = payload ?? null;
         return { data: fake.updateData, error: fake.updateError };
       }
+      if (state.maybe) return { data: fake.statusRow, error: fake.statusError };
       if (state.single) {
         if (fake.updated)
           return {
@@ -68,6 +71,10 @@ vi.mock("../../src/db.js", async (importOriginal) => {
         state.single = true;
         return c;
       },
+      maybeSingle: () => {
+        state.maybe = true;
+        return c;
+      },
       then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
         Promise.resolve(result()).then(resolve, reject),
     };
@@ -88,7 +95,11 @@ vi.mock("../../src/db.js", async (importOriginal) => {
   };
 });
 
-import { issueScopedReadGrant, revokeScopedReadGrant } from "../../src/services/mcp_oauth.js";
+import {
+  getScopedGrantStatus,
+  issueScopedReadGrant,
+  revokeScopedReadGrant,
+} from "../../src/services/mcp_oauth.js";
 import {
   ScopedGrantAlreadyRevokedError,
   ScopedGrantNotFoundError,
@@ -106,6 +117,8 @@ beforeEach(() => {
   fake.updateData = [];
   fake.lookupRows = [];
   fake.readBackWrong = false;
+  fake.statusRow = null;
+  fake.statusError = null;
   vi.spyOn(schemaRegistry, "loadActiveSchema").mockResolvedValue({} as never);
 });
 
@@ -154,5 +167,13 @@ describe("scoped grant issue and revoke on the remote storage branch", () => {
     fake.updateData = [{ grant_id: GRANT }];
     fake.readBackWrong = true;
     await expect(revokeScopedReadGrant(GRANT, OWNER)).rejects.toThrow(/revoke read-back failed/);
+  });
+
+  it("reports a failed status read as an error, never as expired, and a confirmed missing row as expired", async () => {
+    fake.statusError = new Error("status read failed");
+    await expect(getScopedGrantStatus(GRANT)).rejects.toThrow("status read failed");
+    fake.statusError = null;
+    fake.statusRow = null;
+    await expect(getScopedGrantStatus(GRANT)).resolves.toBe("expired");
   });
 });
