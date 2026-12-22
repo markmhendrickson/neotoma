@@ -236,4 +236,10 @@ export interface ScopedReadPrincipal extends ScopedReadScope {
   graphOwner: string;
   grantId: string;
   revoked: false;
+  /**
+   * Issuance-time safe-field set per allowed type (`scoped_safe_fields`).
+   * Fields default to unsafe: a type with no set, or a principal with none,
+   * exposes no stored field values to scoped reads.
+   */
+  scopedSafeFields?: Readonly<Record<string, readonly string[]>>;
 }

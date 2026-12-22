@@ -398,4 +398,76 @@ describe("OpenAPI tool schemas", () => {
       expect(schemas.RelationshipRefusal).toBeTruthy();
     });
   });
+
+  describe("scoped read not-found envelope", () => {
+    type Spec = {
+      paths: Record<string, Record<string, { responses?: Record<string, unknown> }>>;
+      components: {
+        responses: Record<
+          string,
+          { content: Record<string, { schema: unknown; example: unknown }> }
+        >;
+        schemas: Record<string, { properties?: Record<string, unknown> }>;
+      };
+    };
+    const spec = load(readFileSync(resolveOpenApiPath(), "utf-8")) as Spec;
+    const namedReads: Array<[string, string]> = [
+      ["/entities", "get"],
+      ["/entities/query", "post"],
+      ["/entities/{id}", "get"],
+      ["/entities/{id}/html", "get"],
+      ["/entities/{id}/observations", "get"],
+      ["/observations", "get"],
+      ["/observations/query", "post"],
+      ["/get_entity_snapshot", "post"],
+      ["/list_observations", "post"],
+      ["/get_field_provenance", "post"],
+      ["/retrieve_entity_by_identifier", "post"],
+    ];
+
+    it("declares one 404 response for every scoped named read", () => {
+      for (const [path, method] of namedReads) {
+        expect(spec.paths[path]?.[method]?.responses?.["404"], `${method} ${path}`).toEqual({
+          $ref: "#/components/responses/ScopedReadNotFound",
+        });
+      }
+    });
+
+    it("uses the wrapped standard error envelope with the fixed scoped body as its example", async () => {
+      const { GENERIC_NOT_FOUND } = await import("../../src/services/scoped_entity_reads.js");
+      const json = spec.components.responses.ScopedReadNotFound.content["application/json"];
+      expect(json.schema).toEqual({ $ref: "#/components/schemas/ScopedErrorEnvelope" });
+      expect(json.example).toEqual({ error: { ...GENERIC_NOT_FOUND.error } });
+      const wrapper = spec.components.schemas.ScopedErrorEnvelope.properties ?? {};
+      expect(wrapper.error).toEqual({ $ref: "#/components/schemas/ErrorEnvelope" });
+      const envelope = spec.components.schemas.ErrorEnvelope.properties ?? {};
+      for (const key of Object.keys(GENERIC_NOT_FOUND.error)) {
+        expect(envelope[key], key).toBeTruthy();
+      }
+    });
+
+    it("declares the search report on both scoped list reads", () => {
+      for (const [path, method] of [
+        ["/entities", "get"],
+        ["/entities/query", "post"],
+      ]) {
+        const ok = (
+          spec.paths[path][method].responses?.["200"] as {
+            content: { "application/json": { schema: { properties: Record<string, unknown> } } };
+          }
+        ).content["application/json"].schema.properties;
+        expect(ok.search, `${method} ${path}`).toBeTruthy();
+      }
+    });
+
+    it("declares the scoped identifier narrowing", () => {
+      const ok = (
+        spec.paths["/retrieve_entity_by_identifier"].post.responses?.["200"] as {
+          content: { "application/json": { schema: { properties: Record<string, unknown> } } };
+        }
+      ).content["application/json"].schema.properties;
+      expect(ok.scoped_match_fields).toBeTruthy();
+      expect(ok.scoped_name_match_types).toBeTruthy();
+    });
+  });
 });
