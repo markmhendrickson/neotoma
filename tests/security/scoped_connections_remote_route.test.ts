@@ -17,6 +17,7 @@ const fake = vi.hoisted(() => ({
   updateData: [] as Array<Record<string, unknown>>,
   updateCalls: 0,
   revokedAt: null as unknown,
+  readBack: "echo" as "echo" | "stale" | "error",
 }));
 
 vi.mock("../../src/config.js", async (importOriginal) => {
@@ -43,7 +44,12 @@ vi.mock("../../src/db.js", async (importOriginal) => {
         return { data: fake.updateData, error: null };
       }
       if (state.maybe) return { data: fake.existing, error: fake.existingError };
-      if (state.single) return { data: { revoked_at: fake.revokedAt }, error: null };
+      if (state.single) {
+        if (fake.readBack === "error") return { data: null, error: new Error("read-back failed") };
+        // "stale": the stored value is not the value that was written.
+        if (fake.readBack === "stale") return { data: { revoked_at: null }, error: null };
+        return { data: { revoked_at: fake.revokedAt }, error: null };
+      }
       return { data: fake.listRows, error: null };
     };
     const c: Record<string, unknown> = {
@@ -146,6 +152,7 @@ beforeEach(() => {
   fake.updateData = [];
   fake.updateCalls = 0;
   fake.revokedAt = null;
+  fake.readBack = "echo";
 });
 
 describe("GET /mcp/oauth/connections on the remote storage branch", () => {
@@ -195,6 +202,28 @@ describe("DELETE /mcp/oauth/connections/:id on the remote storage branch", () =>
     expect(body.error_code).toBe("DB_QUERY_FAILED");
     expect(typeof body.message).toBe("string");
     expect(fake.updateCalls).toBe(0);
+  });
+
+  it.each([
+    ["the update changes no row", { updateData: [], readBack: "echo" as const }],
+    [
+      "the read-back is stale",
+      { updateData: [{ connection_id: ORDINARY }], readBack: "stale" as const },
+    ],
+    [
+      "the read-back fails",
+      { updateData: [{ connection_id: ORDINARY }], readBack: "error" as const },
+    ],
+  ])("answers the declared 500 envelope, never success, when %s", async (_label, setup) => {
+    fake.existing = ordinaryRow();
+    fake.updateData = setup.updateData;
+    fake.readBack = setup.readBack;
+    const response = await revoke();
+    expect(response.status).toBe(500);
+    const body = (await response.json()) as { success?: boolean; error_code?: string };
+    expect(body.success).toBeUndefined();
+    expect(body.error_code).toBe("DB_QUERY_FAILED");
+    expect(fake.updateCalls).toBe(1);
   });
 
   it("revokes an ordinary connection only after the revocation reads back", async () => {
