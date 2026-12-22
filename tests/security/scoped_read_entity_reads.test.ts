@@ -231,6 +231,75 @@ beforeEach(async () => {
 });
 
 describe("scoped read sign-in: entity reads limited to allowed types", () => {
+  it("filters relationship edges and timeline events before totals and paging", async () => {
+    const db = await getDb();
+    const edgeRows = [
+      ["allowed", ids.allowed, ids.cleanTask],
+      ["excluded", ids.allowed, ids.excluded],
+      ["mixed", ids.allowed, ids.mixed],
+    ] as const;
+    for (const [label, source, target] of edgeRows) {
+      await db.prepare(`INSERT INTO relationship_snapshots
+        (relationship_key, relationship_type, source_entity_id, target_entity_id,
+          schema_version, snapshot, user_id, is_live)
+        VALUES (?, 'REFERS_TO', ?, ?, '1', '{}', ?, 1)`)
+        .run(`${rowId}-${label}`, source, target, owner);
+    }
+    for (const [label, entity] of [
+      ["allowed", ids.allowed], ["excluded", ids.excluded], ["mixed", ids.mixed],
+    ] as const) {
+      await db.prepare(`INSERT INTO timeline_events
+        (id, event_type, event_timestamp, entity_id, user_id, source_id)
+        VALUES (?, 'synthetic', '2031-01-01T00:00:00Z', ?, ?, 'private-source')`)
+        .run(`${rowId}-event-${label}`, entity, owner);
+    }
+    const relationships = await get("/relationships?limit=1");
+    expect(relationships.status).toBe(200);
+    const edges = await relationships.json() as { total: number; relationships: Array<{ id: string }> };
+    expect(edges.total).toBe(1);
+    expect(edges.relationships.map((edge) => edge.id)).toEqual([`${rowId}-allowed`]);
+    const timeline = await get("/timeline?limit=1");
+    expect(timeline.status).toBe(200);
+    const events = await timeline.json() as { total: number; events: Array<{ id: string }> };
+    expect(events.total).toBe(1);
+    expect(events.events.map((event) => event.id)).toEqual([`${rowId}-event-allowed`]);
+    expect(JSON.stringify(edges) + JSON.stringify(events)).not.toContain("private-source");
+    expect((await get(`/relationships/${rowId}-allowed`)).status).toBe(200);
+    expect((await get(`/timeline/${rowId}-event-allowed`)).status).toBe(200);
+    const allowedSnapshot = await post("/relationships/snapshot", {
+      relationship_type: "REFERS_TO", source_entity_id: ids.allowed,
+      target_entity_id: ids.cleanTask,
+    });
+    expect(allowedSnapshot.status).toBe(200);
+    expect(JSON.stringify(await allowedSnapshot.json())).not.toContain("private-source");
+    for (const label of ["excluded", "mixed"]) {
+      expect((await get(`/relationships/${rowId}-${label}`)).status).toBe(404);
+      expect((await get(`/timeline/${rowId}-event-${label}`)).status).toBe(404);
+    }
+    expect((await get(`/entities/${ids.allowed}/relationships`)).status).toBe(200);
+    expect((await post("/list_relationships", { limit: 1 })).status).toBe(200);
+    const related = await post("/retrieve_related_entities", {
+      entity_id: ids.allowed, include_entities: true,
+    });
+    expect(related.status).toBe(200);
+    const relatedBody = await related.json() as {
+      relationships: Array<{ id: string }>;
+      entities: Array<{ entity_id: string }>;
+    };
+    expect(relatedBody.relationships.map((edge) => edge.id)).toEqual([`${rowId}-allowed`]);
+    expect(relatedBody.entities.map((entity) => entity.entity_id)).toEqual([ids.cleanTask]);
+    expect((await post("/retrieve_related_entities", { entity_id: ids.excluded })).status).toBe(404);
+    await expectRefused(await post("/retrieve_related_entities", {
+      entity_id: ids.allowed, at: "2031-01-01",
+    }), "as-of traversal");
+    expect((await post("/relationships/snapshot", {
+      relationship_type: "REFERS_TO", source_entity_id: ids.allowed,
+      target_entity_id: ids.excluded,
+    })).status).toBe(404);
+    await expectRefused(await get("/timeline?order_by=event_type"), "unsafe timeline sort");
+    await expectRefused(await post("/list_relationships", { at: "2031-01-01" }), "as-of edge read");
+    await expectRefused(await post("/create_relationship", {}), "write attempt");
+  });
   it.each(["off", "audit", "enforce"])(
     "lists only in-scope records, filtered before count and pagination (agent-retrieve=%s)",
     async (mode) => {
