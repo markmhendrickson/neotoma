@@ -1,0 +1,119 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildStorageDisclosure,
+  type StorageDisclosureConfig,
+} from "../../src/services/storage_disclosure.js";
+
+const base: StorageDisclosureConfig = {
+  storageBackend: "local",
+  dbBackend: "sqlite",
+  dbUrl: "",
+  dataDir: "/tmp/neotoma-test/data",
+  sqlitePath: "/tmp/neotoma-test/data/neotoma.db",
+  environment: "development",
+};
+
+describe("buildStorageDisclosure (#2071)", () => {
+  it("sqlite: reports the sqlite driver and the local file", () => {
+    expect(buildStorageDisclosure({ includePaths: true }, base)).toEqual({
+      storage_backend: "sqlite",
+      db_url_configured: false,
+      data_dir: base.dataDir,
+      db_path: base.sqlitePath,
+    });
+  });
+
+  it("libsql without a URL: reports libsql on the derived local file", () => {
+    expect(
+      buildStorageDisclosure({ includePaths: true }, { ...base, dbBackend: "libsql" })
+    ).toEqual({
+      storage_backend: "libsql",
+      db_url_configured: false,
+      data_dir: base.dataDir,
+      db_path: base.sqlitePath,
+    });
+  });
+
+  it("libsql with a file: URL: db_path is that file and the URL is not remote", () => {
+    const out = buildStorageDisclosure(
+      { includePaths: true },
+      { ...base, dbBackend: "libsql", dbUrl: "file:/tmp/neotoma-test/other.db" }
+    );
+    expect(out?.db_url_configured).toBe(false);
+    expect(out?.db_path).toBe("/tmp/neotoma-test/other.db");
+  });
+
+  it("libsql with a file:/// URL: db_path is the file the opener opens", () => {
+    const out = buildStorageDisclosure(
+      { includePaths: true },
+      { ...base, dbBackend: "libsql", dbUrl: "file:///tmp/neotoma-test/other.db" }
+    );
+    expect(out?.db_path).toBe("/tmp/neotoma-test/other.db");
+  });
+
+  it("libsql with a file:// authority URL: db_path matches the opener's conversion", () => {
+    // The opener and the libSQL driver both strip the scheme and turn a leading
+    // `//` into `/`, so `file://x/y.db` opens `/x/y.db`, not `x/y.db`.
+    const out = buildStorageDisclosure(
+      { includePaths: true },
+      { ...base, dbBackend: "libsql", dbUrl: "file://tmp/neotoma-test/other.db" }
+    );
+    expect(out?.db_path).toBe("/tmp/neotoma-test/other.db");
+    expect(out?.db_url_configured).toBe(false);
+  });
+
+  it("sqlite backend ignores NEOTOMA_DB_URL: never reports remote, reports the file it opens", () => {
+    // The opener warns and opens sqlitePath for any non-remote URL form on the
+    // sqlite backend (a remote form throws at startup). The disclosure must not
+    // claim a remote database for writes that go to the local file.
+    for (const dbUrl of ["/some/bare/path.db", "memory:", "custom://scheme", "FILE:/x/y.db"]) {
+      const out = buildStorageDisclosure(
+        { includePaths: true },
+        { ...base, dbBackend: "sqlite", dbUrl }
+      );
+      expect(out?.storage_backend).toBe("sqlite");
+      expect(out?.db_url_configured).toBe(false);
+      expect(out?.db_path).toBe(base.sqlitePath);
+    }
+  });
+
+  it("libsql with a URL the opener does not treat as a file: remote, no path", () => {
+    // Only a lowercase `file:` prefix is local to the opener; anything else goes
+    // to the remote client, so it is reported as remote and no path is invented.
+    const out = buildStorageDisclosure(
+      { includePaths: true },
+      { ...base, dbBackend: "libsql", dbUrl: "FILE:/x/y.db" }
+    );
+    expect(out?.db_url_configured).toBe(true);
+    expect(out?.db_path).toBeUndefined();
+  });
+
+  it("libsql with a remote URL: flags remote, omits db_path, never emits the URL", () => {
+    const url = "libsql://placeholder-db.example.invalid";
+    const out = buildStorageDisclosure(
+      { includePaths: true, includeEnvironment: true },
+      { ...base, dbBackend: "libsql", dbUrl: url }
+    );
+    expect(out).toEqual({
+      storage_backend: "libsql",
+      db_url_configured: true,
+      environment: "development",
+      data_dir: base.dataDir,
+    });
+    expect(JSON.stringify(out)).not.toContain("placeholder-db");
+  });
+
+  it("withholds paths when includePaths is false", () => {
+    expect(buildStorageDisclosure({ includePaths: false }, base)).toEqual({
+      storage_backend: "sqlite",
+      db_url_configured: false,
+    });
+  });
+
+  it("returns undefined when the storage backend is not local", () => {
+    expect(buildStorageDisclosure({ includePaths: true }, { ...base, storageBackend: "x" })).toBe(
+      undefined
+    );
+  });
+});

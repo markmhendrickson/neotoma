@@ -201,7 +201,8 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     method: "get",
     path: "/me",
     adapter: "infra",
-    notes: "Current user from auth; used by CLI auth status.",
+    notes:
+      "Current user from auth; used by CLI auth status. storage block built by buildStorageDisclosure() (shared with getAuthenticatedUser); paths only for local requests.",
   },
   {
     operationId: "devSignIn",
@@ -838,6 +839,8 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     adapter: "both",
     mcpTool: "get_authenticated_user",
     cliCommand: "auth whoami",
+    notes:
+      "storage block built by buildStorageDisclosure(): storage_backend (sqlite|libsql), db_url_configured, environment, data_dir, db_path.",
   },
   {
     operationId: "getSessionInfo",
