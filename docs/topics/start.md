@@ -8,7 +8,7 @@ Applies to v0.26.0 (`b6ae615`, published October 27th, 2026). The description wa
 
 An agent can write an observation, retrieve the resulting entity, and follow that value back to its source. A correction adds new evidence about what should be current; the earlier observation remains available for inspection. The same record is exposed through MCP, the CLI, and the HTTP API.
 
-Neotoma is the system of record for **agent-held state**. It does not replace an application's own business database, and it does not decide what an agent should do next. [How the record works](https://neotoma.io/architecture/) explains that boundary.
+Neotoma is the system of record for **agent-held state** and for any business records an adopter chooses to store there. Where an application keeps its own database for reporting, Neotoma holds provenance and corrections beside it; a history-keeping sync-out is planned, not shipped. Neotoma does not decide what an agent should do next. [How the record works](https://neotoma.io/architecture/) explains that boundary.
 
 ## Decide whether it fits
 
