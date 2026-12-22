@@ -12,22 +12,31 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 const policyState = vi.hoisted(() => ({
   result: { policy: null, lookup_failed: false, entity_id: null } as Record<string, unknown>,
+  options: [] as unknown[],
 }));
 
 vi.mock("../../src/services/instance_policy.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/services/instance_policy.js")>();
-  return { ...actual, getInstancePolicyResult: async () => policyState.result };
+  return {
+    ...actual,
+    getInstancePolicyResult: async (options?: unknown) => {
+      policyState.options.push(options);
+      return policyState.result;
+    },
+  };
 });
 
 vi.mock("../../src/middleware/aauth_verify.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/middleware/aauth_verify.js")>();
   return {
     ...actual,
-    getAttributionDecisionFromRequest: (req: { headers?: Record<string, unknown> }) => {
-      const tier = req.headers?.["x-test-signer-tier"];
-      return tier
-        ? { signature_present: true, signature_verified: true, resolved_tier: String(tier) }
-        : undefined;
+    getAttributionDecisionFromRequest: (req: { headers?: Record<string, unknown> }) =>
+      req.headers?.["x-test-signer-key"]
+        ? { signature_present: true, signature_verified: true, resolved_tier: "operator_attested" }
+        : undefined,
+    getAAuthContextFromRequest: (req: { headers?: Record<string, unknown> }) => {
+      const key = req.headers?.["x-test-signer-key"];
+      return key ? { verified: true, thumbprint: String(key) } : null;
     },
   };
 });
@@ -46,6 +55,7 @@ let owner: string;
 let ordinaryToken: string;
 let rowId: string;
 const savedFlag = process.env.NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED;
+const savedOperators = process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS;
 
 function digest(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
@@ -76,7 +86,7 @@ function request(
   options: { tier?: string; bearer?: string; body?: unknown } = {}
 ): Promise<Response> {
   const headers: Record<string, string> = {};
-  if (options.tier) headers["x-test-signer-tier"] = options.tier;
+  if (options.tier) headers["x-test-signer-key"] = options.tier;
   headers.Authorization = `Bearer ${options.bearer ?? ordinaryToken}`;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   return fetch(`${API_BASE}${path}`, {
@@ -109,6 +119,8 @@ beforeAll(async () => {
 afterAll(async () => {
   if (savedFlag === undefined) delete process.env.NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED;
   else process.env.NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED = savedFlag;
+  if (savedOperators === undefined) delete process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS;
+  else process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS = savedOperators;
   await new Promise<void>((resolve) => httpServer.close(() => resolve()));
 });
 
@@ -118,6 +130,8 @@ beforeEach(async () => {
   rowId = `row${suffix}`;
   ordinaryToken = `synthetic-ordinary-${suffix}`;
   process.env.NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED = "1";
+  process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS = " operator-key , second-operator-key ";
+  policyState.options = [];
   policyState.result = { policy: null, lookup_failed: false, entity_id: null };
   vi.spyOn(schemaRegistry, "loadActiveSchema").mockImplementation((async (type: string) =>
     type.startsWith("unregistered") ? null : {}) as never);
@@ -130,7 +144,7 @@ afterEach(() => {
 
 describe("scoped grant issue and revoke over HTTP", () => {
   it("lets an operator-attested signer issue, authenticates the credential, then revokes it by grant id", async () => {
-    const created = await issue("operator_attested", { allowed_entity_types: ["task", "issue"] });
+    const created = await issue("operator-key", { allowed_entity_types: ["task", "issue"] });
     expect(created.status).toBe(201);
     const body = (await created.json()) as {
       grant_id: string;
@@ -164,7 +178,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
       "AUTH_SCOPED_READ_NOT_PERMITTED"
     );
 
-    const revoked = await revoke("operator_attested", body.grant_id);
+    const revoked = await revoke("operator-key", body.grant_id);
     expect(revoked.status).toBe(200);
     expect(await revoked.json()).toEqual({ success: true });
     const after = (await db
@@ -175,13 +189,13 @@ describe("scoped grant issue and revoke over HTTP", () => {
     expect(next.status).toBe(401);
 
     // Already revoked and unknown read the same: one safe "not available" response.
-    expect((await revoke("operator_attested", body.grant_id)).status).toBe(404);
-    expect((await revoke("operator_attested", `grant_${"a".repeat(32)}`)).status).toBe(404);
-    expect((await revoke("operator_attested", "not-a-grant")).status).toBe(400);
+    expect((await revoke("operator-key", body.grant_id)).status).toBe(404);
+    expect((await revoke("operator-key", `grant_${"a".repeat(32)}`)).status).toBe(404);
+    expect((await revoke("operator-key", "not-a-grant")).status).toBe(400);
   });
 
-  it("refuses every signer tier except operator_attested, including hardware", async () => {
-    for (const tier of ["hardware", "software", "anonymous", "unverified_client", undefined]) {
+  it("refuses a verified signer that is not the instance operator, and an unsigned request", async () => {
+    for (const tier of ["verified-non-operator-key", "operator-key-lookalike", undefined]) {
       const response = await issue(tier, { allowed_entity_types: ["issue"] });
       expect(response.status, String(tier)).toBe(403);
       expect((await revoke(tier, `grant_${"b".repeat(32)}`)).status, String(tier)).toBe(403);
@@ -198,7 +212,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
       { allowed_entity_types: ["issue"], duration_days: 91 },
       { allowed_entity_types: ["issue"], duration_days: 1.5 },
     ]) {
-      const response = await issue("operator_attested", body);
+      const response = await issue("operator-key", body);
       expect(response.status, JSON.stringify(body)).toBe(400);
     }
     expect(await grantRows()).toBe(0);
@@ -210,21 +224,34 @@ describe("scoped grant issue and revoke over HTTP", () => {
       lookup_failed: false,
       entity_id: "ent_policy",
     };
-    const ok = await issue("operator_attested", {
+    const ok = await issue("operator-key", {
       allowed_entity_types: ["issue"],
       duration_days: 60,
     });
     expect(ok.status).toBe(201);
     expect(
-      (await issue("operator_attested", { allowed_entity_types: ["issue"], duration_days: 61 }))
-        .status
+      (await issue("operator-key", { allowed_entity_types: ["issue"], duration_days: 61 })).status
     ).toBe(400);
-    const omitted = await issue("operator_attested", { allowed_entity_types: ["issue"] });
+    const omitted = await issue("operator-key", { allowed_entity_types: ["issue"] });
     expect(omitted.status).toBe(201);
     const days =
       (Date.parse(((await omitted.json()) as { expires_at: string }).expires_at) - Date.now()) /
       DAY_MS;
-    expect(days).toBeGreaterThan(59.9);
+    expect(days).toBeGreaterThan(29.9);
+    expect(days).toBeLessThanOrEqual(30);
+
+    policyState.result = {
+      policy: { scoped_read_grant_max_duration_days: 7 },
+      lookup_failed: false,
+      entity_id: "ent_policy",
+    };
+    const lower = await issue("operator-key", { allowed_entity_types: ["issue"] });
+    expect(lower.status).toBe(201);
+    const lowerDays =
+      (Date.parse(((await lower.json()) as { expires_at: string }).expires_at) - Date.now()) /
+      DAY_MS;
+    expect(lowerDays).toBeLessThanOrEqual(7);
+    expect(lowerDays).toBeGreaterThan(6.9);
 
     policyState.result = {
       policy: { scoped_read_grant_max_duration_days: 365 },
@@ -232,21 +259,55 @@ describe("scoped grant issue and revoke over HTTP", () => {
       entity_id: "ent_policy",
     };
     expect(
-      (await issue("operator_attested", { allowed_entity_types: ["issue"], duration_days: 91 }))
-        .status
+      (await issue("operator-key", { allowed_entity_types: ["issue"], duration_days: 91 })).status
     ).toBe(400);
   });
 
   it("refuses issuance when the instance policy cannot be read", async () => {
     policyState.result = { policy: null, lookup_failed: true, error: "down", entity_id: null };
-    const response = await issue("operator_attested", { allowed_entity_types: ["issue"] });
+    const response = await issue("operator-key", { allowed_entity_types: ["issue"] });
     expect(response.status).toBe(500);
+    expect(await grantRows()).toBe(0);
+  });
+
+  it("refuses issuance when the stored expiry bound is invalid, and never defaults it", async () => {
+    policyState.result = {
+      policy: { scoped_read_grant_max_duration_days: null },
+      lookup_failed: false,
+      entity_id: "ent_policy",
+    };
+    const response = await issue("operator-key", { allowed_entity_types: ["issue"] });
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("credential");
+    expect(await grantRows()).toBe(0);
+  });
+
+  it("reads the instance policy strictly, so an ambiguous policy refuses issuance", async () => {
+    await issue("operator-key", { allowed_entity_types: ["issue"] });
+    expect(policyState.options).toEqual([{ requireUnambiguous: true }]);
+    policyState.result = {
+      policy: null,
+      lookup_failed: true,
+      error: "The authoritative instance policy is ambiguous.",
+      entity_id: null,
+    };
+    const before = await grantRows();
+    const response = await issue("operator-key", { allowed_entity_types: ["issue"] });
+    expect(response.status).toBe(500);
+    expect(await grantRows()).toBe(before);
+  });
+
+  it("refuses every request when no operator key is declared", async () => {
+    process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS = "";
+    expect((await issue("operator-key", { allowed_entity_types: ["issue"] })).status).toBe(403);
+    delete process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS;
+    expect((await issue("operator-key", { allowed_entity_types: ["issue"] })).status).toBe(403);
     expect(await grantRows()).toBe(0);
   });
 
   it("keeps issuance disabled unless the server flag is on", async () => {
     process.env.NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED = "0";
-    const response = await issue("operator_attested", { allowed_entity_types: ["issue"] });
+    const response = await issue("operator-key", { allowed_entity_types: ["issue"] });
     expect(response.status).toBe(403);
     expect(await grantRows()).toBe(0);
   });
@@ -254,7 +315,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
   it("reports a failed issuance insert as an error, with no credential and no stored grant", async () => {
     const db = await getDb();
     vi.spyOn(db, "transaction").mockRejectedValueOnce(new Error("insert failed"));
-    const response = await issue("operator_attested", { allowed_entity_types: ["issue"] });
+    const response = await issue("operator-key", { allowed_entity_types: ["issue"] });
     expect(response.status).toBe(500);
     const text = await response.text();
     expect(text).not.toContain("credential");
@@ -273,7 +334,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
               : tx.prepare(sql),
         })
       )) as never);
-    const response = await issue("operator_attested", { allowed_entity_types: ["issue"] });
+    const response = await issue("operator-key", { allowed_entity_types: ["issue"] });
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain("credential");
     expect(await grantRows()).toBe(0);
@@ -281,7 +342,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
 
   it("reports a failed revocation update as an error and leaves the grant active", async () => {
     const created = (await (
-      await issue("operator_attested", { allowed_entity_types: ["issue"] })
+      await issue("operator-key", { allowed_entity_types: ["issue"] })
     ).json()) as { grant_id: string; credential: string };
     const db = await getDb();
     const prepare = db.prepare.bind(db);
@@ -293,7 +354,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
             },
           }
         : prepare(sql)) as never);
-    const response = await revoke("operator_attested", created.grant_id);
+    const response = await revoke("operator-key", created.grant_id);
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('"success":true');
     vi.restoreAllMocks();
@@ -302,7 +363,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
 
   it("reports a failed revocation read-back as an error, never as success", async () => {
     const created = (await (
-      await issue("operator_attested", { allowed_entity_types: ["issue"] })
+      await issue("operator-key", { allowed_entity_types: ["issue"] })
     ).json()) as { grant_id: string };
     const db = await getDb();
     const prepare = db.prepare.bind(db);
@@ -310,7 +371,7 @@ describe("scoped grant issue and revoke over HTTP", () => {
       sql.startsWith("SELECT revoked_at FROM mcp_oauth_connections WHERE grant_id")
         ? { get: async () => ({ revoked_at: "not-the-written-value" }) }
         : prepare(sql)) as never);
-    const response = await revoke("operator_attested", created.grant_id);
+    const response = await revoke("operator-key", created.grant_id);
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain('"success":true');
   });

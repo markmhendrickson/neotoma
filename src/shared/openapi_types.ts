@@ -3285,9 +3285,10 @@ export interface components {
       max_sensitivity_class?: "public" | "internal" | "sensitive" | "restricted" | null;
       /**
        * @description Longest read-only scoped grant this instance will issue, in days.
-       *     Defaults to 30 when absent and never exceeds 90.
+       *     Absent means 30; the value never exceeds 90. `null` means a stored
+       *     value is invalid, and grant issuance is refused until it is corrected.
        */
-      scoped_read_grant_max_duration_days?: number;
+      scoped_read_grant_max_duration_days?: number | null;
       /**
        * @description `advisory` (#1974 only): the policy is declared in the served client
        *     instructions but violating writes are still accepted. `enforced`
@@ -6181,7 +6182,7 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid allowlist (empty or not registered record types) or a duration above the instance bound, which defaults to 30 days and never exceeds 90 (VALIDATION_INVALID_FIELD) */
+      /** @description Invalid allowlist (empty or not registered record types) or a duration above the instance bound (VALIDATION_INVALID_FIELD). An omitted duration is 30 days, or the instance bound when lower; the bound never exceeds 90 */
       400: {
         headers: {
           [name: string]: unknown;

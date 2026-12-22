@@ -44,7 +44,13 @@ vi.mock("../../src/db.js", async (importOriginal) => {
         return { data: fake.updateData, error: fake.updateError };
       }
       if (state.single) {
-        if (fake.updated) return { data: { revoked_at: fake.updated.revoked_at }, error: null };
+        if (fake.updated)
+          return {
+            data: {
+              revoked_at: fake.readBackWrong ? "not-the-written-value" : fake.updated.revoked_at,
+            },
+            error: null,
+          };
         const row = fake.inserted ? { ...fake.inserted } : null;
         if (row && fake.readBackWrong) row.token_digest = "not-the-stored-digest";
         return { data: row, error: null };
@@ -142,5 +148,11 @@ describe("scoped grant issue and revoke on the remote storage branch", () => {
     await expect(revokeScopedReadGrant(GRANT, OWNER)).rejects.toBeInstanceOf(
       ScopedGrantAlreadyRevokedError
     );
+  });
+
+  it("reports a revocation whose read-back does not match as a failure, never as completion", async () => {
+    fake.updateData = [{ grant_id: GRANT }];
+    fake.readBackWrong = true;
+    await expect(revokeScopedReadGrant(GRANT, OWNER)).rejects.toThrow(/revoke read-back failed/);
   });
 });

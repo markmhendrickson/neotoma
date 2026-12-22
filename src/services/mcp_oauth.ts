@@ -516,13 +516,16 @@ export async function issueScopedReadGrant(
   // The expiry bound is the instance policy's `scoped_read_grant_max_duration_days` (default 30,
   // never above the absolute 90-day cap). An unreadable policy refuses issuance rather than
   // guessing a bound.
-  const policyResult = await getInstancePolicyResult();
+  const policyResult = await getInstancePolicyResult({ requireUnambiguous: true });
   if (policyResult.lookup_failed) throw new Error("Instance policy could not be read");
+  const configured = policyResult.policy?.scoped_read_grant_max_duration_days;
+  if (configured === null) throw new Error("Instance policy grant duration bound is invalid");
   const maxDays = Math.min(
-    policyResult.policy?.scoped_read_grant_max_duration_days ?? DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+    configured ?? DEFAULT_SCOPED_READ_LIFETIME_DAYS,
     MAX_SCOPED_READ_LIFETIME_DAYS
   );
-  const days = durationDays ?? maxDays;
+  // An omitted duration is the 30-day default (or a lower instance bound); the policy is a ceiling.
+  const days = durationDays ?? Math.min(DEFAULT_SCOPED_READ_LIFETIME_DAYS, maxDays);
   if (!Number.isInteger(days) || days < 1 || days > maxDays) {
     throw new ScopedGrantRequestError(`duration_days must be a whole number from 1 to ${maxDays}`);
   }

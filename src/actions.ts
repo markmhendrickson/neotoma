@@ -4339,18 +4339,23 @@ app.get("/mcp/oauth/status", async (req, res) => {
 
 // List user's MCP connections (authenticated)
 /**
- * A grant operation needs a verified signature whose key the instance operator vouches for: the
- * `operator_attested` tier, which the middleware assigns only for a key on the operator-managed
- * allowlist (or pinned by a grant whose issuer is on it). The `hardware` tier proves a device
- * attestation, not that the signer is the instance operator, so it does not qualify.
+ * A grant operation needs a verified signature from the instance operator's own key. The operator
+ * declares those keys in `NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS` (a comma-separated list of
+ * RFC 7638 thumbprints). The verified signer's thumbprint must be on it; the broader
+ * `operator_attested` tier means the operator vouches for a key, not that the signer is the
+ * operator, so it does not qualify, and neither does any other tier. With no list configured, every
+ * request is refused.
  */
 export function hasOperatorSigner(req: express.Request): boolean {
   const decision = getAttributionDecisionFromRequest(req);
-  return (
-    decision?.signature_present === true &&
-    decision.signature_verified === true &&
-    decision.resolved_tier === "operator_attested"
-  );
+  if (decision?.signature_present !== true || decision.signature_verified !== true) return false;
+  const thumbprint = getAAuthContextFromRequest(req)?.thumbprint?.trim();
+  if (!thumbprint) return false;
+  const declared = (runtimeEnv().NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  return declared.includes(thumbprint);
 }
 
 // Issuance remains disabled in released builds until the scoped read surfaces ship.

@@ -138,35 +138,33 @@ beforeEach(() => {
 });
 
 describe("scoped read sign-in authentication (REST)", () => {
-  it("requires a verified operator signer tier for both grant operations", () => {
-    for (const tier of [undefined, "anonymous", "unverified_client", "software", "hardware"]) {
-      expect(
-        hasOperatorSigner({
-          attributionDecision: tier
-            ? { signature_present: true, signature_verified: true, resolved_tier: tier }
-            : undefined,
-        } as any)
-      ).toBe(false);
-    }
-    for (const tier of ["operator_attested"]) {
-      expect(
-        hasOperatorSigner({
-          attributionDecision: {
-            signature_present: true,
-            signature_verified: true,
-            resolved_tier: tier,
-          },
-        } as any)
-      ).toBe(true);
-      expect(
-        hasOperatorSigner({
-          attributionDecision: {
-            signature_present: true,
-            signature_verified: false,
-            resolved_tier: tier,
-          },
-        } as any)
-      ).toBe(false);
+  it("requires a verified signer whose key the instance operator declared", () => {
+    const saved = process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS;
+    const req = (verified: boolean, thumbprint?: string, tier = "operator_attested") =>
+      ({
+        attributionDecision: {
+          signature_present: true,
+          signature_verified: verified,
+          resolved_tier: tier,
+        },
+        aauth: { verified, thumbprint },
+      }) as any;
+    try {
+      process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS = " tp-operator , tp-second ";
+      expect(hasOperatorSigner(req(true, "tp-operator"))).toBe(true);
+      expect(hasOperatorSigner(req(true, "tp-second", "hardware"))).toBe(true);
+      expect(hasOperatorSigner(req(true, "tp-someone-else"))).toBe(false);
+      expect(hasOperatorSigner(req(true, "tp-operator-extra"))).toBe(false);
+      expect(hasOperatorSigner(req(true, undefined))).toBe(false);
+      expect(hasOperatorSigner(req(false, "tp-operator"))).toBe(false);
+      expect(hasOperatorSigner({} as any)).toBe(false);
+      process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS = "";
+      expect(hasOperatorSigner(req(true, "tp-operator"))).toBe(false);
+      delete process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS;
+      expect(hasOperatorSigner(req(true, "tp-operator"))).toBe(false);
+    } finally {
+      if (saved === undefined) delete process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS;
+      else process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS = saved;
     }
   });
 

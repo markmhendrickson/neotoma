@@ -1064,11 +1064,13 @@ components:
             never from a hardcoded per-type list.
         scoped_read_grant_max_duration_days:
           type: integer
+          nullable: true
           minimum: 1
           maximum: 90
           description: |
             Longest read-only scoped grant this instance will issue, in days.
-            Defaults to 30 when absent and never exceeds 90.
+            Absent means 30; the value never exceeds 90. `null` means a stored
+            value is invalid, and grant issuance is refused until it is corrected.
         enforcement:
           type: string
           enum:
@@ -4676,7 +4678,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "400":
-          description: Invalid allowlist (empty or not registered record types) or a duration above the instance bound, which defaults to 30 days and never exceeds 90 (VALIDATION_INVALID_FIELD)
+          description: Invalid allowlist (empty or not registered record types) or a duration above the instance bound (VALIDATION_INVALID_FIELD). An omitted duration is 30 days, or the instance bound when lower; the bound never exceeds 90
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
