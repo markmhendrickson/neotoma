@@ -308,6 +308,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/mcp/oauth/scoped-grants": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Issue a read-only type-scoped grant (disabled by default) */
+    post: operations["mcpOAuthIssueScopedGrant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/mcp/oauth/scoped-grants/{grant_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Revoke a read-only type-scoped grant */
+    delete: operations["mcpOAuthRevokeScopedGrant"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/.well-known/oauth-authorization-server": {
     parameters: {
       query?: never;
@@ -3250,6 +3284,12 @@ export interface components {
        */
       max_sensitivity_class?: "public" | "internal" | "sensitive" | "restricted" | null;
       /**
+       * @description Longest read-only scoped grant this instance will issue, in days.
+       *     Absent means 30; the value never exceeds 90. `null` means a stored
+       *     value is invalid, and grant issuance is refused until it is corrected.
+       */
+      scoped_read_grant_max_duration_days?: number | null;
+      /**
        * @description `advisory` (#1974 only): the policy is declared in the served client
        *     instructions but violating writes are still accepted. `enforced`
        *     (#1975): violating writes are rejected with
@@ -6101,6 +6141,163 @@ export interface operations {
       };
       /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description No connection with this id belongs to the caller (unknown and another owner's ids answer alike) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description The connection could not be read, or its revocation could not be written or read back (DB_QUERY_FAILED); never reported as revoked */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  mcpOAuthIssueScopedGrant: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          allowed_entity_types: string[];
+          /** @default 30 */
+          duration_days?: number;
+        };
+      };
+    };
+    responses: {
+      /** @description Grant created; credential is returned once */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            grant_id: string;
+            credential: string;
+            allowed_entity_types: string[];
+            /** Format: date-time */
+            expires_at: string;
+          };
+        };
+      };
+      /** @description Invalid allowlist (empty or not registered record types) or a duration above the instance bound (VALIDATION_INVALID_FIELD). An omitted duration is 30 days, or the instance bound when lower; the bound never exceeds 90 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Invalid or absent owner session */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Operator signer required or issuance disabled */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Grant storage or read-back failed */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  mcpOAuthRevokeScopedGrant: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        grant_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Revoked and read back */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            success: boolean;
+          };
+        };
+      };
+      /** @description grant_id is not a valid grant identifier (VALIDATION_INVALID_FIELD) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Invalid or absent owner session */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Operator signer required or scoped credential refused */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description The grant does not exist for the signed-in owner, or is already revoked; the response does not say which (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Revocation or read-back failed */
+      500: {
         headers: {
           [name: string]: unknown;
         };

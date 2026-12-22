@@ -9,6 +9,35 @@ export interface ScopedReadScope {
   expiresAt: string;
 }
 
+export class ScopedGrantRequestError extends Error {
+  constructor(message = "Invalid scoped grant request") {
+    super(message);
+    this.name = "ScopedGrantRequestError";
+  }
+}
+
+/** No ordinary connection with this id belongs to the caller. Unknown and foreign ids look alike. */
+export class OrdinaryConnectionNotFoundError extends Error {
+  constructor() {
+    super("Connection not found");
+    this.name = "OrdinaryConnectionNotFoundError";
+  }
+}
+
+export class ScopedGrantNotFoundError extends Error {
+  constructor() {
+    super("Scoped grant not found");
+    this.name = "ScopedGrantNotFoundError";
+  }
+}
+
+export class ScopedGrantAlreadyRevokedError extends Error {
+  constructor() {
+    super("Scoped grant is already revoked");
+    this.name = "ScopedGrantAlreadyRevokedError";
+  }
+}
+
 export class ScopedConnectionInvalidError extends Error {
   readonly code = "scoped_connection_invalid";
 
@@ -127,7 +156,7 @@ export function parseScopedColumns(
 
 /**
  * The single validity decision for a stored scoped row that is in use: not revoked, owned, and a
- * complete valid scope within the default lifetime. Authentication and the grant status lookup both
+ * complete valid scope within the absolute lifetime cap. Authentication and the grant status lookup both
  * call this, so status can never report `active` for a grant authentication refuses.
  */
 export function parseUsableScopedRow(
@@ -140,7 +169,7 @@ export function parseUsableScopedRow(
   if (typeof row.user_id !== "string" || row.user_id.length === 0) {
     throw new ScopedConnectionInvalidError();
   }
-  const scope = parseScopedColumns(row, DEFAULT_SCOPED_READ_LIFETIME_DAYS, now);
+  const scope = parseScopedColumns(row, MAX_SCOPED_READ_LIFETIME_DAYS, now);
   if (!scope) throw new ScopedConnectionInvalidError();
   return scope;
 }

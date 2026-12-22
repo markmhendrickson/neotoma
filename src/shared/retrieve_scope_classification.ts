@@ -66,6 +66,8 @@ export const OPERATION_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   mcpOAuthStatus: EX(AUTH_FLOW),
   mcpOAuthListConnections: EX("connection metadata; returns no entity data"),
   mcpOAuthRevokeConnection: W("revokes a connection"),
+  mcpOAuthIssueScopedGrant: W("issues a scoped credential"),
+  mcpOAuthRevokeScopedGrant: W("revokes a scoped credential"),
   oauthServerMetadata: EX(DISCOVERY),
   oauthProtectedResource: EX(DISCOVERY),
   oauthProtectedResourceForMcp: EX(DISCOVERY),

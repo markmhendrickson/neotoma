@@ -282,23 +282,24 @@ Writes and operations that return no entity data are not reads. A `PUT`, `PATCH`
 
 <!-- read-log-non-reads:start -->
 
-| Operation                                        | Surface | Reason                    |
-| ------------------------------------------------ | ------- | ------------------------- |
-| `POST /mcp/oauth/initiate`                       | rest    | OAuth flow step           |
-| `POST /mcp/oauth/token`                          | rest    | OAuth flow step           |
-| `POST /mcp/oauth/key-auth`                       | rest    | OAuth flow step           |
-| `POST /mcp/oauth/sign-out`                       | rest    | OAuth flow step           |
-| `POST /mcp/oauth/register`                       | rest    | OAuth client registration |
-| `POST /auth/dev-signin`                          | rest    | Local sign-in step        |
-| `POST /issues/add_message`                       | rest    | Write                     |
-| `POST /issues/submit`                            | rest    | Write                     |
-| `POST /issues/sync`                              | rest    | Write                     |
-| `POST /submit/{entity_type}/{entity_id}/message` | rest    | Write                     |
-| `POST /sandbox/session/new`                      | rest    | Sandbox session helper    |
-| `POST /sandbox/session/redeem`                   | rest    | Sandbox session helper    |
-| `POST /sandbox/session/reset`                    | rest    | Sandbox session helper    |
-| `POST /sandbox/report`                           | rest    | Write                     |
-| `POST /github/webhook`                           | rest    | Inbound webhook write     |
+| Operation                                        | Surface | Reason                               |
+| ------------------------------------------------ | ------- | ------------------------------------ |
+| `POST /mcp/oauth/initiate`                       | rest    | OAuth flow step                      |
+| `POST /mcp/oauth/token`                          | rest    | OAuth flow step                      |
+| `POST /mcp/oauth/key-auth`                       | rest    | OAuth flow step                      |
+| `POST /mcp/oauth/sign-out`                       | rest    | OAuth flow step                      |
+| `POST /mcp/oauth/register`                       | rest    | OAuth client registration            |
+| `POST /mcp/oauth/scoped-grants`                  | rest    | Issues a scoped credential (a write) |
+| `POST /auth/dev-signin`                          | rest    | Local sign-in step                   |
+| `POST /issues/add_message`                       | rest    | Write                                |
+| `POST /issues/submit`                            | rest    | Write                                |
+| `POST /issues/sync`                              | rest    | Write                                |
+| `POST /submit/{entity_type}/{entity_id}/message` | rest    | Write                                |
+| `POST /sandbox/session/new`                      | rest    | Sandbox session helper               |
+| `POST /sandbox/session/redeem`                   | rest    | Sandbox session helper               |
+| `POST /sandbox/session/reset`                    | rest    | Sandbox session helper               |
+| `POST /sandbox/report`                           | rest    | Write                                |
+| `POST /github/webhook`                           | rest    | Inbound webhook write                |
 
 <!-- read-log-non-reads:end -->
 
@@ -352,15 +353,15 @@ Example (synthetic values, shown indented; the written line is a single line):
 
 ## Auth and access
 
-| Variable                              | Purpose                                                                                                                                                                                                            |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `NEOTOMA_REQUIRE_KEY_FOR_OAUTH`       | Require a key for OAuth connections                                                                                                                                                                                |
-| `NEOTOMA_OAUTH_CLIENT_ID`             | MCP OAuth client id (hosted mode)                                                                                                                                                                                  |
-| `NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS` | Comma-separated **exact** callback URLs additionally trusted to receive an authorization code when the authorize request arrives via a tunnel. Empty by default. See below.                                        |
-| `NEOTOMA_SANDBOX_MODE`                | Opt into the public hosted-sandbox profile                                                                                                                                                                         |
-| `NEOTOMA_ALLOW_SEARCH_INDEXING`      | Explicitly allow search indexing for a private instance with `true`, `1`, `yes`, or `on` (case-insensitive). Default off; blank and unrecognized values stay off. The public sandbox keeps its existing crawler policy. |
-| `NEOTOMA_REFUSE_MODE`                 | `warn` or `enforce` when a no-auth, non-loopback topology is detected                                                                                                                                              |
-| `NEOTOMA_ENFORCE_AGENT_RETRIEVE`      | `1` enforces the `retrieve` grant scope on entity reads; `audit` only logs what `1` would refuse or narrow. See [Agent grants: retrieve scope](../subsystems/auth.md#agent-grants-retrieve-scope).                 |
+| Variable                              | Purpose                                                                                                                                                                                                                 |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEOTOMA_REQUIRE_KEY_FOR_OAUTH`       | Require a key for OAuth connections                                                                                                                                                                                     |
+| `NEOTOMA_OAUTH_CLIENT_ID`             | MCP OAuth client id (hosted mode)                                                                                                                                                                                       |
+| `NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS` | Comma-separated **exact** callback URLs additionally trusted to receive an authorization code when the authorize request arrives via a tunnel. Empty by default. See below.                                             |
+| `NEOTOMA_SANDBOX_MODE`                | Opt into the public hosted-sandbox profile                                                                                                                                                                              |
+| `NEOTOMA_ALLOW_SEARCH_INDEXING`       | Explicitly allow search indexing for a private instance with `true`, `1`, `yes`, or `on` (case-insensitive). Default off; blank and unrecognized values stay off. The public sandbox keeps its existing crawler policy. |
+| `NEOTOMA_REFUSE_MODE`                 | `warn` or `enforce` when a no-auth, non-loopback topology is detected                                                                                                                                                   |
+| `NEOTOMA_ENFORCE_AGENT_RETRIEVE`      | `1` enforces the `retrieve` grant scope on entity reads; `audit` only logs what `1` would refuse or narrow. See [Agent grants: retrieve scope](../subsystems/auth.md#agent-grants-retrieve-scope).                      |
 
 ### Trusted OAuth callback URLs
 
