@@ -61,21 +61,21 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **939**
-- Backend and repo Vitest files: **885**
+- Total automated test files: **941**
+- Backend and repo Vitest files: **887**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 270 |
+| Vitest unit tests | 271 |
 | Vitest service tests | 71 |
 | Source-adjacent tests | 73 |
 | Vitest integration tests | 282 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
-| Vitest security tests | 36 |
+| Vitest security tests | 37 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (270):**
+**Files (271):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -235,6 +235,7 @@ flowchart TD
 - `tests/unit/inspector_admin_unlock_url.test.ts`
 - `tests/unit/inspector_agent_grant_capabilities.test.ts`
 - `tests/unit/inspector_skin.test.ts`
+- `tests/unit/inspector_storage_detail.test.ts`
 - `tests/unit/instance_policy_lookup_index.test.ts`
 - `tests/unit/instance_policy_write_path_coverage.test.ts`
 - `tests/unit/instance_policy.test.ts`
@@ -981,7 +982,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (36):**
+**Files (37):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
@@ -1007,6 +1008,7 @@ flowchart TD
 - `tests/security/scoped_grant_real_verifier.test.ts`
 - `tests/security/scoped_grant_remote_branch.test.ts`
 - `tests/security/scoped_grant_status_remote_route.test.ts`
+- `tests/security/scoped_read_entity_reads.test.ts`
 - `tests/security/scoped_read_rest_auth.test.ts`
 - `tests/security/scoped_source_and_relationship_reads.test.ts`
 - `tests/security/sort_by_sql_injection.test.ts`
