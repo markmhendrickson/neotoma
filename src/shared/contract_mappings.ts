@@ -240,6 +240,20 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     cliCommand: "request --operation mcpOAuthRevokeConnection",
   },
   {
+    operationId: "mcpOAuthIssueScopedGrant",
+    method: "post",
+    path: "/mcp/oauth/scoped-grants",
+    adapter: "cli",
+    cliCommand: "request --operation mcpOAuthIssueScopedGrant",
+  },
+  {
+    operationId: "mcpOAuthRevokeScopedGrant",
+    method: "delete",
+    path: "/mcp/oauth/scoped-grants/{grant_id}",
+    adapter: "cli",
+    cliCommand: "request --operation mcpOAuthRevokeScopedGrant",
+  },
+  {
     operationId: "queryEntities",
     readLog: true,
     method: "post",

@@ -970,6 +970,32 @@
       ]
     },
     {
+      "path": "/mcp/oauth/scoped-grants",
+      "method": "POST",
+      "operation_id": "mcpOAuthIssueScopedGrant",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
+      "path": "/mcp/oauth/scoped-grants/{grant_id}",
+      "method": "DELETE",
+      "operation_id": "mcpOAuthRevokeScopedGrant",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
       "path": "/mcp/oauth/sign-out",
       "method": "POST",
       "operation_id": "mcpOAuthSignOut",
