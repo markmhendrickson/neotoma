@@ -2511,12 +2511,16 @@ export async function listConnections(userId: string): Promise<
       // Validate the complete scoped row with the authentication rule before projecting it, so a
       // malformed row (missing types, noncanonical grant id, bad digest or expiry) fails closed.
       // Expiry is not judged here: an expired but unrevoked grant stays listed so it can be revoked.
+      // The row is read as of just before its own expiry, and the lifetime ceiling is the absolute
+      // cap the authentication path also uses, never the 30-day issuing default: a grant issued
+      // under a longer instance-policy bound (up to 90 days), or under a bound lowered since, must
+      // still be listed so its holder can find and revoke it.
       const expiry = Date.parse(conn.grant_expires_at ?? "");
       if (Number.isNaN(expiry)) throw new ConnectionInventoryInvalidError();
       try {
         parseScopedColumns(
           { ...conn, access_token_expires_at: conn.access_token_expires_at ?? null },
-          DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+          MAX_SCOPED_READ_LIFETIME_DAYS,
           new Date(expiry - 1)
         );
       } catch {
