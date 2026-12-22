@@ -433,14 +433,30 @@ describe("OpenAPI tool schemas", () => {
       }
     });
 
-    it("uses the standard error envelope with the fixed scoped body as its example", async () => {
+    it("uses the wrapped standard error envelope with the fixed scoped body as its example", async () => {
       const { GENERIC_NOT_FOUND } = await import("../../src/services/scoped_entity_reads.js");
       const json = spec.components.responses.ScopedReadNotFound.content["application/json"];
-      expect(json.schema).toEqual({ $ref: "#/components/schemas/ErrorEnvelope" });
-      expect(json.example).toEqual({ ...GENERIC_NOT_FOUND });
+      expect(json.schema).toEqual({ $ref: "#/components/schemas/ScopedErrorEnvelope" });
+      expect(json.example).toEqual({ error: { ...GENERIC_NOT_FOUND.error } });
+      const wrapper = spec.components.schemas.ScopedErrorEnvelope.properties ?? {};
+      expect(wrapper.error).toEqual({ $ref: "#/components/schemas/ErrorEnvelope" });
       const envelope = spec.components.schemas.ErrorEnvelope.properties ?? {};
-      for (const key of Object.keys(GENERIC_NOT_FOUND)) {
+      for (const key of Object.keys(GENERIC_NOT_FOUND.error)) {
         expect(envelope[key], key).toBeTruthy();
+      }
+    });
+
+    it("declares the search report on both scoped list reads", () => {
+      for (const [path, method] of [
+        ["/entities", "get"],
+        ["/entities/query", "post"],
+      ]) {
+        const ok = (
+          spec.paths[path][method].responses?.["200"] as {
+            content: { "application/json": { schema: { properties: Record<string, unknown> } } };
+          }
+        ).content["application/json"].schema.properties;
+        expect(ok.search, `${method} ${path}`).toBeTruthy();
       }
     });
 
@@ -451,6 +467,7 @@ describe("OpenAPI tool schemas", () => {
         }
       ).content["application/json"].schema.properties;
       expect(ok.scoped_match_fields).toBeTruthy();
+      expect(ok.scoped_name_match_types).toBeTruthy();
     });
   });
 });

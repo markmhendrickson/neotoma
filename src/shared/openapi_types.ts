@@ -2949,6 +2949,15 @@ export interface components {
     Error: {
       error?: string;
     };
+    /**
+     * @description Standard error envelope as sent on HTTP data routes for a read-only
+     *     scoped sign-in: the inner `ErrorEnvelope` under `error`. The scoped
+     *     not-found carries only `error_code` and `message`, so replies are
+     *     byte-identical.
+     */
+    ScopedErrorEnvelope: {
+      error: components["schemas"]["ErrorEnvelope"];
+    };
     ErrorEnvelope: {
       error_code?: string;
       message?: string;
@@ -5451,7 +5460,7 @@ export interface components {
         };
   };
   responses: {
-    /** @description Not found, in the standard error envelope. For a read-only scoped sign-in every named lookup (entity, snapshot, observations, rendered forms, field provenance, exact-id identifier lookup) answers the same envelope, `error_code` RESOURCE_NOT_FOUND with the fixed message "Not found or not available to this sign-in" and no other field, whether the record is missing, outside the sign-in's allowed types, in a mixed merge chain, or in an undecidable (unavailable) chain. An explicit entity_type filter naming an unregistered or excluded type answers it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1. */
+    /** @description Not found, in the standard error envelope (wrapped as `{ error: {...} }`). For a read-only scoped sign-in every named lookup (entity, snapshot, observations, rendered forms, field provenance, exact-id identifier lookup) answers the same envelope, `error_code` RESOURCE_NOT_FOUND with the fixed message "Not found or not available to this sign-in" and no other field (no timestamp), whether the record is missing, outside the sign-in's allowed types, in a mixed merge chain, or in an undecidable (unavailable) chain. An explicit entity_type filter naming an unregistered or excluded type answers it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1. */
     ScopedReadNotFound: {
       headers: {
         [name: string]: unknown;
@@ -5459,11 +5468,13 @@ export interface components {
       content: {
         /**
          * @example {
-         *       "error_code": "RESOURCE_NOT_FOUND",
-         *       "message": "Not found or not available to this sign-in"
+         *       "error": {
+         *         "error_code": "RESOURCE_NOT_FOUND",
+         *         "message": "Not found or not available to this sign-in"
+         *       }
          *     }
          */
-        "application/json": components["schemas"]["ErrorEnvelope"];
+        "application/json": components["schemas"]["ScopedErrorEnvelope"];
       };
     };
     /** @description A guest link was presented and is not valid: unknown, malformed, expired, revoked, deleted, or sent to a route that does not accept links. The cause is not reported. The holder needs a new link; for a rendered page, call `publish_rendered_page` again. */
@@ -6713,6 +6724,20 @@ export interface operations {
             limit?: number;
             offset?: number;
             /**
+             * @description Present only for a read-only scoped sign-in that sent a
+             *     non-empty `search`. Search matches the canonical name only,
+             *     and only for types whose canonical name is exposable to
+             *     the sign-in. `supported: false` means no requested type
+             *     allowed name search and nothing was evaluated, which is
+             *     different from a search that found no match.
+             */
+            search?: {
+              matched_fields?: "canonical_name"[];
+              searched_types?: string[];
+              unsearched_types?: string[];
+              supported?: boolean;
+            };
+            /**
              * @description Opaque keyset cursor for the next page, or `null`/omitted
              *     when this page returned fewer than `limit` rows. Pass back
              *     as the `cursor` query parameter to continue pagination in
@@ -6924,6 +6949,20 @@ export interface operations {
             total?: number;
             limit?: number;
             offset?: number;
+            /**
+             * @description Present only for a read-only scoped sign-in that sent a
+             *     non-empty `search`. Search matches the canonical name only,
+             *     and only for types whose canonical name is exposable to
+             *     the sign-in. `supported: false` means no requested type
+             *     allowed name search and nothing was evaluated, which is
+             *     different from a search that found no match.
+             */
+            search?: {
+              matched_fields?: "canonical_name"[];
+              searched_types?: string[];
+              unsearched_types?: string[];
+              supported?: boolean;
+            };
             /**
              * @description Opaque keyset cursor for the next page, or `null`/omitted
              *     when this page returned fewer than `limit` rows. Pass back
@@ -8979,7 +9018,7 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
-          /** @description Identifier to search for (name, email, etc.). For a read-only scoped sign-in the lookup is narrowed to an exact entity id or the canonical name; stored field values such as an email are not searched, and `by` is refused. The scoped reply lists what was searched in `scoped_match_fields`. */
+          /** @description Identifier to search for (name, email, etc.). For a read-only scoped sign-in the lookup is narrowed to an exact entity id, plus the canonical name for types whose name is exposable to the sign-in; stored field values such as an email are not searched, and `by` is refused. The scoped reply lists what was matched in `scoped_match_fields` and `scoped_name_match_types`. */
           identifier: string;
           /** @description Optional entity type to limit search */
           entity_type?: string;
@@ -9034,11 +9073,18 @@ export interface operations {
             total?: number;
             /**
              * @description Present only for a read-only scoped sign-in. Names what
-             *     the lookup matched on (always entity_id and
-             *     canonical_name), so a caller can tell an unsupported
-             *     lookup kind, such as an email, from no match.
+             *     this lookup matched on: `entity_id`, and `canonical_name`
+             *     only when at least one requested type exposes its name to
+             *     the sign-in. A caller can tell an unsupported lookup kind,
+             *     such as an email, from no match.
              */
             scoped_match_fields?: ("entity_id" | "canonical_name")[];
+            /**
+             * @description Present only for a read-only scoped sign-in. The requested
+             *     types whose canonical names this lookup matched; empty
+             *     when name matching was not available for any of them.
+             */
+            scoped_name_match_types?: string[];
             /**
              * @description Which resolution pass produced these results, so callers
              *     can tell when a match came from a relaxed fallback rather

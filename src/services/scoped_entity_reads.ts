@@ -18,13 +18,19 @@
  *   whichever case applies. An explicit type filter naming an unregistered or
  *   excluded type answers the same not-found, even beside allowed types.
  * - Fields default to unsafe. A response carries identity metadata (entity id,
- *   type, canonical name, timestamps) plus only the scalar fields named for
+ *   type, timestamps) plus only the scalar fields named for
  *   that type in the grant's issuance-time safe-field set
  *   (`scopedSafeFields` on the principal) that the live schema still declares
  *   as non-reference fields. A grant with no set for a type exposes no fields
  *   of that type. Identifier-shaped substrings (entity ids, UUIDs, scoped
- *   connection ids and grant ids) in kept strings are replaced. Observations are filtered by their own
- *   recorded type and owner as well as by their chain.
+ *   connection ids and grant ids) in kept strings are replaced with
+ *   `[identifier]`. The canonical name is derived from stored fields, so it
+ *   is a classified field too: it is returned, searched and matched only for
+ *   a type whose grant set names `canonical_name` and whose identity rule
+ *   draws only on fields the grant exposes ({@link canonicalNameExposable});
+ *   otherwise it is null and a search or name lookup says it did not run.
+ *   Observations are filtered by their own recorded type and owner as well
+ *   as by their chain.
  * - Untyped lists and search filter tainted and excluded records inside the
  *   SQL query, before count, order and pagination.
  *
@@ -61,12 +67,17 @@ type Sql = Awaited<ReturnType<typeof getDb>>;
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
 
+/** Standard error envelope for HTTP data routes: `{ error: { error_code, message } }`. */
+function errorBody(errorCode: string, message: string) {
+  return { error: { error_code: errorCode, message } };
+}
+
 function refused(
   message = "This record type is not readable with this sign-in"
 ): ScopedReadResponse {
   return {
     status: 403,
-    body: { error_code: SCOPED_REFUSAL_CODE, message },
+    body: errorBody(SCOPED_REFUSAL_CODE, message),
   };
 }
 
@@ -77,16 +88,18 @@ function refused(
  * identical across those cases.
  */
 export const GENERIC_NOT_FOUND = Object.freeze({
-  error_code: "RESOURCE_NOT_FOUND",
-  message: "Not found or not available to this sign-in",
+  error: Object.freeze({
+    error_code: "RESOURCE_NOT_FOUND",
+    message: "Not found or not available to this sign-in",
+  }),
 });
 
 function notFound(): ScopedReadResponse {
-  return { status: 404, body: { ...GENERIC_NOT_FOUND }, exact: true };
+  return { status: 404, body: { error: { ...GENERIC_NOT_FOUND.error } }, exact: true };
 }
 
 function badRequest(message: string): ScopedReadResponse {
-  return { status: 400, body: { error_code: "VALIDATION_ERROR", message } };
+  return { status: 400, body: errorBody("VALIDATION_ERROR", message) };
 }
 
 /**
@@ -174,7 +187,8 @@ function placeholders(values: readonly unknown[]): string {
  * merged into, at any depth (UNION de-duplicates, so a cycle terminates).
  * A root is tainted when any member of its chain has an excluded type or any
  * observation recorded against a member has an excluded type. Observations
- * are matched on entity id regardless of owner, which can only taint more.
+ * are matched on entity id and graph owner: another owner's observation row
+ * is not part of this owner's record and neither taints nor appears.
  */
 function taintedCte(userId: string, allowed: string[]): { sql: string; params: unknown[] } {
   const inAllowed = placeholders(allowed);
@@ -191,9 +205,9 @@ function taintedCte(userId: string, allowed: string[]): { sql: string; params: u
           WHERE m.entity_type IS NULL OR m.entity_type NOT IN (${inAllowed})
         UNION
         SELECT c.root FROM chain c JOIN observations o ON o.entity_id = c.member
-          WHERE o.entity_type IS NULL OR o.entity_type NOT IN (${inAllowed})
+          WHERE o.user_id = ? AND (o.entity_type IS NULL OR o.entity_type NOT IN (${inAllowed}))
       )`,
-    params: [userId, ...allowed, ...allowed],
+    params: [userId, ...allowed, userId, ...allowed],
   };
 }
 
@@ -380,18 +394,30 @@ const INTERNAL_FIELD =
   /^(_|raw_fragments$|provenance$|schema_version$)|(^|_)(source|sources|file|files|interpretation|agent|idempotency|provenance)(_|$)|_ids?$/i;
 
 /**
- * Identifier-shaped substrings replaced inside kept strings: entity ids, UUIDs
- * (ordinary connection ids among them), scoped connection ids
- * (`scoped_<hex>`, and the `scoped_refresh_<hex>` placeholder) and grant ids
- * (`grant_<alnum>`), in any letter case. An underscore before the prefix does
- * not shield it, so `x_grant_<hex>` is replaced too.
+ * Identifier-shaped substrings replaced inside kept strings and canonical
+ * names, wherever they sit (adjoining letters or digits do not shield them):
+ * entity ids (`ent_` + 24 hex), UUIDs, the contract's scoped connection ids
+ * (`scn_` + 64 hex) and grant ids (`grt_` + 64 hex), and the shapes this
+ * server mints today for connections and grants (`scoped_<hex>`,
+ * `scoped_refresh_<hex>`, `grant_<hex>`), in any letter case.
  */
 const ID_SHAPED =
-  /ent_[0-9a-f]{24}(?![0-9a-z])|(?<![0-9a-z])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-z])|(?:grant|scoped(?:_refresh)?)_[0-9a-z]+/gi;
-const REDACTED_ID = "[id withheld]";
+  /ent_[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:scn|grt)_[0-9a-f]{64}|(?:grant|scoped(?:_refresh)?)_[0-9a-z]+/gi;
+const REDACTED_ID = "[identifier]";
 
 function redactIds(value: string): string {
   return value.replace(ID_SHAPED, REDACTED_ID);
+}
+
+async function liveDefinition(
+  entityType: string,
+  userId: string
+): Promise<SchemaDefinition | undefined> {
+  const { schemaRegistry } = await import("./schema_registry.js");
+  const definition = (await schemaRegistry.loadActiveSchema(entityType, userId))?.schema_definition;
+  if (definition) return definition;
+  const { ENTITY_SCHEMAS } = await import("./schema_definitions.js");
+  return ENTITY_SCHEMAS[entityType]?.schema_definition;
 }
 
 /**
@@ -407,14 +433,7 @@ async function exposableFields(
 ): Promise<Set<string>> {
   const granted = safe.get(entityType);
   if (!granted || granted.size === 0) return new Set();
-  const { schemaRegistry } = await import("./schema_registry.js");
-  let definition: SchemaDefinition | undefined = (
-    await schemaRegistry.loadActiveSchema(entityType, userId)
-  )?.schema_definition;
-  if (!definition) {
-    const { ENTITY_SCHEMAS } = await import("./schema_definitions.js");
-    definition = ENTITY_SCHEMAS[entityType]?.schema_definition;
-  }
+  const definition = await liveDefinition(entityType, userId);
   const fields = definition?.fields;
   if (!fields || typeof fields !== "object") return new Set();
   const references = new Set((definition?.reference_fields ?? []).map((ref) => ref.field));
@@ -423,6 +442,52 @@ async function exposableFields(
       (name) => granted.has(name) && !references.has(name) && !INTERNAL_FIELD.test(name)
     )
   );
+}
+
+/** Every field the type's identity rules can draw a canonical name from. */
+function identityFieldsOf(definition: SchemaDefinition | undefined): string[] | null {
+  const rules = definition?.canonical_name_fields;
+  if (!Array.isArray(rules) || rules.length === 0) return null;
+  const names: string[] = [];
+  for (const rule of rules) {
+    if (typeof rule === "string") names.push(rule);
+    else if (rule && Array.isArray(rule.composite)) names.push(...rule.composite);
+    else return null;
+  }
+  return names.length > 0 ? names : null;
+}
+
+/**
+ * Whether the canonical name of `entityType` may be returned, searched and
+ * matched. The name is derived from stored fields, so it is classified like a
+ * field: the grant's set for the type must name `canonical_name`, the live
+ * schema must declare identity rules, and every field those rules draw on must
+ * itself be exposable (granted, declared, non-reference, non-internal). A type
+ * without identity rules, or whose rules use a hidden field, never exposes it.
+ */
+async function canonicalNameExposable(
+  entityType: string,
+  userId: string,
+  safe: SafeFieldSets
+): Promise<boolean> {
+  if (!safe.get(entityType)?.has("canonical_name")) return false;
+  const names = identityFieldsOf(await liveDefinition(entityType, userId));
+  if (!names) return false;
+  const exposable = await exposableFields(entityType, userId, safe);
+  return names.every((name) => exposable.has(name));
+}
+
+/** The subset of `types` whose canonical names a scoped read may search. */
+async function nameSearchableTypes(
+  types: string[],
+  userId: string,
+  safe: SafeFieldSets
+): Promise<string[]> {
+  const out: string[] = [];
+  for (const type of types) {
+    if (await canonicalNameExposable(type, userId, safe)) out.push(type);
+  }
+  return out;
 }
 
 /**
@@ -452,7 +517,10 @@ async function projectEntity(db: Sql, row: EntityRow, userId: string, safe: Safe
   return {
     entity_id: row.id,
     entity_type: row.entity_type,
-    canonical_name: row.canonical_name === null ? null : redactIds(row.canonical_name),
+    canonical_name:
+      row.canonical_name === null || !(await canonicalNameExposable(row.entity_type, userId, safe))
+        ? null
+        : redactIds(row.canonical_name),
     snapshot: projectValues(snap.snapshot, await exposableFields(row.entity_type, userId, safe)),
     observation_count: snap.observation_count,
     last_observation_at: snap.last_observation_at,
@@ -521,11 +589,19 @@ async function listEntities(
   ];
   const params: unknown[] = [userId, ...effective];
   const search = typeof input.search === "string" ? input.search.trim() : "";
+  // Search matches the canonical name only, and only for types whose name is
+  // classified exposable for this grant; stored field text is never searched.
+  // A search on no such type evaluates nothing and says so (it is not a miss).
+  const searched = search ? await nameSearchableTypes(effective, userId, safe) : [];
   if (search) {
-    // Matches the canonical name only; stored field text is not searchable
-    // until per-field read limits ship.
-    where.push("LOWER(e.canonical_name) LIKE ? ESCAPE '\\'");
-    params.push(`%${search.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    if (searched.length === 0) {
+      where.push("1 = 0");
+    } else {
+      where.push(`e.entity_type IN (${placeholders(searched)})`);
+      params.push(...searched);
+      where.push("LOWER(e.canonical_name) LIKE ? ESCAPE '\\'");
+      params.push(`%${search.toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    }
   }
   const whereSql = where.join(" AND ");
   const countRow = (await db
@@ -538,14 +614,29 @@ async function listEntities(
     .prepare(
       `${cte.sql} SELECT e.id, e.entity_type, e.canonical_name, e.merged_to_entity_id
        FROM entities e WHERE ${whereSql}
-       ORDER BY e.entity_type ASC, e.canonical_name ASC, e.id ASC LIMIT ? OFFSET ?`
+       ORDER BY e.created_at DESC, e.id ASC LIMIT ? OFFSET ?`
     )
     .all(...cte.params, ...params, page.limit, page.offset)) as EntityRow[];
   const entities = [];
   for (const row of rows) entities.push(await projectEntity(db, row, userId, safe));
   return {
     status: 200,
-    body: { entities, total: countRow.total, limit: page.limit, offset: page.offset },
+    body: {
+      entities,
+      total: countRow.total,
+      limit: page.limit,
+      offset: page.offset,
+      ...(search
+        ? {
+            search: {
+              matched_fields: searched.length > 0 ? ["canonical_name"] : [],
+              searched_types: searched,
+              unsearched_types: effective.filter((type) => !searched.includes(type)),
+              supported: searched.length > 0,
+            },
+          }
+        : {}),
+    },
   };
 }
 
@@ -660,12 +751,17 @@ async function listScopedObservations(
 
 /**
  * What a scoped identifier lookup matches on. It is narrowed to the exact
- * entity id and the canonical name: stored field values (an email, a domain)
- * are never searched, because matching on a field the caller cannot read
- * would disclose it. Every scoped reply lists these, so a caller can tell an
- * unsupported lookup kind from no match.
+ * entity id and, for a type whose canonical name is exposable to this grant,
+ * the canonical name: stored field values (an email, a domain) are never
+ * searched, because matching on a field the caller cannot read would disclose
+ * it. Every scoped reply lists what this call matched on and the types whose
+ * names it matched, so a caller can tell an unsupported lookup from no match.
  */
-const SCOPED_MATCH_FIELDS = Object.freeze(["entity_id", "canonical_name"]) as readonly string[];
+const ENTITY_ID_FIELDS = Object.freeze(["entity_id"]) as readonly string[];
+const ENTITY_ID_AND_NAME_FIELDS = Object.freeze([
+  "entity_id",
+  "canonical_name",
+]) as readonly string[];
 
 /** The shape of a stored entity id (`ent_` plus 24 hex). */
 const ENTITY_ID_SHAPE = /^ent_[0-9a-f]{24}$/i;
@@ -687,6 +783,9 @@ async function retrieveByIdentifier(
   const page = pageOf({ limit: input.limit });
   if (isResponse(page)) return page;
   const identifier = input.identifier.trim();
+  const effective = types ?? allowed;
+  const nameTypes = await nameSearchableTypes(effective, userId, safe);
+  const matchFields = nameTypes.length > 0 ? ENTITY_ID_AND_NAME_FIELDS : ENTITY_ID_FIELDS;
   // An exact entity id names a record: its resolved type decides, and an
   // out-of-scope one answers the same not-found as a missing one.
   // An id-shaped identifier is an exact-id lookup even when nothing matches,
@@ -702,62 +801,48 @@ async function retrieveByIdentifier(
         entities: [await projectEntity(db, authorized, userId, safe)],
         total: 1,
         match_mode: "direct",
-        scoped_match_fields: SCOPED_MATCH_FIELDS,
+        scoped_match_fields: matchFields,
+        scoped_name_match_types: nameTypes,
       },
     };
   }
-  const effective = types ?? allowed;
-  const cte = taintedCte(userId, allowed);
-  const rows = (await db
-    .prepare(
-      `${cte.sql} SELECT e.id, e.entity_type, e.canonical_name, e.merged_to_entity_id
-       FROM entities e
-       WHERE e.user_id = ? AND e.merged_to_entity_id IS NULL
-         AND e.entity_type IN (${placeholders(effective)})
+  let entities: Awaited<ReturnType<typeof projectEntity>>[] = [];
+  let total = 0;
+  if (nameTypes.length > 0) {
+    const cte = taintedCte(userId, allowed);
+    const where = `e.user_id = ? AND e.merged_to_entity_id IS NULL
+         AND e.entity_type IN (${placeholders(nameTypes)})
          AND e.id NOT IN (SELECT root FROM tainted)
-         AND LOWER(e.canonical_name) = ?
-       ORDER BY e.entity_type ASC, e.id ASC LIMIT ?`
-    )
-    .all(...cte.params, userId, ...effective, identifier.toLowerCase(), page.limit)) as EntityRow[];
-  const entities = [];
-  for (const row of rows) entities.push(await projectEntity(db, row, userId, safe));
+         AND LOWER(e.canonical_name) = ?`;
+    const whereParams = [userId, ...nameTypes, identifier.toLowerCase()];
+    const countRow = (await db
+      .prepare(`${cte.sql} SELECT COUNT(*) AS total FROM entities e WHERE ${where}`)
+      .get(...cte.params, ...whereParams)) as { total?: number } | undefined;
+    if (!countRow || typeof countRow.total !== "number") {
+      throw new Error("scoped identifier count unavailable");
+    }
+    total = countRow.total;
+    const rows = (await db
+      .prepare(
+        `${cte.sql} SELECT e.id, e.entity_type, e.canonical_name, e.merged_to_entity_id
+         FROM entities e
+         WHERE ${where}
+         ORDER BY e.entity_type ASC, e.id ASC LIMIT ?`
+      )
+      .all(...cte.params, ...whereParams, page.limit)) as EntityRow[];
+    entities = [];
+    for (const row of rows) entities.push(await projectEntity(db, row, userId, safe));
+  }
   return {
     status: 200,
     body: {
       entities,
-      total: entities.length,
+      total,
       match_mode: entities.length > 0 ? "direct" : "none",
-      scoped_match_fields: SCOPED_MATCH_FIELDS,
+      scoped_match_fields: matchFields,
+      scoped_name_match_types: nameTypes,
     },
   };
-}
-
-async function renderMarkdown(
-  db: Sql,
-  root: EntityRow,
-  userId: string,
-  safe: SafeFieldSets
-): Promise<ScopedReadResponse> {
-  const snap = await snapshotOf(db, root.id, userId);
-  // Renders the projected values only, never the stored snapshot.
-  const projected = projectValues(
-    snap.snapshot,
-    await exposableFields(root.entity_type, userId, safe)
-  );
-  const { renderEntityMarkdown } = await import("./canonical_markdown.js");
-  const markdown = renderEntityMarkdown(
-    {
-      entity_id: root.id,
-      entity_type: root.entity_type,
-      schema_version: snap.schema_version,
-      snapshot: projected,
-      computed_at: snap.computed_at,
-      observation_count: snap.observation_count,
-      last_observation_at: snap.last_observation_at,
-    },
-    undefined
-  );
-  return { status: 200, body: markdown, contentType: "text/markdown; charset=utf-8" };
 }
 
 /**
@@ -841,9 +926,10 @@ export async function handleScopedEntityRead(
       if (isResponse(page)) return page;
       return listChainObservations(db, root, userId, page, allowed, safe);
     }
-    if (view === "markdown") return renderMarkdown(db, root, userId, safe);
+    // Markdown has no scoped response contract in the OpenAPI document yet, and
     // HTML renders a stored page whose embedded records cannot yet be checked
-    // against the allowlist, so it is refused even for an allowed type.
+    // against the allowlist, so both are refused even for an allowed type.
+    if (view === "markdown") return refused("Markdown is not readable with this sign-in");
     return refused("Rendered pages are not readable with this sign-in");
   }
   return refused();

@@ -643,13 +643,19 @@ app.use(async (req, res, next) => {
     }
     if (result.exact) return res.status(result.status).json(result.body);
     if (result.status >= 400) {
-      const body = result.body as { error_code: string; message: string };
-      return sendError(res, result.status, body.error_code, body.message);
+      // HTTP data routes answer the standard envelope, wrapped as
+      // `{ error: { error_code, message, timestamp } }`.
+      const { error_code, message } = (
+        result.body as { error: { error_code: string; message: string } }
+      ).error;
+      return res.status(result.status).json({ error: buildErrorEnvelope(error_code, message) });
     }
     return res.status(result.status).json(result.body);
   } catch (error) {
     logError("ScopedEntityRead", req, error);
-    return sendError(res, 403, SCOPED_REFUSAL_CODE, "Scoped read could not be authorized");
+    return res.status(403).json({
+      error: buildErrorEnvelope(SCOPED_REFUSAL_CODE, "Scoped read could not be authorized"),
+    });
   }
 });
 app.use(unknownFieldsGuard);

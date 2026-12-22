@@ -22,8 +22,10 @@ const savedRetrieve = process.env.NEOTOMA_ENFORCE_AGENT_RETRIEVE;
 const savedReadsFlag = process.env.NEOTOMA_SCOPED_READS_ENABLED;
 const savedIssueFlag = process.env.NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED;
 const GENERIC_NOT_FOUND = {
-  error_code: "RESOURCE_NOT_FOUND",
-  message: "Not found or not available to this sign-in",
+  error: {
+    error_code: "RESOURCE_NOT_FOUND",
+    message: "Not found or not available to this sign-in",
+  },
 };
 
 let httpServer: ReturnType<typeof createServer>;
@@ -141,11 +143,17 @@ function post(path: string, body: unknown): Promise<Response> {
   });
 }
 
+/** Error code from either the wrapped envelope or the request gate's flat one. */
+function codeOf(body: {
+  error?: { error_code?: string };
+  error_code?: string;
+}): string | undefined {
+  return body.error?.error_code ?? body.error_code;
+}
+
 async function expectRefused(response: Response, label: string): Promise<void> {
   expect(response.status, label).toBe(403);
-  expect(((await response.json()) as { error_code?: string }).error_code, label).toBe(
-    "AUTH_SCOPED_READ_NOT_PERMITTED"
-  );
+  expect(codeOf(await response.json()), label).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
 }
 
 beforeAll(async () => {
@@ -300,22 +308,89 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
     );
   });
 
+  it("answers the scoped read service's own refusals and validation errors in the wrapped envelope", async () => {
+    const refusals = [
+      await get(`/entities/${ids.allowed}/html`),
+      await get(`/entities/${ids.allowed}/markdown`),
+      await post("/get_field_provenance", { entity_id: ids.allowed, field: "title" }),
+      await post("/entities/query", { entity_type: "issue", include_snapshots: true }),
+    ];
+    for (const reply of refusals) {
+      expect(reply.status).toBe(403);
+      const body = (await reply.json()) as Record<string, unknown> & {
+        error: { error_code: string; message: string; timestamp: string };
+      };
+      expect(Object.keys(body)).toEqual(["error"]);
+      expect(body.error.error_code).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
+      expect(typeof body.error.message).toBe("string");
+      expect(Number.isNaN(Date.parse(body.error.timestamp))).toBe(false);
+    }
+    const invalid = await post("/entities/query", [{ nope: true }]);
+    expect(invalid.status).toBe(400);
+    const invalidBody = (await invalid.json()) as { error: { error_code: string } };
+    expect(invalidBody.error.error_code).toBe("VALIDATION_ERROR");
+  });
+
   it("refuses a non-object POST body as a validation error", async () => {
     for (const path of ["/entities/query", "/get_entity_snapshot", "/list_observations"]) {
       const reply = await post(path, [{ entity_id: ids.allowed }]);
       expect(reply.status, path).toBe(400);
-      expect(((await reply.json()) as { error_code?: string }).error_code, path).toBe(
-        "VALIDATION_ERROR"
-      );
+      expect(
+        ((await reply.json()) as { error?: { error_code?: string } }).error?.error_code,
+        path
+      ).toBe("VALIDATION_ERROR");
     }
   });
 
-  it("searches canonical names inside the allowlist only", async () => {
-    const hit = await post("/entities/query", { search: "alpha" });
-    expect(((await hit.json()) as { total: number }).total).toBe(1);
-    const miss = await post("/entities/query", { search: "beta" });
-    expect(miss.status).toBe(200);
-    expect(((await miss.json()) as { total: number }).total).toBe(0);
+  it("reports a search no grant field allows as unsupported, never as a plain miss", async () => {
+    // This grant carries no safe-field set, so no canonical name is searchable
+    // and nothing is evaluated: the same answer whatever the stored names are.
+    for (const term of ["alpha", "beta", "zzz-no-such-name"]) {
+      const reply = await post("/entities/query", { search: term });
+      expect(reply.status).toBe(200);
+      const body = (await reply.json()) as {
+        total: number;
+        entities: unknown[];
+        search: { supported: boolean; searched_types: string[]; unsearched_types: string[] };
+      };
+      expect(body.total, term).toBe(0);
+      expect(body.entities, term).toEqual([]);
+      expect(body.search, term).toEqual({
+        matched_fields: [],
+        searched_types: [],
+        unsearched_types: ["issue", "task"],
+        supported: false,
+      });
+    }
+    const viaGet = await get("/entities?search=alpha");
+    expect(((await viaGet.json()) as { search: { supported: boolean } }).search.supported).toBe(
+      false
+    );
+    // Without a search term there is no report.
+    const plain = (await (await get("/entities")).json()) as { search?: unknown };
+    expect(plain.search).toBeUndefined();
+  });
+
+  it("hides canonical names and orders lists by creation time, not by hidden names", async () => {
+    const db = await getDb();
+    await db
+      .prepare("UPDATE entities SET created_at = ? WHERE id = ?")
+      .run("2020-01-01T00:00:00.000Z", ids.allowed);
+    await db
+      .prepare("UPDATE entities SET created_at = ? WHERE id = ?")
+      .run("2021-01-01T00:00:00.000Z", ids.cleanTask);
+    const list = (await (await get("/entities")).json()) as {
+      entities: Array<{ entity_id: string; canonical_name: string | null }>;
+    };
+    // `alpha issue` sorts before `epsilon task` by name; creation time puts the
+    // newer record first, so a hidden name cannot be inferred from the order.
+    expect(list.entities.map((e) => e.entity_id)).toEqual([ids.cleanTask, ids.allowed]);
+    expect(list.entities.every((e) => e.canonical_name === null)).toBe(true);
+    const entity = (await (await get(`/entities/${ids.allowed}`)).json()) as {
+      canonical_name: string | null;
+    };
+    expect(entity.canonical_name).toBeNull();
+    expect(JSON.stringify(list)).not.toContain("alpha issue");
   });
 
   it("decides a named record from its resolved type and merge chain", async () => {
@@ -360,8 +435,9 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       }
       expect(new Set(texts).size, shape).toBe(1);
     }
-    // In scope: html and field provenance stay refused; the rest read.
+    // In scope: html, markdown and field provenance stay refused; the rest read.
     await expectRefused(await get(`/entities/${ids.allowed}/html`), "allowed html");
+    await expectRefused(await get(`/entities/${ids.allowed}/markdown`), "allowed markdown");
     await expectRefused(
       await post("/get_field_provenance", { entity_id: ids.allowed, field: "title" }),
       "allowed provenance"
@@ -400,6 +476,32 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
     expect(((await named.json()) as { total: number }).total).toBe(2);
     const untyped = await get("/observations");
     expect(JSON.stringify(await untyped.json())).not.toContain("foreign obs");
+  });
+
+  it("ignores another owner's excluded-type observation on an owner's allowed record", async () => {
+    const before = (await (await get("/entities")).json()) as { total: number };
+    // Another owner's row, recorded under an excluded type, naming this owner's
+    // allowed entity (and one inside its merge chain).
+    await insertObservation(ids.allowed, "secret_note", `other-${rowId}`, {
+      body: "foreign secret",
+    });
+    await insertObservation(ids.absorbed, "secret_note", `other-${rowId}`, {
+      body: "foreign secret",
+    });
+    const named = await get(`/entities/${ids.allowed}`);
+    expect(named.status).toBe(200);
+    expect(((await named.json()) as { entity_id: string }).entity_id).toBe(ids.allowed);
+    const after = (await (await get("/entities")).json()) as {
+      total: number;
+      entities: Array<{ entity_id: string }>;
+    };
+    expect(after.total).toBe(before.total);
+    expect(after.entities.map((e) => e.entity_id)).toContain(ids.allowed);
+    const chain = (await (await get(`/entities/${ids.allowed}/observations`)).json()) as {
+      total: number;
+    };
+    expect(chain.total).toBe(2);
+    expect((await post("/get_entity_snapshot", { entity_id: ids.allowed })).status).toBe(200);
   });
 
   it("filters each observation by its own recorded type before count and pagination", async () => {
@@ -465,7 +567,6 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
     await read("list", get("/entities"));
     await read("query", post("/entities/query", { entity_type: "task" }));
     await read("snapshot", post("/get_entity_snapshot", { entity_id: ids.cleanTask }));
-    await read("markdown", get(`/entities/${ids.cleanTask}/markdown`));
     await read("chain observations", get(`/entities/${ids.cleanTask}/observations`));
     await read("observations", get("/observations"));
     await read("observations query", post("/observations/query", { entity_type: "task" }));
@@ -488,7 +589,8 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       expect(text, label).not.toContain("blocked by");
       expect(text, label).not.toContain('"status":"open"');
     }
-    expect(bodies[4][1]).toContain(ids.cleanTask);
+    expect(bodies[0][1]).toContain(ids.cleanTask);
+    await expectRefused(await get(`/entities/${ids.cleanTask}/markdown`), "markdown");
   });
 
   it("fails an observation read with corrupted fields closed, without echoing them", async () => {
@@ -505,7 +607,7 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
     ]) {
       expect(reply.status).toBe(403);
       const text = await reply.text();
-      expect(JSON.parse(text).error_code).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
+      expect(codeOf(JSON.parse(text))).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
       expect(text).not.toContain("corrupt-synthetic-marker");
       expect(text).not.toContain("broken");
     }
@@ -523,19 +625,28 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
   });
 
   it("resolves identifiers inside the allowlist only", async () => {
+    // This grant exposes no canonical names, so a name is not a lookup key: the
+    // reply says only entity ids were matched, which is not the same as no match.
     const byName = await post("/retrieve_entity_by_identifier", {
       identifier: `alpha issue ${rowId.slice(1)}`,
     });
     expect(byName.status).toBe(200);
+    expect(await byName.json()).toEqual({
+      entities: [],
+      total: 0,
+      match_mode: "none",
+      scoped_match_fields: ["entity_id"],
+      scoped_name_match_types: [],
+    });
+    const byId = await post("/retrieve_entity_by_identifier", { identifier: ids.allowed });
+    expect(byId.status).toBe(200);
     expect(
-      ((await byName.json()) as { entities: Array<{ entity_id: string }> }).entities.map(
+      ((await byId.json()) as { entities: Array<{ entity_id: string }> }).entities.map(
         (e) => e.entity_id
       )
     ).toEqual([ids.allowed]);
-    const excludedName = await post("/retrieve_entity_by_identifier", {
-      identifier: `beta note ${rowId.slice(1)}`,
-    });
-    expect(((await excludedName.json()) as { total: number }).total).toBe(0);
+    const excludedId = await post("/retrieve_entity_by_identifier", { identifier: ids.excluded });
+    expect(excludedId.status).toBe(404);
     // Field-value lookups are not supported for a scoped sign-in: an email
     // answers no match, and the reply says what was searched.
     const email = await post("/retrieve_entity_by_identifier", {
@@ -546,7 +657,8 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       entities: [],
       total: 0,
       match_mode: "none",
-      scoped_match_fields: ["entity_id", "canonical_name"],
+      scoped_match_fields: ["entity_id"],
+      scoped_name_match_types: [],
     });
     await expectRefused(
       await post("/retrieve_entity_by_identifier", { identifier: "x", by: "email" }),
@@ -592,10 +704,13 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
 });
 
 describe("scoped read sign-in: issuance-time safe-field sets and identifier replacement", () => {
-  function principal(scopedSafeFields?: Record<string, string[]>): ScopedReadPrincipal {
+  function principal(
+    scopedSafeFields?: Record<string, string[]>,
+    types: string[] = ["issue", "task"]
+  ): ScopedReadPrincipal {
     return {
       mode: "read_only_types",
-      allowedEntityTypes: ["issue", "task"],
+      allowedEntityTypes: types,
       expiresAt: new Date(Date.now() + DAY_MS).toISOString(),
       graphOwner: owner,
       grantId: `grant_${rowId}`,
@@ -625,7 +740,8 @@ describe("scoped read sign-in: issuance-time safe-field sets and identifier repl
     for (const [label, method, path, body] of calls) {
       const reply = await handleScopedEntityRead(p, { method, path, query: {}, body });
       out.push([label, typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body)]);
-      if (label !== "html") expect(reply.status, label).toBe(200);
+      if (label === "html" || label === "markdown") expect(reply.status, label).toBe(403);
+      else expect(reply.status, label).toBe(200);
     }
     return out;
   }
@@ -649,7 +765,6 @@ describe("scoped read sign-in: issuance-time safe-field sets and identifier repl
       description: "kappa synthetic description",
       title: "kappa synthetic title",
     });
-    expect(narrowed.find(([l]) => l === "markdown")![1]).toContain("kappa synthetic title");
     expect(narrowed.find(([l]) => l === "list_observations")![1]).toContain(
       "kappa synthetic description"
     );
@@ -678,8 +793,11 @@ describe("scoped read sign-in: issuance-time safe-field sets and identifier repl
     expect(JSON.stringify(reply.body)).not.toContain("epsilon");
   });
 
-  it("replaces scoped connection ids and grant ids in every form on every response path", async () => {
+  it("replaces identifier-shaped text wherever it sits, with the fixed placeholder, on every response path", async () => {
     const hex = randomUUID().replace(/-/g, "");
+    const hex64 = hex + hex;
+    const embeddedEntity = entId();
+    const uuid = randomUUID();
     const forms = [
       `scoped_${hex}`,
       `SCOPED_${hex.toUpperCase()}`,
@@ -687,27 +805,144 @@ describe("scoped read sign-in: issuance-time safe-field sets and identifier repl
       `grant_${hex}`,
       `Grant_${hex.toUpperCase()}`,
       `grant_${rowId}`,
-      randomUUID(),
+      `scn_${hex64}`,
+      `grt_${hex64}`,
+      uuid,
     ];
+    const text =
+      forms.map((form) => `see x_${form}.`).join(" ") +
+      ` run${embeddedEntity}tail ${embeddedEntity}9 ab${uuid}cd ${uuid}0`;
     const id = entId();
-    const text = forms.map((form) => `see x_${form}.`).join(" ");
-    await insertEntity(id, "task", `lambda ${forms[0]} ${forms[3]} ${rowId}`, owner, null, {
-      title: text,
-    });
-    await insertObservation(id, "task", owner, { title: text });
-    const bodies = await readAll(principal({ task: ["title"] }), id);
+    await insertEntity(
+      id,
+      "project",
+      `lambda ${forms[0]} ${forms[3]} ${rowId} ${embeddedEntity}z`,
+      owner,
+      null,
+      {
+        name: text,
+      }
+    );
+    await insertObservation(id, "project", owner, { name: text });
+    const p = principal({ project: ["name", "canonical_name"] }, ["issue", "task", "project"]);
+    const bodies = await readAll(p, id);
     for (const [label, body] of bodies) {
-      for (const form of forms) {
+      for (const form of [...forms, embeddedEntity]) {
         expect(body, `${label}: ${form}`).not.toContain(form);
         expect(body.toLowerCase(), `${label}: ${form}`).not.toContain(hex);
       }
+      expect(body, label).not.toContain(embeddedEntity.slice(4));
     }
     const entity = JSON.parse(bodies[0][1]) as {
       canonical_name: string;
-      snapshot: { title: string };
+      snapshot: { name: string };
     };
-    expect(entity.canonical_name).toContain("[id withheld]");
-    expect(entity.snapshot.title).toContain("see x_[id withheld].");
-    expect(bodies.find(([l]) => l === "chain observations")![1]).toContain("[id withheld]");
+    expect(entity.canonical_name).toContain("[identifier]");
+    expect(entity.canonical_name).toContain("[identifier]z");
+    expect(entity.snapshot.name).toContain("see x_[identifier].");
+    expect(entity.snapshot.name).toContain("run[identifier]tail");
+    expect(entity.snapshot.name).toContain("[identifier]9");
+    expect(entity.snapshot.name).toContain("ab[identifier]cd");
+    expect(entity.snapshot.name).toContain("[identifier]0");
+    expect(bodies.find(([l]) => l === "chain observations")![1]).toContain("[identifier]");
+    expect(JSON.stringify(bodies)).not.toContain("[id withheld]");
+  });
+
+  it("returns, searches and matches a canonical name only when the grant and its identity fields allow it", async () => {
+    const db = await getDb();
+    const name = `Omicron ${rowId}`;
+    const a = entId();
+    const b = entId();
+    await insertEntity(a, "project", name, owner, null, { name });
+    await insertEntity(b, "project", name, owner, null, { name });
+    await db
+      .prepare("UPDATE entities SET created_at = ? WHERE id = ?")
+      .run("2022-01-01T00:00:00.000Z", a);
+    await db
+      .prepare("UPDATE entities SET created_at = ? WHERE id = ?")
+      .run("2023-01-01T00:00:00.000Z", b);
+    const types = ["issue", "task", "project"];
+    const call = (p: ScopedReadPrincipal, method: string, path: string, body?: unknown) =>
+      handleScopedEntityRead(p, { method, path, query: {}, body });
+
+    // Granted, and the identity rule's only field (`name`) is exposed too.
+    const open = principal({ project: ["name", "canonical_name"] }, types);
+    const listed = await call(open, "POST", "/entities/query", {
+      entity_type: "project",
+      search: "omicron",
+    });
+    const listedBody = listed.body as {
+      total: number;
+      entities: Array<{ entity_id: string; canonical_name: string }>;
+      search: { supported: boolean; searched_types: string[] };
+    };
+    expect(listedBody.total).toBe(2);
+    expect(listedBody.entities.map((e) => e.entity_id)).toEqual([b, a]);
+    expect(listedBody.entities[0].canonical_name).toBe(name);
+    expect(listedBody.search.supported).toBe(true);
+    expect(listedBody.search.searched_types).toEqual(["project"]);
+    // A genuine miss on a supported search is a plain empty result.
+    const miss = (
+      await call(open, "POST", "/entities/query", {
+        entity_type: "project",
+        search: "zzz-no-such-name",
+      })
+    ).body as { total: number; search: { supported: boolean } };
+    expect(miss.total).toBe(0);
+    expect(miss.search.supported).toBe(true);
+
+    // The total counts every match before the limit.
+    const lookup = (
+      await call(open, "POST", "/retrieve_entity_by_identifier", {
+        identifier: name,
+        entity_type: "project",
+        limit: 1,
+      })
+    ).body as {
+      entities: unknown[];
+      total: number;
+      scoped_match_fields: string[];
+      scoped_name_match_types: string[];
+    };
+    expect(lookup.entities).toHaveLength(1);
+    expect(lookup.total).toBe(2);
+    expect(lookup.scoped_match_fields).toEqual(["entity_id", "canonical_name"]);
+    expect(lookup.scoped_name_match_types).toEqual(["project"]);
+
+    // Not granted, granted without the identity field, no grant at all, and a
+    // type whose identity rule uses a hidden field: no name, no search, no match.
+    const hidden: Array<[string, ScopedReadPrincipal, string]> = [
+      ["no grant", principal(undefined, types), "project"],
+      ["fields without canonical_name", principal({ project: ["name"] }, types), "project"],
+      [
+        "canonical_name without its field",
+        principal({ project: ["canonical_name"] }, types),
+        "project",
+      ],
+      [
+        "identity rule uses a reference field",
+        principal({ task: ["title", "canonical_name"] }, types),
+        "task",
+      ],
+    ];
+    for (const [label, p, type] of hidden) {
+      const reply = (
+        await call(p, "POST", "/entities/query", { entity_type: type, search: "omicron" })
+      ).body as { total: number; search: { supported: boolean } };
+      expect(reply.total, label).toBe(0);
+      expect(reply.search.supported, label).toBe(false);
+      const entity = (await call(p, "GET", `/entities/${a}`)).body as {
+        canonical_name: string | null;
+      };
+      expect(entity.canonical_name, label).toBeNull();
+      const byName = (
+        await call(p, "POST", "/retrieve_entity_by_identifier", {
+          identifier: name,
+          entity_type: type,
+        })
+      ).body as { total: number; scoped_match_fields: string[] };
+      expect(byName.total, label).toBe(0);
+      expect(byName.scoped_match_fields, label).toEqual(["entity_id"]);
+    }
   });
 });
