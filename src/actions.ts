@@ -4335,8 +4335,11 @@ app.get("/mcp/oauth/status", async (req, res) => {
 // List user's MCP connections (authenticated)
 export function hasOperatorSigner(req: express.Request): boolean {
   const decision = getAttributionDecisionFromRequest(req);
-  return decision?.signature_present === true && decision.signature_verified === true &&
-    (decision.resolved_tier === "operator_attested" || decision.resolved_tier === "hardware");
+  return (
+    decision?.signature_present === true &&
+    decision.signature_verified === true &&
+    (decision.resolved_tier === "operator_attested" || decision.resolved_tier === "hardware")
+  );
 }
 
 // Issuance remains disabled in released builds until the scoped read surfaces ship.
@@ -4344,7 +4347,8 @@ app.post("/mcp/oauth/scoped-grants", async (req, res) => {
   try {
     await assertNoScopedCredentialInRequest(req);
     const header = req.headers.authorization;
-    if (!header?.startsWith("Bearer ")) return sendError(res, 401, "AUTH_REQUIRED", "Authorization header required");
+    if (!header?.startsWith("Bearer "))
+      return sendError(res, 401, "AUTH_REQUIRED", "Authorization header required");
     const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
     let userId: string;
     try {
@@ -4353,22 +4357,43 @@ app.post("/mcp/oauth/scoped-grants", async (req, res) => {
       return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
     }
     if (!hasOperatorSigner(req)) {
-      return sendError(res, 403, "AUTH_SCOPED_READ_NOT_PERMITTED", "Verified operator signer required");
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Verified operator signer required"
+      );
     }
     if (runtimeEnv().NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED !== "1") {
-      return sendError(res, 403, "AUTH_SCOPED_READ_NOT_PERMITTED", "Scoped grant issuance is disabled");
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Scoped grant issuance is disabled"
+      );
     }
     const { allowed_entity_types, duration_days } = req.body ?? {};
-    if (!Array.isArray(allowed_entity_types) || allowed_entity_types.length === 0 ||
-        (duration_days !== undefined && (!Number.isInteger(duration_days) || duration_days < 1 || duration_days > 90))) {
-      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "A registered type allowlist and duration of at most 90 days are required");
+    if (
+      !Array.isArray(allowed_entity_types) ||
+      allowed_entity_types.length === 0 ||
+      (duration_days !== undefined &&
+        (!Number.isInteger(duration_days) || duration_days < 1 || duration_days > 90))
+    ) {
+      return sendError(
+        res,
+        400,
+        "VALIDATION_INVALID_FIELD",
+        "A registered type allowlist and duration of at most 90 days are required"
+      );
     }
     const { issueScopedReadGrant } = await import("./services/mcp_oauth.js");
     const grant = await issueScopedReadGrant(userId, allowed_entity_types, duration_days);
     return res.status(201).json(grant);
   } catch (error) {
-    if (error instanceof ScopedReadNotPermittedError) return sendError(res, 403, error.code, error.message);
-    if (error instanceof ScopedConnectionInvalidError) return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    if (error instanceof ScopedReadNotPermittedError)
+      return sendError(res, 403, error.code, error.message);
+    if (error instanceof ScopedConnectionInvalidError)
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
     logError("MCPOAuthIssueScopedGrant", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", "Scoped grant issuance failed");
   }
@@ -4378,7 +4403,8 @@ app.delete("/mcp/oauth/scoped-grants/:grant_id", async (req, res) => {
   try {
     await assertNoScopedCredentialInRequest(req);
     const header = req.headers.authorization;
-    if (!header?.startsWith("Bearer ")) return sendError(res, 401, "AUTH_REQUIRED", "Authorization header required");
+    if (!header?.startsWith("Bearer "))
+      return sendError(res, 401, "AUTH_REQUIRED", "Authorization header required");
     const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
     let userId: string;
     try {
@@ -4386,13 +4412,21 @@ app.delete("/mcp/oauth/scoped-grants/:grant_id", async (req, res) => {
     } catch {
       return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
     }
-    if (!hasOperatorSigner(req)) return sendError(res, 403, "AUTH_SCOPED_READ_NOT_PERMITTED", "Verified operator signer required");
+    if (!hasOperatorSigner(req))
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Verified operator signer required"
+      );
     const { revokeScopedReadGrant } = await import("./services/mcp_oauth.js");
     await revokeScopedReadGrant(req.params.grant_id, userId);
     return res.json({ success: true });
   } catch (error) {
-    if (error instanceof ScopedReadNotPermittedError) return sendError(res, 403, error.code, error.message);
-    if (error instanceof ScopedConnectionInvalidError) return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    if (error instanceof ScopedReadNotPermittedError)
+      return sendError(res, 403, error.code, error.message);
+    if (error instanceof ScopedConnectionInvalidError)
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
     logError("MCPOAuthRevokeScopedGrant", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", "Scoped grant revocation failed");
   }

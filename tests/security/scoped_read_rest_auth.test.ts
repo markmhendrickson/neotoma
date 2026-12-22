@@ -140,11 +140,33 @@ beforeEach(() => {
 describe("scoped read sign-in authentication (REST)", () => {
   it("requires a verified operator signer tier for both grant operations", () => {
     for (const tier of [undefined, "anonymous", "unverified_client", "software"]) {
-      expect(hasOperatorSigner({ attributionDecision: tier ? { signature_present: true, signature_verified: true, resolved_tier: tier } : undefined } as any)).toBe(false);
+      expect(
+        hasOperatorSigner({
+          attributionDecision: tier
+            ? { signature_present: true, signature_verified: true, resolved_tier: tier }
+            : undefined,
+        } as any)
+      ).toBe(false);
     }
     for (const tier of ["operator_attested", "hardware"]) {
-      expect(hasOperatorSigner({ attributionDecision: { signature_present: true, signature_verified: true, resolved_tier: tier } } as any)).toBe(true);
-      expect(hasOperatorSigner({ attributionDecision: { signature_present: true, signature_verified: false, resolved_tier: tier } } as any)).toBe(false);
+      expect(
+        hasOperatorSigner({
+          attributionDecision: {
+            signature_present: true,
+            signature_verified: true,
+            resolved_tier: tier,
+          },
+        } as any)
+      ).toBe(true);
+      expect(
+        hasOperatorSigner({
+          attributionDecision: {
+            signature_present: true,
+            signature_verified: false,
+            resolved_tier: tier,
+          },
+        } as any)
+      ).toBe(false);
     }
   });
 
@@ -156,14 +178,23 @@ describe("scoped read sign-in authentication (REST)", () => {
       expect(issued.allowed_entity_types).toEqual(["issue", "task"]);
       expect(issued.grant_id).toMatch(/^grant_[a-z0-9]+$/);
       const db = await getDb();
-      const stored = await db.prepare("SELECT user_id, access_token, token_digest, grant_expires_at, access_token_expires_at FROM mcp_oauth_connections WHERE grant_id = ?").get(issued.grant_id) as Record<string, unknown>;
+      const stored = (await db
+        .prepare(
+          "SELECT user_id, access_token, token_digest, grant_expires_at, access_token_expires_at FROM mcp_oauth_connections WHERE grant_id = ?"
+        )
+        .get(issued.grant_id)) as Record<string, unknown>;
       expect(stored.user_id).toBe(owner);
       expect(stored.access_token).toBeNull();
       expect(stored.token_digest).toBe(digest(issued.credential));
       expect(stored.grant_expires_at).toBe(issued.expires_at);
       expect(stored.access_token_expires_at).toBe(issued.expires_at);
-      expect(await resolveScopedReadPrincipal(issued.credential)).toMatchObject({ graphOwner: owner, grantId: issued.grant_id });
-      expect(await listConnections(owner)).toContainEqual(expect.objectContaining({ grantId: issued.grant_id }));
+      expect(await resolveScopedReadPrincipal(issued.credential)).toMatchObject({
+        graphOwner: owner,
+        grantId: issued.grant_id,
+      });
+      expect(await listConnections(owner)).toContainEqual(
+        expect.objectContaining({ grantId: issued.grant_id })
+      );
       expect(JSON.stringify(await listConnections(owner))).not.toContain(issued.credential);
       await expect(issueScopedReadGrant(owner, ["issue"], 91)).rejects.toThrow();
       lookup.mockResolvedValueOnce(null);
@@ -180,7 +211,8 @@ describe("scoped read sign-in authentication (REST)", () => {
 
   it("keeps issuance disabled and refuses unsigned issue, revoke and scoped writes", async () => {
     const unauthenticated = await fetch(`${API_BASE}/mcp/oauth/scoped-grants`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ allowed_entity_types: ["issue"] }),
     });
     expect(unauthenticated.status).toBe(401);
@@ -192,17 +224,20 @@ describe("scoped read sign-in authentication (REST)", () => {
     });
     expect(issue.status).toBe(403);
     const invalid = await fetch(`${API_BASE}/mcp/oauth/scoped-grants`, {
-      method: "POST", headers: { Authorization: "Bearer synthetic-invalid", "Content-Type": "application/json" },
+      method: "POST",
+      headers: { Authorization: "Bearer synthetic-invalid", "Content-Type": "application/json" },
       body: JSON.stringify({ allowed_entity_types: ["issue"] }),
     });
     expect(invalid.status).toBe(401);
     const revoke = await fetch(`${API_BASE}/mcp/oauth/scoped-grants/grant_synthetic`, {
-      method: "DELETE", headers: { Authorization: `Bearer ${ordinaryToken}` },
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${ordinaryToken}` },
     });
     expect(revoke.status).toBe(403);
     await insertScoped();
     const scopedWrite = await fetch(`${API_BASE}/mcp/oauth/scoped-grants`, {
-      method: "POST", headers: { Authorization: `Bearer ${scopedToken}`, "Content-Type": "application/json" },
+      method: "POST",
+      headers: { Authorization: `Bearer ${scopedToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({ allowed_entity_types: ["issue"] }),
     });
     expect(scopedWrite.status).toBe(403);
@@ -258,8 +293,8 @@ describe("scoped read sign-in authentication (REST)", () => {
     expect(JSON.stringify(await privateLookup.json())).not.toContain(connectionId);
   });
 
-  it("reports a grant beyond the authentication lifetime as expired, as authentication refuses it", async () => {
-    const far = new Date(Date.now() + 45 * DAY_MS).toISOString();
+  it("reports a grant beyond the 90-day lifetime cap as expired, as authentication refuses it", async () => {
+    const far = new Date(Date.now() + 100 * DAY_MS).toISOString();
     await insertScoped({ grant_expires_at: far, access_token_expires_at: far });
     const db = await getDb();
     const row = (await db
