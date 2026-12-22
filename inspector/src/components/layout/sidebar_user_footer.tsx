@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatInspectorUserBadge } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { Circle, Database, Server, User } from "lucide-react";
+import { storageDetailMessage } from "./storage_detail";
 
 type SidebarUserFooterProps = {
   collapsed: boolean;
@@ -173,7 +174,7 @@ export function SidebarUserFooter({ collapsed }: SidebarUserFooterProps) {
                   </>
                 ) : (
                   <p className="text-muted-foreground">
-                    Local SQLite path is not disclosed for this session.
+                    {storageDetailMessage(me.data.storage)}
                   </p>
                 )}
               </div>
