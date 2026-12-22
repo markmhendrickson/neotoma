@@ -393,6 +393,11 @@ entries:
     status: canonical_site_page
     canonical_site_path: /hosted
 
+  - repo_path: docs/site/pages/en/ateles.mdx
+    status: canonical_site_page
+    canonical_site_path: /ateles
+    notes: "Design-aims landing for Ateles; copy approved as v4."
+
   - repo_path: docs/legal/site_privacy_notice.md
     status: supporting_source
     canonical_site_path: /privacy

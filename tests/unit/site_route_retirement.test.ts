@@ -55,6 +55,8 @@ describe("one-pager route set", () => {
     expect(isRetiredRoute("/install")).toBe(false);
     expect(isRetiredRoute("/compare")).toBe(false);
     expect(LIVE_ROUTES).toContain("/compare");
+    expect(isRetiredRoute("/ateles")).toBe(false);
+    expect(LIVE_ROUTES).toContain("/ateles");
     expect(isRetiredRoute("/")).toBe(false);
     expect(isRetiredRoute("/es")).toBe(false);
     expect(isRetiredRoute("/en/")).toBe(false);

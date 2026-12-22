@@ -4,6 +4,10 @@
     "classification": "static_mdx"
   },
   {
+    "path": "/ateles",
+    "classification": "static_mdx"
+  },
+  {
     "path": "/terminology",
     "classification": "other"
   },

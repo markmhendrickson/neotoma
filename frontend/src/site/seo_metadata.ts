@@ -1910,6 +1910,17 @@ const ROUTE_METADATA: Record<string, SeoRouteMetadata> = {
       { name: "Agent Instructions", path: "/evaluate/agent-instructions" },
     ],
   },
+  "/ateles": {
+    title: "Ateles | Agent work and authority outside the prompt",
+    description:
+      "Ateles is designed as the operating system for agentic organizations and to keep agent work, rules, and permissions in records outside the prompt.",
+    robots: "index,follow",
+    jsonLdType: "WebPage",
+    breadcrumb: [
+      { name: "Home", path: "/" },
+      { name: "Ateles", path: "/ateles" },
+    ],
+  },
   "/meet": {
     title: "Meet with the Creator | Neotoma",
     description:

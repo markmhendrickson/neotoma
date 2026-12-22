@@ -160,7 +160,7 @@ export function safeAnalyticsPagePath(rawPath: string): string {
 
 const PUBLIC_ANALYTICS_PATHS = new Set([
   ...SITEMAP_PATHS,
-  ...["/", "/install", "/evaluate", "/compare", "/docs", "/meet", "/privacy", "/terms"],
+  ...["/", "/install", "/evaluate", "/compare", "/ateles", "/docs", "/meet", "/privacy", "/terms"],
 ]);
 
 let lastPageViewPath: string | null = null;

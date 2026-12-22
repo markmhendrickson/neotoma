@@ -2,39 +2,39 @@
 
 Excludes `docs/private` and paths containing `archived`, `releases`, or `in_progress` directory names.
 
-Total files: **812**
+Total files: **824**
 
 ## By top-level folder under docs/
 
 - **site**: 181
-- **developer**: 128
-- **plans**: 69
-- **subsystems**: 51
+- **developer**: 132
+- **plans**: 71
+- **subsystems**: 52
 - **reports**: 48
 - **topics**: 42
 - **ui**: 42
 - **guides**: 33
 - **foundation**: 25
-- **architecture**: 20
+- **architecture**: 21
 - **feature_units**: 20
 - **use_cases**: 17
 - **specs**: 14
 - **integrations**: 13
 - **conventions**: 12
 - **icp**: 11
-- **proposals**: 10
-- **security**: 10
+- **proposals**: 11
+- **security**: 11
+- **operations**: 10
 - **testing**: 10
-- **operations**: 9
 - **legal**: 8
 - **getting_started**: 4
 - **skills**: 4
 - **infrastructure**: 3
 - **observability**: 3
+- **performance**: 3
 - **bundles**: 2
 - **implementation**: 2
 - **migration**: 2
-- **performance**: 2
 - **prototypes**: 2
 - **templates**: 2
 - **vocabulary**: 2

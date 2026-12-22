@@ -27,7 +27,10 @@ export function Layout({ children }: LayoutProps) {
   const isRouteHome = stripped === "/";
   /** These pages render SiteHeader and SiteFooter in their own editorial composition. */
   const ownsSiteChrome =
-    (isRouteHome && !isProductBasePath()) || stripped === "/install" || stripped === "/compare";
+    (isRouteHome && !isProductBasePath()) ||
+    stripped === "/install" ||
+    stripped === "/compare" ||
+    stripped === "/ateles";
 
   if (isRawMarkdownRoute || isMarkdownMirrorRoute) {
     return <>{children}</>;
