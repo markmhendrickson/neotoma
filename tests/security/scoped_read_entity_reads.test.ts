@@ -231,71 +231,213 @@ beforeEach(async () => {
 });
 
 describe("scoped read sign-in: entity reads limited to allowed types", () => {
-  it("filters relationship edges and timeline events before totals and paging", async () => {
+  async function seedEdgesAndEvents(): Promise<void> {
     const db = await getDb();
+    const now = new Date().toISOString();
+    for (const [id, who] of [
+      [`${rowId}-src`, owner],
+      [`${rowId}-foreign-src`, `other-${rowId}`],
+    ] as const) {
+      await db
+        .prepare(`INSERT INTO sources (id, user_id, created_at) VALUES (?, ?, ?)`)
+        .run(id, who, now);
+    }
     const edgeRows = [
-      ["allowed", ids.allowed, ids.cleanTask],
-      ["excluded", ids.allowed, ids.excluded],
-      ["mixed", ids.allowed, ids.mixed],
+      ["allowed", ids.allowed, ids.cleanTask, true],
+      ["excluded", ids.allowed, ids.excluded, true],
+      ["mixed", ids.allowed, ids.mixed, true],
+      // No contributing observation at all: cannot be decided, so omitted.
+      ["undecidable", ids.cleanTask, ids.allowed, false],
     ] as const;
-    for (const [label, source, target] of edgeRows) {
-      await db.prepare(`INSERT INTO relationship_snapshots
+    for (const [label, source, target, withObservation] of edgeRows) {
+      const key = `${rowId}-${label}`;
+      await db
+        .prepare(
+          `INSERT INTO relationship_snapshots
         (relationship_key, relationship_type, source_entity_id, target_entity_id,
           schema_version, snapshot, user_id, is_live)
-        VALUES (?, 'REFERS_TO', ?, ?, '1', '{}', ?, 1)`)
-        .run(`${rowId}-${label}`, source, target, owner);
+        VALUES (?, 'REFERS_TO', ?, ?, '1', '{}', ?, 1)`
+        )
+        .run(key, source, target, owner);
+      if (withObservation) {
+        await db
+          .prepare(
+            `INSERT INTO relationship_observations
+          (id, relationship_key, relationship_type, source_entity_id, target_entity_id,
+            source_id, observed_at, created_at, user_id)
+          VALUES (?, ?, 'REFERS_TO', ?, ?, 'private-source', ?, ?, ?)`
+          )
+          .run(`robs-${key}`, key, source, target, now, now, owner);
+      }
     }
-    for (const [label, entity] of [
-      ["allowed", ids.allowed], ["excluded", ids.excluded], ["mixed", ids.mixed],
+    for (const [label, entity, source] of [
+      ["allowed", ids.allowed, `${rowId}-src`],
+      ["excluded", ids.excluded, `${rowId}-src`],
+      ["mixed", ids.mixed, `${rowId}-src`],
+      ["foreign", ids.allowed, `${rowId}-foreign-src`],
+      ["nosource", ids.allowed, "src-that-does-not-exist"],
     ] as const) {
-      await db.prepare(`INSERT INTO timeline_events
+      await db
+        .prepare(
+          `INSERT INTO timeline_events
         (id, event_type, event_timestamp, entity_id, user_id, source_id)
-        VALUES (?, 'synthetic', '2031-01-01T00:00:00Z', ?, ?, 'private-source')`)
-        .run(`${rowId}-event-${label}`, entity, owner);
+        VALUES (?, 'synthetic', '2031-01-01T00:00:00Z', ?, ?, ?)`
+        )
+        .run(`${rowId}-event-${label}`, entity, owner, source);
     }
+  }
+
+  async function sameAsMissing(paths: string[], missing: string, label: string): Promise<void> {
+    const reference = await get(missing);
+    const referenceText = await reference.text();
+    expect(reference.status, label).toBe(404);
+    for (const path of paths) {
+      const response = await get(path);
+      const text = await response.text();
+      expect(response.status, `${label} ${path}`).toBe(404);
+      expect(text, `${label} ${path}`).toBe(referenceText);
+      expect(text).not.toContain(rowId);
+      expect(text).not.toContain("private-source");
+    }
+  }
+
+  it("filters relationship edges and timeline events before totals and paging", async () => {
+    await seedEdgesAndEvents();
     const relationships = await get("/relationships?limit=1");
     expect(relationships.status).toBe(200);
-    const edges = await relationships.json() as { total: number; relationships: Array<{ id: string }> };
+    const edges = (await relationships.json()) as {
+      total: number;
+      relationships: Array<{ relationship_key: string }>;
+    };
     expect(edges.total).toBe(1);
-    expect(edges.relationships.map((edge) => edge.id)).toEqual([`${rowId}-allowed`]);
+    expect(edges.relationships.map((edge) => edge.relationship_key)).toEqual([`${rowId}-allowed`]);
+    // Only the event whose source this owner holds, on an allowed entity.
     const timeline = await get("/timeline?limit=1");
     expect(timeline.status).toBe(200);
-    const events = await timeline.json() as { total: number; events: Array<{ id: string }> };
+    const events = (await timeline.json()) as { total: number; events: Array<{ id: string }> };
     expect(events.total).toBe(1);
     expect(events.events.map((event) => event.id)).toEqual([`${rowId}-event-allowed`]);
     expect(JSON.stringify(edges) + JSON.stringify(events)).not.toContain("private-source");
     expect((await get(`/relationships/${rowId}-allowed`)).status).toBe(200);
     expect((await get(`/timeline/${rowId}-event-allowed`)).status).toBe(200);
+    // Missing, excluded, mixed, undecidable and unowned-source named reads
+    // answer byte-for-byte alike.
+    await sameAsMissing(
+      ["excluded", "mixed", "undecidable"].map((label) => `/relationships/${rowId}-${label}`),
+      `/relationships/${rowId}-does-not-exist`,
+      "relationship"
+    );
+    await sameAsMissing(
+      ["excluded", "mixed", "foreign", "nosource"].map(
+        (label) => `/timeline/${rowId}-event-${label}`
+      ),
+      `/timeline/${rowId}-event-does-not-exist`,
+      "timeline"
+    );
+    // Snapshot keeps its documented wrapper and returns no observation rows.
     const allowedSnapshot = await post("/relationships/snapshot", {
-      relationship_type: "REFERS_TO", source_entity_id: ids.allowed,
+      relationship_type: "REFERS_TO",
+      source_entity_id: ids.allowed,
       target_entity_id: ids.cleanTask,
     });
     expect(allowedSnapshot.status).toBe(200);
-    expect(JSON.stringify(await allowedSnapshot.json())).not.toContain("private-source");
-    for (const label of ["excluded", "mixed"]) {
-      expect((await get(`/relationships/${rowId}-${label}`)).status).toBe(404);
-      expect((await get(`/timeline/${rowId}-event-${label}`)).status).toBe(404);
+    const wrapped = (await allowedSnapshot.json()) as {
+      snapshot: { relationship_key: string };
+      observations: unknown[];
+    };
+    expect(wrapped.snapshot.relationship_key).toBe(`${rowId}-allowed`);
+    expect(wrapped.observations).toEqual([]);
+    expect(JSON.stringify(wrapped)).not.toContain("private-source");
+    for (const target of [ids.excluded, ids.mixed]) {
+      expect(
+        (
+          await post("/relationships/snapshot", {
+            relationship_type: "REFERS_TO",
+            source_entity_id: ids.allowed,
+            target_entity_id: target,
+          })
+        ).status
+      ).toBe(404);
     }
-    expect((await get(`/entities/${ids.allowed}/relationships`)).status).toBe(200);
-    expect((await post("/list_relationships", { limit: 1 })).status).toBe(200);
+    expect(
+      (
+        await post("/relationships/snapshot", {
+          relationship_type: "REFERS_TO",
+          source_entity_id: ids.cleanTask,
+          target_entity_id: ids.allowed,
+        })
+      ).status
+    ).toBe(404);
+    // The per-entity route keeps its documented outgoing/incoming arrays.
+    const perEntity = await get(`/entities/${ids.allowed}/relationships`);
+    expect(perEntity.status).toBe(200);
+    const perBody = (await perEntity.json()) as {
+      outgoing: Array<{ relationship_key: string }>;
+      incoming: unknown[];
+      relationships: unknown[];
+      related_entities?: unknown;
+    };
+    expect(perBody.outgoing.map((edge) => edge.relationship_key)).toEqual([`${rowId}-allowed`]);
+    expect(perBody.incoming).toEqual([]);
+    expect(perBody.related_entities).toBeUndefined();
+    const expanded = await get(`/entities/${ids.allowed}/relationships?expand_entities=true`);
+    expect(expanded.status).toBe(200);
+    const expandedBody = (await expanded.json()) as {
+      outgoing: Array<{ source_entity_type: string; target_entity_type: string }>;
+      related_entities: Record<string, { entity_type: string }>;
+    };
+    expect(Object.keys(expandedBody.related_entities).sort()).toEqual(
+      [ids.allowed, ids.cleanTask].sort()
+    );
+    expect(expandedBody.outgoing[0].source_entity_type).toBe("issue");
+    expect(expandedBody.outgoing[0].target_entity_type).toBe("task");
+    expect(JSON.stringify(expandedBody)).not.toContain(ids.excluded);
+    expect((await get(`/entities/${ids.allowed}/relationships?expand_entities=maybe`)).status).toBe(
+      400
+    );
+    // The list route keeps its documented contract.
+    expect((await post("/list_relationships", {})).status).toBe(400);
+    const listed = (await (
+      await post("/list_relationships", { limit: 1, entity_id: ids.allowed })
+    ).json()) as {
+      total_count: number;
+      total: number;
+      relationships: Array<{ relationship_key: string }>;
+    };
+    expect(listed.total_count).toBe(1);
+    expect(listed.total).toBe(1);
+    expect(listed.relationships.map((edge) => edge.relationship_key)).toEqual([`${rowId}-allowed`]);
+    const incoming = (await (
+      await post("/list_relationships", { entity_id: ids.allowed, direction: "incoming" })
+    ).json()) as { total_count: number };
+    expect(incoming.total_count).toBe(0);
+    const outgoing = (await (
+      await post("/list_relationships", { entity_id: ids.allowed, direction: "outgoing" })
+    ).json()) as { total_count: number };
+    expect(outgoing.total_count).toBe(1);
+    expect(
+      (await post("/list_relationships", { entity_id: ids.allowed, direction: "sideways" })).status
+    ).toBe(400);
     const related = await post("/retrieve_related_entities", {
-      entity_id: ids.allowed, include_entities: true,
+      entity_id: ids.allowed,
+      include_entities: true,
     });
     expect(related.status).toBe(200);
-    const relatedBody = await related.json() as {
-      relationships: Array<{ id: string }>;
+    const relatedBody = (await related.json()) as {
+      relationships: Array<{ relationship_key: string }>;
       entities: Array<{ entity_id: string }>;
     };
-    expect(relatedBody.relationships.map((edge) => edge.id)).toEqual([`${rowId}-allowed`]);
+    expect(relatedBody.relationships.map((edge) => edge.relationship_key)).toEqual([
+      `${rowId}-allowed`,
+    ]);
     expect(relatedBody.entities.map((entity) => entity.entity_id)).toEqual([ids.cleanTask]);
-    expect((await post("/retrieve_related_entities", { entity_id: ids.excluded })).status).toBe(404);
-    await expectRefused(await post("/retrieve_related_entities", {
-      entity_id: ids.allowed, at: "2031-01-01",
-    }), "as-of traversal");
-    expect((await post("/relationships/snapshot", {
-      relationship_type: "REFERS_TO", source_entity_id: ids.allowed,
-      target_entity_id: ids.excluded,
-    })).status).toBe(404);
+    expect((await post("/retrieve_related_entities", { entity_id: ids.excluded })).status).toBe(
+      404
+    );
+    await expectRefused(
+      await post("/retrieve_related_entities", { entity_id: ids.allowed, at: "2031-01-01" }),
+      "as-of traversal"
+    );
     await expectRefused(await get("/timeline?order_by=event_type"), "unsafe timeline sort");
     await expectRefused(await post("/list_relationships", { at: "2031-01-01" }), "as-of edge read");
     await expectRefused(await post("/create_relationship", {}), "write attempt");
