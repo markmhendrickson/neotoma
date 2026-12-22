@@ -23,8 +23,18 @@ name: npm publish
 # failure. publish.py may legitimately re-run a release (e.g. --resume-from), and
 # a hard failure here would break recovery.
 #
-# Required repository secret: NPM_TOKEN (granular automation token, Publish scope
-# on `neotoma` only, bypass-2FA).
+# AUTHENTICATION (trusted publishing first, token as a bridge):
+#   The publish step first tries npm trusted publishing (OIDC): no stored secret,
+#   the job's own identity is exchanged for a short-lived publish credential.
+#   That needs a trusted publisher entry on the npm package settings for this
+#   repository and this workflow file (an account-level setting made by the
+#   package owner with two-factor), npm CLI 11.5.1 or later and Node 22.14 or
+#   later. If that attempt fails AND the repository secret NPM_TOKEN exists, the
+#   step publishes once with the token instead. If it fails and there is no
+#   token, the run fails. Which path published is written to the job summary.
+#   Once a release has published through OIDC, delete NPM_TOKEN: bypass-2FA
+#   tokens are being retired by npm in early 2027, and the fallback then goes
+#   away on its own.
 
 on:
   push:
@@ -59,7 +69,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
           registry-url: "https://registry.npmjs.org"
 
@@ -115,13 +125,62 @@ jobs:
         if: steps.published.outputs.already == 'false'
         run: npm ci
 
+      # Trusted publishing needs npm 11.5.1 or later; the npm bundled with Node
+      # 22 is older. Fail loud if the upgrade did not take.
+      - name: Ensure npm supports trusted publishing
+        if: steps.published.outputs.already == 'false'
+        run: |
+          set -euo pipefail
+          npm install -g npm@^11.5.1
+          npm --version
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm too old for trusted publishing: '+process.argv[1]); process.exit(1) }" "$(npm --version)"
+
       # `npm publish` runs prepublishOnly (build:server && build:inspector), so
       # the artifact is built here from the tagged commit.
-      - name: Publish to npm with provenance
+      #
+      # Attempt 1: trusted publishing. NODE_AUTH_TOKEN is set to empty so the
+      # placeholder value setup-node writes cannot stand in as a (invalid) token
+      # and block the OIDC exchange. continue-on-error is deliberate and bounded:
+      # the next two steps decide, from this step's outcome, whether the run
+      # fails; this step failing never passes the run on its own.
+      - name: Publish to npm with provenance (trusted publishing)
+        id: oidc
         if: steps.published.outputs.already == 'false'
+        continue-on-error: true
+        env:
+          NODE_AUTH_TOKEN: ""
+        run: npm publish --provenance --access public
+
+      # Attempt 2, only when attempt 1 failed and a token secret exists. A
+      # failed attempt 1 publishes nothing, so there is no version conflict.
+      - name: Publish to npm with provenance (token bridge)
+        id: token
+        if: steps.published.outputs.already == 'false' && steps.oidc.outcome == 'failure'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "FAIL: trusted publishing failed and no NPM_TOKEN secret is set." >&2
+            exit 1
+          fi
+          npm publish --provenance --access public
+
+      - name: Record which authentication path published
+        if: steps.published.outputs.already == 'false'
+        env:
+          OIDC_OUTCOME: ${{ steps.oidc.outcome }}
+          TOKEN_OUTCOME: ${{ steps.token.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$OIDC_OUTCOME" = "success" ]; then
+            echo "Published through trusted publishing (OIDC). NPM_TOKEN is no longer needed and can be deleted." | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$TOKEN_OUTCOME" = "success" ]; then
+            echo "Published through the NPM_TOKEN bridge; trusted publishing failed (see the step above)." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "FAIL: neither trusted publishing nor the token published." >&2
+            exit 1
+          fi
 
       - name: Verify the registry reflects the new version
         if: steps.published.outputs.already == 'false'
