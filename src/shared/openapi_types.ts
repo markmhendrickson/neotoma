@@ -8049,7 +8049,13 @@ export interface operations {
   };
   listRelationships: {
     parameters: {
-      query?: never;
+      query?: {
+        relationship_type?: string;
+        source_entity_id?: string;
+        target_entity_id?: string;
+        limit?: number;
+        offset?: number;
+      };
       header?: never;
       path?: never;
       cookie?: never;

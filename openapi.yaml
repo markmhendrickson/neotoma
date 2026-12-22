@@ -6853,6 +6853,12 @@ paths:
     get:
       summary: List relationships
       operationId: listRelationships
+      parameters:
+        - { in: query, name: relationship_type, required: false, schema: { type: string } }
+        - { in: query, name: source_entity_id, required: false, schema: { type: string } }
+        - { in: query, name: target_entity_id, required: false, schema: { type: string } }
+        - { in: query, name: limit, required: false, schema: { type: integer, minimum: 1, default: 100 } }
+        - { in: query, name: offset, required: false, schema: { type: integer, minimum: 0, default: 0 } }
       responses:
         "200":
           description: Relationships

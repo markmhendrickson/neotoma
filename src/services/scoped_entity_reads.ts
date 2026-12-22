@@ -1274,6 +1274,15 @@ export async function handleScopedEntityRead(
     return refused("Field provenance is not readable with this sign-in");
   }
   if (method === "GET" && path === "/relationships") {
+    // The route's own filters only; `entity_id` and `direction` belong to the POST list.
+    const unknown = onlyKnownKeys(request.query, [
+      "relationship_type",
+      "source_entity_id",
+      "target_entity_id",
+      "limit",
+      "offset",
+    ]);
+    if (unknown) return unknown;
     return scopedRelationships(db, request.query, userId, allowed);
   }
   if (method === "POST" && path === "/list_relationships") {

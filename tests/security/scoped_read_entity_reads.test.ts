@@ -310,6 +310,8 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       relationships: Array<{ relationship_key: string }>;
     };
     expect(edges.total).toBe(1);
+    await expectRefused(await get(`/relationships?entity_id=${ids.allowed}`), "undeclared filter");
+    await expectRefused(await get("/relationships?direction=incoming"), "undeclared filter");
     expect(edges.relationships.map((edge) => edge.relationship_key)).toEqual([`${rowId}-allowed`]);
     // Only the event whose source this owner holds, on an allowed entity.
     const timeline = await get("/timeline?limit=1");

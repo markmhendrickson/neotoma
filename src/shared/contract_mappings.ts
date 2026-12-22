@@ -361,6 +361,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   },
   {
     operationId: "getEntityRelationships",
+    notes: SCOPED_READ_NOTE,
     readLog: true,
     method: "get",
     path: "/entities/{id}/relationships",
@@ -440,6 +441,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   },
   {
     operationId: "listRelationships",
+    notes: SCOPED_READ_NOTE,
     readLog: true,
     method: "get",
     path: "/relationships",
@@ -448,6 +450,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   },
   {
     operationId: "getRelationshipById",
+    notes: SCOPED_READ_NOTE,
     readLog: true,
     method: "get",
     path: "/relationships/{id}",
@@ -456,6 +459,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   },
   {
     operationId: "listTimeline",
+    notes: SCOPED_READ_NOTE,
     readLog: true,
     method: "get",
     path: "/timeline",
@@ -465,6 +469,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   },
   {
     operationId: "getTimelineById",
+    notes: SCOPED_READ_NOTE,
     readLog: true,
     method: "get",
     path: "/timeline/{id}",
@@ -660,6 +665,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   },
   {
     operationId: "listRelationshipsForEntity",
+    notes: SCOPED_READ_NOTE,
     readLog: true,
     method: "post",
     path: "/list_relationships",
@@ -711,6 +717,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   },
   {
     operationId: "retrieveRelatedEntities",
+    notes: SCOPED_READ_NOTE,
     readLog: true,
     method: "post",
     path: "/retrieve_related_entities",
@@ -761,6 +768,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   },
   {
     operationId: "getRelationshipSnapshot",
+    notes: SCOPED_READ_NOTE,
     readLog: true,
     method: "post",
     path: "/relationships/snapshot",
