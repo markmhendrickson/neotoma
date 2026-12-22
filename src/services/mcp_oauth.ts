@@ -23,8 +23,12 @@ import {
   scopedTokenDigest,
   serializeScope,
   MAX_SCOPED_READ_LIFETIME_DAYS,
+  ScopedGrantAlreadyRevokedError,
+  ScopedGrantNotFoundError,
+  ScopedGrantRequestError,
 } from "./scoped_read_connection.js";
 import { ScopedReadNotPermittedError } from "./mcp_auth.js";
+import { getInstancePolicyResult } from "./instance_policy.js";
 
 // Cached service role client instance
 let cachedServiceRoleClient: LocalDbClient | null = null;
@@ -501,31 +505,40 @@ async function revokeLocalConnection(connectionId: string, userId: string): Prom
 export async function issueScopedReadGrant(
   userId: string,
   types: string[],
-  durationDays = DEFAULT_SCOPED_READ_LIFETIME_DAYS
+  durationDays?: number
 ): Promise<{
   grant_id: string;
   credential: string;
   allowed_entity_types: string[];
   expires_at: string;
 }> {
-  if (
-    !Number.isInteger(durationDays) ||
-    durationDays < 1 ||
-    durationDays > MAX_SCOPED_READ_LIFETIME_DAYS ||
-    !userId
-  ) {
-    throw new ScopedReadNotPermittedError();
+  if (!userId) throw new ScopedReadNotPermittedError();
+  // The expiry bound is the instance policy's `scoped_read_grant_max_duration_days` (default 30,
+  // never above the absolute 90-day cap). An unreadable policy refuses issuance rather than
+  // guessing a bound.
+  const policyResult = await getInstancePolicyResult();
+  if (policyResult.lookup_failed) throw new Error("Instance policy could not be read");
+  const maxDays = Math.min(
+    policyResult.policy?.scoped_read_grant_max_duration_days ?? DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+    MAX_SCOPED_READ_LIFETIME_DAYS
+  );
+  const days = durationDays ?? maxDays;
+  if (!Number.isInteger(days) || days < 1 || days > maxDays) {
+    throw new ScopedGrantRequestError(`duration_days must be a whole number from 1 to ${maxDays}`);
+  }
+  if (!Array.isArray(types) || types.length === 0) {
+    throw new ScopedGrantRequestError("allowed_entity_types must name at least one record type");
   }
   const { schemaRegistry } = await import("./schema_registry.js");
   const registered = new Set<string>();
-  for (const type of types ?? []) {
+  for (const type of types) {
     if (typeof type !== "string" || !(await schemaRegistry.loadActiveSchema(type, userId))) {
-      throw new ScopedReadNotPermittedError();
+      throw new ScopedGrantRequestError("allowed_entity_types must all be registered record types");
     }
     registered.add(type);
   }
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + durationDays * 86400000).toISOString();
+  const expiresAt = new Date(now.getTime() + days * 86400000).toISOString();
   const scope = serializeScope(
     types,
     expiresAt,
@@ -597,7 +610,9 @@ export async function issueScopedReadGrant(
 
 /** Revoke by the operator-facing grant id; never disclose the private connection id. */
 export async function revokeScopedReadGrant(grantId: string, userId: string): Promise<void> {
-  if (!isCanonicalGrantId(grantId) || !userId) throw new ScopedReadNotPermittedError();
+  if (!userId) throw new ScopedReadNotPermittedError();
+  if (!isCanonicalGrantId(grantId))
+    throw new ScopedGrantRequestError("grant_id is not a valid grant identifier");
   const revokedAt = new Date().toISOString();
   if (isLocalBackend) {
     const localDb = await getDb();
@@ -606,7 +621,14 @@ export async function revokeScopedReadGrant(grantId: string, userId: string): Pr
         "UPDATE mcp_oauth_connections SET revoked_at = ? WHERE grant_id = ? AND user_id = ? AND access_mode = 'read_only_types' AND revoked_at IS NULL"
       )
       .run(revokedAt, grantId, userId);
-    if (!result.changes) throw createOAuthError.connectionNotFound("Scoped grant not found");
+    if (!result.changes) {
+      const existing = await localDb
+        .prepare(
+          "SELECT grant_id FROM mcp_oauth_connections WHERE grant_id = ? AND user_id = ? AND access_mode = 'read_only_types'"
+        )
+        .get(grantId, userId);
+      throw existing ? new ScopedGrantAlreadyRevokedError() : new ScopedGrantNotFoundError();
+    }
     const stored = (await localDb
       .prepare("SELECT revoked_at FROM mcp_oauth_connections WHERE grant_id = ? AND user_id = ?")
       .get(grantId, userId)) as { revoked_at: string } | undefined;
@@ -620,8 +642,19 @@ export async function revokeScopedReadGrant(grantId: string, userId: string): Pr
       .eq("access_mode", "read_only_types")
       .is("revoked_at", null)
       .select("grant_id");
-    if (error || data?.length !== 1)
-      throw createOAuthError.connectionNotFound("Scoped grant not found");
+    if (error) throw error;
+    if (data?.length !== 1) {
+      const { data: existing, error: lookupError } = await db
+        .from("mcp_oauth_connections")
+        .select("grant_id")
+        .eq("grant_id", grantId)
+        .eq("user_id", userId)
+        .eq("access_mode", "read_only_types");
+      if (lookupError) throw lookupError;
+      throw existing?.length
+        ? new ScopedGrantAlreadyRevokedError()
+        : new ScopedGrantNotFoundError();
+    }
     const { data: stored, error: readError } = await db
       .from("mcp_oauth_connections")
       .select("revoked_at")

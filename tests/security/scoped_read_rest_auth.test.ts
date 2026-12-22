@@ -139,7 +139,7 @@ beforeEach(() => {
 
 describe("scoped read sign-in authentication (REST)", () => {
   it("requires a verified operator signer tier for both grant operations", () => {
-    for (const tier of [undefined, "anonymous", "unverified_client", "software"]) {
+    for (const tier of [undefined, "anonymous", "unverified_client", "software", "hardware"]) {
       expect(
         hasOperatorSigner({
           attributionDecision: tier
@@ -148,7 +148,7 @@ describe("scoped read sign-in authentication (REST)", () => {
         } as any)
       ).toBe(false);
     }
-    for (const tier of ["operator_attested", "hardware"]) {
+    for (const tier of ["operator_attested"]) {
       expect(
         hasOperatorSigner({
           attributionDecision: {

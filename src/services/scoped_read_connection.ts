@@ -9,6 +9,27 @@ export interface ScopedReadScope {
   expiresAt: string;
 }
 
+export class ScopedGrantRequestError extends Error {
+  constructor(message = "Invalid scoped grant request") {
+    super(message);
+    this.name = "ScopedGrantRequestError";
+  }
+}
+
+export class ScopedGrantNotFoundError extends Error {
+  constructor() {
+    super("Scoped grant not found");
+    this.name = "ScopedGrantNotFoundError";
+  }
+}
+
+export class ScopedGrantAlreadyRevokedError extends Error {
+  constructor() {
+    super("Scoped grant is already revoked");
+    this.name = "ScopedGrantAlreadyRevokedError";
+  }
+}
+
 export class ScopedConnectionInvalidError extends Error {
   readonly code = "scoped_connection_invalid";
 

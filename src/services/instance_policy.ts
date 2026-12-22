@@ -98,6 +98,8 @@ export interface InstancePolicy {
   require_lawful_basis?: boolean;
   require_provenance?: boolean;
   max_sensitivity_class?: SensitivityClass | null;
+  /** Longest scoped read grant this instance will issue, in days (1-90). Absent means 30. */
+  scoped_read_grant_max_duration_days?: number;
   enforcement?: PolicyEnforcementMode;
   policy_id?: string;
   updated_at?: string;
@@ -485,6 +487,13 @@ function normalizeInstancePolicy(snapshot: Record<string, unknown>): InstancePol
     require_lawful_basis: snapshot.require_lawful_basis === true,
     require_provenance: snapshot.require_provenance === true,
     max_sensitivity_class: maxClass,
+    scoped_read_grant_max_duration_days:
+      typeof snapshot.scoped_read_grant_max_duration_days === "number" &&
+      Number.isInteger(snapshot.scoped_read_grant_max_duration_days) &&
+      snapshot.scoped_read_grant_max_duration_days >= 1 &&
+      snapshot.scoped_read_grant_max_duration_days <= 90
+        ? snapshot.scoped_read_grant_max_duration_days
+        : undefined,
     // Default advisory: adding a policy record must not itself start rejecting
     // writes that previously succeeded. Rejection is an explicit opt-in.
     enforcement: snapshot.enforcement === "enforced" ? "enforced" : "advisory",

@@ -3284,6 +3284,11 @@ export interface components {
        */
       max_sensitivity_class?: "public" | "internal" | "sensitive" | "restricted" | null;
       /**
+       * @description Longest read-only scoped grant this instance will issue, in days.
+       *     Defaults to 30 when absent and never exceeds 90.
+       */
+      scoped_read_grant_max_duration_days?: number;
+      /**
        * @description `advisory` (#1974 only): the policy is declared in the served client
        *     instructions but violating writes are still accepted. `enforced`
        *     (#1975): violating writes are rejected with
@@ -6176,7 +6181,7 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid allowlist or duration */
+      /** @description Invalid allowlist (empty or not registered record types) or a duration above the instance bound, which defaults to 30 days and never exceeds 90 (VALIDATION_INVALID_FIELD) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -6236,6 +6241,15 @@ export interface operations {
           };
         };
       };
+      /** @description grant_id is not a valid grant identifier (VALIDATION_INVALID_FIELD) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
       /** @description Invalid or absent owner session */
       401: {
         headers: {
@@ -6247,6 +6261,15 @@ export interface operations {
       };
       /** @description Operator signer required or scoped credential refused */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description The grant does not exist for the signed-in owner, or is already revoked; the response does not say which (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };

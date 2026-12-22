@@ -1,5 +1,10 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
-import { ScopedConnectionInvalidError } from "./services/scoped_read_connection.js";
+import {
+  ScopedConnectionInvalidError,
+  ScopedGrantAlreadyRevokedError,
+  ScopedGrantNotFoundError,
+  ScopedGrantRequestError,
+} from "./services/scoped_read_connection.js";
 import {
   assertNoScopedCredentialInRequest,
   ScopedReadNotPermittedError,
@@ -4333,12 +4338,18 @@ app.get("/mcp/oauth/status", async (req, res) => {
 });
 
 // List user's MCP connections (authenticated)
+/**
+ * A grant operation needs a verified signature whose key the instance operator vouches for: the
+ * `operator_attested` tier, which the middleware assigns only for a key on the operator-managed
+ * allowlist (or pinned by a grant whose issuer is on it). The `hardware` tier proves a device
+ * attestation, not that the signer is the instance operator, so it does not qualify.
+ */
 export function hasOperatorSigner(req: express.Request): boolean {
   const decision = getAttributionDecisionFromRequest(req);
   return (
     decision?.signature_present === true &&
     decision.signature_verified === true &&
-    (decision.resolved_tier === "operator_attested" || decision.resolved_tier === "hardware")
+    decision.resolved_tier === "operator_attested"
   );
 }
 
@@ -4390,6 +4401,8 @@ app.post("/mcp/oauth/scoped-grants", async (req, res) => {
     const grant = await issueScopedReadGrant(userId, allowed_entity_types, duration_days);
     return res.status(201).json(grant);
   } catch (error) {
+    if (error instanceof ScopedGrantRequestError)
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", error.message);
     if (error instanceof ScopedReadNotPermittedError)
       return sendError(res, 403, error.code, error.message);
     if (error instanceof ScopedConnectionInvalidError)
@@ -4423,6 +4436,13 @@ app.delete("/mcp/oauth/scoped-grants/:grant_id", async (req, res) => {
     await revokeScopedReadGrant(req.params.grant_id, userId);
     return res.json({ success: true });
   } catch (error) {
+    if (error instanceof ScopedGrantRequestError)
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", error.message);
+    if (
+      error instanceof ScopedGrantNotFoundError ||
+      error instanceof ScopedGrantAlreadyRevokedError
+    )
+      return sendError(res, 404, "NOT_FOUND", "Scoped grant not found or already revoked");
     if (error instanceof ScopedReadNotPermittedError)
       return sendError(res, 403, error.code, error.message);
     if (error instanceof ScopedConnectionInvalidError)
