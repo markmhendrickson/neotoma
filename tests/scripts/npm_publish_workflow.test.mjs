@@ -37,7 +37,10 @@ const summaryStep = stepByName("Record which authentication path published");
  * `env` supplies the values of any `${{ }}` expressions; literal env values come from the step.
  * `npmExit` is the exit code of the fake `npm publish`; `registryHasVersion` makes `npm view` succeed.
  */
-function runStep(step, { env = {}, npmExit = 0, registryHasVersion = false } = {}) {
+function runStep(
+  step,
+  { env = {}, npmExit = 0, registryHasVersion = false, npmVersion = "11.6.0" } = {}
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "npm-workflow-test-"));
   const log = path.join(dir, "npm.log");
   const summary = path.join(dir, "summary.md");
@@ -49,6 +52,10 @@ function runStep(step, { env = {}, npmExit = 0, registryHasVersion = false } = {
     fakeNpm,
     `#!/bin/bash
 echo "$1|token=\${NODE_AUTH_TOKEN-<unset>}|$*" >> "${log}"
+if [ "$1" = "--version" ]; then
+  echo "${npmVersion}"
+  exit 0
+fi
 if [ "$1" = "view" ]; then
   if [ "${registryHasVersion ? "1" : "0"}" = "1" ]; then exit 0; else exit 1; fi
 fi
@@ -152,6 +159,34 @@ test("summary fails the run and writes the failure when neither path published",
     const r = summaryRun(oidc, token);
     assert.notEqual(r.status, 0, `oidc=${oidc} token=${token}`);
     assert.match(r.summary, /FAIL: neither trusted publishing nor the token published/);
+  }
+});
+
+const guardStep = stepByName("Ensure npm supports trusted publishing");
+
+test("the npm version guard accepts 11.5.1 and newer", () => {
+  for (const version of ["11.5.1", "11.5.2", "11.6.0", "12.0.0", "11.5.1-pre.0"]) {
+    const r = runStep(guardStep, { npmVersion: version });
+    assert.equal(r.status, 0, `${version}: ${r.stderr}`);
+    assert.equal(r.publishCalls.length, 0);
+  }
+});
+
+test("the npm version guard fails older or malformed versions before any publish", () => {
+  for (const version of [
+    "11.5.0",
+    "11.4.9",
+    "10.9.2",
+    "10.9.0",
+    "",
+    "not-a-version",
+    "11.5",
+    "v11.5.1",
+  ]) {
+    const r = runStep(guardStep, { npmVersion: version });
+    assert.notEqual(r.status, 0, `version=${JSON.stringify(version)} must fail`);
+    assert.match(r.stderr, /npm too old for trusted publishing|unreadable npm version/);
+    assert.equal(r.publishCalls.length, 0);
   }
 });
 

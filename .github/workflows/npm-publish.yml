@@ -11,7 +11,7 @@ name: npm publish
 #      a signed attestation binding the tarball to this commit and workflow. That
 #      is not obtainable from a local publish.
 #   3. Reproducibility — `prepublishOnly` builds the artifact, so the build now
-#      happens on a pinned Node 20 rather than whatever the laptop has.
+#      happens on a pinned Node 22 rather than whatever the laptop has.
 #
 # ORCHESTRATION STAYS IN phoenicurus-release/publish.py. That script still owns
 # the approval gate, the RC merge, the version-match preflight, the tag, the
@@ -136,7 +136,7 @@ jobs:
           set -euo pipefail
           npm install -g npm@^11.5.1
           npm --version
-          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm too old for trusted publishing: '+process.argv[1]); process.exit(1) }" "$(npm --version)"
+          node -e "const v=process.argv[1]; const m=/^(\\d+)\\.(\\d+)\\.(\\d+)(?:[-+].*)?\$/.exec(v); if (!m) { console.error('unreadable npm version: '+JSON.stringify(v)); process.exit(1) } const [a,b,c]=m.slice(1).map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm too old for trusted publishing: '+v); process.exit(1) }" "$(npm --version)"
 
       # `npm publish` runs prepublishOnly (build:server && build:inspector), so
       # the artifact is built here from the tagged commit.
