@@ -47,6 +47,15 @@ describe("buildStorageDisclosure (#2071)", () => {
     }
   });
 
+  it("a relative data directory is reported as an absolute path", () => {
+    const out = buildStorageDisclosure(
+      { includePaths: true },
+      { ...base, dataDir: "relative-data" },
+    );
+    expect(out?.data_dir).toBe(path.resolve("relative-data"));
+    expect(path.isAbsolute(out?.data_dir ?? "")).toBe(true);
+  });
+
   it("libsql with a file: URL: db_path is that file and the URL is not remote", () => {
     const out = buildStorageDisclosure(
       { includePaths: true },

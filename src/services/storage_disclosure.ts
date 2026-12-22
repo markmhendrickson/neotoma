@@ -80,7 +80,8 @@ export function buildStorageDisclosure(
     disclosure.environment = cfg.environment === "production" ? "production" : "development";
   }
   if (options.includePaths) {
-    disclosure.data_dir = cfg.dataDir;
+    // Absolute, as the OpenAPI contract states, even for a relative setting.
+    disclosure.data_dir = path.resolve(cfg.dataDir);
     const dbPath = resolveDbPath(cfg);
     if (dbPath !== undefined) disclosure.db_path = dbPath;
   }
