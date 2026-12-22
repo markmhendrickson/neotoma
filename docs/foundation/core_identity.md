@@ -23,10 +23,11 @@ Today the **mechanisms** exist (corrections always win, `SUPERSEDES` relationshi
 
 The claim is bounded, and the boundary is load-bearing:
 
-- **In scope: agent-generated and agent-held state** — observations, inferences, entity resolutions, corrections, decisions, and the contextual records agents read and write across tools and sessions. For these, Neotoma is authoritative.
-- **Out of scope: an adopter's operational business data.** An adopter's own Postgres remains the system of record for business data; Neotoma sits between their agents and that database rather than replacing it (see [`../icp/primary_icp.md`](../icp/primary_icp.md), "Integration surface framing"). The **Postgres-authoritative, Neotoma-as-rebuildable-derived-layer** posture is explicitly supported ([`substrate_and_applications.md`](substrate_and_applications.md)), and it does not weaken the claim — the domain over which Neotoma is authoritative is agent state, not every fact an adopter holds.
+- **Authoritative today:** Neotoma is the store for agent-generated and agent-held state, and for any business record an adopter chooses to keep in Neotoma as that record's store.
+- **Beside an existing database today:** Where an adopter keeps its own database for reporting, Neotoma holds the evidence layer for provenance and corrections next to it. A correction is added as a new observation and does not overwrite the earlier one. A history-keeping sync-out to the adopter's database is **planned**, not shipped.
+- **Not claimed:** Reporting, dashboards, and connectors stay in workflows and apps. Aggregation over a collection (grouping, sums, time buckets) is **planned**; today the caller computes those.
 
-Reading the noun without that boundary produces a contradiction the foundation does not intend: that Neotoma both is and is not the system of record. It is, for agent state; it is not, for an adopter's business records.
+Neotoma is the system of record wherever it is the store; what differs by deployment is which records the adopter has put in it.
 
 ### Relation to the State Layer invariant
 
