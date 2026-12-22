@@ -96,6 +96,12 @@ jobs:
       - name: Test production dependency tree inspection
         run: node --test tests/scripts/check_production_consumer.test.mjs
 
+      # The release workflow cannot run in a pull request; its authentication
+      # branches (trusted publishing, token bridge, summary) are run here against
+      # a fake npm.
+      - name: Test the npm publish workflow's authentication branches
+        run: node --test tests/scripts/npm_publish_workflow.test.mjs
+
       - name: Execute native compiled schema release gate
         run: |
           test -f tests/scripts/test_schema_release_gate.py
