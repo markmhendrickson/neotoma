@@ -16,6 +16,14 @@ export class ScopedGrantRequestError extends Error {
   }
 }
 
+/** No ordinary connection with this id belongs to the caller. Unknown and foreign ids look alike. */
+export class OrdinaryConnectionNotFoundError extends Error {
+  constructor() {
+    super("Connection not found");
+    this.name = "OrdinaryConnectionNotFoundError";
+  }
+}
+
 export class ScopedGrantNotFoundError extends Error {
   constructor() {
     super("Scoped grant not found");

@@ -570,6 +570,55 @@ describe("scoped read sign-in authentication (REST)", () => {
     expect(ordinary.revoked_at).not.toBeNull();
   });
 
+  it("answers revoking a missing or another owner's ordinary connection with one 404 and leaves the other owner's active", async () => {
+    const caller = randomUUID();
+    await insertOrdinary(caller);
+    const db = await getDb();
+    const foreignId = `foreign_${connectionId}`;
+    await db
+      .prepare(
+        `INSERT INTO mcp_oauth_connections
+         (id, user_id, connection_id, refresh_token, access_token, access_token_expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        `foreign_${rowId}`,
+        randomUUID(),
+        foreignId,
+        `foreign_refresh_${rowId}`,
+        `foreign-token-${rowId}`,
+        new Date(Date.now() + DAY_MS).toISOString(),
+        new Date().toISOString()
+      );
+
+    const revoke = (id: string) =>
+      fetch(`${API_BASE}/mcp/oauth/connections/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${ordinaryToken}` },
+      });
+    const missing = await revoke(`missing_${connectionId}`);
+    const foreign = await revoke(foreignId);
+    expect(missing.status).toBe(404);
+    expect(foreign.status).toBe(404);
+    const stable = (body: Record<string, unknown>) => {
+      const { timestamp: _timestamp, ...rest } = body;
+      return rest;
+    };
+    const missingBody = (await missing.json()) as Record<string, unknown>;
+    const foreignBody = (await foreign.json()) as Record<string, unknown>;
+    expect(stable(foreignBody)).toEqual(stable(missingBody));
+    expect(missingBody.error_code).toBe("NOT_FOUND");
+    expect(JSON.stringify(foreignBody)).not.toContain(foreignId);
+
+    const untouched = (await db
+      .prepare("SELECT revoked_at FROM mcp_oauth_connections WHERE connection_id = ?")
+      .get(foreignId)) as { revoked_at: string | null };
+    expect(untouched.revoked_at).toBeNull();
+    await expect(revokeConnection(foreignId, caller)).rejects.toMatchObject({
+      name: "OrdinaryConnectionNotFoundError",
+    });
+  });
+
   it("keeps scoped rows out of connection-id updates and token rotation", async () => {
     const owner = randomUUID();
     await insertScoped({ user_id: owner });

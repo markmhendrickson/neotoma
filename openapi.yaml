@@ -4628,6 +4628,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No connection with this id belongs to the caller (unknown and another owner's ids answer alike)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /mcp/oauth/scoped-grants:
     post:

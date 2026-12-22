@@ -1,5 +1,6 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import {
+  OrdinaryConnectionNotFoundError,
   ScopedConnectionInvalidError,
   ScopedGrantAlreadyRevokedError,
   ScopedGrantNotFoundError,
@@ -4529,6 +4530,9 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
     }
     if (error instanceof ScopedConnectionInvalidError) {
       return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    if (error instanceof OrdinaryConnectionNotFoundError) {
+      return sendError(res, 404, "NOT_FOUND", "Connection not found");
     }
     logError("MCPOAuthRevokeConnection", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);

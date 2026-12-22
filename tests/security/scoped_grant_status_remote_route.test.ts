@@ -112,3 +112,41 @@ describe("GET /mcp/oauth/status for a grant on the remote storage branch", () =>
     expect(body.error_code).toBe("DB_QUERY_FAILED");
   });
 });
+
+describe("GET /mcp/oauth/status by connection id on the remote storage branch", () => {
+  const CONNECTION = "conn_synthetic_remote_0001";
+  const byConnection = () => fetch(`${API_BASE}/mcp/oauth/status?connection_id=${CONNECTION}`);
+
+  it("sends a scoped connection id to the grant lookup and never echoes it", async () => {
+    fake.row = usableRow({ connection_id: CONNECTION });
+    const response = await byConnection();
+    expect(response.status).toBe(400);
+    const text = await response.text();
+    expect(text).toContain("Use grant_id");
+    expect(text).not.toContain(CONNECTION);
+    expect(text).not.toContain('"status":"active"');
+  });
+
+  it("still answers an ordinary connection id with its status", async () => {
+    fake.row = {
+      access_mode: null,
+      grant_id: null,
+      allowed_entity_types: null,
+      grant_expires_at: null,
+      token_digest: null,
+      revoked_at: null,
+    };
+    const response = await byConnection();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "active", connection_id: CONNECTION });
+  });
+
+  it("answers a server error when the stored row cannot be read, never an ordinary status", async () => {
+    fake.error = new Error("lookup failed");
+    const response = await byConnection();
+    expect(response.status).toBe(500);
+    const body = (await response.json()) as { status?: string; error_code?: string };
+    expect(body.status).toBeUndefined();
+    expect(body.error_code).toBe("DB_QUERY_FAILED");
+  });
+});

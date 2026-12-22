@@ -24,6 +24,7 @@ import {
   serializeScope,
   MAX_SCOPED_READ_LIFETIME_DAYS,
   ScopedGrantAlreadyRevokedError,
+  OrdinaryConnectionNotFoundError,
   ScopedGrantNotFoundError,
   ScopedGrantRequestError,
 } from "./scoped_read_connection.js";
@@ -498,7 +499,7 @@ async function revokeLocalConnection(connectionId: string, userId: string): Prom
       "UPDATE mcp_oauth_connections SET revoked_at = ? WHERE connection_id = ? AND user_id = ?"
     )
     .run(nowIso(), connectionId, userId);
-  if (!result.changes) throw createOAuthError.connectionNotFound("Connection not found");
+  if (!result.changes) throw new OrdinaryConnectionNotFoundError();
 }
 
 /** Issue a credential only after its complete scoped row is durably readable. */
@@ -2432,13 +2433,25 @@ export async function getScopedGrantStatus(grantId: string): Promise<"active" | 
 }
 
 export async function isScopedConnectionIdentifier(connectionId: string): Promise<boolean> {
-  if (!isLocalBackend) return false;
-  const localDb = await getDb();
-  const row = (await localDb
-    .prepare(
-      "SELECT access_mode, grant_id, allowed_entity_types, grant_expires_at, token_digest FROM mcp_oauth_connections WHERE connection_id = ?"
-    )
-    .get(connectionId)) as Record<string, unknown> | undefined;
+  let row: Record<string, unknown> | null | undefined;
+  if (isLocalBackend) {
+    const localDb = await getDb();
+    row = (await localDb
+      .prepare(
+        "SELECT access_mode, grant_id, allowed_entity_types, grant_expires_at, token_digest FROM mcp_oauth_connections WHERE connection_id = ?"
+      )
+      .get(connectionId)) as Record<string, unknown> | undefined;
+  } else {
+    // A failed read must not read as "not scoped": the caller would then treat a scoped row as an
+    // ordinary connection and echo its internal id. Surface the error instead.
+    const { data, error } = await db
+      .from("mcp_oauth_connections")
+      .select("access_mode, grant_id, allowed_entity_types, grant_expires_at, token_digest")
+      .eq("connection_id", connectionId)
+      .maybeSingle();
+    if (error) throw error;
+    row = data as Record<string, unknown> | null;
+  }
   return Boolean(row && Object.values(row).some((value) => value !== null));
 }
 
@@ -2579,8 +2592,12 @@ export async function revokeConnection(connectionId: string, userId: string): Pr
     .select("access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id")
     .eq("connection_id", connectionId)
     .eq("user_id", userId)
-    .single();
-  if (existingError || !existing) throw createOAuthError.connectionNotFound("Connection not found");
+    .maybeSingle();
+  // A failed read is a storage failure, never "not found".
+  if (existingError) {
+    throw createOAuthError.connectionNotFound("Failed to read connection before revoke");
+  }
+  if (!existing) throw new OrdinaryConnectionNotFoundError();
   if (!isOrdinaryConnectionRow(existing)) throw new ScopedReadNotPermittedError();
   const revokedAt = new Date().toISOString();
   const { data: changed, error } = await db

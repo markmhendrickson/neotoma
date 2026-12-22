@@ -6148,6 +6148,15 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      /** @description No connection with this id belongs to the caller (unknown and another owner's ids answer alike) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
     };
   };
   mcpOAuthIssueScopedGrant: {
