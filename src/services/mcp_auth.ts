@@ -181,6 +181,40 @@ export async function assertNoScopedCredentialInRequest(request: {
   }
 }
 
+/**
+ * The scoped principal for a request whose only Authorization credential is a
+ * single scoped Bearer, or null when the Authorization header carries no
+ * scoped credential. Throws {@link ScopedConnectionInvalidError} for an
+ * unusable grant and {@link ScopedReadNotPermittedError} when any other part of
+ * the request (query, body, cookies, a second bearer) also carries a scoped
+ * credential. The scoped read routes answer only from the returned principal,
+ * so another ordinary credential on the request cannot broaden it.
+ */
+export async function resolveScopedReadBearer(request: {
+  headers: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  body?: unknown;
+  cookies?: Record<string, unknown>;
+}): Promise<ScopedReadPrincipal | null> {
+  if (config.storageBackend !== "local") return null;
+  const raw = [request.headers.authorization, request.headers.Authorization].filter(
+    (value) => value !== undefined
+  );
+  if (raw.length !== 1 || typeof raw[0] !== "string") return null;
+  const matches = [...raw[0].matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi)];
+  if (matches.length !== 1) return null;
+  if (!(await bearerIsScopedCredential(matches[0][1]))) return null;
+  let principal: ScopedReadPrincipal | null;
+  try {
+    principal = await resolveScopedReadPrincipal(matches[0][1]);
+  } catch {
+    throw new ScopedConnectionInvalidError();
+  }
+  if (!principal) throw new ScopedConnectionInvalidError();
+  await assertNoScopedCredentialInRequest({ ...request, headers: {} });
+  return principal;
+}
+
 /** Owner-only authentication entrance. Scoped credentials must never become owner sessions. */
 export async function validateOwnerSessionToken(token: string): Promise<ValidatedUser> {
   const validated = await validateSessionToken(token);

@@ -17,6 +17,13 @@ export interface OpenApiOperationMapping {
   readLog?: true;
 }
 
+/**
+ * Read-only scoped sign-in behavior shared by the entity and observation read
+ * operations (docs/plans/read_only_type_scoped_sign_in_read_surfaces.md).
+ */
+const SCOPED_READ_NOTE =
+  "Read-only scoped sign-in (when the instance opts in): answers only allowed record types, with source-free projected values; missing and out-of-scope named records answer one generic 404 (ScopedReadNotFound).";
+
 export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
   {
     operationId: "revokeGuestAccessToken",
@@ -265,7 +272,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     adapter: "both",
     mcpTool: "retrieve_entities",
     cliCommand: "entities list",
-    notes: "For exact_identity mode use the generic request command with operation queryEntities.",
+    notes: `${"For exact_identity mode use the generic request command with operation queryEntities."} ${SCOPED_READ_NOTE}`,
   },
   {
     operationId: "listEntities",
@@ -274,7 +281,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     path: "/entities",
     adapter: "cli",
     cliCommand: "entities list",
-    notes: "REST/GET alias of queryEntities (#1499); query-string params map to the POST body.",
+    notes: `${"REST/GET alias of queryEntities (#1499); query-string params map to the POST body."} ${SCOPED_READ_NOTE}`,
   },
   {
     operationId: "bulkCloseIssues",
@@ -333,6 +340,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     path: "/entities/{id}",
     adapter: "cli",
     cliCommand: "entities get",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "getEntityHtml",
@@ -340,6 +348,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     path: "/entities/{id}/html",
     adapter: "cli",
     cliCommand: "request --operation getEntityHtml",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "getEntityObservations",
@@ -348,6 +357,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     path: "/entities/{id}/observations",
     adapter: "cli",
     cliCommand: "request --operation getEntityObservations",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "getEntityRelationships",
@@ -410,6 +420,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     path: "/observations",
     adapter: "cli",
     cliCommand: "request --operation listObservations",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "queryObservations",
@@ -418,6 +429,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     path: "/observations/query",
     adapter: "cli",
     cliCommand: "observations list",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "createObservation",
@@ -608,6 +620,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     adapter: "both",
     mcpTool: "retrieve_entity_snapshot",
     cliCommand: "request --operation getEntitySnapshot",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "listObservationsForEntity",
@@ -617,6 +630,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     adapter: "both",
     mcpTool: "list_observations",
     cliCommand: "request --operation listObservationsForEntity",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "getFieldProvenance",
@@ -626,6 +640,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     adapter: "both",
     mcpTool: "retrieve_field_provenance",
     cliCommand: "request --operation getFieldProvenance",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "createRelationship",
@@ -684,6 +699,7 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     adapter: "both",
     mcpTool: "retrieve_entity_by_identifier",
     cliCommand: "entities search",
+    notes: SCOPED_READ_NOTE,
   },
   {
     operationId: "identifyEntityBySignals",

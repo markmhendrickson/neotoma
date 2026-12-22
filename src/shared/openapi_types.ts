@@ -5451,6 +5451,21 @@ export interface components {
         };
   };
   responses: {
+    /** @description Not found, in the standard error envelope. For a read-only scoped sign-in every named lookup (entity, snapshot, observations, rendered forms, field provenance, exact-id identifier lookup) answers the same envelope, `error_code` RESOURCE_NOT_FOUND with the fixed message "Not found or not available to this sign-in" and no other field, whether the record is missing, outside the sign-in's allowed types, in a mixed merge chain, or in an undecidable (unavailable) chain. An explicit entity_type filter naming an unregistered or excluded type answers it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1. */
+    ScopedReadNotFound: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        /**
+         * @example {
+         *       "error_code": "RESOURCE_NOT_FOUND",
+         *       "message": "Not found or not available to this sign-in"
+         *     }
+         */
+        "application/json": components["schemas"]["ErrorEnvelope"];
+      };
+    };
     /** @description A guest link was presented and is not valid: unknown, malformed, expired, revoked, deleted, or sent to a route that does not accept links. The cause is not reported. The holder needs a new link; for a rendered page, call `publish_rendered_page` again. */
     GuestTokenInvalid: {
       headers: {
@@ -6731,6 +6746,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   queryEntities: {
@@ -6975,6 +6991,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getEntityById: {
@@ -7004,15 +7021,7 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getEntityHtml: {
@@ -7040,15 +7049,7 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found or not a rendered_page */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
+      404: components["responses"]["ScopedReadNotFound"];
       /**
        * @description `ADMISSION_UNAVAILABLE`: the request carried a verified AAuth signature and no
        *     Bearer token, but the server could not look up the agent's grant. Sent with a
@@ -7090,15 +7091,7 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found or deleted */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getEntityRelationships: {
@@ -7448,6 +7441,7 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   queryObservations: {
@@ -7501,6 +7495,7 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getRecordActivity: {
@@ -8587,6 +8582,7 @@ export interface operations {
           "application/json": components["schemas"]["EntitySnapshot"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   listObservationsForEntity: {
@@ -8627,6 +8623,7 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getFieldProvenance: {
@@ -8654,15 +8651,7 @@ export interface operations {
           "application/json": components["schemas"]["FieldProvenanceResponse"];
         };
       };
-      /** @description Entity or field unavailable, including a cross-owner miss. */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
+      404: components["responses"]["ScopedReadNotFound"];
       /** @description PROVENANCE_INTEGRITY_ERROR for unavailable contributor/source references; DB_QUERY_FAILED for query failures. No partial chain is returned. */
       500: {
         headers: {
@@ -8990,7 +8979,7 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
-          /** @description Identifier to search for (name, email, etc.) */
+          /** @description Identifier to search for (name, email, etc.). For a read-only scoped sign-in the lookup is narrowed to an exact entity id or the canonical name; stored field values such as an email are not searched, and `by` is refused. The scoped reply lists what was searched in `scoped_match_fields`. */
           identifier: string;
           /** @description Optional entity type to limit search */
           entity_type?: string;
@@ -9044,6 +9033,13 @@ export interface operations {
             })[];
             total?: number;
             /**
+             * @description Present only for a read-only scoped sign-in. Names what
+             *     the lookup matched on (always entity_id and
+             *     canonical_name), so a caller can tell an unsupported
+             *     lookup kind, such as an email, from no match.
+             */
+            scoped_match_fields?: ("entity_id" | "canonical_name")[];
+            /**
              * @description Which resolution pass produced these results, so callers
              *     can tell when a match came from a relaxed fallback rather
              *     than a direct identifier hit. `direct` — canonical_name or
@@ -9081,6 +9077,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   identifyEntityBySignals: {
