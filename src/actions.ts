@@ -1,5 +1,11 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
-import { ScopedConnectionInvalidError } from "./services/scoped_read_connection.js";
+import {
+  OrdinaryConnectionNotFoundError,
+  ScopedConnectionInvalidError,
+  ScopedGrantAlreadyRevokedError,
+  ScopedGrantNotFoundError,
+  ScopedGrantRequestError,
+} from "./services/scoped_read_connection.js";
 import {
   assertNoScopedCredentialInRequest,
   ScopedReadNotPermittedError,
@@ -4333,6 +4339,125 @@ app.get("/mcp/oauth/status", async (req, res) => {
 });
 
 // List user's MCP connections (authenticated)
+/**
+ * A grant operation needs a verified signature from the instance operator's own key. The operator
+ * declares those keys in `NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS` (a comma-separated list of
+ * RFC 7638 thumbprints). The verified signer's thumbprint must be on it; the broader
+ * `operator_attested` tier means the operator vouches for a key, not that the signer is the
+ * operator, so it does not qualify, and neither does any other tier. With no list configured, every
+ * request is refused.
+ */
+export function hasOperatorSigner(req: express.Request): boolean {
+  const decision = getAttributionDecisionFromRequest(req);
+  if (decision?.signature_present !== true || decision.signature_verified !== true) return false;
+  const thumbprint = getAAuthContextFromRequest(req)?.thumbprint?.trim();
+  if (!thumbprint) return false;
+  const declared = (runtimeEnv().NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  return declared.includes(thumbprint);
+}
+
+// Issuance remains disabled in released builds until the scoped read surfaces ship.
+app.post("/mcp/oauth/scoped-grants", async (req, res) => {
+  try {
+    await assertNoScopedCredentialInRequest(req);
+    const header = req.headers.authorization;
+    if (!header?.startsWith("Bearer "))
+      return sendError(res, 401, "AUTH_REQUIRED", "Authorization header required");
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    let userId: string;
+    try {
+      ({ userId } = await validateOwnerSessionToken(header.substring(7)));
+    } catch {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    if (!hasOperatorSigner(req)) {
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Verified operator signer required"
+      );
+    }
+    if (runtimeEnv().NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED !== "1") {
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Scoped grant issuance is disabled"
+      );
+    }
+    const { allowed_entity_types, duration_days } = req.body ?? {};
+    if (
+      !Array.isArray(allowed_entity_types) ||
+      allowed_entity_types.length === 0 ||
+      (duration_days !== undefined &&
+        (!Number.isInteger(duration_days) || duration_days < 1 || duration_days > 90))
+    ) {
+      return sendError(
+        res,
+        400,
+        "VALIDATION_INVALID_FIELD",
+        "A registered type allowlist and duration of at most 90 days are required"
+      );
+    }
+    const { issueScopedReadGrant } = await import("./services/mcp_oauth.js");
+    const grant = await issueScopedReadGrant(userId, allowed_entity_types, duration_days);
+    return res.status(201).json(grant);
+  } catch (error) {
+    if (error instanceof ScopedGrantRequestError)
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", error.message);
+    if (error instanceof ScopedReadNotPermittedError)
+      return sendError(res, 403, error.code, error.message);
+    if (error instanceof ScopedConnectionInvalidError)
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    logError("MCPOAuthIssueScopedGrant", req, error);
+    return sendError(res, 500, "DB_QUERY_FAILED", "Scoped grant issuance failed");
+  }
+});
+
+app.delete("/mcp/oauth/scoped-grants/:grant_id", async (req, res) => {
+  try {
+    await assertNoScopedCredentialInRequest(req);
+    const header = req.headers.authorization;
+    if (!header?.startsWith("Bearer "))
+      return sendError(res, 401, "AUTH_REQUIRED", "Authorization header required");
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    let userId: string;
+    try {
+      ({ userId } = await validateOwnerSessionToken(header.substring(7)));
+    } catch {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    if (!hasOperatorSigner(req))
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Verified operator signer required"
+      );
+    const { revokeScopedReadGrant } = await import("./services/mcp_oauth.js");
+    await revokeScopedReadGrant(req.params.grant_id, userId);
+    return res.json({ success: true });
+  } catch (error) {
+    if (error instanceof ScopedGrantRequestError)
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", error.message);
+    if (
+      error instanceof ScopedGrantNotFoundError ||
+      error instanceof ScopedGrantAlreadyRevokedError
+    )
+      return sendError(res, 404, "NOT_FOUND", "Scoped grant not found or already revoked");
+    if (error instanceof ScopedReadNotPermittedError)
+      return sendError(res, 403, error.code, error.message);
+    if (error instanceof ScopedConnectionInvalidError)
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    logError("MCPOAuthRevokeScopedGrant", req, error);
+    return sendError(res, 500, "DB_QUERY_FAILED", "Scoped grant revocation failed");
+  }
+});
+
 app.get("/mcp/oauth/connections", async (req, res) => {
   try {
     await assertNoScopedCredentialInRequest(req);
@@ -4405,6 +4530,9 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
     }
     if (error instanceof ScopedConnectionInvalidError) {
       return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    if (error instanceof OrdinaryConnectionNotFoundError) {
+      return sendError(res, 404, "NOT_FOUND", "Connection not found");
     }
     logError("MCPOAuthRevokeConnection", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
