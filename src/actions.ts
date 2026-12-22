@@ -4284,7 +4284,16 @@ app.get("/mcp/oauth/status", async (req, res) => {
   try {
     const { connection_id, grant_id } = req.query;
 
-    if ((connection_id ? 1 : 0) + (grant_id ? 1 : 0) !== 1) {
+    for (const [name, value] of [
+      ["connection_id", connection_id],
+      ["grant_id", grant_id],
+    ] as const) {
+      if (value !== undefined && typeof value !== "string") {
+        return sendError(res, 400, "VALIDATION_INVALID_FIELD", `${name} must be a single value`);
+      }
+    }
+    // Count supplied keys, not truthy values: an empty value is still a supplied key.
+    if ((connection_id !== undefined ? 1 : 0) + (grant_id !== undefined ? 1 : 0) !== 1) {
       return sendError(
         res,
         400,
@@ -4308,8 +4317,8 @@ app.get("/mcp/oauth/status", async (req, res) => {
       const status = await getScopedGrantStatus(grant_id);
       return res.json({ status, grant_id });
     }
-    if (typeof connection_id !== "string") {
-      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "Invalid connection_id");
+    if (typeof connection_id !== "string" || connection_id.length === 0) {
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "connection_id must not be empty");
     }
     if (await isScopedConnectionIdentifier(connection_id)) {
       return sendError(res, 400, "VALIDATION_INVALID_FIELD", "Use grant_id for this status lookup");

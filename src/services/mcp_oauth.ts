@@ -19,6 +19,7 @@ import {
   isCanonicalGrantId,
   isOrdinaryConnectionRow,
   parseScopedColumns,
+  parseUsableScopedRow,
 } from "./scoped_read_connection.js";
 import { ScopedReadNotPermittedError } from "./mcp_auth.js";
 
@@ -2211,10 +2212,11 @@ export async function getScopedGrantStatus(grantId: string): Promise<"active" | 
   const localDb = await getDb();
   const row = (await localDb
     .prepare(
-      "SELECT access_mode, allowed_entity_types, token_digest, grant_id, revoked_at, grant_expires_at, access_token_expires_at FROM mcp_oauth_connections WHERE grant_id = ?"
+      "SELECT user_id, access_mode, allowed_entity_types, token_digest, grant_id, revoked_at, grant_expires_at, access_token_expires_at FROM mcp_oauth_connections WHERE grant_id = ?"
     )
     .get(grantId)) as
     | {
+        user_id: string | null;
         access_mode: string | null;
         allowed_entity_types: string | null;
         token_digest: string | null;
@@ -2224,13 +2226,12 @@ export async function getScopedGrantStatus(grantId: string): Promise<"active" | 
         access_token_expires_at: string | null;
       }
     | undefined;
-  if (!row || row.revoked_at !== null) return "expired";
+  if (!row) return "expired";
   try {
-    // Same validity rule as authentication (resolveScopedReadPrincipal), so a grant is reported
-    // active only when its credential would be accepted.
-    return parseScopedColumns(row, DEFAULT_SCOPED_READ_LIFETIME_DAYS, new Date())
-      ? "active"
-      : "expired";
+    // The same validity decision authentication makes (revoked, owned, valid scope and lifetime),
+    // so a grant is reported active only when its credential would be accepted.
+    parseUsableScopedRow(row, new Date());
+    return "active";
   } catch {
     return "expired";
   }

@@ -41,6 +41,7 @@ describe("contract mappings", () => {
     expect(status["403"].description).toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
     // Server-side failures are part of the contract: a failed status read is never reported as
     // active, and an invalid stored record makes the inventory unavailable.
+    expect(status["401"].description).toContain("AUTH_INVALID");
     expect(status["500"].description).toContain("DB_QUERY_FAILED");
     expect(list["500"].description).toContain("DB_QUERY_FAILED");
     expect(spec.components.schemas.OAuthStatusResponse.oneOf[0].required).toContain(

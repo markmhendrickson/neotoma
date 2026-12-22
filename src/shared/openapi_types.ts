@@ -5977,6 +5977,15 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      /** @description A presented scoped credential is invalid, expired or revoked (AUTH_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
       /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
       403: {
         headers: {

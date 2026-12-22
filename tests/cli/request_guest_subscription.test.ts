@@ -174,6 +174,51 @@ describe("request --operation scoped grant status parity", () => {
     ]);
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(stdout.join("")).toContain("grant_synthetic");
+    expect(stdout.join("")).toContain("active");
     expect(stdout.join("")).not.toContain("connection_id");
+  });
+
+  it("lists a scoped connection by grant id only, beside an ordinary connection", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      expect(requestUrl(input)).toContain("/mcp/oauth/connections");
+      return new Response(
+        JSON.stringify({
+          connections: [
+            { grantId: "grant_synthetic", createdAt: "2026-12-01T00:00:00.000Z" },
+            { connectionId: "ord_synthetic", createdAt: "2026-12-01T00:00:00.000Z" },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const stdout: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((chunk: unknown) => {
+      stdout.push(String(chunk));
+      return true;
+    });
+    const { runCli } = await loadCli();
+    await runCli([
+      "node",
+      "neotoma",
+      "--json",
+      "--base-url",
+      "http://127.0.0.1:39999",
+      "request",
+      "--operation",
+      "mcpOAuthListConnections",
+      "--skip-auth",
+    ]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const body = JSON.parse(stdout.join("").trim().split("\n").slice(-1)[0] ?? "{}");
+    const rows = (body.connections ?? body.result?.connections ?? []) as Array<
+      Record<string, unknown>
+    >;
+    expect(rows.find((row) => row.grantId === "grant_synthetic")).toBeDefined();
+    expect(rows.find((row) => row.grantId === "grant_synthetic")).not.toHaveProperty(
+      "connectionId"
+    );
+    expect(JSON.stringify(rows)).not.toContain("token_digest");
+    expect(JSON.stringify(rows)).not.toContain("refresh_placeholder");
   });
 });

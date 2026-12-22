@@ -199,6 +199,51 @@ describe("scoped read sign-in authentication (REST)", () => {
     expect(await status.json()).toEqual({ status: "expired", grant_id: row.grant_id });
   });
 
+  it("reports a grant with no owner as expired, as authentication refuses it", async () => {
+    await insertScoped({ user_id: "" });
+    const db = await getDb();
+    const row = (await db
+      .prepare("SELECT grant_id FROM mcp_oauth_connections WHERE id = ?")
+      .get(rowId)) as { grant_id: string };
+    await expect(resolveScopedReadPrincipal(scopedToken)).rejects.toThrow();
+    const status = await get(`/mcp/oauth/status?grant_id=${row.grant_id}`);
+    expect(status.status).toBe(200);
+    expect(await status.json()).toEqual({ status: "expired", grant_id: row.grant_id });
+  });
+
+  it("counts a supplied empty status key, and rejects an empty single key by name", async () => {
+    const both = await get("/mcp/oauth/status?connection_id=a&grant_id=");
+    expect(both.status).toBe(400);
+    expect(JSON.stringify(await both.json())).toContain("exactly one of");
+    const emptyGrant = await get("/mcp/oauth/status?grant_id=");
+    expect(emptyGrant.status).toBe(400);
+    expect(JSON.stringify(await emptyGrant.json())).toContain("grant_id");
+    const emptyConnection = await get("/mcp/oauth/status?connection_id=");
+    expect(emptyConnection.status).toBe(400);
+    expect(JSON.stringify(await emptyConnection.json())).toContain("connection_id");
+  });
+
+  it("rejects a repeated status key with a 400 naming that key", async () => {
+    for (const [query, name] of [
+      ["grant_id=grant_a&grant_id=grant_b", "grant_id"],
+      ["connection_id=a&connection_id=b", "connection_id"],
+    ]) {
+      const response = await get(`/mcp/oauth/status?${query}`);
+      expect(response.status, query).toBe(400);
+      const text = JSON.stringify(await response.json());
+      expect(text, query).toContain(`${name} must be a single value`);
+    }
+  });
+
+  it("answers a revoked scoped credential on the status route with 401 AUTH_INVALID", async () => {
+    await insertScoped({ revoked_at: "2000-01-01T00:00:00.000Z" });
+    const response = await get("/mcp/oauth/status?grant_id=grant_synthetic", {
+      Authorization: `Bearer ${scopedToken}`,
+    });
+    expect(response.status).toBe(401);
+    expect((await response.json()).error_code).toBe("AUTH_INVALID");
+  });
+
   it("answers a malformed grant_id with a 400 that names grant_id", async () => {
     for (const bad of ["bad%20id", "grant_UPPER", "not-a-grant", "x".repeat(120)]) {
       const response = await get(`/mcp/oauth/status?grant_id=${bad}`);

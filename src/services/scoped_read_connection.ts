@@ -125,6 +125,26 @@ export function parseScopedColumns(
   };
 }
 
+/**
+ * The single validity decision for a stored scoped row that is in use: not revoked, owned, and a
+ * complete valid scope within the default lifetime. Authentication and the grant status lookup both
+ * call this, so status can never report `active` for a grant authentication refuses.
+ */
+export function parseUsableScopedRow(
+  row: ScopedColumns & { user_id?: unknown; revoked_at?: unknown },
+  now: Date
+): ScopedReadScope {
+  if (row.revoked_at !== null && row.revoked_at !== undefined) {
+    throw new ScopedConnectionInvalidError();
+  }
+  if (typeof row.user_id !== "string" || row.user_id.length === 0) {
+    throw new ScopedConnectionInvalidError();
+  }
+  const scope = parseScopedColumns(row, DEFAULT_SCOPED_READ_LIFETIME_DAYS, now);
+  if (!scope) throw new ScopedConnectionInvalidError();
+  return scope;
+}
+
 export function serializeScope(
   types: string[],
   expiresAt: string,

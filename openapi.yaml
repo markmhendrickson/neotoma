@@ -4524,6 +4524,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "401":
+          description: A presented scoped credential is invalid, expired or revoked (AUTH_INVALID)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "403":
           description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
           content:
