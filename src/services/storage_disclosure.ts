@@ -8,10 +8,13 @@
  * `storage_backend` reports the active database driver (`config.dbBackend`),
  * not `config.storageBackend` (which stays "local" and keeps gating the
  * filesystem / raw-storage / OAuth paths). Whether the database is remote is a
- * separate boolean, `db_url_configured`; the URL itself, its host and any auth
+ * separate boolean, `db_url_configured` (true only when the active database is a remote
+ * URL; a URL the sqlite backend ignores does not count); the URL itself, its host and any auth
  * token are never disclosed.
  */
+import path from "node:path";
 import { config } from "../config.js";
+import { fileUrlToPath, isLocalFileDbUrl } from "../repositories/db/file_url.js";
 
 export type StorageDbBackend = "sqlite" | "libsql";
 
@@ -40,21 +43,26 @@ export interface StorageDisclosureConfig {
   environment: string;
 }
 
-function isFileUrl(url: string): boolean {
-  return url.toLowerCase().startsWith("file:");
+/**
+ * Whether the ACTIVE database is a remote URL, mirroring `openDb()` in
+ * `src/repositories/db/connection.ts`: the sqlite backend never reads
+ * `NEOTOMA_DB_URL` (a remote URL there fails at startup, any other value is
+ * ignored with a warning and the local file opens), and the libsql backend opens
+ * `dbUrl || file:<sqlitePath>`, local exactly when that URL starts with `file:`.
+ */
+function activeDatabaseIsRemote(cfg: StorageDisclosureConfig): boolean {
+  if (cfg.dbBackend !== "libsql") return false;
+  return Boolean(cfg.dbUrl) && !isLocalFileDbUrl(cfg.dbUrl);
 }
 
 /**
  * Absolute path of the database file actually opened, or undefined when the
- * database is remote. Mirrors `libsqlUrl()` / the sqlite branch of `openDb()`
- * in `src/repositories/db/connection.ts`.
+ * database is remote. Uses the opener's own conversion (`fileUrlToPath`).
  */
 function resolveDbPath(cfg: StorageDisclosureConfig): string | undefined {
   if (cfg.dbBackend !== "libsql" || !cfg.dbUrl) return cfg.sqlitePath;
-  if (!isFileUrl(cfg.dbUrl)) return undefined;
-  // `file:///abs/x.db` (authority form) and `file:/abs/x.db` both name /abs/x.db.
-  const rest = cfg.dbUrl.slice("file:".length);
-  return rest.startsWith("//") ? rest.slice(2) : rest;
+  if (!isLocalFileDbUrl(cfg.dbUrl)) return undefined;
+  return path.resolve(fileUrlToPath(cfg.dbUrl));
 }
 
 export function buildStorageDisclosure(
@@ -64,7 +72,7 @@ export function buildStorageDisclosure(
   if (cfg.storageBackend !== "local") return undefined;
   const disclosure: StorageDisclosure = {
     storage_backend: cfg.dbBackend,
-    db_url_configured: Boolean(cfg.dbUrl) && !isFileUrl(cfg.dbUrl),
+    db_url_configured: activeDatabaseIsRemote(cfg),
   };
   if (options.includeEnvironment) {
     disclosure.environment = cfg.environment === "production" ? "production" : "development";

@@ -12,6 +12,7 @@
 import type { AddressInfo } from "node:net";
 import type express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { config } from "../../src/config.js";
 
 describe("get_authenticated_user surfaces active environment (#1905)", () => {
   let server: ReturnType<express.Application["listen"]>;
@@ -35,17 +36,28 @@ describe("get_authenticated_user surfaces active environment (#1905)", () => {
       body: "{}",
     });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as {
+    const raw = await res.text();
+    const body = JSON.parse(raw) as {
       user_id?: string;
-      storage?: { storage_backend?: string; environment?: string; db_path?: string };
+      storage?: {
+        storage_backend?: string;
+        db_url_configured?: boolean;
+        environment?: string;
+        db_path?: string;
+      };
     };
-    // Local (SQLite) backend must report which environment it resolved to.
-    expect(["sqlite", "libsql"]).toContain(body.storage?.storage_backend);
+    // Default (no NEOTOMA_DB_BACKEND / NEOTOMA_DB_URL) is the sqlite driver on a
+    // local file; the storage block reports exactly that (#2071) and the old
+    // `sqlite_db` key is gone.
+    expect(body.storage?.storage_backend).toBe("sqlite");
+    expect(body.storage?.db_url_configured).toBe(false);
     expect(body.storage?.environment).toBeDefined();
     expect(["development", "production"]).toContain(body.storage?.environment);
-    // The db path should be consistent with the reported environment (dev DB
-    // is neotoma.db; prod DB is neotoma.prod.db) — this is the split a caller
-    // needs to see.
-    expect(body.storage?.db_path).toBeDefined();
+    // The db path is the file the server opened and is consistent with the
+    // reported environment (dev DB is neotoma.db; prod DB is neotoma.prod.db) —
+    // this is the split a caller needs to see.
+    expect(body.storage?.db_path).toBe(config.sqlitePath);
+    expect(body.storage).not.toHaveProperty("sqlite_db");
+    expect(raw).not.toContain('"sqlite_db"');
   });
 });

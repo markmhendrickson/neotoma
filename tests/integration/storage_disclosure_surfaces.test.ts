@@ -129,7 +129,7 @@ describe("storage disclosure reports the real DB driver on every surface (#2071)
         expect(raw).not.toContain(config.sqlitePath);
       });
 
-      it("POST /get_authenticated_user (CLI auth whoami) reports the driver", async () => {
+      it("POST /get_authenticated_user (the HTTP call behind CLI auth whoami) reports the driver", async () => {
         applyShape(shape);
         const res = await fetch(`${baseUrl}/get_authenticated_user`, {
           method: "POST",

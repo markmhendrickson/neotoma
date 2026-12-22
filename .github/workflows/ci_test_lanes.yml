@@ -211,6 +211,11 @@ jobs:
       - name: Run instance-skill initialize effect regression (#2046)
         run: npx vitest run --no-file-parallelism tests/integration/instance_skills_initialize_effect.test.ts
 
+      # #2071 storage disclosure: the HTTP and MCP surfaces and the active-
+      # environment test report the real database driver; they ran in no PR lane.
+      - name: Run storage disclosure surface tests (#2071)
+        run: npx vitest run --no-file-parallelism tests/integration/storage_disclosure_surfaces.test.ts tests/integration/get_authenticated_user_environment.test.ts
+
       # Concurrent-backend (PR #1944) effect-verified regressions. These two
       # tests existed but ran in NO PR lane (test:unit excludes tests/integration
       # and tests/scripts; only a hand-picked contract-parity subset ran here),
