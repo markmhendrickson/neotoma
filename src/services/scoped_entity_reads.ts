@@ -121,7 +121,8 @@ export function isScopedEntityReadRoute(method: string, path: string): boolean {
   if (method === "GET" && (path === "/entities" || path === "/observations")) return true;
   if (method === "GET" && ENTITY_ID_ROUTE.test(path)) return true;
   if (method === "GET" && (path === "/relationships" || path === "/timeline")) return true;
-  if (method === "GET" && (RELATIONSHIP_ID_ROUTE.test(path) || TIMELINE_ID_ROUTE.test(path))) return true;
+  if (method === "GET" && (RELATIONSHIP_ID_ROUTE.test(path) || TIMELINE_ID_ROUTE.test(path)))
+    return true;
   if (
     method === "POST" &&
     [
@@ -916,7 +917,12 @@ async function scopedRelationships(
   namedKey?: string
 ): Promise<ScopedReadResponse> {
   const unknown = onlyKnownKeys(input, [
-    "entity_id", "relationship_type", "source_entity_id", "target_entity_id", "limit", "offset",
+    "entity_id",
+    "relationship_type",
+    "source_entity_id",
+    "target_entity_id",
+    "limit",
+    "offset",
   ]);
   if (unknown) return unknown;
   const page = pageOf(input);
@@ -951,22 +957,35 @@ async function scopedRelationships(
   const base = `${cte.sql} SELECT`;
   const from = `FROM relationship_snapshots r WHERE ${predicates.join(" AND ")}`;
   if (namedKey !== undefined) {
-    const row = (await db.prepare(`${base} r.relationship_key, r.relationship_type,
-      r.source_entity_id, r.target_entity_id ${from} LIMIT 1`)
+    const row = (await db
+      .prepare(
+        `${base} r.relationship_key, r.relationship_type,
+      r.source_entity_id, r.target_entity_id ${from} LIMIT 1`
+      )
       .get(...cte.params, ...params)) as RelationshipRow | undefined;
     return row ? { status: 200, body: projectRelationship(row) } : notFound();
   }
-  const count = (await db.prepare(`${base} COUNT(*) AS total ${from}`)
+  const count = (await db
+    .prepare(`${base} COUNT(*) AS total ${from}`)
     .get(...cte.params, ...params)) as { total: number } | undefined;
-  if (!count || typeof count.total !== "number") throw new Error("scoped relationship count unavailable");
-  const rows = (await db.prepare(`${base} r.relationship_key, r.relationship_type,
+  if (!count || typeof count.total !== "number")
+    throw new Error("scoped relationship count unavailable");
+  const rows = (await db
+    .prepare(
+      `${base} r.relationship_key, r.relationship_type,
     r.source_entity_id, r.target_entity_id ${from}
-    ORDER BY r.last_observation_at DESC, r.relationship_key ASC LIMIT ? OFFSET ?`)
+    ORDER BY r.last_observation_at DESC, r.relationship_key ASC LIMIT ? OFFSET ?`
+    )
     .all(...cte.params, ...params, page.limit, page.offset)) as RelationshipRow[];
-  return { status: 200, body: {
-    relationships: rows.map(projectRelationship), total: count.total,
-    limit: page.limit, offset: page.offset,
-  } };
+  return {
+    status: 200,
+    body: {
+      relationships: rows.map(projectRelationship),
+      total: count.total,
+      limit: page.limit,
+      offset: page.offset,
+    },
+  };
 }
 
 async function scopedRelatedEntities(
@@ -977,8 +996,13 @@ async function scopedRelatedEntities(
   safe: SafeFieldSets
 ): Promise<ScopedReadResponse> {
   const unknown = onlyKnownKeys(input, [
-    "entity_id", "relationship_types", "direction", "max_hops", "include_entities",
-    "at", "at_ingested",
+    "entity_id",
+    "relationship_types",
+    "direction",
+    "max_hops",
+    "include_entities",
+    "at",
+    "at_ingested",
   ]);
   if (unknown) return unknown;
   if (input.at !== undefined || input.at_ingested !== undefined)
@@ -994,9 +1018,11 @@ async function scopedRelatedEntities(
   const includeEntities = input.include_entities ?? true;
   if (typeof includeEntities !== "boolean") return badRequest("include_entities must be boolean");
   const types = input.relationship_types;
-  if (types !== undefined && (!Array.isArray(types) || !types.every(
-    (type) => typeof type === "string" && type.length > 0
-  ))) return badRequest("relationship_types must be an array of names");
+  if (
+    types !== undefined &&
+    (!Array.isArray(types) || !types.every((type) => typeof type === "string" && type.length > 0))
+  )
+    return badRequest("relationship_types must be an array of names");
   const requested = types as string[] | undefined;
   const cte = taintedCte(userId, allowed);
   const visited = new Set([root.id]);
@@ -1006,17 +1032,33 @@ async function scopedRelatedEntities(
   for (let hop = 0; hop < hops && frontier.length > 0; hop++) {
     const next = new Set<string>();
     for (const id of frontier) {
-      const directionSql = direction === "outbound" ? "r.source_entity_id = ?"
-        : direction === "inbound" ? "r.target_entity_id = ?"
-        : "(r.source_entity_id = ? OR r.target_entity_id = ?)";
-      const params: unknown[] = [userId, ...allowed, ...allowed,
-        ...(direction === "both" ? [id, id] : [id])];
-      const typeSql = requested?.length ? ` AND r.relationship_type IN (${placeholders(requested)})` : "";
-      const rows = (await db.prepare(`${cte.sql} SELECT r.relationship_key, r.relationship_type,
+      const directionSql =
+        direction === "outbound"
+          ? "r.source_entity_id = ?"
+          : direction === "inbound"
+            ? "r.target_entity_id = ?"
+            : "(r.source_entity_id = ? OR r.target_entity_id = ?)";
+      const params: unknown[] = [
+        userId,
+        ...allowed,
+        ...allowed,
+        ...(direction === "both" ? [id, id] : [id]),
+      ];
+      const typeSql = requested?.length
+        ? ` AND r.relationship_type IN (${placeholders(requested)})`
+        : "";
+      const rows = (await db
+        .prepare(
+          `${cte.sql} SELECT r.relationship_key, r.relationship_type,
         r.source_entity_id, r.target_entity_id FROM relationship_snapshots r
         WHERE r.user_id = ? AND r.is_live = 1 AND ${scopedRelationshipWhere(allowed)}
-          AND ${directionSql}${typeSql} ORDER BY r.relationship_key ASC`)
-        .all(...cte.params, ...params, ...(requested?.length ? requested : []))) as RelationshipRow[];
+          AND ${directionSql}${typeSql} ORDER BY r.relationship_key ASC`
+        )
+        .all(
+          ...cte.params,
+          ...params,
+          ...(requested?.length ? requested : [])
+        )) as RelationshipRow[];
       for (const row of rows) {
         edges.set(row.relationship_key, row);
         const other = row.source_entity_id === id ? row.target_entity_id : row.source_entity_id;
@@ -1037,11 +1079,15 @@ async function scopedRelatedEntities(
       entities.push(await projectEntity(db, row, userId, safe));
     }
   }
-  return { status: 200, body: {
-    relationships: [...edges.values()].sort((a, b) => a.relationship_key.localeCompare(b.relationship_key))
-      .map(projectRelationship),
-    entities,
-  } };
+  return {
+    status: 200,
+    body: {
+      relationships: [...edges.values()]
+        .sort((a, b) => a.relationship_key.localeCompare(b.relationship_key))
+        .map(projectRelationship),
+      entities,
+    },
+  };
 }
 
 interface TimelineRow {
@@ -1068,7 +1114,12 @@ async function scopedTimeline(
   namedId?: string
 ): Promise<ScopedReadResponse> {
   const unknown = onlyKnownKeys(input, [
-    "entity_id", "event_type", "start_date", "end_date", "limit", "offset",
+    "entity_id",
+    "event_type",
+    "start_date",
+    "end_date",
+    "limit",
+    "offset",
   ]);
   if (unknown) return unknown;
   const page = pageOf(input);
@@ -1090,10 +1141,15 @@ async function scopedTimeline(
       AND e.id NOT IN (SELECT root FROM tainted))`,
   ];
   const params: unknown[] = [userId, ...allowed];
-  if (namedId !== undefined) { predicates.push("t.id = ?"); params.push(namedId); }
+  if (namedId !== undefined) {
+    predicates.push("t.id = ?");
+    params.push(namedId);
+  }
   for (const [field, column, op] of [
-    ["entity_id", "entity_id", "="], ["event_type", "event_type", "="],
-    ["start_date", "event_timestamp", ">="], ["end_date", "event_timestamp", "<="],
+    ["entity_id", "entity_id", "="],
+    ["event_type", "event_type", "="],
+    ["start_date", "event_timestamp", ">="],
+    ["end_date", "event_timestamp", "<="],
   ]) {
     if (input[field] !== undefined) {
       predicates.push(`t.${column} ${op} ?`);
@@ -1103,18 +1159,31 @@ async function scopedTimeline(
   const from = `FROM timeline_events t WHERE ${predicates.join(" AND ")}`;
   const select = `${cte.sql} SELECT`;
   if (namedId !== undefined) {
-    const row = (await db.prepare(`${select} t.id, t.event_type, t.event_timestamp, t.entity_id ${from} LIMIT 1`)
+    const row = (await db
+      .prepare(`${select} t.id, t.event_type, t.event_timestamp, t.entity_id ${from} LIMIT 1`)
       .get(...cte.params, ...params)) as TimelineRow | undefined;
     return row ? { status: 200, body: { event: projectTimeline(row) } } : notFound();
   }
-  const count = (await db.prepare(`${select} COUNT(*) AS total ${from}`)
+  const count = (await db
+    .prepare(`${select} COUNT(*) AS total ${from}`)
     .get(...cte.params, ...params)) as { total: number } | undefined;
-  if (!count || typeof count.total !== "number") throw new Error("scoped timeline count unavailable");
-  const rows = (await db.prepare(`${select} t.id, t.event_type, t.event_timestamp, t.entity_id ${from}
-    ORDER BY t.event_timestamp DESC, t.id ASC LIMIT ? OFFSET ?`)
+  if (!count || typeof count.total !== "number")
+    throw new Error("scoped timeline count unavailable");
+  const rows = (await db
+    .prepare(
+      `${select} t.id, t.event_type, t.event_timestamp, t.entity_id ${from}
+    ORDER BY t.event_timestamp DESC, t.id ASC LIMIT ? OFFSET ?`
+    )
     .all(...cte.params, ...params, page.limit, page.offset)) as TimelineRow[];
-  return { status: 200, body: { events: rows.map(projectTimeline), total: count.total,
-    limit: page.limit, offset: page.offset } };
+  return {
+    status: 200,
+    body: {
+      events: rows.map(projectTimeline),
+      total: count.total,
+      limit: page.limit,
+      offset: page.offset,
+    },
+  };
 }
 
 /**
@@ -1194,13 +1263,25 @@ export async function handleScopedEntityRead(
     return scopedRelationships(db, {}, userId, allowed, decodeURIComponent(relationshipMatch[1]));
   }
   if (method === "POST" && path === "/relationships/snapshot") {
-    const unknown = onlyKnownKeys(body, ["relationship_type", "source_entity_id", "target_entity_id"]);
+    const unknown = onlyKnownKeys(body, [
+      "relationship_type",
+      "source_entity_id",
+      "target_entity_id",
+    ]);
     if (unknown) return unknown;
-    if (![body.relationship_type, body.source_entity_id, body.target_entity_id].every(
-      (value) => typeof value === "string" && value.length > 0
-    )) return badRequest("Relationship endpoints and type are required");
-    return scopedRelationships(db, {}, userId, allowed,
-      `${body.relationship_type}:${body.source_entity_id}:${body.target_entity_id}`);
+    if (
+      ![body.relationship_type, body.source_entity_id, body.target_entity_id].every(
+        (value) => typeof value === "string" && value.length > 0
+      )
+    )
+      return badRequest("Relationship endpoints and type are required");
+    return scopedRelationships(
+      db,
+      {},
+      userId,
+      allowed,
+      `${body.relationship_type}:${body.source_entity_id}:${body.target_entity_id}`
+    );
   }
   const timelineMatch = method === "GET" ? TIMELINE_ID_ROUTE.exec(path) : null;
   if (timelineMatch) {
