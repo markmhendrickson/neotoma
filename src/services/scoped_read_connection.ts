@@ -32,6 +32,11 @@ const ABSOLUTE_INSTANT =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/;
 const CANONICAL_GRANT_ID = /^grant_[a-z0-9]+$/;
 
+/** True when the value has the canonical shape of an issued scoped read grant identifier. */
+export function isCanonicalGrantId(value: unknown): value is string {
+  return typeof value === "string" && CANONICAL_GRANT_ID.test(value);
+}
+
 function expiryTime(value: unknown, maxLifetimeDays: number, now: Date): number {
   const parts = typeof value === "string" ? ABSOLUTE_INSTANT.exec(value) : null;
   if (
@@ -118,6 +123,26 @@ export function parseScopedColumns(
     allowedEntityTypes: types,
     expiresAt: row.grant_expires_at as string,
   };
+}
+
+/**
+ * The single validity decision for a stored scoped row that is in use: not revoked, owned, and a
+ * complete valid scope within the default lifetime. Authentication and the grant status lookup both
+ * call this, so status can never report `active` for a grant authentication refuses.
+ */
+export function parseUsableScopedRow(
+  row: ScopedColumns & { user_id?: unknown; revoked_at?: unknown },
+  now: Date
+): ScopedReadScope {
+  if (row.revoked_at !== null && row.revoked_at !== undefined) {
+    throw new ScopedConnectionInvalidError();
+  }
+  if (typeof row.user_id !== "string" || row.user_id.length === 0) {
+    throw new ScopedConnectionInvalidError();
+  }
+  const scope = parseScopedColumns(row, DEFAULT_SCOPED_READ_LIFETIME_DAYS, now);
+  if (!scope) throw new ScopedConnectionInvalidError();
+  return scope;
 }
 
 export function serializeScope(

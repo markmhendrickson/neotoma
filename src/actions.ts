@@ -399,6 +399,24 @@ export function getResolvedServerMode(): NeotomaSandboxModeName | null {
 }
 
 export const app = express();
+app.use(cookieParser());
+// Resolve scoped credentials before CORS preflight, static routes, or any
+// other handler can answer. Public liveness ignores credentials by design.
+app.use(async (req, res, next) => {
+  if (req.method === "GET" && req.path === "/health") return next();
+  try {
+    await assertNoScopedCredentialInRequest(req);
+    return next();
+  } catch (error) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+    }
+    return next(error);
+  }
+});
 app.use(privateInstanceRobotsMiddleware());
 const mcpLookupReceiptObserver = createMcpLookupReceiptObserver();
 if (mcpLookupReceiptObserver) app.use(mcpLookupReceiptObserver);
@@ -562,7 +580,26 @@ if (accessLogFormat === "json") {
 if (readLogEnabled(runtimeEnv().NEOTOMA_ACCESS_LOG)) {
   app.use(restReadLog());
 }
-app.use(cookieParser());
+// A credential in a JSON body is available only after parsing. Check this
+// before shape validation and dispatch too.
+app.use(async (req, res, next) => {
+  if (req.method === "GET" && req.path === "/health") return next();
+  if (!req.body || typeof req.body !== "object") return next();
+  const body = req.body as Record<string, unknown>;
+  if (body.access_token === undefined && body.guest_access_token === undefined) return next();
+  try {
+    await assertNoScopedCredentialInRequest(req);
+    return next();
+  } catch (error) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+    }
+    return next(error);
+  }
+});
 app.use(unknownFieldsGuard);
 
 // Sandbox-mode response header. Stamped on every response so clients can
@@ -4245,13 +4282,47 @@ app.post("/mcp/oauth/register", oauthRegisterLimit, async (req, res) => {
 // Get connection status
 app.get("/mcp/oauth/status", async (req, res) => {
   try {
-    const { connection_id } = req.query;
+    const { connection_id, grant_id } = req.query;
 
-    if (!connection_id || typeof connection_id !== "string") {
-      return sendError(res, 400, "VALIDATION_MISSING_FIELD", "connection_id is required");
+    for (const [name, value] of [
+      ["connection_id", connection_id],
+      ["grant_id", grant_id],
+    ] as const) {
+      if (value !== undefined && typeof value !== "string") {
+        return sendError(res, 400, "VALIDATION_INVALID_FIELD", `${name} must be a single value`);
+      }
+    }
+    // Count supplied keys, not truthy values: an empty value is still a supplied key.
+    if ((connection_id !== undefined ? 1 : 0) + (grant_id !== undefined ? 1 : 0) !== 1) {
+      return sendError(
+        res,
+        400,
+        "VALIDATION_MISSING_FIELD",
+        "Provide exactly one of connection_id or grant_id"
+      );
     }
 
-    const { getConnectionStatus } = await import("./services/mcp_oauth.js");
+    const { getConnectionStatus, getScopedGrantStatus, isScopedConnectionIdentifier } =
+      await import("./services/mcp_oauth.js");
+    const { isCanonicalGrantId } = await import("./services/scoped_read_connection.js");
+    if (typeof grant_id === "string") {
+      if (!isCanonicalGrantId(grant_id)) {
+        return sendError(
+          res,
+          400,
+          "VALIDATION_INVALID_FIELD",
+          "grant_id is not a valid grant identifier"
+        );
+      }
+      const status = await getScopedGrantStatus(grant_id);
+      return res.json({ status, grant_id });
+    }
+    if (typeof connection_id !== "string" || connection_id.length === 0) {
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "connection_id must not be empty");
+    }
+    if (await isScopedConnectionIdentifier(connection_id)) {
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "Use grant_id for this status lookup");
+    }
     const status = await getConnectionStatus(connection_id);
 
     return res.json({ status, connection_id });
@@ -4278,8 +4349,20 @@ app.get("/mcp/oauth/connections", async (req, res) => {
     const { userId } = await validateOwnerSessionToken(token);
 
     // List connections
-    const { listConnections } = await import("./services/mcp_oauth.js");
-    const connections = await listConnections(userId);
+    const { listConnections, ConnectionInventoryInvalidError } =
+      await import("./services/mcp_oauth.js");
+    let connections;
+    try {
+      connections = await listConnections(userId);
+    } catch (inventoryError) {
+      // A malformed stored record is a server-side data problem, not a permission refusal: the
+      // operator's credentials are valid, so say the inventory is unavailable.
+      if (inventoryError instanceof ConnectionInventoryInvalidError) {
+        logError("MCPOAuthListConnections", req, inventoryError);
+        return sendError(res, 500, "DB_QUERY_FAILED", inventoryError.message);
+      }
+      throw inventoryError;
+    }
 
     return res.json({ connections });
   } catch (error: any) {

@@ -10,10 +10,9 @@ import { getSharedGraphUserId } from "./google_oidc.js";
 import { getLocalAuthUserById } from "./local_auth.js";
 import { getOrCreateMemberAttributionId } from "./member_attribution.js";
 import {
-  DEFAULT_SCOPED_READ_LIFETIME_DAYS,
   digestsMatch,
   isOrdinaryConnectionRow,
-  parseScopedColumns,
+  parseUsableScopedRow,
   ScopedConnectionInvalidError,
   scopedTokenDigest,
   type ScopedReadPrincipal,
@@ -81,8 +80,10 @@ export async function resolveScopedReadPrincipal(
   if (typeof row.user_id !== "string" || row.user_id.length === 0) {
     throw new ScopedConnectionInvalidError();
   }
-  const scope = parseScopedColumns(
+  const scope = parseUsableScopedRow(
     {
+      user_id: row.user_id,
+      revoked_at: row.revoked_at,
       access_mode: row.access_mode,
       allowed_entity_types: row.allowed_entity_types,
       grant_expires_at: row.grant_expires_at,
@@ -90,10 +91,8 @@ export async function resolveScopedReadPrincipal(
       grant_id: row.grant_id,
       access_token_expires_at: row.access_token_expires_at,
     },
-    DEFAULT_SCOPED_READ_LIFETIME_DAYS,
     now
   );
-  if (!scope) throw new ScopedConnectionInvalidError();
   return {
     ...scope,
     graphOwner: row.user_id,
