@@ -914,7 +914,8 @@ async function scopedRelationships(
   input: Record<string, unknown>,
   userId: string,
   allowed: string[],
-  namedKey?: string
+  namedKey?: string,
+  single = false
 ): Promise<ScopedReadResponse> {
   const unknown = onlyKnownKeys(input, [
     "entity_id",
@@ -956,7 +957,7 @@ async function scopedRelationships(
   }
   const base = `${cte.sql} SELECT`;
   const from = `FROM relationship_snapshots r WHERE ${predicates.join(" AND ")}`;
-  if (namedKey !== undefined) {
+  if (namedKey !== undefined || single) {
     const row = (await db
       .prepare(
         `${base} r.relationship_key, r.relationship_type,
@@ -1275,12 +1276,18 @@ export async function handleScopedEntityRead(
       )
     )
       return badRequest("Relationship endpoints and type are required");
+    // Named by its endpoints and type, as stored; never by a rebuilt key.
     return scopedRelationships(
       db,
-      {},
+      {
+        relationship_type: body.relationship_type,
+        source_entity_id: body.source_entity_id,
+        target_entity_id: body.target_entity_id,
+      },
       userId,
       allowed,
-      `${body.relationship_type}:${body.source_entity_id}:${body.target_entity_id}`
+      undefined,
+      true
     );
   }
   const timelineMatch = method === "GET" ? TIMELINE_ID_ROUTE.exec(path) : null;
