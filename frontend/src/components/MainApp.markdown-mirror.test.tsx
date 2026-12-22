@@ -9,6 +9,9 @@ import { LocaleProvider } from "@/i18n/LocaleContext";
 import { NON_DEFAULT_LOCALES } from "@/i18n/config";
 import { LOCALIZED_LEGAL_PATHS } from "@/site/route_retirement";
 import { buildCanonicalUrl } from "@/site/seo_metadata";
+import { renderToString } from "react-dom/server";
+import { AtelesPage } from "@/components/ateles/AtelesPage";
+import { ATELES_AIMS, ATELES_STANDS } from "@/components/ateles/ateles_copy";
 
 vi.mock("@/components/Layout", () => ({
   Layout: ({ children }: { children: ReactNode }) => children,
@@ -162,6 +165,32 @@ describe("MainApp full-page Markdown source bindings", () => {
       `${window.location.origin}${source}#${route.split("#")[1]}`,
       expect.anything()
     );
+  });
+
+  it("exports the real /ateles page with its five aims in order and every current limit", async () => {
+    // The page's own markup, not a synthetic fixture, served as the source page.
+    const pageHtml = renderToString(
+      <MemoryRouter initialEntries={["/ateles"]}>
+        <LocaleProvider>
+          <AtelesPage />
+        </LocaleProvider>
+      </MemoryRouter>
+    );
+    fetchMock.mockImplementation(
+      async () => new Response(`<div data-site-markdown-root>${pageHtml}</div>`)
+    );
+    const { container } = mount("/markdown/ateles");
+    await waitFor(() => expect(container.querySelector("pre")).not.toBeNull());
+    const markdown = container.querySelector("pre")!.textContent!;
+    expect(markdown).toContain(`Source: ${buildCanonicalUrl("/ateles")}`);
+    const positions = ATELES_AIMS.map((aim) => markdown.indexOf(aim.heading));
+    expect(
+      positions.every((position) => position >= 0),
+      markdown
+    ).toBe(true);
+    expect([...positions].sort((x, y) => x - y)).toEqual(positions);
+    for (const item of ATELES_STANDS.items) expect(markdown).toContain(item);
+    expect(markdown).toContain(ATELES_STANDS.heading);
   });
 
   it("does not fetch a non-indexable wildcard path", () => {

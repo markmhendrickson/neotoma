@@ -43,6 +43,8 @@ describe("site analytics privacy boundary", () => {
 
   it("allows known public routes and collapses unrecognized paths", () => {
     expect(safeAnalyticsPagePath("/install?token=secret")).toBe("/install");
+    expect(safeAnalyticsPagePath("/ateles?token=secret")).toBe("/ateles");
+    expect(safeAnalyticsPagePath("/ateles/private-notes")).toBe("/other");
     expect(safeAnalyticsPagePath("/person@example.com")).toBe("/other");
   });
 
