@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **946**
-- Backend and repo Vitest files: **892**
+- Total automated test files: **953**
+- Backend and repo Vitest files: **899**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -70,8 +70,8 @@ flowchart TD
 | Suite | Files |
 |---|---:|
 | Vitest unit tests | 272 |
-| Vitest service tests | 72 |
-| Source-adjacent tests | 73 |
+| Vitest service tests | 78 |
+| Source-adjacent tests | 74 |
 | Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 34 |
@@ -389,10 +389,15 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/services`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (72):**
+**Files (78):**
 - `tests/services/agent_grant_cross_owner_conflict.test.ts`
 - `tests/services/auto_enhancement_converter_detection.test.ts`
 - `tests/services/auto_enhancement_processor.test.ts`
+- `tests/services/auto_enhancement_queue_backoff_scan.test.ts`
+- `tests/services/auto_enhancement_queue_conditional_claim.test.ts`
+- `tests/services/auto_enhancement_queue_null_retry.test.ts`
+- `tests/services/auto_enhancement_queue_outcome_counting.test.ts`
+- `tests/services/auto_enhancement_queue_requeue_status.test.ts`
 - `tests/services/by_id_write_ownership_conflict.test.ts`
 - `tests/services/capability_registry.test.ts`
 - `tests/services/company_resolution.test.ts`
@@ -433,6 +438,7 @@ flowchart TD
 - `tests/services/relationship_type_security.test.ts`
 - `tests/services/schema_definitions_agent_runtime.test.ts`
 - `tests/services/schema_definitions.test.ts`
+- `tests/services/schema_lag_repair_requeue.test.ts`
 - `tests/services/schema_planning_declarations.test.ts`
 - `tests/services/schema_recommendation.test.ts`
 - `tests/services/schema_reference_fields_resolve_target_validation.test.ts`
@@ -468,12 +474,13 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- src`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (73):**
+**Files (74):**
 - `src/cli/parse_cli_corrected_value.test.ts`
 - `src/crypto/crypto.test.ts`
 - `src/proxy/mcp_stdio_proxy.test.ts`
 - `src/record_types.test.ts`
 - `src/release_notes_enrichment.test.ts`
+- `src/repositories/sqlite/__tests__/local_db_adapter_update_count.test.ts`
 - `src/repositories/sqlite/__tests__/local_db_adapter.test.ts`
 - `src/repositories/sqlite/__tests__/reference_storage.test.ts`
 - `src/semver_compat.test.ts`

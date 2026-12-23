@@ -30,7 +30,9 @@ function spyOnQueuePolls() {
   const emptyQuery: any = {
     select: () => emptyQuery,
     in: () => emptyQuery,
+    or: () => emptyQuery,
     order: () => emptyQuery,
+    range: () => emptyQuery,
     limit: () => Promise.resolve({ data: [], error: null }),
   };
   let polls = 0;
@@ -88,6 +90,41 @@ describe("auto-enhancement processor: one timer per process", () => {
 
     await vi.advanceTimersByTimeAsync(PROCESSOR_INTERVAL_MS);
     expect(polls()).toBe(2);
+  });
+
+  it("a tick that fires while the previous tick is still running does nothing", async () => {
+    let releaseFirstPoll: (value: { data: never[]; error: null }) => void = () => {};
+    let polls = 0;
+    const query: any = {
+      select: () => query,
+      in: () => query,
+      or: () => query,
+      order: () => query,
+      range: () => query,
+      limit: () => {
+        polls++;
+        return polls === 1
+          ? new Promise((resolve) => {
+              releaseFirstPoll = resolve;
+            })
+          : Promise.resolve({ data: [], error: null });
+      },
+    };
+    const original = db.from.bind(db);
+    vi.spyOn(db, "from").mockImplementation(((table: string) =>
+      table === "auto_enhancement_queue" ? query : original(table)) as any);
+
+    startAutoEnhancementProcessor(PROCESSOR_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(PROCESSOR_INTERVAL_MS);
+    expect(polls).toBe(1);
+
+    // The first tick is still waiting on its poll, so these ticks must not start another.
+    await vi.advanceTimersByTimeAsync(PROCESSOR_INTERVAL_MS * 2);
+    expect(polls).toBe(1);
+
+    releaseFirstPoll({ data: [], error: null });
+    await vi.advanceTimersByTimeAsync(PROCESSOR_INTERVAL_MS);
+    expect(polls).toBe(2);
   });
 
   it("start is idempotent and stop clears the shared timer", () => {

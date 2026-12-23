@@ -26,6 +26,7 @@ import {
   upsertEntitySnapshotWithEmbedding,
 } from "./entity_snapshot_embedding.js";
 import { logger } from "../utils/logger.js";
+import { classifyQueueStatusForRequeue } from "./auto_enhancement_queue_status.js";
 
 const DEFAULT_USER_ID = "00000000-0000-0000-0000-000000000000";
 const BATCH_SIZE = 100;
@@ -452,17 +453,52 @@ export async function queueSchemaLagRepair(
       ? (q as any).eq("user_id", normalizedUserId)
       : (q as any).is("user_id", null);
 
-    const { data: existing } = await (q as any).maybeSingle();
+    const { data: existing, error: readError } = await (q as any).maybeSingle();
+    if (readError) {
+      // Without the existing row we cannot tell a parked job from a missing
+      // one, so writing now could re-arm a dead job. Queue nothing this time.
+      logger.warn(`[SCHEMA_LAG_REPAIR] Could not read repair job for ${entityType}; not queued`);
+      return;
+    }
 
-    if (existing && ["pending", "processing"].includes(existing.status)) return; // already queued
+    // Pending and processing jobs are already queued. A failed job is retried
+    // by the processor once its backoff elapses, so re-arming it would skip the
+    // backoff; a dead job has exhausted its retries and must stay parked. A
+    // status outside the known set is left as it is.
+    if (existing) {
+      const action = classifyQueueStatusForRequeue(existing.status);
+      if (action === "keep") return;
+      if (action === "unknown") {
+        logger.warn(
+          `[SCHEMA_LAG_REPAIR] Repair job ${existing.id} has unrecognized status ${JSON.stringify(existing.status)}; left as is`
+        );
+        return;
+      }
+    }
 
     if (existing) {
-      await db
+      // A finished job (completed or skipped) starts over as a fresh job.
+      // Conditional on the status read above, so a concurrent transition is
+      // not overwritten; zero changed rows means another writer moved it first.
+      const { error: updateError, count } = await db
         .from("auto_enhancement_queue")
-        .update({ status: "pending", updated_at: new Date().toISOString() })
-        .eq("id", existing.id);
+        .update({
+          status: "pending",
+          retry_count: 0,
+          last_retry_at: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", existing.id)
+        .eq("status", existing.status);
+      if (updateError || typeof count !== "number") {
+        logger.warn(`[SCHEMA_LAG_REPAIR] Could not requeue repair job ${existing.id}`);
+      } else if (count === 0) {
+        logger.warn(
+          `[SCHEMA_LAG_REPAIR] Repair job ${existing.id} changed status concurrently; not requeued`
+        );
+      }
     } else {
-      await db.from("auto_enhancement_queue").insert({
+      const { error: insertError } = await db.from("auto_enhancement_queue").insert({
         id: jobId,
         entity_type: entityType,
         fragment_key: "__schema_lag_repair__",
@@ -474,6 +510,9 @@ export async function queueSchemaLagRepair(
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       });
+      if (insertError) {
+        logger.warn(`[SCHEMA_LAG_REPAIR] Could not queue repair job ${jobId} for ${entityType}`);
+      }
     }
   } catch (err: any) {
     logger.warn(`[SCHEMA_LAG_REPAIR] Failed to queue repair for ${entityType}: ${err.message}`);
