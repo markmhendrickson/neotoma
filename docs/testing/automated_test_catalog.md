@@ -61,21 +61,21 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **942**
-- Backend and repo Vitest files: **888**
+- Total automated test files: **945**
+- Backend and repo Vitest files: **891**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 271 |
+| Vitest unit tests | 272 |
 | Vitest service tests | 71 |
 | Source-adjacent tests | 73 |
 | Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
-| Vitest contract tests | 33 |
-| Vitest security tests | 37 |
+| Vitest contract tests | 34 |
+| Vitest security tests | 38 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (271):**
+**Files (272):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -327,6 +327,7 @@ flowchart TD
 - `tests/unit/schema_mode.test.ts`
 - `tests/unit/schema_projection_lag.test.ts`
 - `tests/unit/schema_registry_cache.test.ts`
+- `tests/unit/schema_scoped_safe_validation.test.ts`
 - `tests/unit/scoped_entity_ids.test.ts`
 - `tests/unit/search_normalization.test.ts`
 - `tests/unit/security_hardening.test.ts`
@@ -943,7 +944,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/contract`
 **Requirements:** Generated contract artifacts present when the suite expects them.
-**Files (33):**
+**Files (34):**
 - `tests/contract/cli_handler_dist_smoke.test.ts`
 - `tests/contract/contract_mapping.test.ts`
 - `tests/contract/contract_mcp_cli_parity.test.ts`
@@ -969,6 +970,7 @@ flowchart TD
 - `tests/contract/retrieve_scope_registered_routes.test.ts`
 - `tests/contract/schema_planning_registration_contract.test.ts`
 - `tests/contract/schema_tools_force_input_schema_2197.test.ts`
+- `tests/contract/scoped_safe_schema_contract.test.ts`
 - `tests/contract/sdk_client_store_shape.test.ts`
 - `tests/contract/security_gates_ci_wiring.test.ts`
 - `tests/contract/snapshot_temporal_cutoff_wording.test.ts`
@@ -983,7 +985,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (37):**
+**Files (38):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
@@ -1011,6 +1013,7 @@ flowchart TD
 - `tests/security/scoped_grant_status_remote_route.test.ts`
 - `tests/security/scoped_read_entity_reads.test.ts`
 - `tests/security/scoped_read_rest_auth.test.ts`
+- `tests/security/scoped_read_schema_identity.test.ts`
 - `tests/security/scoped_source_and_relationship_reads.test.ts`
 - `tests/security/sort_by_sql_injection.test.ts`
 - `tests/security/ssrf_guarded_fetch_redirects.test.ts`

@@ -43,6 +43,7 @@ import { getDb } from "../repositories/db/connection.js";
 import { runtimeEnv } from "../config_embedded.js";
 import type { ScopedReadPrincipal } from "./scoped_read_connection.js";
 import type { SchemaDefinition } from "./schema_registry.js";
+import { SCOPED_INTERNAL_FIELD, SCOPED_SAFE_FIELD_TYPES } from "./scoped_field_rules.js";
 
 export const SCOPED_REFUSAL_CODE = "AUTH_SCOPED_READ_NOT_PERMITTED";
 
@@ -72,7 +73,7 @@ function errorBody(errorCode: string, message: string) {
   return { error: { error_code: errorCode, message } };
 }
 
-function refused(
+export function refused(
   message = "This record type is not readable with this sign-in"
 ): ScopedReadResponse {
   return {
@@ -94,11 +95,11 @@ export const GENERIC_NOT_FOUND = Object.freeze({
   }),
 });
 
-function notFound(): ScopedReadResponse {
+export function notFound(): ScopedReadResponse {
   return { status: 404, body: { error: { ...GENERIC_NOT_FOUND.error } }, exact: true };
 }
 
-function badRequest(message: string): ScopedReadResponse {
+export function badRequest(message: string): ScopedReadResponse {
   return { status: 400, body: errorBody("VALIDATION_ERROR", message) };
 }
 
@@ -138,7 +139,7 @@ export function isScopedEntityReadRoute(method: string, path: string): boolean {
  * The grant's allowlist, validated again here so a malformed principal can
  * never widen a query. Throws on anything unusable; callers refuse.
  */
-function allowlistOf(principal: ScopedReadPrincipal): string[] {
+export function allowlistOf(principal: ScopedReadPrincipal): string[] {
   const types = principal?.allowedEntityTypes;
   if (
     !Array.isArray(types) ||
@@ -152,13 +153,13 @@ function allowlistOf(principal: ScopedReadPrincipal): string[] {
   return types;
 }
 
-type SafeFieldSets = ReadonlyMap<string, ReadonlySet<string>>;
+export type SafeFieldSets = ReadonlyMap<string, ReadonlySet<string>>;
 
 /**
  * The grant's issuance-time safe-field sets, per allowed type. Absent means no
  * type exposes fields. Anything malformed throws; callers refuse.
  */
-function safeFieldsOf(principal: ScopedReadPrincipal, allowed: string[]): SafeFieldSets {
+export function safeFieldsOf(principal: ScopedReadPrincipal, allowed: string[]): SafeFieldSets {
   const raw = principal.scopedSafeFields;
   const out = new Map<string, ReadonlySet<string>>();
   if (raw === undefined || raw === null) return out;
@@ -289,7 +290,7 @@ async function authorizeNamedEntity(
   return root;
 }
 
-function isResponse(value: unknown): value is ScopedReadResponse {
+export function isResponse(value: unknown): value is ScopedReadResponse {
   return Boolean(value && typeof value === "object" && "status" in (value as object));
 }
 
@@ -319,7 +320,7 @@ function requestedTypes(
   return [...new Set(named as string[])].sort();
 }
 
-function pageOf(
+export function pageOf(
   input: Record<string, unknown>
 ): { limit: number; offset: number } | ScopedReadResponse {
   const parse = (value: unknown, fallback: number): number | null => {
@@ -334,7 +335,7 @@ function pageOf(
 }
 
 /** Refuse any parameter this unit has not classified. */
-function onlyKnownKeys(
+export function onlyKnownKeys(
   input: Record<string, unknown>,
   known: readonly string[]
 ): ScopedReadResponse | null {
@@ -386,14 +387,6 @@ async function snapshotOf(
 }
 
 /**
- * Field names always dropped from a scoped value projection: source, file,
- * interpretation, agent-attribution and provenance carriers, and any field
- * that holds an id (it may name a record outside the allowlist).
- */
-const INTERNAL_FIELD =
-  /^(_|raw_fragments$|provenance$|schema_version$)|(^|_)(source|sources|file|files|interpretation|agent|idempotency|provenance)(_|$)|_ids?$/i;
-
-/**
  * Identifier-shaped substrings replaced inside kept strings and canonical
  * names, wherever they sit (adjoining letters or digits do not shield them):
  * entity ids (`ent_` + 24 hex), UUIDs, the contract's scoped connection ids
@@ -422,7 +415,7 @@ function nameMatches(name: string | null, term: string, exact: boolean): boolean
   return exact ? shown === wanted : shown.includes(wanted);
 }
 
-async function liveDefinition(
+export async function liveDefinition(
   entityType: string,
   userId: string
 ): Promise<SchemaDefinition | undefined> {
@@ -436,10 +429,11 @@ async function liveDefinition(
 /**
  * Fields of `entityType` a scoped read may serialize: those named for the type
  * in the grant's issuance-time safe-field set that the live schema still
- * declares, that are not reference fields, and whose names are not internal.
+ * declares AND still classifies `scoped_safe: true` as a plain scalar, that are
+ * not reference fields, and whose names are not internal.
  * No set for the type, or no schema, exposes no fields.
  */
-async function exposableFields(
+export async function exposableFields(
   entityType: string,
   userId: string,
   safe: SafeFieldSets
@@ -451,9 +445,15 @@ async function exposableFields(
   if (!fields || typeof fields !== "object") return new Set();
   const references = new Set((definition?.reference_fields ?? []).map((ref) => ref.field));
   return new Set(
-    Object.keys(fields).filter(
-      (name) => granted.has(name) && !references.has(name) && !INTERNAL_FIELD.test(name)
-    )
+    Object.keys(fields).filter((name) => {
+      if (!granted.has(name) || references.has(name) || SCOPED_INTERNAL_FIELD.test(name))
+        return false;
+      // The live classification must still call the field safe: explicit
+      // `scoped_safe: true` on a plain scalar. Arrays, objects and anything
+      // unclassified are dropped, and a field later marked unsafe disappears.
+      const declared = fields[name];
+      return declared?.scoped_safe === true && SCOPED_SAFE_FIELD_TYPES.has(declared.type);
+    })
   );
 }
 
@@ -514,7 +514,7 @@ export function projectValues(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(values).sort()) {
-    if (!exposable.has(key) || INTERNAL_FIELD.test(key)) continue;
+    if (!exposable.has(key) || SCOPED_INTERNAL_FIELD.test(key)) continue;
     const value = values[key];
     if (typeof value === "string") out[key] = redactIds(value);
     else if (value === null || typeof value === "number" || typeof value === "boolean") {
