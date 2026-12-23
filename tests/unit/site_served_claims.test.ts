@@ -53,7 +53,7 @@ describe("one-pager sheets 02 to 04", () => {
     );
     expect(text).toContain("Gmail MCP");
     expect(text).toContain("Neotoma MCP");
-    expect(text).toContain("Observation history retains the original October 22 date");
+    expect(text).toContain("The amount still traces to the invoice you supplied");
     expect(text).not.toContain("Read the store response for the actual entity ID");
     expect(text).toContain('"$NEOTOMA_URL/store"');
     expect(text).not.toContain('"$NEOTOMA_URL/correct"');

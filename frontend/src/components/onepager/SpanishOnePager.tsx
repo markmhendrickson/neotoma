@@ -24,7 +24,7 @@ const legend = [
   "Dos fuentes discrepan sobre una factura: el PDF indica vencimiento el 22 de octubre y un correo posterior el 29 de octubre.",
   "Cada fuente se convierte en una observación. Aquí, una regla de última escritura por campo calcula el valor actual.",
   "El vencimiento pasa al 29 de octubre. El campo modificado apunta a la observación posterior.",
-  "El importe sigue viniendo de la primera observación. Ambas permanecen registradas.",
+  "El importe sigue viniendo de la primera observación.",
   "Los agentes escriben cada fuente como observación y leen la instantánea actual. Las escrituras por MCP también registran el nombre de cliente que declara el cliente.",
 ] as const;
 
@@ -50,7 +50,7 @@ export function SpanishOnePager({ pageRef }: { pageRef: RefObject<HTMLElement> }
         <p className="plan-body">La memoria y la recuperación ayudan a conservar y encontrar contexto. Un sistema de registro calcula valores actuales a partir de observaciones aceptadas y conserva el camino hasta las pruebas de cada campo.</p>
         <p className="plan-body plan-fit-note">Neotoma está dirigido a desarrolladores y operadores cuyos agentes trabajan con hechos que cambian entre herramientas. Tú eliges qué entra en la instancia local y qué herramientas la utilizan.</p>
         <div className="plan-contrast"><article><figure><PaperScene scene="before" /><figcaption><p className="plan-label">Sin sistema de registro</p><h3>El agente solo recuerda lo que conservó su contexto.</h3><p>Los hechos pertinentes quedan dispersos en contextos separados, sin un valor actual seleccionado de forma explícita.</p></figcaption></figure></article>
-          <article><figure><PaperScene scene="after" /><figcaption><p className="plan-label">Con sistema de registro</p><h3>Los agentes recuperan hechos actuales, cambios anteriores y sus fuentes.</h3><p>Un registro presenta los valores seleccionados y mantiene conectadas las observaciones que los respaldan.</p></figcaption></figure></article></div>
+          <article><figure><PaperScene scene="after" /><figcaption><p className="plan-label">Con sistema de registro</p><h3>Los agentes recuperan valores actuales y sus fuentes.</h3><p>Un registro presenta los valores seleccionados y mantiene conectadas las observaciones que los respaldan.</p></figcaption></figure></article></div>
         <ComparisonRail />
         <div className="plan-table-wrap"><table className="plan-table"><caption className="plan-sr">Recuerdo frente a sistema de registro</caption><thead><tr><th scope="col">Pregunta</th><th scope="col">Recuerdo</th><th scope="col">Sistema de registro</th></tr></thead><tbody>{RECALL_VS_RECORD_ES.map(({question:q, recall:r, record:s}, index) => { const RecallIcon = comparisonIcons[index][0]; const RecordIcon = comparisonIcons[index][1]; return <tr key={q}><th scope="row" data-label="Pregunta">{q}</th><td data-label="Recuerdo"><span className="plan-table-value"><RecallIcon aria-hidden="true" size={22} strokeWidth={1.6} />{r}</span></td><td data-label="Sistema de registro"><span className="plan-table-value"><RecordIcon aria-hidden="true" size={22} strokeWidth={1.6} />{s}</span></td></tr>; })}</tbody></table></div>
         <Link to="/es/compare" className="plan-compare-link">Compara con más detalle el recuerdo, la recuperación y los registros <span aria-hidden="true">→</span></Link>

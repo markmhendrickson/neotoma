@@ -116,7 +116,7 @@ export function NeotomaOnePager() {
                 <PaperScene scene="after" />
                 <figcaption>
                   <p className="plan-label">With a system of record</p>
-                  <h3>Agents retrieve current facts, historical changes, and their sources.</h3>
+                  <h3>Agents retrieve current facts and their sources.</h3>
                   <p>
                     One record presents the selected field values while keeping their supporting
                     observations connected.

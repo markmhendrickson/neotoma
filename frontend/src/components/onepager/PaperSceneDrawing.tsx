@@ -35,13 +35,13 @@ export const PAPER_SCENE_ALTS: Record<PaperSceneKind, string> = {
   source:
     "An itemized invoice and intact email are stored behind the front lip of the same Neotoma archive box",
   observation:
-    "An original invoice and a later email each produce a retained observation, with the later email revealing its revised date",
+    "An original invoice and a later email each produce an observation, with the later email revealing its revised date",
   entity:
     "The same invoice number, vendor and invoice date match one stable entity key; two separate non-key due-date rows show the initial and revised values",
   reducer:
-    "Field rules select the amount from the retained invoice observation and the revised due date from the retained email observation; the earlier date remains visible",
+    "Field rules select the amount from the invoice observation and the revised due date from the email observation",
   snapshot:
-    "A current record presents two rule-selected fields while earlier observations remain behind it",
+    "A current record presents two rule-selected fields with supporting observations shown behind it",
   invoiceExample:
     "An invoice and later email feed separate retained observations; the current record keeps the amount from the invoice and due date from the email",
   sharedInstance: "Three distinct connected tool slips lead to one shared Neotoma filing box",
