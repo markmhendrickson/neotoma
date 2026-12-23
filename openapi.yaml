@@ -4347,9 +4347,14 @@ paths:
         returns only the classified read tools; `tools/call` of those tools answers
         from the same scoped read service as the matching REST route, with errors as a
         JSON-RPC error whose `data.error_code` carries the stable code. Every other
-        method, tool, resource and subscription answers `403`
-        `AUTH_SCOPED_READ_NOT_PERMITTED`; an invalid, expired or revoked grant answers
-        `401`; an unreadable authentication row answers `503` `AUTH_UNAVAILABLE`.
+        method, tool, resource and subscription answers HTTP `200` with a
+        JSON-RPC error (`code: -32600`, `data.error_code:
+        AUTH_SCOPED_READ_NOT_PERMITTED`). This is the wire code for the plan's
+        `scope_refused` condition. A scoped tool read that cannot find an
+        allowed record returns `data.error_code: RESOURCE_NOT_FOUND` in a
+        JSON-RPC error. Mixed credentials and invalid, expired or revoked grants
+        are refused before dispatch with HTTP `401` and `AUTH_INVALID`; an
+        unreadable authentication row answers HTTP `503` `AUTH_UNAVAILABLE`.
       operationId: mcpStreamableHttpPost
       parameters:
         - in: header
