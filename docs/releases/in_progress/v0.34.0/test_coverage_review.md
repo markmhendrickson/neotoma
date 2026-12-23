@@ -18,7 +18,7 @@
 
 ### 2. Signed request checking
 - Tests: `tests/security/ed25519_signed_request_replay.test.ts`, `tests/unit/signed_request_nonce_store.test.ts`.
-- Assert: fresh request accepted; nonce reuse, stale or future timestamp, changed method, path, query or body, edited headers, older header format and malformed nonce refused.
+- Assert: fresh request accepted; nonce reuse, timestamp outside the window, changed method, path, query or body, edited headers, older header format and malformed nonce refused.
 - Classification: **end-to-end** (REST surface).
 
 ### 3. Sign-in return address checking
