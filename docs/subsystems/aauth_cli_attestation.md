@@ -291,22 +291,13 @@ while never exposing the private scalar to the JavaScript runtime.
 
 ## HTTP message signing (`cliSignedFetch`)
 
-`cliSignedFetch` is the single entry point for authenticated CLI →
-Neotoma API calls. It dispatches on `config.backend`:
-
-- `software`: hands `signingKey` (the private JWK) to
-  `@hellocoop/httpsig`'s `signedFetch`, which signs over the default
-  RFC 9421 component set with the `aasig` label.
-- `apple-secure-enclave`: routes through the local `seSignedFetch`
-  helper. The helper assembles the same component set
-  (`@method`, `@target-uri`, optional `content-type` /
-  `content-digest`, `signature-key`), builds the RFC 9421 signature
-  base, and calls the SE-backed `seSignJoseEs256` to produce the
-  `signature` header value. The agent token is carried in the
-  `signature-key` header verbatim, exactly like the software path.
-
-Both paths produce an identical wire format from the server's
-perspective; only the signing primitive differs.
+`cliSignedFetch` in `src/cli/aauth_signer.ts` is the entry point for
+CLI → Neotoma API calls. It loads the configured keypair, mints an agent-token
+JWT, and calls `@hellocoop/httpsig`'s fetch signer with the `aasig` label.
+The signature covers `@method`, `@authority`, `@path` and `signature-key`.
+When `options.body` is supplied, including an empty string, it also covers
+`content-type` and `content-digest`. Without a configured keypair, it uses
+ordinary `fetch` without an AAuth signature.
 
 ## Generating attestation envelopes
 

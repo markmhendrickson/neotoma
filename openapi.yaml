@@ -4066,24 +4066,31 @@ components:
     OAuthInitiateRequest:
       type: object
       additionalProperties: false
-      required: [connection_id]
       properties:
         connection_id:
           type: string
+          description: Ignored client value. The server assigns connectionId; use the returned value for polling and configuration. A supplied value adds a response note.
         client_name:
           type: string
         redirect_uri:
           type: string
     OAuthInitiateResponse:
+      description: The initiate response uses authUrl, connectionId and expiresAt in place of auth_url, connection_id and expires_at, respectively.
       type: object
+      required: [authUrl, connectionId, expiresAt]
       properties:
-        auth_url:
+        authUrl:
           type: string
-        connection_id:
+        connectionId:
           type: string
-        expires_at:
+          description: Server-assigned ID to use for polling and configuration.
+        expiresAt:
           type: string
           format: date-time
+        notes:
+          type: array
+          description: Guidance when a caller-supplied connection_id was ignored.
+          items: { type: string }
     OAuthStatusResponse:
       description: Ordinary connections return connection_id; scoped grants return grant_id instead.
       oneOf:
@@ -4410,12 +4417,17 @@ paths:
             schema: { $ref: "#/components/schemas/OAuthInitiateRequest" }
       responses:
         "200":
-          description: OAuth initiation result
+          description: OAuth initiation result using authUrl, connectionId and expiresAt in place of auth_url, connection_id and expires_at, respectively.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OAuthInitiateResponse" }
         "400":
-          description: Invalid request
+          description: >-
+            Invalid client_name or OAUTH_REDIRECT_URI_INVALID when the supplied or
+            default redirect does not match the callback allow-list, which applies
+            to every request. OAUTH_INVALID_REDIRECT_URI is the service's separate
+            URL-format or unsupported-scheme validation error; registration exposes
+            that error as invalid_redirect_uri.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -4469,7 +4481,7 @@ paths:
             Emitted for: a missing `redirect_uri`; a missing `state`; a missing
             or non-S256 PKCE challenge on a non-OpenAI redirect; a `dev_stub`
             request while dev_stub is disabled; and a `redirect_uri` that is not
-            on the tunnel allowlist (built-in entries plus any exact callback
+            on the callback allow-list for any request (built-in entries plus any exact callback
             URLs configured in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS).
           content:
             text/plain:
@@ -5007,11 +5019,71 @@ paths:
 
   /mcp/oauth/local-login:
     get:
-      summary: Local login for development (auto-creates dev user)
+      summary: Show confirmation for a pending local connection
       operationId: mcpOAuthLocalLogin
+      description: |
+        Shows the pending client, redirect target and access requested. An owner
+        session is required. Pending details and confirmations are process-local
+        and expire after ten minutes; start again from the client after a restart
+        or a request routed to another process. With key authentication disabled
+        and no existing owner session, returns a page explaining how to sign in.
+      parameters:
+        - in: query
+          name: state
+          required: true
+          schema: { type: string }
       responses:
+        "200":
+          description: Confirmation page for the signed-in owner, or encryption guidance
+          content:
+            text/html:
+              schema: { type: string }
         "302":
-          description: Redirect after local login
+          description: Redirect to owner sign-in when key authentication is enabled
+        "400":
+          description: Missing, invalid or expired state, or an owner session is unavailable
+          content:
+            text/html:
+              schema: { type: string }
+        "404":
+          description: Local sign-in is unavailable on this backend
+    post:
+      summary: Confirm or decline a pending local connection
+      operationId: mcpOAuthLocalLoginConfirm
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [state, confirmation]
+              properties:
+                state: { type: string }
+                confirmation: { type: string }
+                decision:
+                  type: string
+                  enum: [approve, decline]
+                  default: approve
+      responses:
+        "200":
+          description: Connection declined, or a Return to client page for a callback without a host
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: Redirect after confirmation or to owner sign-in
+        "400":
+          description: Confirmation is invalid or expired, encryption is enabled, or an owner session is unavailable
+          content:
+            text/html:
+              schema: { type: string }
+        "401":
+          description: Authorization could not be completed
+          content:
+            text/html:
+              schema: { type: string }
+        "404":
+          description: Local sign-in is unavailable on this backend
 
   /mcp/oauth/register:
     post:

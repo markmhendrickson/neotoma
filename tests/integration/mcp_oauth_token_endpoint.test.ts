@@ -20,7 +20,7 @@ async function loadLocalModules(tempDir: string) {
   const oauth = await import(`${oauthUrl}?${cacheBust}`);
   const localAuth = await import(`${localAuthUrl}?${cacheBust}`);
   const actions = await import(`${actionsUrl}?${cacheBust}`);
-  return { oauth, localAuth, app: actions.app };
+  return { oauth, localAuth, app: actions.app, oauthKeySessions: actions.oauthKeySessions };
 }
 
 describe("MCP OAuth token endpoint", () => {
@@ -98,7 +98,7 @@ describe("MCP OAuth token endpoint", () => {
       "tmp",
       `neotoma-oauth-token-endpoint-openai-${Date.now()}`
     );
-    const { app } = await loadLocalModules(currentTempDir);
+    const { app, oauthKeySessions } = await loadLocalModules(currentTempDir);
     const { config } = await import(new URL("../../src/config.js", import.meta.url).href);
     const previousRequireKeyForOauth = config.requireKeyForOauth;
     config.requireKeyForOauth = false;
@@ -122,9 +122,27 @@ describe("MCP OAuth token endpoint", () => {
       const loginLocation = authorize.headers.get("location");
       expect(loginLocation).toMatch(/^\/mcp\/oauth\/local-login\?state=/);
 
-      const login = await fetch(`${baseUrl}${loginLocation}`, { redirect: "manual" });
-      expect(login.status).toBe(302);
-      const callbackLocation = login.headers.get("location");
+      const cookie = `neotoma_oauth_key_session=${oauthKeySessions.create()}`;
+      const login = await fetch(`${baseUrl}${loginLocation}`, {
+        redirect: "manual",
+        headers: { cookie },
+      });
+      expect(login.status).toBe(200);
+      const formPolicy = "form-action 'self' https://chatgpt.com/aip/g-test/oauth/callback";
+      expect(login.headers.get("content-security-policy")?.split(";")).toContain(formPolicy);
+      const html = await login.text();
+      const confirmation = /name="confirmation" value="([^"]+)"/.exec(html)?.[1];
+      expect(confirmation).toBeTruthy();
+      const state = new URL(loginLocation as string, baseUrl).searchParams.get("state")!;
+      const approved = await fetch(`${baseUrl}/mcp/oauth/local-login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { cookie, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ state, confirmation: confirmation! }),
+      });
+      expect(approved.status).toBe(302);
+      expect(approved.headers.get("content-security-policy")?.split(";")).toContain(formPolicy);
+      const callbackLocation = approved.headers.get("location");
       expect(callbackLocation).toBeTruthy();
       const code = new URL(callbackLocation as string).searchParams.get("code");
       expect(code).toBeTruthy();

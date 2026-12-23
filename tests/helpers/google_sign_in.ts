@@ -117,8 +117,21 @@ export async function createGoogleSignInHarness(options: {
           headers: { cookie: `neotoma_oauth_key_session=${sessionCookie}` },
         }
       );
-      expect(loginRes.status, await loginRes.clone().text()).toBe(302);
-      const code = new URL(loginRes.headers.get("location") ?? "", base).searchParams.get("code");
+      expect(loginRes.status, await loginRes.clone().text()).toBe(200);
+      const html = await loginRes.text();
+      const confirmation = /name="confirmation" value="([^"]+)"/.exec(html)?.[1];
+      expect(confirmation, "confirmation page should include the form token").toBeTruthy();
+      const approved = await fetch(`${base}/mcp/oauth/local-login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `neotoma_oauth_key_session=${sessionCookie}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ state, confirmation: confirmation! }),
+      });
+      expect(approved.status, await approved.clone().text()).toBe(302);
+      const code = new URL(approved.headers.get("location") ?? "", base).searchParams.get("code");
       expect(code, "local-login redirect should carry a code").toBeTruthy();
 
       const tokenRes = await fetch(`${base}/mcp/oauth/token`, {

@@ -385,31 +385,16 @@ export function AauthCliKeysPage() {
         HTTP message signing (<code>cliSignedFetch</code>)
       </h2>
       <p className="text-[15px] leading-7 mb-4">
-        Single entry point for authenticated CLI → Neotoma API calls.
-        Dispatches on <code>config.backend</code>:
+        <code>cliSignedFetch</code> in <code>src/cli/aauth_signer.ts</code> loads the configured
+        keypair, mints an agent-token JWT, and calls <code>@hellocoop/httpsig</code>'s fetch signer
+        with the <code>aasig</code> label. It covers <code>@method</code>, <code>@authority</code>,{" "}
+        <code>@path</code> and <code>signature-key</code>. When <code>options.body</code> is
+        supplied, including an empty string, it also covers <code>content-type</code> and{" "}
+        <code>content-digest</code>.
       </p>
-      <ul className="list-none pl-0 space-y-3 mb-6">
-        <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>software</code>, hands <code>signingKey</code> to{" "}
-          <code>@hellocoop/httpsig</code>'s <code>signedFetch</code>, which
-          signs over the default RFC 9421 component set with the{" "}
-          <code>aasig</code> label.
-        </li>
-        <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>apple-secure-enclave</code>, routes through{" "}
-          <code>seSignedFetch</code>. The helper assembles the same
-          component set (<code>@method</code>, <code>@target-uri</code>,
-          optional <code>content-type</code> / <code>content-digest</code>,{" "}
-          <code>signature-key</code>), builds the RFC 9421 signature base,
-          and calls SE-backed <code>seSignJoseEs256</code> to produce the{" "}
-          <code>signature</code> header. The agent token is carried in the{" "}
-          <code>signature-key</code> header verbatim, exactly like the
-          software path.
-        </li>
-      </ul>
       <p className="text-[15px] leading-7 mb-6">
-        Both paths produce an identical wire format from the server's
-        perspective; only the signing primitive differs.
+        Without a configured keypair, <code>cliSignedFetch</code> uses ordinary <code>fetch</code>{" "}
+        without an AAuth signature.
       </p>
 
       <h2 className="text-[18px] font-medium tracking-[-0.01em] mt-8 mb-3">

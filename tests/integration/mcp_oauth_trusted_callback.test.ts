@@ -100,25 +100,21 @@ async function authorizeOverTunnel(
       code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
       code_challenge_method: "S256",
     });
-    const response = await fetch(
-      `http://127.0.0.1:${address.port}/mcp/oauth/authorize?${query}`,
-      {
-        redirect: "manual",
-        headers: {
-          // Makes the request non-local, which is what puts the tunnel
-          // allowlist in the path at all.
-          "x-forwarded-for": TUNNEL_CLIENT_IP,
-          "x-forwarded-host": "instance.example.com",
-        },
-      }
-    );
+    const response = await fetch(`http://127.0.0.1:${address.port}/mcp/oauth/authorize?${query}`, {
+      redirect: "manual",
+      headers: {
+        // Makes the request non-local, which is what puts the tunnel
+        // allowlist in the path at all.
+        "x-forwarded-for": TUNNEL_CLIENT_IP,
+        "x-forwarded-host": "instance.example.com",
+      },
+    });
     const body = await response.text();
     return {
       status: response.status,
       body,
       rejectedByAllowlist:
-        response.status === 400 &&
-        body.includes("redirect_uri is not allowed when connecting via a tunnel"),
+        response.status === 400 && body.includes("did not match the callback allow-list"),
     };
   } finally {
     await new Promise<void>((resolve, reject) => {
@@ -193,9 +189,8 @@ describe("operator-configured OAuth trusted callback URLs (HTTP authorize surfac
 
     const unrelated = await authorizeOverTunnel(app, "https://not-configured.example.com/callback");
     expect(unrelated.rejectedByAllowlist).toBe(true);
-    // ...and the refusal now reports that entries ARE configured, which is what
-    // distinguishes an exact-match miss from an unset variable.
-    expect(unrelated.body).toContain("1 operator-configured callback URL(s)");
+    // ...and the refusal names the setting that holds the exact-match list.
+    expect(unrelated.body).toContain("NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS");
   });
 
   it("leaves the pre-existing hardcoded allowlist deciding exactly as before", async () => {

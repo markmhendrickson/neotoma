@@ -37,7 +37,7 @@ const verifyMock = vi.mocked(expressVerify);
 
 function buildReq(overrides: Record<string, unknown> = {}): any {
   return {
-    method: "POST",
+    method: "GET",
     protocol: "https",
     hostname: "neotoma.io",
     originalUrl: "/mcp",

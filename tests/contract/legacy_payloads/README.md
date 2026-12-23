@@ -45,6 +45,7 @@ Fields:
   - `rejected` — the request MUST return a 4xx response with the declared `error_code`.
 - `error_code`: required when `outcome: rejected`. Matches the `error.code` field on the standard envelope or the top-level code on the resolution envelope.
 - `issue_code`: optional; when the error uses the resolution envelope (`ERR_STORE_RESOLUTION_FAILED`), assert that at least one `issues[].code` matches this value.
+- `inject_user_id`: defaults to true. Set false for routes whose request body has no user scope, such as OAuth initiate.
 - `hint_match`: optional substring or `/pattern/` the `issues[].hint` field MUST match. Enforces the "tightening-change hint obligation" from `docs/subsystems/errors.md`.
 - `notes`: optional human-readable context.
 

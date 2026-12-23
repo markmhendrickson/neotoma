@@ -282,6 +282,7 @@ declares one of `canonical_name_fields` or `identity_opt_out`, then retry
 | `OAUTH_CONNECTION_REVOKED`         | 403  | No     | Connection has been revoked by user                     |
 | `OAUTH_ENCRYPTION_KEY_MISSING`     | 500  | No     | Token encryption key not configured                     |
 | `OAUTH_ENCRYPTION_KEY_INVALID`     | 500  | No     | Encryption key format is invalid (must be 64 hex chars) |
+| `OAUTH_REDIRECT_URI_INVALID`       | 400  | No     | Supplied or default callback does not match the allow-list; check NEOTOMA_HOST_URL and NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS |
 | `OAUTH_INVALID_REDIRECT_URI`       | 400  | No     | Redirect URI format validation failed                   |
 | `OAUTH_DECRYPTION_FAILED`          | 500  | No     | Failed to decrypt refresh token                         |
 | `OAUTH_USER_INFO_FAILED`           | 500  | Yes    | Failed to get user info from access token               |
@@ -733,3 +734,12 @@ pattern naming only the caller's entity/field arguments. Both transports carry
 the same ErrorEnvelope (MCP in `data`). See
 [field provenance](../developer/field_provenance.md) for response projection and
 compatibility details.
+
+### Signed write responses
+
+`AAUTH_SIGNATURE_INVALID` returns 401 when a signed write cannot be verified.
+`details.reason=signature_components_missing` includes `details.missing_components`
+and a message naming missing `@method`, `@path` or `content-digest` coverage.
+`raw_body_unavailable` means the request parser did not supply the original bytes.
+Signed requests also cover `signature-key`. Reads retain their existing rules;
+strict-subject admission uses `AAUTH_REQUIRED`.

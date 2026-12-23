@@ -192,8 +192,19 @@ async function mintOauthAccessToken(baseUrl: string): Promise<string> {
     redirect: "manual",
     headers: { cookie },
   });
-  expect(login.status).toBe(302);
-  const code = new URL(login.headers.get("location") as string).searchParams.get("code");
+  expect(login.status).toBe(200);
+  const html = await login.text();
+  const confirmation = /name="confirmation" value="([^"]+)"/.exec(html)?.[1];
+  expect(confirmation).toBeTruthy();
+  const state = new URL(loginLocation, baseUrl).searchParams.get("state")!;
+  const approved = await fetch(`${baseUrl}/mcp/oauth/local-login`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { cookie, "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ state, confirmation: confirmation! }),
+  });
+  expect(approved.status).toBe(302);
+  const code = new URL(approved.headers.get("location") as string).searchParams.get("code");
   expect(code).toBeTruthy();
 
   const token = await fetch(`${baseUrl}/mcp/oauth/token`, {

@@ -137,7 +137,7 @@ function readSetCookie(res: Response, name: string): string | undefined {
  * the resulting session issues plus the connection id behind it.
  *
  * 1. GET /mcp/oauth/google/callback  -> verifies the id_token, binds the session
- * 2. GET /mcp/oauth/local-login      -> completes authorization as that session
+ * 2. GET and POST /mcp/oauth/local-login -> confirms authorization as that session
  * 3. POST /mcp/oauth/token           -> exchanges the code for an access token
  */
 async function signInViaGoogle(email: string): Promise<{
@@ -189,18 +189,21 @@ async function signInViaGoogle(email: string): Promise<{
       headers: { cookie: `neotoma_oauth_key_session=${sessionCookie}` },
     }
   );
-  expect(
-    loginRes.status,
-    `local-login should redirect, got ${loginRes.status}: ${await loginRes
-      .clone()
-      .text()
-      .catch(() => "")}`
-  ).toBe(302);
-
-  // The redirect carries the single-use authorization code as `code` — never
-  // connectionId, which local-login's caller must not be able to redeem
-  // directly (that was the code=connection_id defect).
-  const redirectLocation = loginRes.headers.get("location") ?? "";
+  expect(loginRes.status).toBe(200);
+  const html = await loginRes.text();
+  const confirmation = /name="confirmation" value="([^"]+)"/.exec(html)?.[1];
+  expect(confirmation).toBeTruthy();
+  const approved = await fetch(`${API_BASE}/mcp/oauth/local-login`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      cookie: `neotoma_oauth_key_session=${sessionCookie}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ state, confirmation: confirmation! }),
+  });
+  expect(approved.status).toBe(302);
+  const redirectLocation = approved.headers.get("location") ?? "";
   const code = new URL(redirectLocation, API_BASE).searchParams.get("code");
   expect(code, `local-login redirect should carry a code: ${redirectLocation}`).toBeTruthy();
   expect(code).not.toBe(connectionId);
@@ -492,15 +495,11 @@ describe("#2228 shared-graph sign-in: identity alongside scope", () => {
     expect(body.authenticated_user_id).toBeUndefined();
   });
 
-  /**
-   * E6 — the allowlist still rejects before any identity is bound. A fix that
-   * recorded identity earlier in the flow could admit a non-allowlisted signer;
-   * assert no session and no connection row result.
-   */
+  /** E6 — an email outside the allowlist clears the session and creates no connection. */
   it("rejects a non-allowlisted email before binding any identity", async () => {
     process.env.NEOTOMA_SHARED_GRAPH_USER_ID = SHARED_GRAPH_USER_ID;
-    const intruder = "intruder@example.com";
-    installGoogleFetchStub(() => intruder);
+    const unapprovedEmail = "unapproved@example.com";
+    installGoogleFetchStub(() => unapprovedEmail);
 
     const startRes = await fetch(`${API_BASE}/mcp/oauth/google/start`, { redirect: "manual" });
     const nonce = new URL(startRes.headers.get("location") ?? "").searchParams.get("state");
@@ -511,12 +510,12 @@ describe("#2228 shared-graph sign-in: identity alongside scope", () => {
     );
 
     expect(callbackRes.status).toBe(401);
-    expect(readSetCookie(callbackRes, "neotoma_oauth_key_session")).toBeUndefined();
+    expect(readSetCookie(callbackRes, "neotoma_oauth_key_session")).toBe("");
 
     const rowDb = await getDb();
     const row = await rowDb
       .prepare("SELECT id FROM mcp_oauth_connections WHERE authenticated_email = ?")
-      .get(intruder);
+      .get(unapprovedEmail);
     expect(row, "a rejected sign-in must not write a connection row").toBeFalsy();
   });
 });

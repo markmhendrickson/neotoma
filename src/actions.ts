@@ -2272,6 +2272,7 @@ function renderOauthPage(params: {
       code {
         font-family: "JetBrains Mono", "Fira Code", "Roboto Mono", "Courier New", monospace;
         font-size: 0.8125rem;
+        overflow-wrap: anywhere;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -3451,11 +3452,11 @@ app.get("/sandbox/report/status", async (req, res) => {
 // Initiate MCP OAuth flow
 app.post("/mcp/oauth/initiate", oauthInitiateLimit, async (req, res) => {
   try {
-    const { connection_id, client_name, redirect_uri } = req.body;
-
-    if (!connection_id || typeof connection_id !== "string") {
-      return sendError(res, 400, "VALIDATION_MISSING_FIELD", "connection_id is required");
+    const { client_name, redirect_uri } = req.body ?? {};
+    if (client_name !== undefined && typeof client_name !== "string") {
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "client_name must be a string");
     }
+    const connectionId = randomUUID();
 
     const { initiateOAuthFlow } = await import("./services/mcp_oauth.js");
 
@@ -3475,9 +3476,24 @@ app.post("/mcp/oauth/initiate", oauthInitiateLimit, async (req, res) => {
         : config.storageBackend === "local"
           ? `${frontendBase}/oauth`
           : `${config.apiBase}/mcp/oauth/callback`;
-    const result = await initiateOAuthFlow(connection_id, client_name, finalRedirectUri);
+    const { isRedirectUriAllowedForTunnel } = await import("./services/mcp_oauth.js");
+    if (!isRedirectUriAllowedForTunnel(finalRedirectUri)) {
+      return sendError(res, 400, "OAUTH_REDIRECT_URI_INVALID", oauthRedirectRefusal, {
+        hint: "Use a supported callback or configure its exact URL in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS.",
+      });
+    }
+    const result = await initiateOAuthFlow(connectionId, client_name, finalRedirectUri);
 
-    return res.json(result);
+    return res.json({
+      ...result,
+      ...(Object.prototype.hasOwnProperty.call(req.body ?? {}, "connection_id")
+        ? {
+            notes: [
+              "connection_id was ignored; use the returned connectionId for polling and configuration.",
+            ],
+          }
+        : {}),
+    });
   } catch (error: any) {
     logError("MCPOAuthInitiate", req, error);
 
@@ -3901,21 +3917,7 @@ app.get("/mcp/oauth/google/callback", async (req, res) => {
   }
 });
 
-/**
- * Send an authorize-endpoint refusal as plain text.
- *
- * `res.send(string)` defaults to `text/html`, which makes the body an HTML sink.
- * That matters here because this endpoint is reached by a BROWSER, before any
- * authentication, with a `redirect_uri` supplied by whoever crafted the link —
- * so anything echoed from the request into an HTML body would execute on this
- * instance's own origin. Setting `text/plain` removes the sink rather than
- * filtering it, which is what makes it safe to name the rejected redirect_uri
- * in the body below.
- *
- * Plain text (rather than the canonical JSON ErrorEnvelope) is also the right
- * shape for the reader: this renders in a browser address bar mid-redirect, for
- * a human. Declared as `text/plain` in openapi.yaml under `mcpOAuthAuthorize`.
- */
+/** Send a browser-facing authorize refusal as plain text, as declared in openapi.yaml. */
 function sendAuthorizeRefusal(res: express.Response, status: number, message: string) {
   return res.status(status).type("text/plain").send(message);
 }
@@ -3959,6 +3961,15 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
         "code_challenge and code_challenge_method=S256 are required"
       );
     }
+    if (config.storageBackend === "local") {
+      const { isRedirectUriAllowedForTunnel } = await import("./services/mcp_oauth.js");
+      if (!isRedirectUriAllowedForTunnel(redirect_uri)) {
+        logger.warn("[MCP OAuth] Authorize callback did not match the allow-list", {
+          trusted_callback_urls_configured: config.oauthTrustedCallbackUrls.length,
+        });
+        return sendAuthorizeRefusal(res, 400, oauthRedirectRefusal);
+      }
+    }
     if (config.requireKeyForOauth && !hasValidOAuthKeySession(req)) {
       const nextPath = normalizeOauthNextPath(req.originalUrl);
       return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(nextPath)}`);
@@ -3972,45 +3983,6 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
     }
 
     if (config.storageBackend === "local") {
-      // When reached via tunnel, only allow redirect_uri to localhost, app schemes, or OpenAI Custom GPT
-      if (!isLocalRequest(req)) {
-        const { isRedirectUriAllowedForTunnel } = await import("./services/mcp_oauth.js");
-        // Public host as seen from outside the tunnel (x-forwarded-host set by the
-        // proxy) so an Inspector callback on this instance's own origin is allowed.
-        const selfHost = req.header("x-forwarded-host")?.split(",")[0]?.trim() || req.get("host");
-        if (!isRedirectUriAllowedForTunnel(redirect_uri, selfHost)) {
-          // Name the config variable and whether it is even set: an operator who
-          // has configured a callback and still gets refused otherwise has no way
-          // to tell a typo from an unset variable from an exact-match miss.
-          const trustedCount = config.oauthTrustedCallbackUrls.length;
-          const sanitizedRedirectUri = sanitizeRedirectUriForLog(redirect_uri);
-          logger.warn("[MCP OAuth] Authorize rejected: redirect_uri not allowed for tunnel", {
-            redirect_uri: sanitizedRedirectUri,
-            trusted_callback_urls_configured: trustedCount,
-          });
-          return sendAuthorizeRefusal(
-            res,
-            400,
-            "redirect_uri is not allowed when connecting via a tunnel. Use cursor://, localhost, loopback, or trusted callback URLs (OpenAI/Claude). " +
-              // Echo what the server actually compared. An operator on a hosted
-              // deploy has no log access, and every likely failure here is a
-              // NEAR miss (trailing slash, port, case, a dot segment that
-              // resolved) — indistinguishable from a typo or a client-side bug
-              // without seeing the value the server saw. Safe to echo because
-              // this response is text/plain (see sendAuthorizeRefusal) and
-              // because the value is sanitized: scheme, host and path only,
-              // with query and fragment — where the code and state live —
-              // already stripped.
-              (sanitizedRedirectUri
-                ? `The server compared: ${sanitizedRedirectUri} (query and fragment ignored). `
-                : "") +
-              (trustedCount > 0
-                ? `This instance has ${trustedCount} operator-configured callback URL(s) in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS; none matched. That list is matched on the EXACT full callback URL: scheme, host, port and path must all agree. The host is compared case-insensitively and the path case-sensitively; a trailing slash and a default port (:443) are insignificant; query and fragment are ignored; and plaintext http: is only honoured for loopback hosts.`
-                : "To trust a self-hosted app's callback, set NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS to its exact full callback URL (for example https://app.example.com/auth/callback).")
-          );
-        }
-      }
-
       const { randomUUID } = await import("node:crypto");
       const connectionId = randomUUID();
       const {
@@ -4028,6 +4000,7 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
 
       const authRequest = await createLocalAuthorizationRequest({
         connectionId,
+        clientId: client_id,
         redirectUri: redirect_uri,
         clientState: state,
         codeChallenge: pkce ? pkce.codeChallenge : (code_challenge as string),
@@ -4083,8 +4056,56 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
   }
 });
 
-// Local OAuth login page (local backend only)
-// With MCP-style auth: encryption off = auto dev-local, encryption on = Bearer token only (no OAuth)
+const oauthRedirectRefusal =
+  "The supplied redirect_uri, or the default callback when omitted, did not match the callback allow-list. " +
+  "The server compares it with the HTTPS origin configured by NEOTOMA_HOST_URL, supported client and loopback URLs, " +
+  "built-in hosted callbacks, and exact URLs in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS. " +
+  "URLs with user information are not accepted; built-in hosted callbacks require HTTPS without an explicit non-default port.";
+
+function sendOauthRestartPage(res: express.Response, status = 400) {
+  res.setHeader("Cache-Control", "no-store");
+  return res
+    .status(status)
+    .type("html")
+    .send(
+      renderOauthPage({
+        title: "Connection request unavailable",
+        subtitle: "This request is invalid, expired or no longer available in this server process.",
+        contentHtml: "<p>Start again from your client to request a new connection.</p>",
+      })
+    );
+}
+
+function sendOauthOwnerSessionPage(res: express.Response) {
+  res.setHeader("Cache-Control", "no-store");
+  return res
+    .status(400)
+    .type("html")
+    .send(
+      renderOauthPage({
+        title: "Sign-in session required",
+        subtitle: "NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false does not create an owner session.",
+        contentHtml:
+          "<p>Set <code>NEOTOMA_REQUIRE_KEY_FOR_OAUTH=true</code> to enable key authentication, or sign in with configured Google sign-in, then start again from your client.</p>",
+      })
+    );
+}
+
+function allowOauthFormRedirect(res: express.Response, redirectUri: string): void {
+  const target = new URL(redirectUri);
+  if (!target.host) return;
+  const source = `${target.protocol}//${target.host}${target.pathname.replace(/[;'"\s]/g, (value) => encodeURIComponent(value).replace(/'/g, "%27"))}`;
+  const policy = String(res.getHeader("Content-Security-Policy") ?? "form-action 'self'");
+  res.setHeader(
+    "Content-Security-Policy",
+    policy.replace(
+      /(^|;)\s*form-action[^;]*/,
+      (_match, separator) => `${separator}form-action 'self' ${source}`
+    )
+  );
+}
+
+// Local OAuth confirmation page (local backend only).
 app.get("/mcp/oauth/local-login", async (req, res) => {
   if (config.storageBackend !== "local") {
     return res.status(404).send("Not found");
@@ -4092,7 +4113,7 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
 
   const state = (req.query.state as string | undefined)?.trim();
   if (!state) {
-    return res.status(400).send("state is required");
+    return sendOauthRestartPage(res);
   }
   if (config.requireKeyForOauth && !hasValidOAuthKeySession(req)) {
     const nextPath = normalizeOauthNextPath(req.originalUrl);
@@ -4122,64 +4143,83 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
     );
   }
 
-  // When encryption is off: local requests auto-approve; tunnel requests require explicit approval
-  const fromTunnel = !isLocalRequest(req);
-  if (fromTunnel && req.query.approve !== "1") {
+  if (!hasValidOAuthKeySession(req)) {
+    if (!config.requireKeyForOauth) return sendOauthOwnerSessionPage(res);
+    const nextPath = normalizeOauthNextPath(req.originalUrl);
+    return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(nextPath)}`);
+  }
+  try {
+    const { createLocalAuthorizationConfirmation } = await import("./services/mcp_oauth.js");
+    const details = await createLocalAuthorizationConfirmation(
+      state,
+      readCookie(req, OAUTH_KEY_SESSION_COOKIE)!
+    );
+    allowOauthFormRedirect(res, details.redirectUri);
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    const base = `${req.protocol}://${req.get("host") || ""}`;
-    const approveUrl = `${base}${req.path}?${new URLSearchParams({ state, approve: "1" }).toString()}`;
     return res.send(
       renderOauthPage({
         title: "Approve connection",
-        subtitle:
-          "A client requested access to Neotoma. Approve only if you initiated this connection.",
+        subtitle: "Confirm access for this client using your signed-in account.",
         contentHtml: `
-          <div class="actions">
-            <a class="btn-link" href="${escapeHtml(approveUrl)}">Approve this connection</a>
-          </div>
-          <div class="notice">If you did not expect this request, close this tab. No access will be granted.</div>
-        `,
+        <p>Client (self-reported): <strong>${escapeHtml(details.clientName || details.clientId || "Unnamed client")}</strong></p>
+        ${details.clientId && details.clientId !== details.clientName ? `<p>Client ID: <code>${escapeHtml(details.clientId)}</code></p>` : ""}
+        <p>Redirect: <code>${escapeHtml(details.redirectUri)}</code></p>
+        <p>Access: read and write your Neotoma data as your account.</p>
+        <form method="post" action="/mcp/oauth/local-login">
+          <input type="hidden" name="state" value="${escapeHtml(state)}" />
+          <input type="hidden" name="confirmation" value="${escapeHtml(details.confirmation)}" />
+          <button type="submit" name="decision" value="approve">Approve this connection</button>
+          <button type="submit" name="decision" value="decline">Decline</button>
+        </form>
+        <p>If you did not expect this request, decline it or close this tab. No access is granted until you approve.</p>
+        <p>After approval, return to your client. You can close this tab when the client has connected.</p>`,
       })
     );
+  } catch {
+    return sendOauthRestartPage(res);
   }
+});
 
+app.post("/mcp/oauth/local-login", express.urlencoded({ extended: false }), async (req, res) => {
+  if (config.storageBackend !== "local") return res.status(404).send("Not found");
+  if (!hasValidOAuthKeySession(req)) {
+    if (!config.requireKeyForOauth) return sendOauthOwnerSessionPage(res);
+    return res.redirect(
+      `/mcp/oauth/key-auth?next=${encodeURIComponent("/mcp/oauth/local-login?state=" + encodeURIComponent(req.body?.state ?? ""))}`
+    );
+  }
+  if (config.encryption.enabled)
+    return res.status(400).send("OAuth is unavailable with encryption");
+  const state = typeof req.body?.state === "string" ? req.body.state : "";
+  const confirmation = typeof req.body?.confirmation === "string" ? req.body.confirmation : "";
   try {
-    // Defense in depth, independent of config.requireKeyForOauth: on a
-    // non-loopback request, the dev-user fallback below must never complete
-    // without EITHER a verified identity (Google sign-in) OR a valid key
-    // session. The requireKeyForOauth check above already refuses this when
-    // that config is true (the default) — but it is a config default, not a
-    // hard requirement, and this instance's own security_finding
-    // (neotoma-2229-oauth-key-gate-posture-hosted) records that an explicit
-    // `NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false` on such a deployment would remove
-    // the only other gate in front of dev-user completion. This check does
-    // not depend on that variable's value at all, so it holds even if the
-    // config regresses. isLocalRequest / hasValidOAuthKeySession are the same
-    // primitives the requireKeyForOauth branch above already uses.
-    const googleIdentityForGate = getGoogleVerifiedIdentity(req);
-    if (!isLocalRequest(req) && !googleIdentityForGate && !hasValidOAuthKeySession(req)) {
-      logger.warn(
-        "[MCP OAuth] local-login refused: non-loopback request with no verified session",
-        {
-          host: req.header("host") ?? null,
-        }
+    const { consumeLocalAuthorizationConfirmation } = await import("./services/mcp_oauth.js");
+    const details = await consumeLocalAuthorizationConfirmation(
+      state,
+      confirmation,
+      readCookie(req, OAUTH_KEY_SESSION_COOKIE)!
+    );
+    if (req.body?.decision === "decline") {
+      const { declineLocalAuthorization } = await import("./services/mcp_oauth.js");
+      await declineLocalAuthorization(state);
+      res.setHeader("Cache-Control", "no-store");
+      return res.type("html").send(
+        renderOauthPage({
+          title: "Connection declined",
+          subtitle: "No connection was created. The client will not be signed in.",
+          contentHtml:
+            "<p>You can close this tab. To connect later, start again from your client.</p>",
+        })
       );
-      const nextPath = normalizeOauthNextPath(req.originalUrl);
-      return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(nextPath)}`);
     }
-
-    // If this browser session was admitted via Google sign-in (see
-    // /mcp/oauth/google/callback), complete authorization as THAT verified
-    // user's own user_id instead of the shared dev user. Every other path
-    // (no Google session on this cookie — the default, and the only
-    // possibility when the Google feature flag is off) is unchanged.
-    // #2228: the session carries BOTH the graph scope and, under shared-graph
-    // mode, the verified identity of the signer. `resolvedUserId` stays the
-    // graph scope — it is what the connection row scopes data access to, and
-    // what every read and write continues to use. The identity rides alongside
-    // it onto the row so `/me` can report who is signed in without changing
-    // whose graph is operated on.
-    const googleIdentity = googleIdentityForGate;
+    if (req.body?.decision !== undefined && req.body.decision !== "approve") {
+      return sendOauthRestartPage(res);
+    }
+    allowOauthFormRedirect(res, details.redirectUri);
+    res.setHeader("Cache-Control", "no-store");
+    // Use the graph scope and identity recorded by the signed-in session.
+    const googleIdentity = getGoogleVerifiedIdentity(req);
     const resolvedUserId = googleIdentity?.graphUserId ?? (await ensureLocalDevUser()).id;
     const { completeLocalAuthorization } = await import("./services/mcp_oauth.js");
     const { connectionId, code, redirectUri, clientState } = await completeLocalAuthorization(
@@ -4208,27 +4248,30 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
         code,
         state: clientState ?? "",
       });
-      return res.redirect(`${redirectUri}?${params.toString()}`);
+      const target = new URL(redirectUri);
+      for (const [key, value] of params) target.searchParams.set(key, value);
+      if (!target.host) {
+        return res.type("html").send(
+          renderOauthPage({
+            title: "Connection approved",
+            subtitle: "Return to your client to finish connecting.",
+            contentHtml: `<a class="btn-link" href="${escapeHtml(target.toString())}">Return to client</a><p>After returning to your client, you can close this tab.</p>`,
+          })
+        );
+      }
+      return res.redirect(target.toString());
     }
     return res.redirect(
       `${frontendOauth}?connection_id=${encodeURIComponent(connectionId)}&status=success`
     );
   } catch (error: any) {
-    logError("MCPLocalLoginDevStub", req, error);
+    logger.warn("[MCP OAuth] Local confirmation could not be completed", {
+      code: error?.code ?? "OAUTH_AUTHORIZATION_FAILED",
+    });
     const status = error?.code === "OAUTH_STATE_INVALID" || error?.statusCode === 400 ? 400 : 401;
-    return res.status(status).send(
-      renderOauthPage({
-        title: "Authorization failed",
-        subtitle: error?.message ?? "Dev account authorization failed",
-        contentHtml: `<div class="actions">
-          <a class="btn-link secondary" href="/mcp/oauth/key-auth?next=${encodeURIComponent(req.originalUrl || "/mcp/oauth/authorize")}">Back to authentication</a>
-        </div>`,
-      })
-    );
+    return sendOauthRestartPage(res, status);
   }
 });
-
-// POST handler removed: local-login now auto-uses dev account (no email/password form)
 
 // RFC 8414 token endpoint (POST) for Cursor and other OAuth clients
 app.post(
