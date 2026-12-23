@@ -10,7 +10,7 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
@@ -197,6 +197,46 @@ function rawInitialize(headers?: Record<string, string>): Promise<Response> {
     },
     headers
   );
+}
+
+function duplicateAuthorization(path: string, method: "GET" | "POST"): Promise<{
+  status: number;
+  body: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const body =
+      method === "POST"
+        ? JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "scoped-raw", version: "0" },
+            },
+          })
+        : "";
+    const headers = [
+      "Authorization",
+      `Bearer ${token}`,
+      "authorization",
+      `Bearer ${ordinaryToken}`,
+      ...(method === "POST"
+        ? ["Content-Type", "application/json", "Accept", "application/json, text/event-stream"]
+        : []),
+    ];
+    const request = httpRequest({ hostname: "127.0.0.1", port: API_PORT, path, method, headers }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("end", () =>
+        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") })
+      );
+      response.on("error", reject);
+    });
+    request.on("error", reject);
+    request.end(body);
+  });
 }
 
 function rest(method: "GET" | "POST", path: string, body?: unknown): Promise<Response> {
@@ -573,6 +613,19 @@ describe("scoped read sign-in over MCP", () => {
     const loneInit = await rawInitialize();
     expect(loneInit.status).toBe(200);
     expect(await loneInit.text()).toContain("This login is read-only");
+  });
+
+  it("refuses separate Authorization fields on both scoped entrances", async () => {
+    await insertOrdinary();
+    for (const [path, method] of [
+      ["/mcp", "POST"],
+      ["/mcp-interaction-instructions", "GET"],
+    ] as const) {
+      const response = await duplicateAuthorization(path, method);
+      expect(response.status, path).toBe(401);
+      expect(response.body, path).not.toContain("This login is read-only");
+      expect(response.body, path).not.toContain("[TURN LIFECYCLE]");
+    }
   });
 
   it("answers an unreadable authentication row with 503 AUTH_UNAVAILABLE and no ordinary text", async () => {

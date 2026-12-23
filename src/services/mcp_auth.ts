@@ -199,19 +199,25 @@ const QUERY_CREDENTIAL_KEY = /(token|auth|session|credential|api_?key|secret|pas
  */
 export async function classifyScopedEntrance(request: {
   headers: Record<string, unknown>;
+  rawHeaders?: string[];
   query?: Record<string, unknown>;
   cookies?: Record<string, unknown>;
 }): Promise<"none" | "mixed" | { token: string }> {
-  const raw = [request.headers.authorization, request.headers.Authorization].filter(
-    (value) => value !== undefined
-  );
-  const headerValues = raw.flatMap((value) =>
-    typeof value === "string"
-      ? [value]
-      : Array.isArray(value)
-        ? value.filter((item): item is string => typeof item === "string")
-        : []
-  );
+  // Node keeps only the first Authorization field in headers. Use the wire
+  // fields so a second credential cannot disappear before classification.
+  const headerValues = request.rawHeaders
+    ? request.rawHeaders.flatMap((name, index) =>
+        index % 2 === 0 && name.toLowerCase() === "authorization"
+          ? [request.rawHeaders![index + 1]]
+          : []
+      )
+    : [request.headers.authorization, request.headers.Authorization].flatMap((value) =>
+        typeof value === "string"
+          ? [value]
+          : Array.isArray(value)
+            ? value.filter((item): item is string => typeof item === "string")
+            : []
+      );
   const tokens = headerValues.flatMap((header) =>
     [...header.matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi)].map((match) => match[1])
   );
@@ -221,7 +227,7 @@ export async function classifyScopedEntrance(request: {
   }
   if (!scoped) return "none";
   const exact =
-    raw.length === 1 && typeof raw[0] === "string" ? /^Bearer\s+([^\s,;]+)$/i.exec(raw[0]) : null;
+    headerValues.length === 1 ? /^Bearer\s+([^\s,;]+)$/i.exec(headerValues[0]) : null;
   const hasOther =
     !exact ||
     request.headers.cookie !== undefined ||
