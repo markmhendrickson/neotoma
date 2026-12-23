@@ -356,10 +356,29 @@ describe("scoped read sign-in over MCP", () => {
         ],
       };
       expect(listed).toEqual(Object.keys(expected).sort());
+      const descriptionClaims: Record<string, string[]> = {
+        get_authenticated_user: ["access_mode", "allowed_entity_types", "grant_expires_at"],
+        get_relationship_snapshot: ["live relationship", "observations is always empty"],
+        get_session_identity: ["access_mode", "allowed_entity_types", "grant_expires_at"],
+        list_entity_types: ["allowed registered entity types", "safe field names"],
+        list_observations: ["allowed observations", "without source data"],
+        list_relationships: ["live relationships", "allowed entities"],
+        list_timeline_events: ["allowed entities", "without source data"],
+        retrieve_entities: ["allowed entities", "safe canonical-name search"],
+        retrieve_entity_by_identifier: ["exact entity_id", "exposed canonical_name"],
+        retrieve_entity_snapshot: ["allowed entity snapshot", "without source data"],
+        retrieve_related_entities: ["live relationships", "1 to 10 max_hops"],
+      };
       for (const tool of tools) {
         const accepted = Object.keys(tool.inputSchema.properties ?? {}).sort();
         // Every listed argument is one the scoped handler accepts.
         for (const key of accepted) expect(expected[tool.name], tool.name).toContain(key);
+        for (const claim of descriptionClaims[tool.name]) {
+          expect(tool.description, `${tool.name}: ${claim}`).toContain(claim);
+        }
+        for (const forbidden of ["include_deleted", "at_ingested", "user_id", "source_id", "storage details"]) {
+          expect(tool.description, `${tool.name}: ${forbidden}`).not.toContain(forbidden);
+        }
       }
       const snapshotTool = tools.find((tool) => tool.name === "get_relationship_snapshot");
       expect(snapshotTool?.description).toContain("observations is always empty");

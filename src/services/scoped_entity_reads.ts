@@ -151,12 +151,30 @@ export const SCOPED_MCP_TOOL_ARGUMENTS: Readonly<Record<string, readonly string[
   get_session_identity: [],
 };
 
-/** Extra description text for scoped tool definitions whose scoped answer differs. */
-export const SCOPED_MCP_TOOL_NOTES: Readonly<Record<string, string>> = {
+/** Complete descriptions of the scoped handlers, without owner-tool promises. */
+export const SCOPED_MCP_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  retrieve_entities:
+    "List allowed entities, optionally by type or safe canonical-name search. Returns projected entities, total, limit, offset and search coverage when searching.",
+  retrieve_entity_snapshot:
+    "Read one allowed entity snapshot by entity_id. Returns its scoped entity projection and safe snapshot fields, without source data.",
+  retrieve_entity_by_identifier:
+    "Find allowed entities by exact entity_id or exposed canonical_name, optionally by entity_type. Returns projected entities, total, match_mode and scoped match coverage.",
+  list_observations:
+    "List allowed observations, optionally for an entity_id or allowed type. Returns projected observation fields, total, limit and offset without source data.",
+  list_relationships:
+    "List live relationships between allowed entities using the supplied endpoint, type or direction filters. Returns relationship endpoints and keys with total and pagination fields.",
   get_relationship_snapshot:
-    "With a read-only sign-in, the snapshot carries no provenance: observations is always empty.",
+    "Read one live relationship between allowed endpoints. Returns its relationship key, type and endpoints; observations is always empty and no provenance is returned.",
   retrieve_related_entities:
-    "With a read-only sign-in, as-of reads (at, at_ingested) are not available.",
+    "Traverse live relationships from an allowed entity_id for 1 to 10 max_hops. Returns allowed relationship edges and optionally projected related entities.",
+  list_timeline_events:
+    "List events linked only to allowed entities using the supplied entity or date filters. Returns projected events, total, limit and offset without source data.",
+  list_entity_types:
+    "List allowed registered entity types with safe field names and types, optionally filtered by entity_type or keyword. Returns schemas, total, limit and offset.",
+  get_authenticated_user:
+    "Return this read-only sign-in's access_mode, allowed_entity_types and grant_expires_at.",
+  get_session_identity:
+    "Return this read-only sign-in's access_mode, allowed_entity_types and grant_expires_at.",
 };
 
 /** Routes a scoped principal may reach. Anything else stays refused by the gate. */

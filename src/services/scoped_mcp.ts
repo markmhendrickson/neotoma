@@ -15,7 +15,7 @@ import {
   handleScopedEntityRead,
   isScopedEntityReadRoute,
   SCOPED_MCP_TOOL_ARGUMENTS,
-  SCOPED_MCP_TOOL_NOTES,
+  SCOPED_MCP_TOOL_DESCRIPTIONS,
   type ScopedReadResponse,
 } from "./scoped_entity_reads.js";
 import { handleScopedMetaRead, isScopedMetaReadRoute } from "./scoped_meta_reads.js";
@@ -59,7 +59,7 @@ interface ToolDefinitionLike {
 /**
  * Tool definitions for a scoped caller: only the callable tools, each with
  * its input schema narrowed to the arguments its scoped handler accepts and
- * its description noting where the scoped answer differs.
+ * a description of only the scoped handler's contract.
  */
 export function scopedMcpToolDefinitions<T extends ToolDefinitionLike>(definitions: T[]): T[] {
   const allowed = scopedMcpReadTools();
@@ -71,10 +71,10 @@ export function scopedMcpToolDefinitions<T extends ToolDefinitionLike>(definitio
         Object.entries(tool.inputSchema.properties ?? {}).filter(([key]) => accepted.includes(key))
       );
       const required = (tool.inputSchema.required ?? []).filter((key) => accepted.includes(key));
-      const note = SCOPED_MCP_TOOL_NOTES[tool.name];
+      const description = SCOPED_MCP_TOOL_DESCRIPTIONS[tool.name];
       return {
         ...tool,
-        description: note ? `${tool.description ?? ""}\n\n${note}`.trim() : tool.description,
+        description,
         inputSchema: {
           ...tool.inputSchema,
           properties,
