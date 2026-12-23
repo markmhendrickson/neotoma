@@ -403,7 +403,13 @@ describe("scoped read sign-in over MCP", () => {
         for (const claim of descriptionClaims[tool.name]) {
           expect(tool.description, `${tool.name}: ${claim}`).toContain(claim);
         }
-        for (const forbidden of ["include_deleted", "at_ingested", "user_id", "source_id", "storage details"]) {
+        for (const forbidden of [
+          "include_deleted",
+          "at_ingested",
+          "user_id",
+          "source_id",
+          "storage details",
+        ]) {
           expect(tool.description, `${tool.name}: ${forbidden}`).not.toContain(forbidden);
         }
       }
@@ -581,15 +587,55 @@ describe("scoped read sign-in over MCP", () => {
       path: string;
       refused: Record<string, unknown>;
     }> = [
-      { tool: "get_authenticated_user", args: {}, method: "POST", path: "/get_authenticated_user", refused: { user_id: owner } },
-      { tool: "get_session_identity", args: {}, method: "GET", path: "/session", refused: { user_id: owner } },
-      { tool: "list_entity_types", args: {}, method: "GET", path: "/schemas", refused: { entity_type: "secret_note" } },
-      { tool: "list_observations", args: { entity_id: ids.issue }, method: "POST", path: "/list_observations", refused: { entity_id: ids.excluded } },
-      { tool: "retrieve_entities", args: { entity_type: "issue" }, method: "POST", path: "/entities/query", refused: { entity_type: "secret_note" } },
-      { tool: "retrieve_entity_by_identifier", args: { identifier: ids.issue }, method: "POST", path: "/retrieve_entity_by_identifier", refused: { identifier: ids.excluded } },
+      {
+        tool: "get_authenticated_user",
+        args: {},
+        method: "POST",
+        path: "/get_authenticated_user",
+        refused: { user_id: owner },
+      },
+      {
+        tool: "get_session_identity",
+        args: {},
+        method: "GET",
+        path: "/session",
+        refused: { user_id: owner },
+      },
+      {
+        tool: "list_entity_types",
+        args: {},
+        method: "GET",
+        path: "/schemas",
+        refused: { entity_type: "secret_note" },
+      },
+      {
+        tool: "list_observations",
+        args: { entity_id: ids.issue },
+        method: "POST",
+        path: "/list_observations",
+        refused: { entity_id: ids.excluded },
+      },
+      {
+        tool: "retrieve_entities",
+        args: { entity_type: "issue" },
+        method: "POST",
+        path: "/entities/query",
+        refused: { entity_type: "secret_note" },
+      },
+      {
+        tool: "retrieve_entity_by_identifier",
+        args: { identifier: ids.issue },
+        method: "POST",
+        path: "/retrieve_entity_by_identifier",
+        refused: { identifier: ids.excluded },
+      },
     ];
     const requestRest = (method: "GET" | "POST", path: string, args: Record<string, unknown>) =>
-      rest(method, method === "GET" ? `${path}?${new URLSearchParams(args as Record<string, string>)}` : path, method === "POST" ? args : undefined);
+      rest(
+        method,
+        method === "GET" ? `${path}?${new URLSearchParams(args as Record<string, string>)}` : path,
+        method === "POST" ? args : undefined
+      );
     try {
       for (const { tool, args, method, path, refused } of pairs) {
         const response = await requestRest(method, path, args);
