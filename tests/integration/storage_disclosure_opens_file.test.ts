@@ -43,4 +43,28 @@ describe("db_path names the file the opener creates (#2071)", () => {
       expect(fs.existsSync(out?.db_path as string)).toBe(true);
     });
   }
+
+  it("file::memory: opens in process, so the disclosure says so and names no file", async () => {
+    const dbUrl = "file::memory:";
+    const db = openLibsqlDatabase(dbUrl);
+    try {
+      await db.exec("CREATE TABLE IF NOT EXISTS t (id INTEGER)");
+    } finally {
+      await db.close?.();
+    }
+    const out = buildStorageDisclosure(
+      { includePaths: true },
+      {
+        storageBackend: "local",
+        dbBackend: "libsql",
+        dbUrl,
+        dataDir: dir,
+        sqlitePath: path.join(dir, "unused.db"),
+        environment: "development",
+      }
+    );
+    expect(out?.db_url_configured).toBe(false);
+    expect(out?.db_in_memory).toBe(true);
+    expect(out).not.toHaveProperty("db_path");
+  });
 });

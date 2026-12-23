@@ -62,6 +62,17 @@ function isLocalLibsqlUrl(url: string): boolean {
   return /^file:/i.test(trimmed) || trimmed === ":memory:";
 }
 
+/**
+ * True when the database the opener builds lives in process: a `file:` URL is
+ * converted exactly as the file driver converts it, any other local form is
+ * read as the client reads it. Both name `:memory:` for an in-process database.
+ */
+function isInMemoryDatabase(cfg: StorageDisclosureConfig): boolean {
+  if (cfg.dbBackend !== "libsql" || !cfg.dbUrl) return false;
+  const effective = cfg.dbUrl.startsWith("file:") ? fileUrlToPath(cfg.dbUrl) : cfg.dbUrl.trim();
+  return effective === ":memory:";
+}
+
 function activeDatabaseIsRemote(cfg: StorageDisclosureConfig): boolean {
   if (cfg.dbBackend !== "libsql") return false;
   return Boolean(cfg.dbUrl) && !isLocalLibsqlUrl(cfg.dbUrl);
@@ -78,7 +89,7 @@ function resolveDbPath(cfg: StorageDisclosureConfig): string | undefined {
   // Only a lowercase `file:` prefix reaches the file driver, which opens
   // exactly this path (query text included). The client-handled local forms
   // (other scheme case, `:memory:`) open in process and name no file we can state.
-  if (!cfg.dbUrl.startsWith("file:")) return undefined;
+  if (!cfg.dbUrl.startsWith("file:") || isInMemoryDatabase(cfg)) return undefined;
   return path.resolve(fileUrlToPath(cfg.dbUrl));
 }
 
@@ -91,7 +102,7 @@ export function buildStorageDisclosure(
     storage_backend: cfg.dbBackend,
     db_url_configured: activeDatabaseIsRemote(cfg),
   };
-  if (cfg.dbBackend === "libsql" && cfg.dbUrl.trim() === ":memory:") disclosure.db_in_memory = true;
+  if (isInMemoryDatabase(cfg)) disclosure.db_in_memory = true;
   if (options.includeEnvironment) {
     disclosure.environment = cfg.environment === "production" ? "production" : "development";
   }

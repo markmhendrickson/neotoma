@@ -851,6 +851,8 @@ paths:
                         - libsql
                       db_url_configured:
                         type: boolean
+                      db_in_memory:
+                        type: boolean
                       data_dir:
                         type: string
                       db_path:

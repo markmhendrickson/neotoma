@@ -39,6 +39,7 @@ import { showBackgroundQueryRefresh, showInitialQuerySkeleton } from "@/lib/quer
 import { QueryRefreshIndicator } from "@/components/shared/query_refresh_indicator";
 import { InspectorThemeToggle } from "@/components/shared/inspector_theme_toggle";
 import { isOAuthSignInSupported, startOAuthSignIn } from "@/lib/oauth_signin";
+import { storageDetailMessage } from "@/components/layout/storage_detail";
 
 const LOCAL_PROXY_PLACEHOLDER = "/api";
 
@@ -423,14 +424,16 @@ export default function SettingsPage() {
                     </div>
                     <div className="space-y-1">
                       <span className="text-muted-foreground">Data Dir</span>
-                      <p className="font-mono text-xs break-all">{me.data.storage.data_dir}</p>
+                      <p className="font-mono text-xs break-all">
+                        {me.data.storage.data_dir ?? "Not disclosed for this session."}
+                      </p>
                     </div>
-                    {me.data.storage.db_path && (
-                      <div className="space-y-1">
-                        <span className="text-muted-foreground">Database file</span>
-                        <p className="font-mono text-xs break-all">{me.data.storage.db_path}</p>
-                      </div>
-                    )}
+                    <div className="space-y-1">
+                      <span className="text-muted-foreground">Database file</span>
+                      <p className="font-mono text-xs break-all">
+                        {me.data.storage.db_path ?? storageDetailMessage(me.data.storage)}
+                      </p>
+                    </div>
                   </>
                 )}
               </>

@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **941**
-- Backend and repo Vitest files: **887**
+- Total automated test files: **942**
+- Backend and repo Vitest files: **888**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -72,7 +72,7 @@ flowchart TD
 | Vitest unit tests | 271 |
 | Vitest service tests | 71 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 282 |
+| Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
 | Vitest security tests | 37 |
@@ -546,7 +546,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (282):**
+**Files (283):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -781,6 +781,7 @@ flowchart TD
 - `tests/integration/standing_rules_isolated_server_initialize.test.ts`
 - `tests/integration/standing_rules_skipped_count_entrances.test.ts`
 - `tests/integration/standing_rules_stateless_entrances.test.ts`
+- `tests/integration/storage_disclosure_opens_file.test.ts`
 - `tests/integration/storage_disclosure_surfaces.test.ts`
 - `tests/integration/store_abort_context_2144.test.ts`
 - `tests/integration/store_builtin_identity_opt_out_schemas.test.ts`

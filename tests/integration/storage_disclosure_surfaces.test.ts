@@ -32,11 +32,13 @@ const SHAPES: Shape[] = [
   { name: "sqlite", dbBackend: "sqlite", dbUrl: "" },
   { name: "libsql local file", dbBackend: "libsql", dbUrl: "" },
   { name: "libsql remote URL", dbBackend: "libsql", dbUrl: PLACEHOLDER_URL },
+  { name: "libsql in-memory", dbBackend: "libsql", dbUrl: ":memory:" },
 ];
 
 type Storage = {
   storage_backend?: string;
   db_url_configured?: boolean;
+  db_in_memory?: boolean;
   environment?: string;
   data_dir?: string;
   db_path?: string;
@@ -58,11 +60,14 @@ function expectStorageMatchesShape(
 ): void {
   expect(storage).toBeDefined();
   expect(storage!.storage_backend).toBe(shape.dbBackend);
-  const remote = shape.dbUrl !== "";
+  const inMemory = shape.dbUrl === ":memory:";
+  const remote = shape.dbUrl !== "" && !inMemory;
   expect(storage!.db_url_configured).toBe(remote);
+  if (inMemory) expect(storage!.db_in_memory).toBe(true);
+  else expect(storage).not.toHaveProperty("db_in_memory");
   // The old field name is gone, with no silent alias.
   expect(storage).not.toHaveProperty("sqlite_db");
-  if (pathsExpected && !remote) {
+  if (pathsExpected && !remote && !inMemory) {
     expect(storage!.db_path).toBe(config.sqlitePath);
   } else {
     expect(storage).not.toHaveProperty("db_path");

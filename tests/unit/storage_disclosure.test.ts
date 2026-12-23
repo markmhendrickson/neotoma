@@ -58,7 +58,7 @@ describe("buildStorageDisclosure (#2071)", () => {
   });
 
   it("libsql URL forms the client treats as local are not reported remote", () => {
-    for (const dbUrl of ["FILE:/tmp/neotoma-test/up.db", ":memory:"]) {
+    for (const dbUrl of ["FILE:/tmp/neotoma-test/up.db", ":memory:", "file::memory:"]) {
       const out = buildStorageDisclosure(
         { includePaths: true },
         { ...base, dbBackend: "libsql", dbUrl }
@@ -66,7 +66,7 @@ describe("buildStorageDisclosure (#2071)", () => {
       expect(out?.db_url_configured, dbUrl).toBe(false);
       // Opened in process by the client: no file path to state.
       expect(out?.db_path, dbUrl).toBeUndefined();
-      expect(out?.db_in_memory, dbUrl).toBe(dbUrl === ":memory:" ? true : undefined);
+      expect(out?.db_in_memory, dbUrl).toBe(dbUrl.includes(":memory:") ? true : undefined);
     }
     for (const dbUrl of [
       "libsql://example.turso.io",
@@ -83,7 +83,7 @@ describe("buildStorageDisclosure (#2071)", () => {
   });
 
   it("a file: URL is reported as the exact path the file driver opens, query text included", () => {
-    for (const dbUrl of ["file:/tmp/x.db?mode=memory", "file::memory:", "file:///tmp/plain.db"]) {
+    for (const dbUrl of ["file:/tmp/x.db?mode=memory", "file:///tmp/plain.db"]) {
       const out = buildStorageDisclosure(
         { includePaths: true },
         { ...base, dbBackend: "libsql", dbUrl }
