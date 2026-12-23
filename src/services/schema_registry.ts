@@ -35,6 +35,7 @@ import {
   MAX_PATTERNS_PER_SCHEMA,
 } from "./safe_pattern.js";
 import { isEmbeddedMode, runtimeEnv } from "../config_embedded.js";
+import { SCOPED_INTERNAL_FIELD, SCOPED_SAFE_FIELD_TYPES } from "./scoped_field_rules.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -139,6 +140,13 @@ export interface FieldConstraints {
 export interface FieldDefinition {
   type: "string" | "number" | "date" | "boolean" | "array" | "object";
   required?: boolean;
+  /**
+   * Scoped read-only sign-in classification. A scoped read may serialize this
+   * field's value only when it is `true` here AND the field is named in the
+   * grant's issuance-time safe-field set. Absent means unsafe, so a new or
+   * unclassified field is dropped until a reviewed change marks it.
+   */
+  scoped_safe?: boolean;
   validator?: string;
   preserveCase?: boolean; // Preserve case for this field during canonicalization
   preserveWhitespace?: boolean; // Preserve exact whitespace, including line endings
@@ -3053,6 +3061,35 @@ export class SchemaRegistryService {
     }
     if (!definition.fields || typeof definition.fields !== "object") {
       throw new Error("Schema definition must have fields object");
+    }
+
+    // Scoped read classification: a boolean, and `true` only on a plain,
+    // non-reference, non-internal scalar. Checked at registration; a loaded
+    // legacy definition is left to the read projection, which drops the field.
+    if (mode === "register") {
+      const referenceFields = new Set(
+        (
+          (definition as { reference_fields?: Array<{ field: string }> }).reference_fields ?? []
+        ).map((ref) => ref.field)
+      );
+      for (const [name, field] of Object.entries(definition.fields)) {
+        const flag = (field as { scoped_safe?: unknown }).scoped_safe;
+        if (flag === undefined) continue;
+        if (typeof flag !== "boolean") {
+          throw new Error(`Field ${name}: scoped_safe must be a boolean`);
+        }
+        if (!flag) continue;
+        if (!SCOPED_SAFE_FIELD_TYPES.has(field.type)) {
+          throw new Error(
+            `Field ${name}: scoped_safe is allowed only on string, number, boolean or date fields`
+          );
+        }
+        if (referenceFields.has(name) || SCOPED_INTERNAL_FIELD.test(name)) {
+          throw new Error(
+            `Field ${name}: scoped_safe is not allowed on a reference or internal field`
+          );
+        }
+      }
     }
 
     // R2: every schema must either declare `canonical_name_fields` or opt

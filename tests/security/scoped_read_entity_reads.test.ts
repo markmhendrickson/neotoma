@@ -8,12 +8,13 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { app } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import { handleScopedEntityRead } from "../../src/services/scoped_entity_reads.js";
 import type { ScopedReadPrincipal } from "../../src/services/scoped_read_connection.js";
+import { markScopedSafe } from "../helpers/scoped_safe_schema.js";
 
 const API_PORT = 18497;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
@@ -691,7 +692,9 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       "store"
     );
     await expectRefused(await get("/sources"), "sources");
-    await expectRefused(await get("/me"), "identity");
+    // Identity reads are answered from the scoped principal since unit 7;
+    // operator views stay refused.
+    await expectRefused(await get("/instance-policy"), "instance policy");
   });
 
   it("refuses a revoked grant on entity reads", async () => {
@@ -704,6 +707,14 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
 });
 
 describe("scoped read sign-in: issuance-time safe-field sets and identifier replacement", () => {
+  // No shipped schema carries the reviewed live classification yet; the grant's
+  // own safe-field set is the narrowing under test, so mark every declared field.
+  let restoreSchemas: () => void = () => {};
+  beforeEach(() => {
+    restoreSchemas = markScopedSafe({ issue: "*", task: "*", project: "*" });
+  });
+  afterEach(() => restoreSchemas());
+
   function principal(
     scopedSafeFields?: Record<string, string[]>,
     types: string[] = ["issue", "task"]
@@ -775,6 +786,26 @@ describe("scoped read sign-in: issuance-time safe-field sets and identifier repl
         expect(text, label).not.toContain("kappa synthetic");
         expect(text, label).not.toContain("status-outside-safe-set");
       }
+    }
+  });
+
+  it("hides a granted field the live schema does not class safe, on every entity and observation path", async () => {
+    const id = entId();
+    const values = { title: "nu synthetic title", status: "status-live-unsafe-value" };
+    await insertEntity(id, "task", `nu task ${rowId}`, owner, null, values);
+    await insertObservation(id, "task", owner, values);
+
+    const restore = markScopedSafe({ task: ["title"] });
+    try {
+      const bodies = await readAll(principal({ task: ["title", "status"] }), id);
+      for (const [label, text] of bodies) {
+        expect(text, label).not.toContain("status-live-unsafe-value");
+      }
+      const entity = JSON.parse(bodies[0][1]) as { snapshot: Record<string, unknown> };
+      expect(entity.snapshot).toEqual({ title: "nu synthetic title" });
+      expect(bodies.find(([l]) => l === "list_observations")![1]).toContain("nu synthetic title");
+    } finally {
+      restore();
     }
   });
 
