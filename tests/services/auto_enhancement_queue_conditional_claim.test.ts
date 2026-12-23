@@ -256,3 +256,32 @@ describe("failure diagnostics", () => {
     expect(JSON.stringify(errors.mock.calls)).not.toContain(payload);
   });
 });
+
+describe("terminal state", () => {
+  it("three failures move the row to dead and a fourth poll does no work on it", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    eligibility.mockRejectedValue(new Error("synthetic processing failure"));
+    const backdate = () =>
+      state
+        .database!.prepare("UPDATE auto_enhancement_queue SET last_retry_at = ? WHERE id = ?")
+        .run(new Date(Date.now() - 60 * 60_000).toISOString(), "row-1");
+
+    const expected = [
+      { status: "failed", retry_count: 1 },
+      { status: "failed", retry_count: 2 },
+      { status: "dead", retry_count: 3 },
+    ];
+    for (const row of expected) {
+      const result = await processAutoEnhancementQueue();
+      expect(result).toMatchObject({ processed: 1, failed: 1 });
+      expect(await readRow()).toEqual(row);
+      // Move the attempt out of its backoff window so the next poll may select it.
+      await backdate();
+    }
+
+    const fourth = await processAutoEnhancementQueue();
+    expect(fourth).toMatchObject({ processed: 0, succeeded: 0, failed: 0, skipped: 0 });
+    expect(eligibility).toHaveBeenCalledTimes(3);
+    expect(await readRow()).toEqual({ status: "dead", retry_count: 3 });
+  });
+});
