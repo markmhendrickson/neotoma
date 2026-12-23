@@ -1,4 +1,5 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -1636,14 +1637,9 @@ export class NeotomaServer {
 
     // Get authenticated user_id (will throw if not authenticated)
     const userId = this.getAuthenticatedUserId();
-    const storage =
-      config.storageBackend === "local"
-        ? {
-            storage_backend: "local" as const,
-            data_dir: config.dataDir,
-            sqlite_db: config.sqlitePath,
-          }
-        : undefined;
+    // SECURITY: an HTTP MCP session may be remote, so only the stdio transport
+    // (the caller's own process) is shown filesystem paths.
+    const storage = buildStorageDisclosure({ includePaths: !this.isHTTPTransportSession });
 
     return this.buildTextResponse({
       user_id: userId,
