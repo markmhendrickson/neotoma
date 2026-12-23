@@ -404,13 +404,13 @@ describe("scoped read sign-in over MCP", () => {
     const mixed = await rawInitialize({
       Authorization: `Bearer ${ordinaryToken}, Bearer ${token}`,
     });
-    expect(mixed.status).toBe(403);
+    expect(mixed.status).toBe(401);
     expect(await mixed.text()).not.toContain("[TURN LIFECYCLE]");
     const withConnection = await rawInitialize({
       Authorization: `Bearer ${token}`,
       "X-Connection-Id": `ord_conn_${rowId}`,
     });
-    expect(withConnection.status).toBe(403);
+    expect(withConnection.status).toBe(401);
     const mixedInstructions = await fetch(`${API_BASE}/mcp-interaction-instructions`, {
       headers: { Authorization: `Bearer ${ordinaryToken}, Bearer ${token}` },
     });
@@ -431,6 +431,65 @@ describe("scoped read sign-in over MCP", () => {
     });
     expect(expiredInstructions.status).toBe(401);
     expect(await expiredInstructions.text()).not.toContain("[TURN LIFECYCLE]");
+  });
+
+  it("refuses a scoped bearer with any other credential source on both entrances", async () => {
+    await insertOrdinary();
+    const forms: Array<[string, Record<string, string>, string]> = [
+      [
+        "second Authorization value",
+        { Authorization: `Bearer ${token}, Bearer ${ordinaryToken}` },
+        "",
+      ],
+      ["cookie", { Authorization: `Bearer ${token}`, Cookie: `session=${ordinaryToken}` }, ""],
+      ["unrelated cookie", { Authorization: `Bearer ${token}`, Cookie: "theme=dark" }, ""],
+      ["Mcp-Session-Id", { Authorization: `Bearer ${token}`, "Mcp-Session-Id": randomUUID() }, ""],
+      ["X-Connection-Id", { Authorization: `Bearer ${token}`, "X-Connection-Id": "any-value" }, ""],
+      [
+        "query access_token",
+        { Authorization: `Bearer ${token}` },
+        `?access_token=${ordinaryToken}`,
+      ],
+      ["query token", { Authorization: `Bearer ${token}` }, `?token=${ordinaryToken}`],
+    ];
+    for (const [label, headers, query] of forms) {
+      const mcp = await fetch(`${API_BASE}/mcp${query}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          ...headers,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "scoped-raw", version: "0" },
+          },
+        }),
+      });
+      expect(mcp.status, `POST /mcp ${label}`).toBe(401);
+      const mcpText = await mcp.text();
+      expect(mcpText, label).not.toContain("This login is read-only");
+      expect(mcpText, label).not.toContain("[TURN LIFECYCLE]");
+      const http = await fetch(`${API_BASE}/mcp-interaction-instructions${query}`, { headers });
+      expect(http.status, `instructions ${label}`).toBe(401);
+      const httpText = await http.text();
+      expect(httpText, label).not.toContain("This login is read-only");
+      expect(httpText, label).not.toContain("[TURN LIFECYCLE]");
+    }
+    // Positive control: a lone scoped Bearer still gets the scoped instructions.
+    const lone = await fetch(`${API_BASE}/mcp-interaction-instructions`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(lone.status).toBe(200);
+    expect(await lone.text()).toContain("This login is read-only");
+    const loneInit = await rawInitialize();
+    expect(loneInit.status).toBe(200);
+    expect(await loneInit.text()).toContain("This login is read-only");
   });
 
   it("answers an unreadable authentication row with 503 AUTH_UNAVAILABLE and no ordinary text", async () => {

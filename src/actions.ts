@@ -23,7 +23,7 @@ import {
 } from "./services/scoped_mcp.js";
 import {
   assertNoScopedCredentialInRequest,
-  bearerIsScopedCredential,
+  classifyScopedEntrance,
   resolveScopedReadBearer,
   resolveScopedReadPrincipal,
   ScopedReadNotPermittedError,
@@ -440,23 +440,16 @@ app.use(async (req, res, next) => {
     // The scoped MCP transport: a single exact scoped Bearer and nothing else
     // that could name another session or connection. The method and tool are
     // classified after body parsing; anything else is refused there.
-    const exactBearer =
-      typeof req.headers.authorization === "string"
-        ? /^Bearer\s+([^\s,;]+)$/i.exec(req.headers.authorization)
-        : null;
-    if (
-      scopedReadsEnabled() &&
-      req.method === "POST" &&
-      req.path === "/mcp" &&
-      exactBearer &&
-      req.headers["x-connection-id"] === undefined &&
-      req.headers["mcp-session-id"] === undefined &&
-      req.headers.cookie === undefined &&
-      (await bearerIsScopedCredential(exactBearer[1]))
-    ) {
+    // The check is shared with GET /mcp-interaction-instructions.
+    const entrance =
+      scopedReadsEnabled() && req.method === "POST" && req.path === "/mcp"
+        ? await classifyScopedEntrance(req)
+        : "none";
+    if (entrance === "mixed") throw new ScopedConnectionInvalidError();
+    if (entrance !== "none") {
       let principal: ScopedReadPrincipal | null;
       try {
-        principal = await resolveScopedReadPrincipal(exactBearer[1]);
+        principal = await resolveScopedReadPrincipal(entrance.token);
       } catch (error) {
         if (error instanceof ScopedConnectionInvalidError) throw error;
         // An unreadable authentication row is undecidable: refuse it as unavailable.
@@ -1457,37 +1450,25 @@ app.get("/mcp-interaction-instructions", async (req, res) => {
     ScopedInstructionsUnavailableError,
   } = await import("./mcp_instruction_doc.js");
 
-  const bearer = req.headers.authorization;
   if (config.storageBackend === "local") {
-    const { bearerIsScopedCredential, validateScopedSessionToken } =
-      await import("./services/mcp_auth.js");
-    const bearerTokens =
-      typeof bearer === "string"
-        ? [...bearer.matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi)].map((match) => match[1])
-        : [];
-    const scopedTokens: string[] = [];
+    const { validateScopedSessionToken } = await import("./services/mcp_auth.js");
+    // The same entrance check as POST /mcp: one exact scoped Bearer and no
+    // other credential source, or 401.
+    let entrance: Awaited<ReturnType<typeof classifyScopedEntrance>>;
     try {
-      for (const token of bearerTokens) {
-        if (await bearerIsScopedCredential(token)) scopedTokens.push(token);
-      }
+      entrance = await classifyScopedEntrance(req);
     } catch {
       // An unreadable authentication row is undecidable: never fall back to
       // the ordinary text.
       return sendError(res, 503, "AUTH_UNAVAILABLE", "Authentication status unavailable");
     }
-    if (scopedTokens.length > 0) {
-      const exactBearer = typeof bearer === "string" && /^Bearer\s+([^\s,;]+)$/i.exec(bearer);
-      if (
-        bearerTokens.length !== 1 ||
-        !exactBearer ||
-        exactBearer[1] !== scopedTokens[0] ||
-        req.headers["x-connection-id"]
-      ) {
-        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
-      }
+    if (entrance === "mixed") {
+      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+    }
+    if (entrance !== "none") {
       let principal: Awaited<ReturnType<typeof validateScopedSessionToken>>;
       try {
-        principal = await validateScopedSessionToken(scopedTokens[0]);
+        principal = await validateScopedSessionToken(entrance.token);
       } catch (error) {
         if (error instanceof ScopedConnectionInvalidError) {
           return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
