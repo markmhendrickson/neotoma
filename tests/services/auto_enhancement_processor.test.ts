@@ -234,7 +234,7 @@ describe("AutoEnhancementProcessor", () => {
         retry_count: 2,
         status: "failed",
         job_type: "schema_lag_repair",
-        last_retry_at: null,
+        last_retry_at: new Date(Date.now() - 10 * 60_000).toISOString(),
       };
       const { writes } = queueWith([item]);
 

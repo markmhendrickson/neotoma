@@ -75,19 +75,33 @@ function logUnknownOutcome(itemId: string, status: unknown): void {
 }
 
 /**
- * Whether a polled row may be claimed now: a pending row, or a failed row whose
- * backoff has elapsed. Any other status, including an unrecognized one, is
- * never run.
+ * Whether a polled row may be claimed now.
+ *
+ * - `ready`: a pending row, or a failed row whose backoff has elapsed.
+ * - `deferred`: a failed row still in its backoff window, or a row in any other
+ *   status (including an unrecognized one), which is never run.
+ * - `retry_state_unknown`: a failed row whose `last_retry_at` is missing, empty
+ *   or unparseable. Its backoff cannot be computed, so it is not run; `reason`
+ *   names what is wrong for the diagnostic.
  */
-function isReadyToRun(item: QueueItem, now: number): boolean {
-  if (item.status === "pending") return true;
-  if (item.status !== "failed") return false;
-  if (!item.last_retry_at) return true;
-  const retryAt =
-    Date.parse(item.last_retry_at) +
-    RETRY_BACKOFF_MS * 2 ** Math.max(0, (item.retry_count || 0) - 1);
-  // An unparseable timestamp gives NaN; treat it as still in backoff.
-  return Number.isFinite(retryAt) && retryAt <= now;
+type Readiness =
+  | { kind: "ready" }
+  | { kind: "deferred" }
+  | { kind: "retry_state_unknown"; reason: string };
+
+function readiness(item: QueueItem, now: number): Readiness {
+  if (item.status === "pending") return { kind: "ready" };
+  if (item.status !== "failed") return { kind: "deferred" };
+  const raw = item.last_retry_at;
+  if (raw === null || raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
+    return { kind: "retry_state_unknown", reason: "last_retry_at is missing" };
+  }
+  const lastRetry = typeof raw === "string" ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(lastRetry)) {
+    return { kind: "retry_state_unknown", reason: "last_retry_at is not a valid timestamp" };
+  }
+  const retryAt = lastRetry + RETRY_BACKOFF_MS * 2 ** Math.max(0, (item.retry_count || 0) - 1);
+  return retryAt <= now ? { kind: "ready" } : { kind: "deferred" };
 }
 
 /** Longest reason text a queue diagnostic may carry. */
@@ -161,7 +175,15 @@ export async function processAutoEnhancementQueue(): Promise<QueueRunResult> {
         return { processed: 0, succeeded: 0, failed: 0, skipped: 0, queue_read: "unknown" };
       }
       for (const item of page as QueueItem[]) {
-        if (pendingItems.length < BATCH_SIZE && isReadyToRun(item, now)) pendingItems.push(item);
+        const state = readiness(item, now);
+        if (state.kind === "retry_state_unknown") {
+          // Not run and not counted as backoff: report the row once per poll.
+          logger.error(
+            `[AUTO_ENHANCE_QUEUE] Retry state unknown for item ${item.id}: ${state.reason}; left unclaimed`
+          );
+        } else if (state.kind === "ready" && pendingItems.length < BATCH_SIZE) {
+          pendingItems.push(item);
+        }
       }
       if (page.length < BATCH_SIZE) break;
     }

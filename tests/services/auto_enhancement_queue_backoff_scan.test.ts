@@ -234,3 +234,78 @@ describe("processor queue reads fail closed", () => {
     expect(vi.mocked(logger.error)).toHaveBeenCalledTimes(1);
   });
 });
+
+async function seedFailed(id: string, lastRetryAt: string | null) {
+  await state
+    .database!.prepare(
+      "INSERT INTO auto_enhancement_queue (id, entity_type, fragment_key, priority, retry_count, status, last_retry_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+    .run(id, "example", `${id}_field`, 100, 1, "failed", lastRetryAt, "2026-01-02T00:00:00Z");
+}
+
+function retryStateReports() {
+  return vi
+    .mocked(logger.error)
+    .mock.calls.map((c) => String(c[0]))
+    .filter((m) => m.includes("Retry state unknown"));
+}
+
+describe("processor retry timestamp handling", () => {
+  it.each([
+    ["missing", null],
+    ["empty", ""],
+  ])("a failed row with a %s last_retry_at is not run and is reported", async (_l, value) => {
+    await seedFailed("failed-1", value);
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 0, skipped: 0, queue_read: "ok" });
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(await statusOf("failed-1")).toBe("failed");
+    const reports = retryStateReports();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain("item failed-1");
+    expect(reports[0]).toContain("last_retry_at is missing");
+  });
+
+  it("a failed row with an invalid last_retry_at is not run and is reported once", async () => {
+    await seedFailed("failed-1", "not-a-timestamp");
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 0, skipped: 0, queue_read: "ok" });
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(await statusOf("failed-1")).toBe("failed");
+    const reports = retryStateReports();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain("item failed-1");
+    expect(reports[0]).toContain("not a valid timestamp");
+  });
+
+  it("a failed row whose backoff has expired runs", async () => {
+    await seedFailed("failed-1", new Date(Date.now() - 10 * 60_000).toISOString());
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result.processed).toBe(1);
+    expect(eligibility).toHaveBeenCalledTimes(1);
+    expect(retryStateReports()).toHaveLength(0);
+  });
+
+  it("a failed row still in backoff is deferred without an error report", async () => {
+    await seedFailed("failed-1", new Date(Date.now() + 10 * 60_000).toISOString());
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toEqual({
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 0,
+      queue_read: "ok",
+    });
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(await statusOf("failed-1")).toBe("failed");
+    expect(vi.mocked(logger.error)).not.toHaveBeenCalled();
+  });
+});
