@@ -27,10 +27,10 @@
 - Classification: **end-to-end** (authorize route).
 
 ### 4. Refused store leaves no record; in-batch collision refused; dry run reports it
-- Tests: `tests/integration/store_refusal_leaves_no_entity_row.test.ts`, `tests/integration/store_partial_write_2144.test.ts`.
-- Assert: after each refusal path, including two new records colliding under `create_new`, `strict` or `name_collision_policy: reject`, and on replay, no entity row remains and type counts are exact. Calls `storeStructuredForApi` directly.
-- Gap: **no test asserts that a dry run (`commit: false`) reports the in-batch collision.** The test file header describes the earlier behaviour (both shown as `would_create`) but no assertion covers the new dry-run answer. Classification for the dry-run claim: **No test → BLOCKING**.
-- Resolution: **deferral proposed to a follow-up patch release, operator approval pending.** The required test: send a batch of two new records that collide under `name_collision_policy: reject` with `commit: false` through `POST /store` and the MCP `store` tool, and assert the response reports the collision and the entity count is unchanged. This gap must be either tested or the deferral approved and recorded here before Step 4.
+- Tests: `tests/integration/store_refusal_leaves_no_entity_row.test.ts`, `tests/integration/store_partial_write_2144.test.ts`, `tests/contract/store_dry_run_batch_collision.test.ts` (PR CI lane).
+- Assert: after each refusal path, including two new records colliding under `create_new`, `strict` or `name_collision_policy: reject`, and on replay, no entity row remains and type counts are exact. Calls `storeStructuredForApi` directly. The dry run: two new records of one batch that collide under `name_collision_policy: reject`, sent with `commit: false` through `storeStructuredForApi` (the core behind `POST /store`), are refused with `ERR_STORE_RESOLUTION_FAILED` and an `ERR_MERGE_REFUSED` issue on the second record; the entity count and the source count are unchanged; a non-colliding pair still plans. The test went red with the dry-run collision check removed (the batch's pending-id set disabled in `src/actions.ts`) and green with it restored.
+- Classification: dry-run collision report on the REST store path: **covers user-observable behavior** (store core, no HTTP round trip).
+- Open finding, MCP `store` tool: driven in process with the same batch and `commit: false`, the MCP plan path (`src/server.ts`, the `if (!commit)` block of the structured store) answers `plan: true` with both records as `would_create`. It calls `resolveEntityWithTrace` without the batch's pending ids, so it does not report the collision. Nothing is written. The release note line "Two new records in one batch that would collide are refused, and the dry run says so." holds for `POST /store` and not for the MCP `store` tool. Fixing it touches source outside this correction's scope (release documents and one test), so the MCP case is not in the new test. **BLOCKING** until the operator chooses: pass the batch's pending ids in the MCP plan path (and add the MCP case to the test), or qualify the release note to name `POST /store`.
 
 ### 5. Refused relationships reported in the store answer
 - Tests: `tests/integration/relationship_write_capability_surfaces.test.ts`, `tests/integration/store_partial_write_2144.test.ts`, `tests/integration/mcp_store_plan_mode_no_writes.test.ts`, `tests/contract/openapi_schema.test.ts`.
@@ -94,6 +94,6 @@
 
 ## Gate summary
 
-- BLOCKING: 1 (surface 4, dry-run collision report). Status: deferral proposed, operator approval pending. Step 4 must not start until it is tested or the deferral is approved here.
+- BLOCKING: 1 (surface 4, MCP `store` plan mode does not report the in-batch collision). The REST dry-run case is resolved by `tests/contract/store_dry_run_batch_collision.test.ts`. The MCP case needs an operator decision: a source fix in `src/server.ts`, or a release note that names `POST /store`.
 - Helper-only gaps (advisory): surfaces 6, 7, 8, 9, 10 (Inspector), 12, 16 (npm lookup).
 - Coverage by pull request is unconfirmed because history was unavailable.
