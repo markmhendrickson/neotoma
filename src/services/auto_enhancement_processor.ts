@@ -400,8 +400,9 @@ export async function processAutoEnhancementQueue(): Promise<QueueRunResult> {
       } catch (error: any) {
         failed++;
         const failureReason = error instanceof Error ? error.message : String(error);
+        // The item id and a bounded reason only; never the queue payload.
         logger.error(
-          `[AUTO_ENHANCE_QUEUE] Failed to process item ${item.id}: ${error instanceof Error ? error.name : "Error"}`
+          `[AUTO_ENHANCE_QUEUE] Failed to process item ${item.id}: ${error instanceof Error ? error.name : "Error"}: ${boundedReason(error)}`
         );
 
         // Update retry count and mark as failed

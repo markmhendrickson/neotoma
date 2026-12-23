@@ -237,3 +237,22 @@ describe("claims are conditional on the retry state read", () => {
     expect(await fullRow()).toEqual(afterA);
   });
 });
+
+describe("failure diagnostics", () => {
+  it("logs the item id and a bounded reason, never the full payload", async () => {
+    const errors = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const payload = "PAYLOAD-" + "x".repeat(500);
+    eligibility.mockRejectedValue(new Error(`synthetic processing failure: ${payload}`));
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 1, failed: 1 });
+    const prefix = "[AUTO_ENHANCE_QUEUE] Failed to process item row-1: Error: ";
+    const lines = errors.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith(prefix));
+    expect(lines).toHaveLength(1);
+    const reason = lines[0].slice(prefix.length);
+    expect(reason.startsWith("synthetic processing failure: PAYLOAD-")).toBe(true);
+    expect(reason).toHaveLength(200);
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(payload);
+  });
+});

@@ -205,7 +205,11 @@ describe("AutoEnhancementProcessor", () => {
       expect(query.update).toHaveBeenCalledWith(
         expect.objectContaining({ error_message: "Synthetic failure" })
       );
-      expect(JSON.stringify(logSpy.mock.calls)).not.toContain("Synthetic failure");
+      expect(
+        logSpy.mock.calls.some((c) =>
+          String(c[0]).includes("Failed to process item poison-item: Error: Synthetic failure")
+        )
+      ).toBe(true);
     });
 
     it("does not process a failed item again within its backoff window", async () => {
