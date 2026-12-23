@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **942**
-- Backend and repo Vitest files: **888**
+- Total automated test files: **943**
+- Backend and repo Vitest files: **889**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -75,7 +75,7 @@ flowchart TD
 | Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
-| Vitest security tests | 37 |
+| Vitest security tests | 38 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -983,7 +983,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (37):**
+**Files (38):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
@@ -1011,6 +1011,7 @@ flowchart TD
 - `tests/security/scoped_grant_status_remote_route.test.ts`
 - `tests/security/scoped_read_entity_reads.test.ts`
 - `tests/security/scoped_read_rest_auth.test.ts`
+- `tests/security/scoped_read_schema_identity.test.ts`
 - `tests/security/scoped_source_and_relationship_reads.test.ts`
 - `tests/security/sort_by_sql_injection.test.ts`
 - `tests/security/ssrf_guarded_fetch_redirects.test.ts`

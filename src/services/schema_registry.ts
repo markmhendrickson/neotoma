@@ -139,6 +139,13 @@ export interface FieldConstraints {
 export interface FieldDefinition {
   type: "string" | "number" | "date" | "boolean" | "array" | "object";
   required?: boolean;
+  /**
+   * Scoped read-only sign-in classification. A scoped read may serialize this
+   * field's value only when it is `true` here AND the field is named in the
+   * grant's issuance-time safe-field set. Absent means unsafe, so a new or
+   * unclassified field is dropped until a reviewed change marks it.
+   */
+  scoped_safe?: boolean;
   validator?: string;
   preserveCase?: boolean; // Preserve case for this field during canonicalization
   preserveWhitespace?: boolean; // Preserve exact whitespace, including line endings
