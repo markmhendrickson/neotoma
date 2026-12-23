@@ -152,6 +152,8 @@ export function allowlistOf(principal: ScopedReadPrincipal): string[] {
   return types;
 }
 
+const SAFE_FIELD_TYPES: ReadonlySet<string> = new Set(["string", "number", "boolean", "date"]);
+
 export type SafeFieldSets = ReadonlyMap<string, ReadonlySet<string>>;
 
 /**
@@ -436,7 +438,8 @@ export async function liveDefinition(
 /**
  * Fields of `entityType` a scoped read may serialize: those named for the type
  * in the grant's issuance-time safe-field set that the live schema still
- * declares, that are not reference fields, and whose names are not internal.
+ * declares AND still classifies `scoped_safe: true` as a plain scalar, that are
+ * not reference fields, and whose names are not internal.
  * No set for the type, or no schema, exposes no fields.
  */
 export async function exposableFields(
@@ -451,9 +454,14 @@ export async function exposableFields(
   if (!fields || typeof fields !== "object") return new Set();
   const references = new Set((definition?.reference_fields ?? []).map((ref) => ref.field));
   return new Set(
-    Object.keys(fields).filter(
-      (name) => granted.has(name) && !references.has(name) && !INTERNAL_FIELD.test(name)
-    )
+    Object.keys(fields).filter((name) => {
+      if (!granted.has(name) || references.has(name) || INTERNAL_FIELD.test(name)) return false;
+      // The live classification must still call the field safe: explicit
+      // `scoped_safe: true` on a plain scalar. Arrays, objects and anything
+      // unclassified are dropped, and a field later marked unsafe disappears.
+      const declared = fields[name];
+      return declared?.scoped_safe === true && SAFE_FIELD_TYPES.has(declared.type);
+    })
   );
 }
 

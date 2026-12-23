@@ -8,12 +8,14 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
+import { schemaRegistry } from "../../src/services/schema_registry.js";
 import { handleScopedMetaRead } from "../../src/services/scoped_meta_reads.js";
 import type { ScopedReadPrincipal } from "../../src/services/scoped_read_connection.js";
+import { markScopedSafe } from "../helpers/scoped_safe_schema.js";
 
 const API_PORT = 18512;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
@@ -172,6 +174,89 @@ describe("scoped read sign-in: schema reads limited to allowed types", () => {
     expect(excluded.status).toBe(404);
   });
 
+  it("exposes a field only while the live schema still classes it scoped_safe on a plain scalar", async () => {
+    const principal: ScopedReadPrincipal = {
+      mode: "read_only_types",
+      allowedEntityTypes: ALLOWED,
+      expiresAt,
+      graphOwner: owner,
+      grantId: `grant_${rowId}`,
+      revoked: false,
+      scopedSafeFields: { task: ["safe_text", "later_unsafe", "unclassified", "safe_list"] },
+    };
+    const original = schemaRegistry.loadActiveSchema.bind(schemaRegistry);
+    const spy = vi
+      .spyOn(schemaRegistry, "loadActiveSchema")
+      .mockImplementation(async (type: string, userId?: string) => {
+        if (type !== "task") return original(type, userId);
+        return {
+          schema_definition: {
+            fields: {
+              safe_text: { type: "string", scoped_safe: true },
+              later_unsafe: { type: "string", scoped_safe: false },
+              unclassified: { type: "string" },
+              safe_list: { type: "array", scoped_safe: true },
+            },
+          },
+        } as never;
+      });
+    try {
+      const reply = await handleScopedMetaRead(principal, {
+        method: "GET",
+        path: "/schemas/task",
+        query: {},
+        body: undefined,
+      });
+      expect(reply.status).toBe(200);
+      // Granted at issuance, but the live schema no longer calls the field safe
+      // (or never did, or it is an array): each is dropped.
+      expect(reply.body).toEqual({
+        entity_type: "task",
+        fields: { safe_text: { type: "string" } },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("refuses when the schema load throws, on the list and the named read, without leaking", async () => {
+    const spy = vi.spyOn(schemaRegistry, "loadActiveSchema").mockRejectedValue(new Error("boom"));
+    try {
+      await expectRefused(await get("/schemas"), "list load throw");
+      await expectRefused(await get("/schemas/task"), "named load throw");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("omits an allowed but unregistered type from the list and answers a named read with not-found", async () => {
+    const principal: ScopedReadPrincipal = {
+      mode: "read_only_types",
+      allowedEntityTypes: [...ALLOWED, "zz_synthetic_unregistered_type"],
+      expiresAt,
+      graphOwner: owner,
+      grantId: `grant_${rowId}`,
+      revoked: false,
+    };
+    const list = await handleScopedMetaRead(principal, {
+      method: "GET",
+      path: "/schemas",
+      query: {},
+      body: undefined,
+    });
+    expect(list.status).toBe(200);
+    const body = list.body as { schemas: Array<{ entity_type: string }>; total: number };
+    expect(body.schemas.map((x) => x.entity_type)).toEqual(ALLOWED);
+    expect(body.total).toBe(ALLOWED.length);
+    const named = await handleScopedMetaRead(principal, {
+      method: "GET",
+      path: "/schemas/zz_synthetic_unregistered_type",
+      query: {},
+      body: undefined,
+    });
+    expect(named.status).toBe(404);
+  });
+
   it("refuses a parameter it has not classified, such as user_id", async () => {
     await expectRefused(await get(`/schemas?user_id=${owner}`), "user_id");
     await expectRefused(await get("/schemas/task?user_id=x"), "named user_id");
@@ -201,17 +286,22 @@ describe("scoped read sign-in: schema reads limited to allowed types", () => {
         [EXCLUDED]: ["amount"],
       },
     };
-    const reply = await handleScopedMetaRead(principal, {
-      method: "GET",
-      path: "/schemas/task",
-      query: {},
-      body: undefined,
-    });
-    expect(reply.status).toBe(200);
-    expect(reply.body).toEqual({
-      entity_type: "task",
-      fields: { status: { type: "string" }, title: { type: "string" } },
-    });
+    const restore = markScopedSafe({ task: ["title", "status", "project_id", "not_declared"] });
+    try {
+      const reply = await handleScopedMetaRead(principal, {
+        method: "GET",
+        path: "/schemas/task",
+        query: {},
+        body: undefined,
+      });
+      expect(reply.status).toBe(200);
+      expect(reply.body).toEqual({
+        entity_type: "task",
+        fields: { status: { type: "string" }, title: { type: "string" } },
+      });
+    } finally {
+      restore();
+    }
     // A malformed safe-field set refuses instead of widening.
     const bad = await handleScopedMetaRead(
       { ...principal, scopedSafeFields: { task: "title" } as unknown as Record<string, string[]> },

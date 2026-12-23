@@ -8,12 +8,13 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { app } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import { handleScopedEntityRead } from "../../src/services/scoped_entity_reads.js";
 import type { ScopedReadPrincipal } from "../../src/services/scoped_read_connection.js";
+import { markScopedSafe } from "../helpers/scoped_safe_schema.js";
 
 const API_PORT = 18497;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
@@ -706,6 +707,14 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
 });
 
 describe("scoped read sign-in: issuance-time safe-field sets and identifier replacement", () => {
+  // No shipped schema carries the reviewed live classification yet; the grant's
+  // own safe-field set is the narrowing under test, so mark every declared field.
+  let restoreSchemas: () => void = () => {};
+  beforeEach(() => {
+    restoreSchemas = markScopedSafe({ issue: "*", task: "*", project: "*" });
+  });
+  afterEach(() => restoreSchemas());
+
   function principal(
     scopedSafeFields?: Record<string, string[]>,
     types: string[] = ["issue", "task"]
