@@ -1,4 +1,5 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import {
   OrdinaryConnectionNotFoundError,
   ScopedConnectionInvalidError,
@@ -5891,16 +5892,7 @@ app.get("/me", async (req, res) => {
     // SECURITY: only disclose absolute filesystem paths to local callers.
     // Remote (tunnel) callers receive just the backend label. See
     // docs/reports/security_audit_2026_04_22.md S-10.
-    const storage =
-      config.storageBackend === "local"
-        ? isLocalRequest(req)
-          ? {
-              storage_backend: "local" as const,
-              data_dir: config.dataDir,
-              sqlite_db: config.sqlitePath,
-            }
-          : { storage_backend: "local" as const }
-        : undefined;
+    const storage = buildStorageDisclosure({ includePaths: isLocalRequest(req) });
     // Surface the boot-resolved server mode so clients (Inspector, CLI) can
     // dispatch UI/behavior without inferring from indirect signals. Falls back
     // to the legacy `_localSandboxActive` reading when the resolver has not
@@ -14443,22 +14435,17 @@ app.post("/turn_summary", async (req, res) => {
 app.post("/get_authenticated_user", async (req, res) => {
   try {
     const userId = await getAuthenticatedUserId(req, undefined);
-    const storage =
-      config.storageBackend === "local"
-        ? {
-            storage_backend: "local" as const,
-            // Surface the active environment + DB so an agent can confirm it is
-            // on the intended graph before writing (#1905). On a fresh npm
-            // install the CLI local transport defaults to production while the
-            // server defaults to development; exposing `environment` here lets
-            // a caller detect the split (e.g. writing to dev while an unflagged
-            // CLI reads empty prod) instead of discovering it via silent-empty
-            // results.
-            environment: config.environment,
-            data_dir: config.dataDir,
-            sqlite_db: config.sqlitePath,
-          }
-        : undefined;
+    // Surface the active environment + DB so an agent can confirm it is on
+    // the intended graph before writing (#1905). On a fresh npm install the
+    // CLI local transport defaults to production while the server defaults to
+    // development; exposing `environment` here lets a caller detect the split
+    // instead of discovering it via silent-empty results. The driver and
+    // remote flag come from the shared builder (#2071).
+    // SECURITY: filesystem paths go to loopback callers only, as on GET /me.
+    const storage = buildStorageDisclosure({
+      includePaths: isLocalRequest(req),
+      includeEnvironment: true,
+    });
 
     logDebug("Success:get_authenticated_user", req, { user_id: userId });
     return res.json({ user_id: userId, storage });

@@ -61,18 +61,18 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **938**
-- Backend and repo Vitest files: **884**
+- Total automated test files: **942**
+- Backend and repo Vitest files: **888**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 269 |
+| Vitest unit tests | 271 |
 | Vitest service tests | 71 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 281 |
+| Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 33 |
 | Vitest security tests | 37 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (269):**
+**Files (271):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -235,6 +235,7 @@ flowchart TD
 - `tests/unit/inspector_admin_unlock_url.test.ts`
 - `tests/unit/inspector_agent_grant_capabilities.test.ts`
 - `tests/unit/inspector_skin.test.ts`
+- `tests/unit/inspector_storage_detail.test.ts`
 - `tests/unit/instance_policy_lookup_index.test.ts`
 - `tests/unit/instance_policy_write_path_coverage.test.ts`
 - `tests/unit/instance_policy.test.ts`
@@ -359,6 +360,7 @@ flowchart TD
 - `tests/unit/standing_rules_prose.test.ts`
 - `tests/unit/standing_rules.test.ts`
 - `tests/unit/static_bearer_gate_only_id.test.ts`
+- `tests/unit/storage_disclosure.test.ts`
 - `tests/unit/store_alias_dispatch.test.ts`
 - `tests/unit/store_data_origin.test.ts`
 - `tests/unit/store_file_fallback.test.ts`
@@ -544,7 +546,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (281):**
+**Files (283):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -779,6 +781,8 @@ flowchart TD
 - `tests/integration/standing_rules_isolated_server_initialize.test.ts`
 - `tests/integration/standing_rules_skipped_count_entrances.test.ts`
 - `tests/integration/standing_rules_stateless_entrances.test.ts`
+- `tests/integration/storage_disclosure_opens_file.test.ts`
+- `tests/integration/storage_disclosure_surfaces.test.ts`
 - `tests/integration/store_abort_context_2144.test.ts`
 - `tests/integration/store_builtin_identity_opt_out_schemas.test.ts`
 - `tests/integration/store_canonical_name_recompute.test.ts`

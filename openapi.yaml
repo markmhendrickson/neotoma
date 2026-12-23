@@ -4526,11 +4526,31 @@ paths:
                     properties:
                       storage_backend:
                         type: string
-                        enum: [local]
+                        description: >-
+                          Active database driver (NEOTOMA_DB_BACKEND). Not a
+                          locality signal on its own: libsql may open a local
+                          file or a remote server; see db_url_configured.
+                        enum: [sqlite, libsql]
+                      db_url_configured:
+                        type: boolean
+                        description: >-
+                          True when a remote database URL (non-file:
+                          NEOTOMA_DB_URL) is configured. The URL, host and any
+                          token are never returned.
+                      db_in_memory:
+                        type: boolean
+                        description: >-
+                          Present and true only when the database is opened in
+                          process (`:memory:`): it is not remote and no file
+                          exists, so there is no db_path.
                       data_dir:
                         type: string
-                      sqlite_db:
+                        description: Absolute data directory. Local requests only.
+                      db_path:
                         type: string
+                        description: >-
+                          Absolute path of the database file in use. Local
+                          requests only; omitted when the database is remote.
         "401":
           description: Not authenticated
           content:
@@ -10579,7 +10599,23 @@ paths:
                     properties:
                       storage_backend:
                         type: string
-                        enum: [local]
+                        description: >-
+                          Active database driver (NEOTOMA_DB_BACKEND). Not a
+                          locality signal on its own: libsql may open a local
+                          file or a remote server; see db_url_configured.
+                        enum: [sqlite, libsql]
+                      db_url_configured:
+                        type: boolean
+                        description: >-
+                          True when a remote database URL (non-file:
+                          NEOTOMA_DB_URL) is configured. The URL, host and any
+                          token are never returned.
+                      db_in_memory:
+                        type: boolean
+                        description: >-
+                          Present and true only when the database is opened in
+                          process (`:memory:`): it is not remote and no file
+                          exists, so there is no db_path.
                       environment:
                         type: string
                         description: |
@@ -10589,8 +10625,11 @@ paths:
                         enum: [development, production]
                       data_dir:
                         type: string
-                      sqlite_db:
+                      db_path:
                         type: string
+                        description: >-
+                          Absolute path of the database file in use; omitted
+                          when the database is remote.
 
   /session:
     get:

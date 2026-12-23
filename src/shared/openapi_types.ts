@@ -5992,10 +5992,19 @@ export interface operations {
             /** @description True when this session operates on a shared graph. May be true without authenticated_user_id when the connection row predates identity columns (degraded residual until re-auth). Omitted on non-shared-graph sessions. */
             shared_graph?: boolean;
             storage?: {
-              /** @enum {string} */
-              storage_backend?: "local";
+              /**
+               * @description Active database driver (NEOTOMA_DB_BACKEND). Not a locality signal on its own: libsql may open a local file or a remote server; see db_url_configured.
+               * @enum {string}
+               */
+              storage_backend?: "sqlite" | "libsql";
+              /** @description True when a remote database URL (non-file: NEOTOMA_DB_URL) is configured. The URL, host and any token are never returned. */
+              db_url_configured?: boolean;
+              /** @description Present and true only when the database is opened in process (`:memory:`): it is not remote and no file exists, so there is no db_path. */
+              db_in_memory?: boolean;
+              /** @description Absolute data directory. Local requests only. */
               data_dir?: string;
-              sqlite_db?: string;
+              /** @description Absolute path of the database file in use. Local requests only; omitted when the database is remote. */
+              db_path?: string;
             };
           };
         };
@@ -11023,8 +11032,15 @@ export interface operations {
           "application/json": {
             user_id?: string;
             storage?: {
-              /** @enum {string} */
-              storage_backend?: "local";
+              /**
+               * @description Active database driver (NEOTOMA_DB_BACKEND). Not a locality signal on its own: libsql may open a local file or a remote server; see db_url_configured.
+               * @enum {string}
+               */
+              storage_backend?: "sqlite" | "libsql";
+              /** @description True when a remote database URL (non-file: NEOTOMA_DB_URL) is configured. The URL, host and any token are never returned. */
+              db_url_configured?: boolean;
+              /** @description Present and true only when the database is opened in process (`:memory:`): it is not remote and no file exists, so there is no db_path. */
+              db_in_memory?: boolean;
               /**
                * @description Active NEOTOMA_ENV for the local backend
                *     (development vs production), so a caller can
@@ -11033,7 +11049,8 @@ export interface operations {
                */
               environment?: "development" | "production";
               data_dir?: string;
-              sqlite_db?: string;
+              /** @description Absolute path of the database file in use; omitted when the database is remote. */
+              db_path?: string;
             };
           };
         };
