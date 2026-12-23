@@ -119,6 +119,7 @@ function failUpdatesFrom(failFrom: number) {
       if (updates++ < failFrom) return realUpdate(fields);
       const failing: any = {
         eq: () => failing,
+        is: () => failing,
         in: () => failing,
         then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
           Promise.resolve({ data: null, error: { message: "synthetic write failure" } }).then(
@@ -200,5 +201,39 @@ describe("conditional queue claims", () => {
     // The row keeps the claim's status, which the poll never selects again.
     expect(await readRow()).toEqual({ status: "processing", retry_count: 0 });
     expect((await processAutoEnhancementQueue()).processed).toBe(0);
+  });
+});
+
+describe("claims are conditional on the retry state read", () => {
+  it("a stale worker cannot claim a failed row another worker has retried", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const readyAt = new Date(Date.now() - 10 * 60_000).toISOString();
+    await state
+      .database!.prepare(
+        "UPDATE auto_enhancement_queue SET status = ?, retry_count = ?, last_retry_at = ? WHERE id = ?"
+      )
+      .run("failed", 1, readyAt, "row-1");
+    eligibility.mockRejectedValue(new Error("synthetic processing failure"));
+
+    const fullRow = async () =>
+      state.database!.prepare("SELECT * FROM auto_enhancement_queue WHERE id = ?").get("row-1");
+    let afterA: unknown;
+    let resultA: Awaited<ReturnType<typeof processAutoEnhancementQueue>> | undefined;
+    // Worker B reads the ready row and is held; worker A then claims it,
+    // fails and writes a new backoff before B tries to claim.
+    hookPoll(async (index) => {
+      if (index !== 0) return;
+      resultA = await processAutoEnhancementQueue();
+      afterA = await fullRow();
+    });
+
+    const resultB = await processAutoEnhancementQueue();
+
+    expect(resultA).toMatchObject({ processed: 1, failed: 1 });
+    expect(afterA).toMatchObject({ status: "failed", retry_count: 2 });
+    expect((afterA as { last_retry_at: string }).last_retry_at).not.toBe(readyAt);
+    expect(resultB).toMatchObject({ processed: 0, skipped: 1 });
+    expect(eligibility).toHaveBeenCalledTimes(1);
+    expect(await fullRow()).toEqual(afterA);
   });
 });

@@ -45,19 +45,23 @@ type QueueWriteOutcome = "applied" | "not_applied" | "error";
  * failed write as `{ error }` rather than throwing, and a thrown error is
  * folded into the same `error` outcome so every caller has one branch for it.
  * A result without a numeric affected-row count is also `error`: the write
- * cannot be shown to have landed exactly once.
+ * cannot be shown to have landed exactly once. `expectedValues` adds further
+ * columns that must still hold the values this worker read.
  */
 async function writeQueueRow(
   itemId: string,
   expectedStatuses: readonly string[],
-  fields: Record<string, unknown>
+  fields: Record<string, unknown>,
+  expectedValues: Record<string, unknown> = {}
 ): Promise<QueueWriteOutcome> {
   try {
-    const result = await db
-      .from("auto_enhancement_queue")
-      .update(fields)
-      .eq("id", itemId)
-      .in("status", [...expectedStatuses]);
+    let query: any = db.from("auto_enhancement_queue").update(fields).eq("id", itemId);
+    // Extra columns the row must still hold; NULL is matched with IS NULL.
+    for (const [column, value] of Object.entries(expectedValues)) {
+      query =
+        value === null || value === undefined ? query.is(column, null) : query.eq(column, value);
+    }
+    const result = await query.in("status", [...expectedStatuses]);
     if (!result || result.error || typeof result.count !== "number") return "error";
     if (result.count === 1) return "applied";
     if (result.count === 0) return "not_applied";
@@ -202,7 +206,15 @@ export async function processAutoEnhancementQueue(): Promise<QueueRunResult> {
       // the item; zero means another worker claimed it first, so skip it. A
       // failed claim write leaves the row selectable, so doing the work now
       // could run it twice: skip it as well.
-      const claim = await writeQueueRow(item.id, [item.status], { status: "processing" });
+      // The claim also requires the retry state this run read: a stale worker
+      // whose read predates another worker's retry and new backoff changes
+      // zero rows instead of running the item again early.
+      const claim = await writeQueueRow(
+        item.id,
+        [item.status],
+        { status: "processing" },
+        { retry_count: item.retry_count ?? null, last_retry_at: item.last_retry_at ?? null }
+      );
       if (claim !== "applied") {
         logger.error(
           claim === "not_applied"

@@ -104,11 +104,12 @@ describe("AutoEnhancementProcessor", () => {
           pending = { fields };
           return query;
         }),
+        // The claim also filters on the retry state read; only the id is recorded.
         eq: vi.fn((field: string, value: unknown) => {
-          expect(field).toBe("id");
-          if (pending) pending.id = value;
+          if (field === "id" && pending) pending.id = value;
           return query;
         }),
+        is: vi.fn().mockReturnThis(),
       };
       mockFrom.mockReturnValue(query);
       return { query, writes };
@@ -177,10 +178,11 @@ describe("AutoEnhancementProcessor", () => {
           pendingUpdate = { fields };
           return query;
         }),
-        eq: vi.fn((_field: string, value: unknown) => {
-          if (pendingUpdate) pendingUpdate.id = value;
+        eq: vi.fn((field: string, value: unknown) => {
+          if (field === "id" && pendingUpdate) pendingUpdate.id = value;
           return query;
         }),
+        is: vi.fn().mockReturnThis(),
       };
       mockFrom.mockReturnValue(query);
       vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility).mockRejectedValue(
@@ -377,7 +379,7 @@ describe("AutoEnhancementProcessor", () => {
           user_id: null,
           frequency_count: 5,
           retry_count: 2,
-          last_retry_at: null,
+          last_retry_at: new Date(Date.now() - 10 * 60_000).toISOString(),
           status: "failed",
         },
       ]);
