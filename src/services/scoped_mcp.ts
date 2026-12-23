@@ -140,7 +140,13 @@ export async function callScopedMcpReadTool(
     : handleScopedEntityRead(principal, request);
 }
 
-/** JSON-RPC error code for a scoped read answered with an HTTP error status. */
-export function scopedMcpErrorCode(status: number): number {
-  return status === 400 ? -32602 : -32001;
+/** JSON-RPC error code of every scoped MCP refusal (read surfaces plan, refusal contract). */
+export const SCOPED_MCP_REFUSAL = -32600;
+
+/**
+ * JSON-RPC error code for a scoped read answered with an HTTP error status:
+ * always the refusal code; the stable reason travels in error.data.error_code.
+ */
+export function scopedMcpErrorCode(_status: number): number {
+  return SCOPED_MCP_REFUSAL;
 }

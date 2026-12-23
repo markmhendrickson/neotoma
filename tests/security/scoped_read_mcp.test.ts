@@ -346,13 +346,49 @@ describe("scoped read sign-in over MCP", () => {
       ["tools/call", { name: "retrieve_graph_neighborhood", arguments: {} }],
       ["tools/call", { name: "retrieve_field_provenance", arguments: { entity_id: "x" } }],
       ["resources/list", {}],
+      ["resources/templates/list", {}],
       ["resources/read", { uri: "neotoma://sources" }],
       ["prompts/list", {}],
+      ["no/such/method", {}],
+      ["tools/call", { arguments: {} }],
     ] as const) {
       const response = await rawMcp(method, params);
-      expect(response.status, `${method} ${JSON.stringify(params)}`).toBe(403);
-      expect((await response.json()).error_code).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
+      const label = `${method} ${JSON.stringify(params)}`;
+      expect(response.status, label).toBe(200);
+      const body = await response.json();
+      expect(body.id, label).toBe(1);
+      expect(body.error.code, label).toBe(-32600);
+      expect(body.error.data.error_code, label).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
+      expect(body.result, label).toBeUndefined();
     }
+    // A batch is refused the same way, with no id to echo.
+    const batch = await fetch(`${API_BASE}/mcp`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify([
+        { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+        { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+      ]),
+    });
+    expect(batch.status).toBe(200);
+    const batchBody = await batch.json();
+    expect(batchBody.id).toBeNull();
+    expect(batchBody.error.code).toBe(-32600);
+    expect(batchBody.error.data.error_code).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
+    // An allowed tool called with a refused argument.
+    const refusedArg = await rawMcp("tools/call", {
+      name: "retrieve_related_entities",
+      arguments: { entity_id: entId(), at: "2030-01-01T00:00:00Z" },
+    });
+    expect(refusedArg.status).toBe(200);
+    const refusedBody = await refusedArg.json();
+    expect(refusedBody.id).toBe(1);
+    expect(refusedBody.error.code).toBe(-32600);
+    expect(refusedBody.error.data.error_code).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
   });
 
   it("answers relationship, timeline and entity reads identically on MCP and REST", async () => {

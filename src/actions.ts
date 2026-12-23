@@ -18,6 +18,7 @@ import { handleScopedMetaRead, isScopedMetaReadRoute } from "./services/scoped_m
 import {
   callScopedMcpReadTool,
   isScopedMcpRequestAllowed,
+  SCOPED_MCP_REFUSAL,
   scopedMcpErrorCode,
   scopedMcpToolDefinitions,
 } from "./services/scoped_mcp.js";
@@ -707,8 +708,22 @@ app.use(async (req, res, next) => {
   const principal = res.locals.scopedMcpPrincipal as ScopedReadPrincipal | undefined;
   if (!principal) return next();
   if (!isScopedMcpRequestAllowed(req.body)) {
-    const refusal = new ScopedReadNotPermittedError();
-    return sendError(res, 403, refusal.code, refusal.message);
+    // Every scoped MCP refusal is a JSON-RPC error with code -32600 and the
+    // stable reason in error.data.error_code, echoing the id when present.
+    const raw =
+      req.body && typeof req.body === "object" && !Array.isArray(req.body)
+        ? (req.body as { id?: unknown }).id
+        : undefined;
+    const id = typeof raw === "string" || typeof raw === "number" ? raw : null;
+    return res.status(200).json({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: SCOPED_MCP_REFUSAL,
+        message: "Not available with this sign-in",
+        data: { error_code: SCOPED_REFUSAL_CODE },
+      },
+    });
   }
   const message = req.body as {
     id?: string | number | null;
@@ -763,7 +778,7 @@ app.use(async (req, res, next) => {
     // Never fall back to ordinary text or the owner handlers.
     return reply({
       error: {
-        code: -32001,
+        code: SCOPED_MCP_REFUSAL,
         message: "Scoped read could not be authorized",
         data: { error_code: SCOPED_REFUSAL_CODE },
       },
