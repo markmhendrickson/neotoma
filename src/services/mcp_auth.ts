@@ -205,10 +205,11 @@ export async function classifyScopedEntrance(request: {
 }): Promise<"none" | "mixed" | { token: string }> {
   // Node keeps only the first Authorization field in headers. Use the wire
   // fields so a second credential cannot disappear before classification.
-  const headerValues = request.rawHeaders
-    ? request.rawHeaders.flatMap((name, index) =>
+  const wireHeaders = request.rawHeaders;
+  const headerValues = wireHeaders
+    ? wireHeaders.flatMap((name, index) =>
         index % 2 === 0 && name.toLowerCase() === "authorization"
-          ? [request.rawHeaders![index + 1]]
+          ? [wireHeaders[index + 1]]
           : []
       )
     : [request.headers.authorization, request.headers.Authorization].flatMap((value) =>

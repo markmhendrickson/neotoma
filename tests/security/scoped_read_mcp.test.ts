@@ -199,7 +199,7 @@ function rawInitialize(headers?: Record<string, string>): Promise<Response> {
   );
 }
 
-function duplicateAuthorization(path: string, method: "GET" | "POST"): Promise<{
+function duplicateAuthorization(path: string, method: "GET" | "POST", scopedFirst: boolean): Promise<{
   status: number;
   body: string;
 }> {
@@ -219,21 +219,24 @@ function duplicateAuthorization(path: string, method: "GET" | "POST"): Promise<{
         : "";
     const headers = [
       "Authorization",
-      `Bearer ${token}`,
+      `Bearer ${scopedFirst ? token : ordinaryToken}`,
       "authorization",
-      `Bearer ${ordinaryToken}`,
+      `Bearer ${scopedFirst ? ordinaryToken : token}`,
       ...(method === "POST"
         ? ["Content-Type", "application/json", "Accept", "application/json, text/event-stream"]
         : []),
     ];
-    const request = httpRequest({ hostname: "127.0.0.1", port: API_PORT, path, method, headers }, (response) => {
-      const chunks: Buffer[] = [];
-      response.on("data", (chunk: Buffer) => chunks.push(chunk));
-      response.on("end", () =>
-        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") })
-      );
-      response.on("error", reject);
-    });
+    const request = httpRequest(
+      { hostname: "127.0.0.1", port: API_PORT, path, method, headers },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () =>
+          resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") })
+        );
+        response.on("error", reject);
+      }
+    );
     request.on("error", reject);
     request.end(body);
   });
@@ -617,14 +620,17 @@ describe("scoped read sign-in over MCP", () => {
 
   it("refuses separate Authorization fields on both scoped entrances", async () => {
     await insertOrdinary();
-    for (const [path, method] of [
-      ["/mcp", "POST"],
-      ["/mcp-interaction-instructions", "GET"],
-    ] as const) {
-      const response = await duplicateAuthorization(path, method);
-      expect(response.status, path).toBe(401);
-      expect(response.body, path).not.toContain("This login is read-only");
-      expect(response.body, path).not.toContain("[TURN LIFECYCLE]");
+    for (const scopedFirst of [true, false]) {
+      for (const [path, method] of [
+        ["/mcp", "POST"],
+        ["/mcp-interaction-instructions", "GET"],
+      ] as const) {
+        const response = await duplicateAuthorization(path, method, scopedFirst);
+        expect(response.status, path).toBe(401);
+        expect(JSON.parse(response.body).error_code, path).toBe("AUTH_INVALID");
+        expect(response.body, path).not.toContain("This login is read-only");
+        expect(response.body, path).not.toContain("[TURN LIFECYCLE]");
+      }
     }
   });
 
