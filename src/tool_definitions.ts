@@ -1055,7 +1055,7 @@ export function buildToolDefinitions(
     {
       name: "get_authenticated_user",
       description:
-        "Get the authenticated user ID for the current MCP session. Returns the user_id that is automatically used for all authenticated actions, plus a storage block: storage_backend is the active database driver (sqlite or libsql) and db_url_configured says whether a remote database URL is set. Read them together: sqlite = local file; libsql with db_url_configured false = local file; libsql with db_url_configured true = remote database (no db_path). The database URL is never returned.",
+        "Get the authenticated user ID for the current MCP session. Returns the user_id that is automatically used for all authenticated actions, plus a storage block: storage_backend is the active database driver (sqlite or libsql) and db_url_configured says whether a remote database URL is set. Read them together: sqlite = local file; libsql with db_url_configured false = local file; libsql with db_url_configured true = remote database (no db_path); db_in_memory true = in-process database with no file. The database URL is never returned.",
       inputSchema: {
         type: "object",
         properties: {},

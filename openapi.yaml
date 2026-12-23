@@ -4537,6 +4537,12 @@ paths:
                           True when a remote database URL (non-file:
                           NEOTOMA_DB_URL) is configured. The URL, host and any
                           token are never returned.
+                      db_in_memory:
+                        type: boolean
+                        description: >-
+                          Present and true only when the database is opened in
+                          process (`:memory:`): it is not remote and no file
+                          exists, so there is no db_path.
                       data_dir:
                         type: string
                         description: Absolute data directory. Local requests only.
@@ -10604,6 +10610,12 @@ paths:
                           True when a remote database URL (non-file:
                           NEOTOMA_DB_URL) is configured. The URL, host and any
                           token are never returned.
+                      db_in_memory:
+                        type: boolean
+                        description: >-
+                          Present and true only when the database is opened in
+                          process (`:memory:`): it is not remote and no file
+                          exists, so there is no db_path.
                       environment:
                         type: string
                         description: |

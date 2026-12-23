@@ -21,6 +21,16 @@ describe("storageDetailMessage", () => {
     }
   });
 
+  it("says an in-process database has no file", () => {
+    const message = storageDetailMessage({
+      storage_backend: "libsql",
+      db_url_configured: false,
+      db_in_memory: true,
+    });
+    expect(message).toContain("In-memory");
+    expect(message).not.toContain("not disclosed");
+  });
+
   it("never says SQLite for a libsql database", () => {
     expect(
       storageDetailMessage({ storage_backend: "libsql", db_url_configured: false }),

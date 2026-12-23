@@ -21,6 +21,8 @@ export type StorageDbBackend = "sqlite" | "libsql";
 export interface StorageDisclosure {
   storage_backend: StorageDbBackend;
   db_url_configured: boolean;
+  /** True when the client opens an in-process (`:memory:`) database: no file exists. */
+  db_in_memory?: boolean;
   environment?: "development" | "production";
   data_dir?: string;
   db_path?: string;
@@ -89,6 +91,7 @@ export function buildStorageDisclosure(
     storage_backend: cfg.dbBackend,
     db_url_configured: activeDatabaseIsRemote(cfg),
   };
+  if (cfg.dbBackend === "libsql" && cfg.dbUrl.trim() === ":memory:") disclosure.db_in_memory = true;
   if (options.includeEnvironment) {
     disclosure.environment = cfg.environment === "production" ? "production" : "development";
   }

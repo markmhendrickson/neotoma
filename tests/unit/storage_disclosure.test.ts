@@ -66,6 +66,7 @@ describe("buildStorageDisclosure (#2071)", () => {
       expect(out?.db_url_configured, dbUrl).toBe(false);
       // Opened in process by the client: no file path to state.
       expect(out?.db_path, dbUrl).toBeUndefined();
+      expect(out?.db_in_memory, dbUrl).toBe(dbUrl === ":memory:" ? true : undefined);
     }
     for (const dbUrl of [
       "libsql://example.turso.io",

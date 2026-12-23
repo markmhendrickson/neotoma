@@ -684,6 +684,8 @@ export interface UserInfo {
     storage_backend: "sqlite" | "libsql";
     /** True when a remote database URL is configured; the URL is never returned. */
     db_url_configured?: boolean;
+    /** True only for an in-process (`:memory:`) database: not remote, no file. */
+    db_in_memory?: boolean;
     data_dir?: string;
     /** Absolute database file path; local requests only, omitted when remote. */
     db_path?: string;

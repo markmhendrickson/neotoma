@@ -5999,6 +5999,8 @@ export interface operations {
               storage_backend?: "sqlite" | "libsql";
               /** @description True when a remote database URL (non-file: NEOTOMA_DB_URL) is configured. The URL, host and any token are never returned. */
               db_url_configured?: boolean;
+              /** @description Present and true only when the database is opened in process (`:memory:`): it is not remote and no file exists, so there is no db_path. */
+              db_in_memory?: boolean;
               /** @description Absolute data directory. Local requests only. */
               data_dir?: string;
               /** @description Absolute path of the database file in use. Local requests only; omitted when the database is remote. */
@@ -11037,6 +11039,8 @@ export interface operations {
               storage_backend?: "sqlite" | "libsql";
               /** @description True when a remote database URL (non-file: NEOTOMA_DB_URL) is configured. The URL, host and any token are never returned. */
               db_url_configured?: boolean;
+              /** @description Present and true only when the database is opened in process (`:memory:`): it is not remote and no file exists, so there is no db_path. */
+              db_in_memory?: boolean;
               /**
                * @description Active NEOTOMA_ENV for the local backend
                *     (development vs production), so a caller can
