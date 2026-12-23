@@ -930,9 +930,13 @@ describe("scoped read sign-in authentication (MCP over HTTP)", () => {
   });
 
   it("does not open an owner-wide MCP session with the scoped credential", async () => {
+    // Scoped reads are off by default, so the scoped MCP transport is closed
+    // here; tests/security/scoped_read_mcp.test.ts covers it once enabled.
+    expect(process.env.NEOTOMA_SCOPED_READS_ENABLED).not.toBe("1");
     await insertScoped();
     const res = await mcpInitialize({ Authorization: `Bearer ${scopedToken}` });
     expect(res.status).toBe(403);
+    expect(res.headers.get("mcp-session-id")).toBeNull();
   });
 
   const mcpMixedCases: Array<[string, (token: string) => Record<string, string>]> = [
@@ -980,10 +984,14 @@ describe("owner-session caller inventory", () => {
       );
     });
     const service = readFileSync(resolve(process.cwd(), "src/services/mcp_auth.ts"), "utf8");
-    expect(calls).toHaveLength(2); // definition and the single guarded invocation
+    // The definition and the two guarded entrances (owner-only and scoped-only), all in the service.
+    expect(calls).toHaveLength(3);
     expect(calls.every((call) => call.startsWith("src/services/mcp_auth.ts:"))).toBe(true);
     expect(service).toMatch(
       /validateOwnerSessionToken[\s\S]*?validateSessionToken\(token\)[\s\S]*?validated\.scopedRead/
+    );
+    expect(service).toMatch(
+      /validateScopedSessionToken[\s\S]*?validateSessionToken\(token\)[\s\S]*?!validated\.scopedRead[\s\S]*?ScopedConnectionInvalidError/
     );
   });
 });

@@ -16,8 +16,16 @@ import {
 } from "./services/scoped_entity_reads.js";
 import { handleScopedMetaRead, isScopedMetaReadRoute } from "./services/scoped_meta_reads.js";
 import {
+  callScopedMcpReadTool,
+  isScopedMcpRequestAllowed,
+  scopedMcpErrorCode,
+  scopedMcpReadTools,
+} from "./services/scoped_mcp.js";
+import {
   assertNoScopedCredentialInRequest,
+  bearerIsScopedCredential,
   resolveScopedReadBearer,
+  resolveScopedReadPrincipal,
   ScopedReadNotPermittedError,
 } from "./services/mcp_auth.js";
 import {
@@ -417,14 +425,48 @@ export function getResolvedServerMode(): NeotomaSandboxModeName | null {
 export const app = express();
 app.use(cookieParser());
 // Resolve scoped credentials before CORS preflight, static routes, or any
-// other handler can answer. Public liveness ignores credentials by design.
+// other handler can answer. Public liveness ignores credentials by design;
+// once scoped reads are enabled, the instruction route validates the scoped
+// principal itself before serving.
 app.use(async (req, res, next) => {
   if (req.method === "GET" && req.path === "/health") return next();
+  if (scopedReadsEnabled() && req.method === "GET" && req.path === "/mcp-interaction-instructions")
+    return next();
   try {
     // A classified scoped read is answered after body parsing, from the
     // scoped principal alone; every other scoped request is refused here.
     // Admitted only once the instance opts in (default off); otherwise the
     // scoped credential is refused below exactly as before.
+    // The scoped MCP transport: a single exact scoped Bearer and nothing else
+    // that could name another session or connection. The method and tool are
+    // classified after body parsing; anything else is refused there.
+    const exactBearer =
+      typeof req.headers.authorization === "string"
+        ? /^Bearer\s+([^\s,;]+)$/i.exec(req.headers.authorization)
+        : null;
+    if (
+      scopedReadsEnabled() &&
+      req.method === "POST" &&
+      req.path === "/mcp" &&
+      exactBearer &&
+      req.headers["x-connection-id"] === undefined &&
+      req.headers["mcp-session-id"] === undefined &&
+      req.headers.cookie === undefined &&
+      (await bearerIsScopedCredential(exactBearer[1]))
+    ) {
+      let principal: ScopedReadPrincipal | null;
+      try {
+        principal = await resolveScopedReadPrincipal(exactBearer[1]);
+      } catch (error) {
+        if (error instanceof ScopedConnectionInvalidError) throw error;
+        // An unreadable authentication row is undecidable: refuse it as unavailable.
+        return sendError(res, 503, "AUTH_UNAVAILABLE", "Authentication status unavailable");
+      }
+      if (!principal) throw new ScopedConnectionInvalidError();
+      await assertNoScopedCredentialInRequest({ ...req, headers: {} });
+      res.locals.scopedMcpPrincipal = principal;
+      return next();
+    }
     if (
       scopedReadsEnabled() &&
       (isScopedEntityReadRoute(req.method, req.path) || isScopedMetaReadRoute(req.method, req.path))
@@ -663,6 +705,76 @@ app.use(async (req, res, next) => {
     logError("ScopedEntityRead", req, error);
     return res.status(403).json({
       error: buildErrorEnvelope(SCOPED_REFUSAL_CODE, "Scoped read could not be authorized"),
+    });
+  }
+});
+// Scoped MCP principal (stamped above): answer only the classified methods and
+// read tools, statelessly, and never fall through to the owner MCP server.
+app.use(async (req, res, next) => {
+  const principal = res.locals.scopedMcpPrincipal as ScopedReadPrincipal | undefined;
+  if (!principal) return next();
+  if (!isScopedMcpRequestAllowed(req.body)) {
+    const refusal = new ScopedReadNotPermittedError();
+    return sendError(res, 403, refusal.code, refusal.message);
+  }
+  const message = req.body as {
+    id?: string | number | null;
+    method: string;
+    params?: Record<string, unknown>;
+  };
+  if (message.method === "notifications/initialized") return res.status(202).end();
+  const id = message.id ?? null;
+  const reply = (payload: Record<string, unknown>) =>
+    res.status(200).json({ jsonrpc: "2.0", id, ...payload });
+  try {
+    if (message.method === "tools/call") {
+      const name = message.params!.name as string;
+      const args = (message.params!.arguments ?? {}) as Record<string, unknown>;
+      const result = await callScopedMcpReadTool(principal, name, args);
+      if (result.status >= 400) {
+        const error = (result.body as { error?: { error_code?: string; message?: string } })?.error;
+        return reply({
+          error: {
+            code: scopedMcpErrorCode(result.status),
+            message: error?.message ?? "Scoped read refused",
+            data: { error_code: error?.error_code ?? SCOPED_REFUSAL_CODE, status: result.status },
+          },
+        });
+      }
+      return reply({
+        result: { content: [{ type: "text", text: JSON.stringify(result.body) }] },
+      });
+    }
+    if (message.method === "tools/list") {
+      const { buildToolDefinitions } = await import("./tool_definitions.js");
+      const allowed = scopedMcpReadTools();
+      return reply({
+        result: { tools: buildToolDefinitions().filter((tool) => allowed.has(tool.name)) },
+      });
+    }
+    const { NeotomaServer } = await import("./server.js");
+    const validated = { userId: principal.graphOwner, scopedRead: principal };
+    if (message.method === "server/discover") {
+      return reply({ result: await new NeotomaServer().buildDiscoverResult(validated) });
+    }
+    // initialize: answer the client's version when this SDK supports it.
+    const { SUPPORTED_PROTOCOL_VERSIONS, LATEST_PROTOCOL_VERSION } =
+      await import("@modelcontextprotocol/sdk/types.js");
+    const requested = message.params?.protocolVersion;
+    const version =
+      typeof requested === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(requested)
+        ? requested
+        : LATEST_PROTOCOL_VERSION;
+    return reply({ result: new NeotomaServer().buildScopedInitializeResult(validated, version) });
+  } catch (error) {
+    logError("ScopedMcp", req, error);
+    // Never fall back to ordinary text or the owner handlers.
+    return reply({
+      error: {
+        code: -32001,
+        message: "Scoped read could not be authorized",
+        data: { error_code: SCOPED_REFUSAL_CODE },
+      },
     });
   }
 });
@@ -1342,7 +1454,73 @@ app.get("/mcp-interaction-instructions", async (req, res) => {
     extractFirstFencedCodeBlock,
     resolveNeotomaPackageRoot,
     composeInstructions,
+    ScopedInstructionsUnavailableError,
   } = await import("./mcp_instruction_doc.js");
+
+  const bearer = req.headers.authorization;
+  if (config.storageBackend === "local") {
+    const { bearerIsScopedCredential, validateScopedSessionToken } =
+      await import("./services/mcp_auth.js");
+    const bearerTokens =
+      typeof bearer === "string"
+        ? [...bearer.matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi)].map((match) => match[1])
+        : [];
+    const scopedTokens: string[] = [];
+    try {
+      for (const token of bearerTokens) {
+        if (await bearerIsScopedCredential(token)) scopedTokens.push(token);
+      }
+    } catch {
+      // An unreadable authentication row is undecidable: never fall back to
+      // the ordinary text.
+      return sendError(res, 503, "AUTH_UNAVAILABLE", "Authentication status unavailable");
+    }
+    if (scopedTokens.length > 0) {
+      const exactBearer = typeof bearer === "string" && /^Bearer\s+([^\s,;]+)$/i.exec(bearer);
+      if (
+        bearerTokens.length !== 1 ||
+        !exactBearer ||
+        exactBearer[1] !== scopedTokens[0] ||
+        req.headers["x-connection-id"]
+      ) {
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+      }
+      let principal: Awaited<ReturnType<typeof validateScopedSessionToken>>;
+      try {
+        principal = await validateScopedSessionToken(scopedTokens[0]);
+      } catch (error) {
+        if (error instanceof ScopedConnectionInvalidError) {
+          return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+        }
+        return sendError(res, 503, "AUTH_UNAVAILABLE", "Authentication status unavailable");
+      }
+      // A scoped principal receives only the fixed canonical variant.
+      try {
+        const instructions = await new NeotomaServer().buildInstructionsForPrincipal(principal);
+        res.setHeader("Vary", "Authorization");
+        res.setHeader("Cache-Control", "private");
+        res.setHeader(INSTRUCTIONS_COMPOSITION_HEADER, "scoped");
+        res.type("text/plain").send(instructions);
+        return;
+      } catch (error) {
+        if (error instanceof ScopedInstructionsUnavailableError) {
+          return sendError(res, 503, "INSTRUCTIONS_UNAVAILABLE", error.message);
+        }
+        return sendError(res, 503, "INSTRUCTIONS_UNAVAILABLE", "Instructions unavailable");
+      }
+    }
+    try {
+      await assertNoScopedCredentialInRequest(req);
+    } catch (error) {
+      if (
+        error instanceof ScopedReadNotPermittedError ||
+        error instanceof ScopedConnectionInvalidError
+      ) {
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+      }
+      throw error;
+    }
+  }
 
   let text: string | null = null;
   for (const root of [config.projectRoot, resolveNeotomaPackageRoot()]) {

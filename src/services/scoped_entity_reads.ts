@@ -114,11 +114,16 @@ export function scopedReadsEnabled(): boolean {
 }
 
 /** Routes a scoped principal may reach. Anything else stays refused by the gate. */
-const ENTITY_ID_ROUTE = /^\/entities\/([^/]+)(?:\/(observations|markdown|html))?$/;
+const ENTITY_ID_ROUTE = /^\/entities\/([^/]+)(?:\/(observations|relationships|markdown|html))?$/;
+const RELATIONSHIP_ID_ROUTE = /^\/relationships\/([^/]+)$/;
+const TIMELINE_ID_ROUTE = /^\/timeline\/([^/]+)$/;
 
 export function isScopedEntityReadRoute(method: string, path: string): boolean {
   if (method === "GET" && (path === "/entities" || path === "/observations")) return true;
   if (method === "GET" && ENTITY_ID_ROUTE.test(path)) return true;
+  if (method === "GET" && (path === "/relationships" || path === "/timeline")) return true;
+  if (method === "GET" && (RELATIONSHIP_ID_ROUTE.test(path) || TIMELINE_ID_ROUTE.test(path)))
+    return true;
   if (
     method === "POST" &&
     [
@@ -128,6 +133,9 @@ export function isScopedEntityReadRoute(method: string, path: string): boolean {
       "/list_observations",
       "/observations/query",
       "/get_field_provenance",
+      "/list_relationships",
+      "/relationships/snapshot",
+      "/retrieve_related_entities",
     ].includes(path)
   ) {
     return true;
@@ -872,6 +880,356 @@ async function retrieveByIdentifier(
   };
 }
 
+interface RelationshipRow {
+  relationship_key: string;
+  relationship_type: string;
+  source_entity_id: string;
+  target_entity_id: string;
+}
+
+function projectRelationshipKey(row: RelationshipRow): string {
+  const source = "\u0001";
+  const target = "\u0002";
+  const masked = row.relationship_key
+    .split(row.source_entity_id)
+    .join(source)
+    .split(row.target_entity_id)
+    .join(target);
+  return redactIds(masked)
+    .split(source)
+    .join(row.source_entity_id)
+    .split(target)
+    .join(row.target_entity_id);
+}
+
+function projectRelationship(row: RelationshipRow) {
+  return {
+    relationship_key: projectRelationshipKey(row),
+    relationship_type: redactIds(row.relationship_type),
+    source_entity_id: row.source_entity_id,
+    target_entity_id: row.target_entity_id,
+  };
+}
+
+/** Both endpoints and every relationship observation must remain in scope. */
+function scopedRelationshipWhere(allowed: string[]): string {
+  const endpoint = (column: string) => `EXISTS (
+      SELECT 1 FROM entities e WHERE e.id = r.${column} AND e.user_id = r.user_id
+        AND e.merged_to_entity_id IS NULL AND e.entity_type IN (${placeholders(allowed)})
+        AND e.id NOT IN (SELECT root FROM tainted))`;
+  return `${endpoint("source_entity_id")} AND ${endpoint("target_entity_id")}
+    AND EXISTS (SELECT 1 FROM relationship_observations ro
+      WHERE ro.relationship_key = r.relationship_key AND ro.user_id = r.user_id)
+    AND NOT EXISTS (SELECT 1 FROM relationship_observations ro
+      WHERE ro.relationship_key = r.relationship_key AND ro.user_id = r.user_id
+        AND (ro.source_entity_id <> r.source_entity_id
+          OR ro.target_entity_id <> r.target_entity_id))`;
+}
+
+async function scopedRelationships(
+  db: Sql,
+  input: Record<string, unknown>,
+  userId: string,
+  allowed: string[],
+  namedKey?: string,
+  opts: { single?: boolean; requireFilter?: boolean; post?: boolean } = {}
+): Promise<ScopedReadResponse> {
+  const single = opts.single === true;
+  const unknown = onlyKnownKeys(input, [
+    "entity_id",
+    "relationship_type",
+    "source_entity_id",
+    "target_entity_id",
+    "direction",
+    "limit",
+    "offset",
+  ]);
+  if (unknown) return unknown;
+  const page = pageOf(input);
+  if (isResponse(page)) return page;
+  for (const key of ["entity_id", "relationship_type", "source_entity_id", "target_entity_id"]) {
+    if (input[key] !== undefined && (typeof input[key] !== "string" || !input[key]))
+      return badRequest(`${key} must be a nonempty string`);
+  }
+  if (
+    opts.requireFilter &&
+    !["entity_id", "source_entity_id", "target_entity_id", "relationship_type"].some(
+      (key) => input[key] !== undefined
+    )
+  )
+    return badRequest(
+      "At least one of entity_id, source_entity_id, target_entity_id or relationship_type is required"
+    );
+  const direction = input.direction ?? "both";
+  if (!["inbound", "outbound", "incoming", "outgoing", "both"].includes(direction as string))
+    return badRequest("direction must be inbound, outbound, incoming, outgoing or both");
+  // Named roots are indistinguishable from missing roots if excluded.
+  if (input.entity_id !== undefined) {
+    const root = await authorizeNamedEntity(db, input.entity_id, userId, allowed);
+    if (isResponse(root)) return root;
+    input = { ...input, entity_id: root.id };
+  }
+  const cte = taintedCte(userId, allowed);
+  const predicates = ["r.user_id = ?", "r.is_live = 1", scopedRelationshipWhere(allowed)];
+  const params: unknown[] = [userId, ...allowed, ...allowed];
+  if (namedKey !== undefined) {
+    predicates.push("r.relationship_key = ?");
+    params.push(namedKey);
+  }
+  if (input.entity_id) {
+    if (direction === "incoming" || direction === "inbound") {
+      predicates.push("r.target_entity_id = ?");
+      params.push(input.entity_id);
+    } else if (direction === "outgoing" || direction === "outbound") {
+      predicates.push("r.source_entity_id = ?");
+      params.push(input.entity_id);
+    } else {
+      predicates.push("(r.source_entity_id = ? OR r.target_entity_id = ?)");
+      params.push(input.entity_id, input.entity_id);
+    }
+  }
+  for (const key of ["relationship_type", "source_entity_id", "target_entity_id"]) {
+    if (input[key]) {
+      predicates.push(`r.${key} = ?`);
+      params.push(input[key]);
+    }
+  }
+  const base = `${cte.sql} SELECT`;
+  const from = `FROM relationship_snapshots r WHERE ${predicates.join(" AND ")}`;
+  if (namedKey !== undefined || single) {
+    const row = (await db
+      .prepare(
+        `${base} r.relationship_key, r.relationship_type,
+      r.source_entity_id, r.target_entity_id ${from} LIMIT 1`
+      )
+      .get(...cte.params, ...params)) as RelationshipRow | undefined;
+    return row ? { status: 200, body: projectRelationship(row) } : notFound();
+  }
+  const count = (await db
+    .prepare(`${base} COUNT(*) AS total ${from}`)
+    .get(...cte.params, ...params)) as { total: number } | undefined;
+  if (!count || typeof count.total !== "number")
+    throw new Error("scoped relationship count unavailable");
+  const rows = (await db
+    .prepare(
+      `${base} r.relationship_key, r.relationship_type,
+    r.source_entity_id, r.target_entity_id ${from}
+    ORDER BY r.last_observation_at DESC, r.relationship_key ASC LIMIT ? OFFSET ?`
+    )
+    .all(...cte.params, ...params, page.limit, page.offset)) as RelationshipRow[];
+  return {
+    status: 200,
+    body: {
+      relationships: rows.map(projectRelationship),
+      ...(opts.post ? { total_count: count.total } : {}),
+      total: count.total,
+      limit: page.limit,
+      offset: page.offset,
+    },
+  };
+}
+
+async function scopedRelatedEntities(
+  db: Sql,
+  input: Record<string, unknown>,
+  userId: string,
+  allowed: string[],
+  safe: SafeFieldSets
+): Promise<ScopedReadResponse> {
+  const unknown = onlyKnownKeys(input, [
+    "entity_id",
+    "relationship_types",
+    "direction",
+    "max_hops",
+    "include_entities",
+    "at",
+    "at_ingested",
+  ]);
+  if (unknown) return unknown;
+  if (input.at !== undefined || input.at_ingested !== undefined)
+    return refused("As-of relationship reads are not available with this sign-in");
+  const root = await authorizeNamedEntity(db, input.entity_id, userId, allowed);
+  if (isResponse(root)) return root;
+  const direction = input.direction ?? "both";
+  if (!["both", "outbound", "inbound"].includes(direction as string))
+    return badRequest("Invalid direction");
+  const hops = input.max_hops ?? 1;
+  if (typeof hops !== "number" || !Number.isInteger(hops) || hops < 1 || hops > 10)
+    return badRequest("max_hops must be an integer from 1 to 10");
+  const includeEntities = input.include_entities ?? true;
+  if (typeof includeEntities !== "boolean") return badRequest("include_entities must be boolean");
+  const types = input.relationship_types;
+  if (
+    types !== undefined &&
+    (!Array.isArray(types) || !types.every((type) => typeof type === "string" && type.length > 0))
+  )
+    return badRequest("relationship_types must be an array of names");
+  const requested = types as string[] | undefined;
+  const cte = taintedCte(userId, allowed);
+  const visited = new Set([root.id]);
+  const related = new Set<string>();
+  const edges = new Map<string, RelationshipRow>();
+  let frontier = [root.id];
+  for (let hop = 0; hop < hops && frontier.length > 0; hop++) {
+    const next = new Set<string>();
+    for (const id of frontier) {
+      const directionSql =
+        direction === "outbound"
+          ? "r.source_entity_id = ?"
+          : direction === "inbound"
+            ? "r.target_entity_id = ?"
+            : "(r.source_entity_id = ? OR r.target_entity_id = ?)";
+      const params: unknown[] = [
+        userId,
+        ...allowed,
+        ...allowed,
+        ...(direction === "both" ? [id, id] : [id]),
+      ];
+      const typeSql = requested?.length
+        ? ` AND r.relationship_type IN (${placeholders(requested)})`
+        : "";
+      const rows = (await db
+        .prepare(
+          `${cte.sql} SELECT r.relationship_key, r.relationship_type,
+        r.source_entity_id, r.target_entity_id FROM relationship_snapshots r
+        WHERE r.user_id = ? AND r.is_live = 1 AND ${scopedRelationshipWhere(allowed)}
+          AND ${directionSql}${typeSql} ORDER BY r.relationship_key ASC`
+        )
+        .all(
+          ...cte.params,
+          ...params,
+          ...(requested?.length ? requested : [])
+        )) as RelationshipRow[];
+      for (const row of rows) {
+        edges.set(row.relationship_key, row);
+        const other = row.source_entity_id === id ? row.target_entity_id : row.source_entity_id;
+        if (!visited.has(other)) {
+          visited.add(other);
+          related.add(other);
+          next.add(other);
+        }
+      }
+    }
+    frontier = [...next].sort();
+  }
+  const entities = [];
+  if (includeEntities) {
+    for (const id of [...related].sort()) {
+      const row = await authorizeNamedEntity(db, id, userId, allowed);
+      if (isResponse(row)) throw new Error("scoped traversal changed during read");
+      entities.push(await projectEntity(db, row, userId, safe));
+    }
+  }
+  return {
+    status: 200,
+    body: {
+      relationships: [...edges.values()]
+        .sort((a, b) => a.relationship_key.localeCompare(b.relationship_key))
+        .map(projectRelationship),
+      entities,
+    },
+  };
+}
+
+interface TimelineRow {
+  id: string;
+  event_type: string;
+  event_timestamp: string;
+  entity_id: string;
+}
+
+function projectTimeline(row: TimelineRow) {
+  return {
+    id: row.id,
+    event_type: redactIds(row.event_type),
+    event_timestamp: row.event_timestamp,
+    entity_id: row.entity_id,
+  };
+}
+
+async function scopedTimeline(
+  db: Sql,
+  input: Record<string, unknown>,
+  userId: string,
+  allowed: string[],
+  namedId?: string
+): Promise<ScopedReadResponse> {
+  const unknown = onlyKnownKeys(input, [
+    "entity_id",
+    "event_type",
+    "start_date",
+    "end_date",
+    "limit",
+    "offset",
+  ]);
+  if (unknown) return unknown;
+  const page = pageOf(input);
+  if (isResponse(page)) return page;
+  for (const key of ["entity_id", "event_type", "start_date", "end_date"]) {
+    if (input[key] !== undefined && (typeof input[key] !== "string" || !input[key]))
+      return badRequest(`${key} must be a nonempty string`);
+  }
+  if (input.entity_id !== undefined) {
+    const root = await authorizeNamedEntity(db, input.entity_id, userId, allowed);
+    if (isResponse(root)) return root;
+    input = { ...input, entity_id: root.id };
+  }
+  const cte = taintedCte(userId, allowed);
+  const predicates = [
+    "t.user_id = ?",
+    `EXISTS (SELECT 1 FROM entities e WHERE e.id = t.entity_id AND e.user_id = t.user_id
+      AND e.merged_to_entity_id IS NULL AND e.entity_type IN (${placeholders(allowed)})
+      AND e.id NOT IN (SELECT root FROM tainted))`,
+    // The graph owner must hold the source; an event with none, or someone
+    // else's, cannot be decided and is omitted.
+    `EXISTS (SELECT 1 FROM sources s WHERE s.id = t.source_id AND s.user_id = t.user_id)`,
+  ];
+  const params: unknown[] = [userId, ...allowed];
+  if (namedId !== undefined) {
+    predicates.push("t.id = ?");
+    params.push(namedId);
+  }
+  for (const [field, column, op] of [
+    ["entity_id", "entity_id", "="],
+    ["event_type", "event_type", "="],
+    ["start_date", "event_timestamp", ">="],
+    ["end_date", "event_timestamp", "<="],
+  ]) {
+    if (input[field] !== undefined) {
+      predicates.push(`t.${column} ${op} ?`);
+      params.push(input[field]);
+    }
+  }
+  const from = `FROM timeline_events t WHERE ${predicates.join(" AND ")}`;
+  const select = `${cte.sql} SELECT`;
+  if (namedId !== undefined) {
+    const row = (await db
+      .prepare(`${select} t.id, t.event_type, t.event_timestamp, t.entity_id ${from} LIMIT 1`)
+      .get(...cte.params, ...params)) as TimelineRow | undefined;
+    return row ? { status: 200, body: { event: projectTimeline(row) } } : notFound();
+  }
+  const count = (await db
+    .prepare(`${select} COUNT(*) AS total ${from}`)
+    .get(...cte.params, ...params)) as { total: number } | undefined;
+  if (!count || typeof count.total !== "number")
+    throw new Error("scoped timeline count unavailable");
+  const rows = (await db
+    .prepare(
+      `${select} t.id, t.event_type, t.event_timestamp, t.entity_id ${from}
+    ORDER BY t.event_timestamp DESC, t.id ASC LIMIT ? OFFSET ?`
+    )
+    .all(...cte.params, ...params, page.limit, page.offset)) as TimelineRow[];
+  return {
+    status: 200,
+    body: {
+      events: rows.map(projectTimeline),
+      total: count.total,
+      limit: page.limit,
+      offset: page.offset,
+    },
+  };
+}
+
 /**
  * Answer one scoped read. The caller has already resolved `principal` from
  * the stored grant row and confirmed {@link isScopedEntityReadRoute}.
@@ -930,6 +1288,74 @@ export async function handleScopedEntityRead(
     if (isResponse(root)) return root;
     return refused("Field provenance is not readable with this sign-in");
   }
+  if (method === "GET" && path === "/relationships") {
+    // The route's own filters only; `entity_id` and `direction` belong to the POST list.
+    const unknown = onlyKnownKeys(request.query, [
+      "relationship_type",
+      "source_entity_id",
+      "target_entity_id",
+      "limit",
+      "offset",
+    ]);
+    if (unknown) return unknown;
+    return scopedRelationships(db, request.query, userId, allowed);
+  }
+  if (method === "POST" && path === "/list_relationships") {
+    return scopedRelationships(db, body, userId, allowed, undefined, {
+      requireFilter: true,
+      post: true,
+    });
+  }
+  if (method === "POST" && path === "/retrieve_related_entities") {
+    return scopedRelatedEntities(db, body, userId, allowed, safe);
+  }
+  if (method === "GET" && path === "/timeline") {
+    return scopedTimeline(db, request.query, userId, allowed);
+  }
+  const relationshipMatch = method === "GET" ? RELATIONSHIP_ID_ROUTE.exec(path) : null;
+  if (relationshipMatch) {
+    const unknown = onlyKnownKeys(request.query, []);
+    if (unknown) return unknown;
+    return scopedRelationships(db, {}, userId, allowed, decodeURIComponent(relationshipMatch[1]));
+  }
+  if (method === "POST" && path === "/relationships/snapshot") {
+    const unknown = onlyKnownKeys(body, [
+      "relationship_type",
+      "source_entity_id",
+      "target_entity_id",
+    ]);
+    if (unknown) return unknown;
+    if (
+      ![body.relationship_type, body.source_entity_id, body.target_entity_id].every(
+        (value) => typeof value === "string" && value.length > 0
+      )
+    )
+      return badRequest("Relationship endpoints and type are required");
+    // Named by its endpoints and type, as stored; never by a rebuilt key.
+    const found = await scopedRelationships(
+      db,
+      {
+        relationship_type: body.relationship_type,
+        source_entity_id: body.source_entity_id,
+        target_entity_id: body.target_entity_id,
+      },
+      userId,
+      allowed,
+      undefined,
+      { single: true }
+    );
+    // The documented wrapper; contributing observations carry source records
+    // and metadata, so none is returned.
+    return found.status === 200
+      ? { status: 200, body: { snapshot: found.body, observations: [] } }
+      : found;
+  }
+  const timelineMatch = method === "GET" ? TIMELINE_ID_ROUTE.exec(path) : null;
+  if (timelineMatch) {
+    const unknown = onlyKnownKeys(request.query, []);
+    if (unknown) return unknown;
+    return scopedTimeline(db, {}, userId, allowed, decodeURIComponent(timelineMatch[1]));
+  }
   const match = method === "GET" ? ENTITY_ID_ROUTE.exec(path) : null;
   if (match) {
     let entityId: string;
@@ -941,7 +1367,11 @@ export async function handleScopedEntityRead(
     const view = match[2];
     const unknown = onlyKnownKeys(
       request.query,
-      view === "observations" ? ["limit", "offset"] : []
+      view === "observations"
+        ? ["limit", "offset"]
+        : view === "relationships"
+          ? ["expand_entities"]
+          : []
     );
     if (unknown) return unknown;
     const root = await authorizeNamedEntity(db, entityId, userId, allowed);
@@ -952,6 +1382,76 @@ export async function handleScopedEntityRead(
       const page = pageOf(request.query);
       if (isResponse(page)) return page;
       return listChainObservations(db, root, userId, page, allowed, safe);
+    }
+    if (view === "relationships") {
+      const { expand_entities: expand, ...rest } = request.query;
+      if (
+        expand !== undefined &&
+        expand !== "true" &&
+        expand !== "false" &&
+        expand !== true &&
+        expand !== false
+      )
+        return badRequest("expand_entities must be true or false");
+      // The documented route has no paging controls, so return every allowed edge.
+      const rows: Array<Record<string, unknown>> = [];
+      let total = 0;
+      for (let offset = 0; ; offset += 500) {
+        const listed = await scopedRelationships(
+          db,
+          { ...rest, entity_id: root.id, limit: 500, offset },
+          userId,
+          allowed
+        );
+        if (listed.status !== 200) return listed;
+        const pageBody = listed.body as {
+          relationships: Array<Record<string, unknown>>;
+          total: number;
+        };
+        rows.push(...pageBody.relationships);
+        total = pageBody.total;
+        if (pageBody.relationships.length < 500 || rows.length >= total) break;
+      }
+      const related: Record<string, unknown> = {};
+      let decorated = rows;
+      if (expand === "true" || expand === true) {
+        const brief = async (id: string) => {
+          const row = await authorizeNamedEntity(db, id, userId, allowed);
+          if (isResponse(row)) throw new Error("scoped relationship endpoint changed during read");
+          related[id] = {
+            entity_id: row.id,
+            entity_type: row.entity_type,
+            canonical_name:
+              row.canonical_name === null ||
+              !(await canonicalNameExposable(row.entity_type, userId, safe))
+                ? null
+                : redactIds(row.canonical_name),
+          };
+          return related[id] as { entity_type: string; canonical_name: string | null };
+        };
+        decorated = [];
+        for (const edge of rows) {
+          const source = await brief(edge.source_entity_id as string);
+          const target = await brief(edge.target_entity_id as string);
+          decorated.push({
+            ...edge,
+            source_entity_name: source.canonical_name,
+            target_entity_name: target.canonical_name,
+            source_entity_type: source.entity_type,
+            target_entity_type: target.entity_type,
+          });
+        }
+      }
+      return {
+        status: 200,
+        body: {
+          outgoing: decorated.filter((edge) => edge.source_entity_id === root.id),
+          incoming: decorated.filter((edge) => edge.target_entity_id === root.id),
+          relationships: decorated,
+          ...(expand === "true" || expand === true ? { related_entities: related } : {}),
+          total,
+        },
+      };
     }
     // Markdown has no scoped response contract in the OpenAPI document yet, and
     // HTML renders a stored page whose embedded records cannot yet be checked

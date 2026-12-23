@@ -135,6 +135,16 @@ export interface paths {
      *     user (standing rules first, then the global instructions and the user's
      *     instance skills) and sets `X-Neotoma-Instructions-Composition: user`.
      *     Clients branch only on that header; its absence means the global text.
+     *
+     *     When the instance enables scoped reads (`NEOTOMA_SCOPED_READS_ENABLED=1`), a
+     *     request whose only credential is one read-only, type-scoped Bearer returns the
+     *     fixed scoped instruction block instead, never composed with standing rules or
+     *     skills, and sets `X-Neotoma-Instructions-Composition: scoped`. An invalid,
+     *     expired, revoked or mixed scoped credential answers 401; an authentication row
+     *     that cannot be read answers 503 `AUTH_UNAVAILABLE`; a scoped block that cannot
+     *     be read answers 503 `INSTRUCTIONS_UNAVAILABLE`. None of these fall back to the
+     *     ordinary text. With scoped reads off, a scoped credential is refused with 403
+     *     `AUTH_SCOPED_READ_NOT_PERMITTED`.
      */
     get: operations["getMcpInteractionInstructions"];
     put?: never;
@@ -181,6 +191,18 @@ export interface paths {
      *     `neotoma://` / `ui://` resource URI, is rejected with `400` on either era,
      *     and the rejected value is never echoed or logged. The route also accepts GET and DELETE for legacy
      *     sessions; those are not modelled here.
+     *
+     *     **Read-only, type-scoped sign-in.** When the instance enables scoped reads
+     *     (`NEOTOMA_SCOPED_READS_ENABLED=1`), a POST whose only credential is one exact
+     *     scoped Bearer (no `Mcp-Session-Id`, `X-Connection-Id` or cookie) is answered
+     *     statelessly, never through a session: `initialize` and `server/discover` serve
+     *     the fixed scoped instruction block and advertise tools only; `tools/list`
+     *     returns only the classified read tools; `tools/call` of those tools answers
+     *     from the same scoped read service as the matching REST route, with errors as a
+     *     JSON-RPC error whose `data.error_code` carries the stable code. Every other
+     *     method, tool, resource and subscription answers `403`
+     *     `AUTH_SCOPED_READ_NOT_PERMITTED`; an invalid, expired or revoked grant answers
+     *     `401`; an unreadable authentication row answers `503` `AUTH_UNAVAILABLE`.
      */
     post: operations["mcpStreamableHttpPost"];
     delete?: never;
@@ -5747,12 +5769,30 @@ export interface operations {
       /** @description Instruction text */
       200: {
         headers: {
-          /** @description Present with the value `user` when the text was composed for the authenticated caller; absent for the global text. */
-          "X-Neotoma-Instructions-Composition"?: "user";
+          /** @description Present with the value `user` when the text was composed for the authenticated caller, or `scoped` when it is the fixed scoped read block; absent for the global text. */
+          "X-Neotoma-Instructions-Composition"?: "user" | "scoped";
           [name: string]: unknown;
         };
         content: {
           "text/plain": string;
+        };
+      };
+      /** @description A scoped credential that is invalid, expired, revoked, or presented with another credential (AUTH_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential while scoped reads are off (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
       /** @description The instruction document could not be found */
@@ -5764,6 +5804,15 @@ export interface operations {
           "application/json": {
             error?: string;
           };
+        };
+      };
+      /** @description The scoped authentication row could not be read (AUTH_UNAVAILABLE), or the scoped instruction block could not be read (INSTRUCTIONS_UNAVAILABLE) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -8115,7 +8164,13 @@ export interface operations {
   };
   listRelationships: {
     parameters: {
-      query?: never;
+      query?: {
+        relationship_type?: string;
+        source_entity_id?: string;
+        target_entity_id?: string;
+        limit?: number;
+        offset?: number;
+      };
       header?: never;
       path?: never;
       cookie?: never;
