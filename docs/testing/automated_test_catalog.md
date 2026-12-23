@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **954**
-- Backend and repo Vitest files: **900**
+- Total automated test files: **956**
+- Backend and repo Vitest files: **902**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -70,12 +70,12 @@ flowchart TD
 | Suite | Files |
 |---|---:|
 | Vitest unit tests | 272 |
-| Vitest service tests | 79 |
+| Vitest service tests | 80 |
 | Source-adjacent tests | 74 |
 | Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 34 |
-| Vitest security tests | 38 |
+| Vitest security tests | 39 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -389,7 +389,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/services`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (79):**
+**Files (80):**
 - `tests/services/agent_grant_cross_owner_conflict.test.ts`
 - `tests/services/auto_enhancement_converter_detection.test.ts`
 - `tests/services/auto_enhancement_processor.test.ts`
@@ -397,6 +397,7 @@ flowchart TD
 - `tests/services/auto_enhancement_queue_conditional_claim.test.ts`
 - `tests/services/auto_enhancement_queue_null_retry.test.ts`
 - `tests/services/auto_enhancement_queue_outcome_counting.test.ts`
+- `tests/services/auto_enhancement_queue_requeue_lookup.test.ts`
 - `tests/services/auto_enhancement_queue_requeue_status.test.ts`
 - `tests/services/by_id_write_ownership_conflict.test.ts`
 - `tests/services/capability_registry.test.ts`
@@ -994,7 +995,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (38):**
+**Files (39):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
@@ -1021,6 +1022,7 @@ flowchart TD
 - `tests/security/scoped_grant_remote_branch.test.ts`
 - `tests/security/scoped_grant_status_remote_route.test.ts`
 - `tests/security/scoped_read_entity_reads.test.ts`
+- `tests/security/scoped_read_first_release_refusals.test.ts`
 - `tests/security/scoped_read_rest_auth.test.ts`
 - `tests/security/scoped_read_schema_identity.test.ts`
 - `tests/security/scoped_source_and_relationship_reads.test.ts`
