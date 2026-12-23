@@ -1,12 +1,12 @@
 # Security review — v0.34.0
 
-Prepared manually using the `scripts/security/ai_review.js` review sections. Provider: `none` (manual review). `npm run security:ai-review` was not run.
+Prepared manually using the `scripts/security/ai_review.js` review sections. Provider: `none` (manual review). `npm run security:ai-review` was run on the release head with provider `none` (scaffold only, no model); this file is the filled review.
 
 ## Scope and limits of this review
 
 - Compare base: `v0.33.0`. Head: the release candidate head of pull request #3055.
 - The first draft of this review was written on a shallow clone and was organized by change area without the commit list. The session has since run the gates on a full-history checkout and supplied the commit list; both are recorded below. This build is still a shallow clone, so the G1 result and the range below are the session's results, not reruns in this build.
-- Range: `git log v0.33.0..HEAD` lists 49 commits. Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
+- Range: `git log v0.33.0..HEAD` lists 55 commits at head `66be2f906` (the merge of main into the candidate). Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
 
 ### Commit to change area
 
@@ -14,6 +14,12 @@ Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return ad
 
 | Commit | Subject | Area |
 |--------|---------|------|
+| `66be2f906` | Merge main into the v0.34.0 release candidate | release and docs (merge of main) |
+| `9f8d3269a` | Read-only sign-in unit 8 of 9: prove first-release refusals (replaces 3052) (#3056) | 1a |
+| `c77503c41` | Regenerate the test catalog for the dry-run collision test | release and docs |
+| `44d021db7` | Record full-history gate results and the commit mapping in the v0.34.0 security review | release and docs |
+| `0aa78ffbb` | Correct the v0.34.0 release supplement claims and add Breaking changes | release and docs |
+| `2b0dc82de` | Test the dry-run report of an in-batch collision on the REST store path | 2a |
 | `0c8f73064` | docs: state the 0.34.0 version in the README and known limitations | release and docs |
 | `0cbd3e392` | Correct signed-request wording in v0.34.0 coverage review | release and docs |
 | `f9b24049c` | Add v0.34.0 test coverage review | release and docs |
@@ -68,14 +74,14 @@ Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return ad
 
 | Gate | Command | Result |
 |------|---------|--------|
-| G1 | `npm run security:classify-diff` (base `v0.33.0`, head the release head) | **sensitive: true.** 215 changed files; 8 concerns: openapi-security (`openapi.yaml`); protected-routes-manifest and security-gates (`scripts/security/protected_routes_manifest.json`); auth-middleware (`src/actions.ts`); inspector-mount (`src/services/inspector_mount.ts`); root-landing (`src/services/root_landing/html_template.ts`, `src/services/root_landing/index.ts`); local-auth; sync. Run by the session on a full-history checkout, not in this build. |
-| G2 | `npm run security:lint` | **Passed** in the `security_gates` CI job on this head. The earlier local run reported 0 errors and 142 warnings (134 `unauth-public-route`, 8 `local-dev-user-widening`), matching the existing baseline classes. |
-| G3 | `npm run security:manifest:check` | **Passed** in the `security_gates` CI job on this head. Both scoped grant routes (`/mcp/oauth/scoped-grants`, `/mcp/oauth/scoped-grants/{grant_id}`) are in the manifest. |
-| G3 | `npm run test:security:auth-matrix` | **Passed** in the `security_gates` CI job on this head. |
+| G1 | `npm run security:classify-diff` (base `v0.33.0`, head `66be2f906`) | **sensitive: true.** 217 changed files; 8 concerns: openapi-security, protected-routes-manifest, security-gates, auth-middleware, inspector-mount, root-landing, local-auth, sync (same as the earlier run; the two added files are the unit 8 test and plan edit). Run on a full-history checkout. |
+| G2 | `npm run security:lint` | **0 errors, 142 warnings** across 499 files, run locally on head `66be2f906`; also passed in the `security_gates` CI job. Warning classes unchanged from the baseline. |
+| G3 | `npm run security:manifest:check` | **In sync** (133 routes), run locally on head `66be2f906` and in CI. Both scoped grant routes are in the manifest. |
+| G3 | `npm run test:security:auth-matrix` | **Passed** locally on head `66be2f906` (1 file, 19 tests, 1 skipped by design) and in CI. |
 | Baseline | CI `baseline` job | **Passed** on this head. |
-| G4 | `npm run security:ai-review` | **Not run: provider none.** This file was written manually. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
+| G4 | `npm run security:ai-review` (provider `none`, base `v0.33.0`, head `66be2f906`) | **Run.** Wrote the scaffold (sensitive true, 217 files) to a scratch path; this file carries the findings. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
 
-Still open for CI or the operator: none of the gates above. The pull request's lens reviews must pass on the final head, and the open test coverage finding (MCP `store` plan mode, recorded in `test_coverage_review.md` surface 4) must be decided before Step 4.
+Exact head: every gate above ran on head `66be2f906`. Commits after it change only documents under `docs/releases/in_progress/v0.34.0/` (this review, the coverage review and the supplement), which the classifier does not treat as sensitive. Nothing in the gate table is still open; the lens reviews must pass on the final head, and the MCP plan gap in `test_coverage_review.md` surface 4 is stated in the release note rather than fixed in this release.
 
 ## Findings by change area (risk order)
 

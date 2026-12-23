@@ -19,7 +19,7 @@ Clearer about what Neotoma holds
 - Guides and API descriptions state history and correction behaviour by the way a record was written, and drop promises the code does not keep.
 
 Safer stores and fewer silent failures
-- A refused store leaves no half-created record behind. Two new records in one batch that would collide are refused, and the dry run says so.
+- A refused store leaves no half-created record behind. Two new records in one batch that would collide are refused. A dry run through `POST /store` reports the collision. The MCP `store` plan does not report it yet: it lists both records as new, and the real store then refuses the second.
 - When a store refuses some or all of its relationships, the answer now says so instead of reporting plain success.
 - Storing the same file bytes again restores a stored file whose bytes went missing. The command line resends the bytes when the server refuses a file path.
 - A merge of two records now records its inverse. There is no command, tool or route to apply it yet, so recovery is internal for now.
