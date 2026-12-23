@@ -276,7 +276,7 @@ describe("AutoEnhancementProcessor", () => {
 
       const result = await processAutoEnhancementQueue();
 
-      expect(result).toEqual({ processed: 1, succeeded: 1, failed: 0, skipped: 0 });
+      expect(result).toMatchObject({ processed: 1, succeeded: 1, failed: 0, skipped: 0 });
       // The claim is conditional on the id and the status this run read.
       expect(writes[0]).toEqual({
         fields: { status: "processing" },
@@ -323,7 +323,7 @@ describe("AutoEnhancementProcessor", () => {
 
       const result = await processAutoEnhancementQueue();
 
-      expect(result).toEqual({ processed: 1, succeeded: 0, failed: 0, skipped: 1 });
+      expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 0, skipped: 1 });
       expect(writes[1]).toEqual({
         fields: expect.objectContaining({ status: "skipped", error_message: "Low frequency" }),
         id: "queue-2",
@@ -351,7 +351,7 @@ describe("AutoEnhancementProcessor", () => {
 
       const result = await processAutoEnhancementQueue();
 
-      expect(result).toEqual({ processed: 1, succeeded: 0, failed: 1, skipped: 0 });
+      expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 1, skipped: 0 });
       expect(writes[1]).toEqual({
         fields: expect.objectContaining({
           status: "failed",
@@ -413,7 +413,7 @@ describe("AutoEnhancementProcessor", () => {
 
       const result = await processAutoEnhancementQueue();
 
-      expect(result).toEqual({ processed: 2, succeeded: 2, failed: 0, skipped: 0 });
+      expect(result).toMatchObject({ processed: 2, succeeded: 2, failed: 0, skipped: 0 });
       // Each item: one claim by id, then one completion by id.
       expect(writes.map((w) => [w.id, w.fields.status])).toEqual([
         ["queue-1", "processing"],
@@ -441,7 +441,7 @@ describe("AutoEnhancementProcessor", () => {
 
         const result = await processAutoEnhancementQueue();
 
-        expect(result).toEqual({ processed: 0, succeeded: 0, failed: 0, skipped: 1 });
+        expect(result).toMatchObject({ processed: 0, succeeded: 0, failed: 0, skipped: 1 });
         expect(writes).toHaveLength(1);
         expect(schemaRecommendationService.checkAutoEnhancementEligibility).not.toHaveBeenCalled();
         expect(schemaRecommendationService.autoEnhanceSchema).not.toHaveBeenCalled();
@@ -496,7 +496,7 @@ describe("AutoEnhancementProcessor", () => {
 
         const result = await processAutoEnhancementQueue();
 
-        expect(result).toEqual({ processed: 1, succeeded: 0, failed: 1, skipped: 0 });
+        expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 1, skipped: 0 });
         expect(writes).toHaveLength(2);
         expect(
           logSpy.mock.calls.some((c: unknown[]) =>
@@ -530,7 +530,7 @@ describe("AutoEnhancementProcessor", () => {
 
         const result = await processAutoEnhancementQueue();
 
-        expect(result).toEqual({ processed: 0, succeeded: 0, failed: 0, skipped: 1 });
+        expect(result).toMatchObject({ processed: 0, succeeded: 0, failed: 0, skipped: 1 });
         expect(writes.map((w) => w.fields)).toEqual([{ status: "processing" }]);
         expect(schemaRecommendationService.checkAutoEnhancementEligibility).not.toHaveBeenCalled();
         expect(schemaRecommendationService.autoEnhanceSchema).not.toHaveBeenCalled();
@@ -577,7 +577,7 @@ describe("AutoEnhancementProcessor", () => {
 
         const result = await processAutoEnhancementQueue();
 
-        expect(result).toEqual({ processed: 1, succeeded: 0, failed: 1, skipped: 0 });
+        expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 1, skipped: 0 });
         // No retry-state write follows: the schema change already ran.
         expect(writes).toHaveLength(2);
         expect(unknownOutcomeLogs(logSpy)).toHaveLength(1);

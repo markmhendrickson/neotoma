@@ -175,7 +175,13 @@ describe.each(Object.keys(paths))("post-claim write on path: %s", (name) => {
 
       const result = await processAutoEnhancementQueue();
 
-      expect(result).toEqual({ processed: 1, succeeded: 0, failed: 1, skipped: 0 });
+      expect(result).toEqual({
+        processed: 1,
+        succeeded: 0,
+        failed: 1,
+        skipped: 0,
+        queue_read: "ok",
+      });
       const logged = errors.mock.calls.filter((c) =>
         String(c[0]).includes("Outcome unknown for item row-1")
       );

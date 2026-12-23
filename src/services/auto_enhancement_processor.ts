@@ -90,19 +90,47 @@ function isReadyToRun(item: QueueItem, now: number): boolean {
   return Number.isFinite(retryAt) && retryAt <= now;
 }
 
+/** Longest reason text a queue diagnostic may carry. */
+const MAX_REASON_LENGTH = 200;
+
 /**
- * Process auto-enhancement queue (runs every 30 seconds)
+ * A short, log-safe reason for a failure: the error message (never the queue
+ * payload) with control characters removed, cut to MAX_REASON_LENGTH.
  */
-export async function processAutoEnhancementQueue(): Promise<{
+export function boundedReason(error: unknown): string {
+  let text: string;
+  if (error instanceof Error) text = error.message;
+  else if (error && typeof error === "object" && typeof (error as any).message === "string")
+    text = (error as any).message;
+  else text = String(error);
+  // eslint-disable-next-line no-control-regex
+  const clean = text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
+  return (clean || "no reason given").slice(0, MAX_REASON_LENGTH);
+}
+
+/**
+ * Result of one processor tick. `queue_read` is "unknown" when the queue could
+ * not be read, so nothing was dispatched and the queue is not known to be empty.
+ */
+export interface QueueRunResult {
   processed: number;
   succeeded: number;
   failed: number;
   skipped: number;
-}> {
+  queue_read: "ok" | "unknown";
+}
+
+/**
+ * Process auto-enhancement queue (runs every 30 seconds)
+ */
+export async function processAutoEnhancementQueue(): Promise<QueueRunResult> {
   let processed = 0;
   let succeeded = 0;
   let failed = 0;
   let skipped = 0;
+  // Stays "unknown" until the whole scan has read cleanly, so a throw while
+  // reading is reported as an unknown queue outcome rather than an empty one.
+  let queueRead: QueueRunResult["queue_read"] = "unknown";
 
   try {
     // 1. Collect up to BATCH_SIZE items that are ready to run. Rows still in
@@ -124,12 +152,13 @@ export async function processAutoEnhancementQueue(): Promise<{
         .range(offset, offset + BATCH_SIZE - 1)
         .limit(BATCH_SIZE);
 
-      if (fetchError || !page) {
-        // Rows read on earlier pages are still valid; stop scanning here.
-        if (offset > 0) {
-          logger.error(`[AUTO_ENHANCE_QUEUE] Could not read queue past offset ${offset}`);
-        }
-        break;
+      if (fetchError || !Array.isArray(page)) {
+        // A failed read is not an empty queue, and rows from earlier pages may
+        // be stale or incomplete once a later page fails: dispatch nothing.
+        logger.error(
+          `[AUTO_ENHANCE_QUEUE] Queue outcome unknown: could not read queue at offset ${offset} (${boundedReason(fetchError ?? "no data returned")}); nothing dispatched this tick`
+        );
+        return { processed: 0, succeeded: 0, failed: 0, skipped: 0, queue_read: "unknown" };
       }
       for (const item of page as QueueItem[]) {
         if (pendingItems.length < BATCH_SIZE && isReadyToRun(item, now)) pendingItems.push(item);
@@ -137,8 +166,9 @@ export async function processAutoEnhancementQueue(): Promise<{
       if (page.length < BATCH_SIZE) break;
     }
 
+    queueRead = "ok";
     if (pendingItems.length === 0) {
-      return { processed: 0, succeeded: 0, failed: 0, skipped: 0 };
+      return { processed: 0, succeeded: 0, failed: 0, skipped: 0, queue_read: "ok" };
     }
 
     logger.error(`[AUTO_ENHANCE_QUEUE] Processing ${pendingItems.length} items`);
@@ -349,10 +379,10 @@ export async function processAutoEnhancementQueue(): Promise<{
       `[AUTO_ENHANCE_QUEUE] Processed: ${processed}, Succeeded: ${succeeded}, Failed: ${failed}, Skipped: ${skipped}`
     );
 
-    return { processed, succeeded, failed, skipped };
+    return { processed, succeeded, failed, skipped, queue_read: queueRead };
   } catch (error: any) {
-    logger.error(`[AUTO_ENHANCE_QUEUE] Error processing queue:`, error.message);
-    return { processed, succeeded, failed, skipped };
+    logger.error(`[AUTO_ENHANCE_QUEUE] Error processing queue: ${boundedReason(error)}`);
+    return { processed, succeeded, failed, skipped, queue_read: queueRead };
   }
 }
 

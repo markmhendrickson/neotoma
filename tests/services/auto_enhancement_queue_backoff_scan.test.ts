@@ -35,6 +35,7 @@ const { processAutoEnhancementQueue } =
   await import("../../src/services/auto_enhancement_processor.js");
 const { schemaRecommendationService } = await import("../../src/services/schema_recommendation.js");
 const { logger } = await import("../../src/utils/logger.js");
+const { db } = await import("../../src/db.js");
 
 const eligibility = vi.mocked(schemaRecommendationService.checkAutoEnhancementEligibility);
 
@@ -135,7 +136,13 @@ describe("processor batch selection", () => {
 
     const result = await processAutoEnhancementQueue();
 
-    expect(result).toEqual({ processed: 0, succeeded: 0, failed: 0, skipped: 0 });
+    expect(result).toEqual({
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 0,
+      queue_read: "ok",
+    });
     expect(eligibility).not.toHaveBeenCalled();
     expect(await statusOf("deferred-09")).toBe("failed");
   });
@@ -152,5 +159,78 @@ describe("processor batch selection", () => {
     expect(result.processed).toBe(0);
     expect(eligibility).not.toHaveBeenCalled();
     expect(await statusOf("odd-1")).toBe(status);
+  });
+});
+
+/**
+ * Make the `failAt`-th queue poll (0-based; the poll is the only `.limit()`
+ * call) resolve to `{ data: null, error }` instead of reading the table.
+ */
+function failPoll(failAt: number) {
+  const realFrom = db.from.bind(db);
+  let polls = 0;
+  vi.spyOn(db, "from").mockImplementation(((table: string) => {
+    const builder: any = realFrom(table);
+    const realLimit = builder.limit.bind(builder);
+    builder.limit = (n: number) => {
+      if (polls++ !== failAt) return realLimit(n);
+      return {
+        then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+          Promise.resolve({ data: null, error: { message: "synthetic read failure" } }).then(
+            resolve,
+            reject
+          ),
+      };
+    };
+    return builder;
+  }) as any);
+}
+
+function unknownQueueReports() {
+  return vi
+    .mocked(logger.error)
+    .mock.calls.filter((c) => String(c[0]).includes("Queue outcome unknown"));
+}
+
+describe("processor queue reads fail closed", () => {
+  it("a failed first-page read is an unknown outcome, not an empty queue", async () => {
+    await seedRow("pending-1", "pending");
+    failPoll(0);
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toEqual({
+      processed: 0,
+      succeeded: 0,
+      failed: 0,
+      skipped: 0,
+      queue_read: "unknown",
+    });
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(await statusOf("pending-1")).toBe("pending");
+    const reports = unknownQueueReports();
+    expect(reports).toHaveLength(1);
+    expect(String(reports[0][0])).toContain("offset 0");
+    expect(String(reports[0][0])).toContain("synthetic read failure");
+  });
+
+  it("a failed later-page read dispatches none of the rows from earlier pages", async () => {
+    // Page one: five deferred rows then five ready rows, so the scan collects
+    // five and must read a second page, which fails.
+    await seedDeferred(5);
+    for (let i = 0; i < 6; i++) await seedRow(`pending-${i}`, "pending");
+    failPoll(1);
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result.queue_read).toBe("unknown");
+    expect(result.processed).toBe(0);
+    expect(eligibility).not.toHaveBeenCalled();
+    for (let i = 0; i < 6; i++) expect(await statusOf(`pending-${i}`)).toBe("pending");
+    const reports = unknownQueueReports();
+    expect(reports).toHaveLength(1);
+    expect(String(reports[0][0])).toContain("offset 10");
+    // No claim was attempted, so no other queue diagnostic was logged.
+    expect(vi.mocked(logger.error)).toHaveBeenCalledTimes(1);
   });
 });
