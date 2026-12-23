@@ -264,6 +264,7 @@ describe("AutoEnhancementProcessor", () => {
         succeeded: 0,
         failed: 0,
         skipped: 0,
+        queue_read: "ok",
       });
     });
 
@@ -650,6 +651,7 @@ describe("AutoEnhancementProcessor", () => {
         succeeded: 0,
         failed: 0,
         skipped: 0,
+        queue_read: "unknown",
       });
     });
   });

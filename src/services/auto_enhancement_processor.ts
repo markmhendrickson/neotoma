@@ -93,14 +93,32 @@ type Readiness =
   | { kind: "deferred" }
   | { kind: "retry_state_unknown"; reason: string };
 
+/** The only timestamp shape this processor writes: `Date.prototype.toISOString()`. */
+const CANONICAL_RETRY_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 function readiness(item: QueueItem, now: number): Readiness {
+  if (item.status !== "pending" && item.status !== "failed") return { kind: "deferred" };
+  // A retry count that is not a whole number from 0 up to the cap would break
+  // the bound on attempts (a negative count adds attempts), so such a row is
+  // left unclaimed and reported. A missing count means "not tried yet".
+  const count = item.retry_count;
+  if (count !== null && count !== undefined) {
+    if (
+      typeof count !== "number" ||
+      !Number.isInteger(count) ||
+      count < 0 ||
+      count >= MAX_RETRIES
+    ) {
+      return { kind: "retry_state_unknown", reason: "retry_count is not a valid count" };
+    }
+  }
   if (item.status === "pending") return { kind: "ready" };
-  if (item.status !== "failed") return { kind: "deferred" };
   const raw = item.last_retry_at;
   if (raw === null || raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
     return { kind: "retry_state_unknown", reason: "last_retry_at is missing" };
   }
-  const lastRetry = typeof raw === "string" ? Date.parse(raw) : NaN;
+  const lastRetry =
+    typeof raw === "string" && CANONICAL_RETRY_TIMESTAMP.test(raw) ? Date.parse(raw) : NaN;
   if (!Number.isFinite(lastRetry)) {
     return { kind: "retry_state_unknown", reason: "last_retry_at is not a valid timestamp" };
   }

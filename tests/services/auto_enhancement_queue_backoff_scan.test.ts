@@ -235,12 +235,21 @@ describe("processor queue reads fail closed", () => {
   });
 });
 
-async function seedFailed(id: string, lastRetryAt: string | null) {
+async function seedFailed(id: string, lastRetryAt: string | null, retryCount = 1) {
   await state
     .database!.prepare(
       "INSERT INTO auto_enhancement_queue (id, entity_type, fragment_key, priority, retry_count, status, last_retry_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     )
-    .run(id, "example", `${id}_field`, 100, 1, "failed", lastRetryAt, "2026-01-02T00:00:00Z");
+    .run(
+      id,
+      "example",
+      `${id}_field`,
+      100,
+      retryCount,
+      "failed",
+      lastRetryAt,
+      "2026-01-02T00:00:00Z"
+    );
 }
 
 function retryStateReports() {
@@ -279,6 +288,57 @@ describe("processor retry timestamp handling", () => {
     const reports = retryStateReports();
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain("item failed-1");
+    expect(reports[0]).toContain("not a valid timestamp");
+  });
+
+  it.each([
+    ["negative", -5],
+    ["fractional", 1.5],
+  ])("a failed row with a %s retry_count is not run and is reported", async (_l, count) => {
+    await seedFailed("failed-1", new Date(Date.now() - 10 * 60_000).toISOString(), count);
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 0, skipped: 0, queue_read: "ok" });
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(await statusOf("failed-1")).toBe("failed");
+    const reports = retryStateReports();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain("item failed-1");
+    expect(reports[0]).toContain("retry_count is not a valid count");
+  });
+
+  it("a pending row with a negative retry_count is not run and is reported", async () => {
+    await state
+      .database!.prepare(
+        "INSERT INTO auto_enhancement_queue (id, entity_type, fragment_key, priority, retry_count, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      )
+      .run(
+        "pending-neg",
+        "example",
+        "pending-neg_field",
+        100,
+        -2,
+        "pending",
+        "2026-01-02T00:00:00Z"
+      );
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 0, queue_read: "ok" });
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(retryStateReports()).toHaveLength(1);
+  });
+
+  it("a failed row with non-canonical timestamp text is not run and is reported", async () => {
+    await seedFailed("failed-1", "2026-01-01");
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 0, skipped: 0, queue_read: "ok" });
+    expect(eligibility).not.toHaveBeenCalled();
+    const reports = retryStateReports();
+    expect(reports).toHaveLength(1);
     expect(reports[0]).toContain("not a valid timestamp");
   });
 
