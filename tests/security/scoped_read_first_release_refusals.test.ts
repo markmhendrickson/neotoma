@@ -130,24 +130,28 @@ describe("first-release scoped refusals", () => {
     }
   );
 
-  it("refuses MCP file, interpretation, schema-analysis, subscription and source resources", async () => {
-    const toolNames = [
-      "retrieve_file_url",
-      "list_interpretations",
-      "get_issue_status",
-      "analyze_schema_candidates",
-      "audit_undeclared_fragments",
-      "get_schema_recommendations",
-      "health_check_snapshots",
-      "list_subscriptions",
-      "get_subscription_status",
-      "store",
-    ];
-    for (const name of toolNames) {
-      await assertRefused(await mcp("tools/call", { name, arguments: {} }), `MCP ${name}`);
+  it.each(["off", "audit"])(
+    "refuses MCP file, interpretation, schema-analysis, subscription and source resources with retrieve flag %s",
+    async (mode) => {
+      process.env.NEOTOMA_ENFORCE_AGENT_RETRIEVE = mode;
+      const toolNames = [
+        "retrieve_file_url",
+        "list_interpretations",
+        "get_issue_status",
+        "analyze_schema_candidates",
+        "audit_undeclared_fragments",
+        "get_schema_recommendations",
+        "health_check_snapshots",
+        "list_subscriptions",
+        "get_subscription_status",
+        "store",
+      ];
+      for (const name of toolNames) {
+        await assertRefused(await mcp("tools/call", { name, arguments: {} }), `MCP ${name}`);
+      }
+      for (const uri of [`neotoma://source/${sourceId}`, "neotoma://sources"]) {
+        await assertRefused(await mcp("resources/read", { uri }), `MCP ${uri}`);
+      }
     }
-    for (const uri of [`neotoma://source/${sourceId}`, "neotoma://sources"]) {
-      await assertRefused(await mcp("resources/read", { uri }), `MCP ${uri}`);
-    }
-  });
+  );
 });
