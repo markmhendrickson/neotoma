@@ -231,6 +231,8 @@ beforeEach(async () => {
 });
 
 describe("scoped read sign-in: entity reads limited to allowed types", () => {
+  const allowedKey = (): string => `REFERS_TO:${ids.allowed}:${ids.cleanTask}`;
+
   async function seedEdgesAndEvents(): Promise<void> {
     const db = await getDb();
     const now = new Date().toISOString();
@@ -250,7 +252,7 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       ["undecidable", ids.cleanTask, ids.allowed, false],
     ] as const;
     for (const [label, source, target, withObservation] of edgeRows) {
-      const key = `${rowId}-${label}`;
+      const key = label === "allowed" ? `REFERS_TO:${source}:${target}` : `${rowId}-${label}`;
       await db
         .prepare(
           `INSERT INTO relationship_snapshots
@@ -301,6 +303,74 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
     }
   }
 
+  it("traversal honours hops, relationship types and entity inclusion without an excluded neighbour", async () => {
+    await seedEdgesAndEvents();
+    const db = await getDb();
+    const now = new Date().toISOString();
+    const third = entId();
+    await insertEntity(third, "issue", `third issue ${rowId}`, owner);
+    await insertObservation(third, "issue", owner, { title: "third" });
+    const edge = async (type: string, source: string, target: string): Promise<string> => {
+      const key = `${type}:${source}:${target}`;
+      await db
+        .prepare(
+          `INSERT INTO relationship_snapshots
+        (relationship_key, relationship_type, source_entity_id, target_entity_id,
+          schema_version, snapshot, user_id, is_live)
+        VALUES (?, ?, ?, ?, '1', '{}', ?, 1)`
+        )
+        .run(key, type, source, target, owner);
+      await db
+        .prepare(
+          `INSERT INTO relationship_observations
+          (id, relationship_key, relationship_type, source_entity_id, target_entity_id,
+            source_id, observed_at, created_at, user_id)
+          VALUES (?, ?, ?, ?, ?, 'private-source', ?, ?, ?)`
+        )
+        .run(`robs-${key}`, key, type, source, target, now, now, owner);
+      return key;
+    };
+    const second = await edge("BLOCKS", ids.cleanTask, third);
+    await edge("BLOCKS", ids.cleanTask, ids.excluded);
+    const walk = async (input: Record<string, unknown>) => {
+      const response = await post("/retrieve_related_entities", {
+        entity_id: ids.allowed,
+        ...input,
+      });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        relationships: Array<{ relationship_key: string }>;
+        entities: Array<{ entity_id: string }>;
+      };
+      expect(JSON.stringify(body)).not.toContain(ids.excluded);
+      return {
+        keys: body.relationships.map((r) => r.relationship_key).sort(),
+        entities: body.entities.map((e) => e.entity_id).sort(),
+      };
+    };
+    expect(await walk({})).toEqual({ keys: [allowedKey()], entities: [ids.cleanTask] });
+    expect(await walk({ max_hops: 2 })).toEqual({
+      keys: [allowedKey(), second].sort(),
+      entities: [ids.cleanTask, third].sort(),
+    });
+    expect(await walk({ max_hops: 2, relationship_types: ["REFERS_TO"] })).toEqual({
+      keys: [allowedKey()],
+      entities: [ids.cleanTask],
+    });
+    expect(await walk({ max_hops: 2, relationship_types: ["BLOCKS"] })).toEqual({
+      keys: [],
+      entities: [],
+    });
+    expect(await walk({ max_hops: 2, include_entities: false })).toEqual({
+      keys: [allowedKey(), second].sort(),
+      entities: [],
+    });
+    expect(await walk({ max_hops: 2, direction: "inbound" })).toEqual({
+      keys: [],
+      entities: [],
+    });
+  });
+
   it("filters relationship edges and timeline events before totals and paging", async () => {
     await seedEdgesAndEvents();
     const relationships = await get("/relationships?limit=1");
@@ -310,9 +380,14 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       relationships: Array<{ relationship_key: string }>;
     };
     expect(edges.total).toBe(1);
+    // The listed key is the stored key and reads back by name.
+    expect(edges.relationships[0].relationship_key).toBe(allowedKey());
+    expect((await get(`/relationships/${edges.relationships[0].relationship_key}`)).status).toBe(
+      200
+    );
     await expectRefused(await get(`/relationships?entity_id=${ids.allowed}`), "undeclared filter");
     await expectRefused(await get("/relationships?direction=incoming"), "undeclared filter");
-    expect(edges.relationships.map((edge) => edge.relationship_key)).toEqual([`${rowId}-allowed`]);
+    expect(edges.relationships.map((edge) => edge.relationship_key)).toEqual([allowedKey()]);
     // Only the event whose source this owner holds, on an allowed entity.
     const timeline = await get("/timeline?limit=1");
     expect(timeline.status).toBe(200);
@@ -320,7 +395,7 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
     expect(events.total).toBe(1);
     expect(events.events.map((event) => event.id)).toEqual([`${rowId}-event-allowed`]);
     expect(JSON.stringify(edges) + JSON.stringify(events)).not.toContain("private-source");
-    expect((await get(`/relationships/${rowId}-allowed`)).status).toBe(200);
+    expect((await get(`/relationships/${allowedKey()}`)).status).toBe(200);
     expect((await get(`/timeline/${rowId}-event-allowed`)).status).toBe(200);
     // Missing, excluded, mixed, undecidable and unowned-source named reads
     // answer byte-for-byte alike.
@@ -347,7 +422,7 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       snapshot: { relationship_key: string };
       observations: unknown[];
     };
-    expect(wrapped.snapshot.relationship_key).toBe(`${rowId}-allowed`);
+    expect(wrapped.snapshot.relationship_key).toBe(allowedKey());
     expect(wrapped.observations).toEqual([]);
     expect(JSON.stringify(wrapped)).not.toContain("private-source");
     for (const target of [ids.excluded, ids.mixed]) {
@@ -379,7 +454,7 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       relationships: unknown[];
       related_entities?: unknown;
     };
-    expect(perBody.outgoing.map((edge) => edge.relationship_key)).toEqual([`${rowId}-allowed`]);
+    expect(perBody.outgoing.map((edge) => edge.relationship_key)).toEqual([allowedKey()]);
     expect(perBody.incoming).toEqual([]);
     expect(perBody.related_entities).toBeUndefined();
     const expanded = await get(`/entities/${ids.allowed}/relationships?expand_entities=true`);
@@ -408,7 +483,7 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
     };
     expect(listed.total_count).toBe(1);
     expect(listed.total).toBe(1);
-    expect(listed.relationships.map((edge) => edge.relationship_key)).toEqual([`${rowId}-allowed`]);
+    expect(listed.relationships.map((edge) => edge.relationship_key)).toEqual([allowedKey()]);
     const incoming = (await (
       await post("/list_relationships", { entity_id: ids.allowed, direction: "incoming" })
     ).json()) as { total_count: number };
@@ -429,9 +504,7 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       relationships: Array<{ relationship_key: string }>;
       entities: Array<{ entity_id: string }>;
     };
-    expect(relatedBody.relationships.map((edge) => edge.relationship_key)).toEqual([
-      `${rowId}-allowed`,
-    ]);
+    expect(relatedBody.relationships.map((edge) => edge.relationship_key)).toEqual([allowedKey()]);
     expect(relatedBody.entities.map((entity) => entity.entity_id)).toEqual([ids.cleanTask]);
     expect((await post("/retrieve_related_entities", { entity_id: ids.excluded })).status).toBe(
       404

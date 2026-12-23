@@ -887,9 +887,24 @@ interface RelationshipRow {
   target_entity_id: string;
 }
 
+function projectRelationshipKey(row: RelationshipRow): string {
+  const source = "\u0001";
+  const target = "\u0002";
+  const masked = row.relationship_key
+    .split(row.source_entity_id)
+    .join(source)
+    .split(row.target_entity_id)
+    .join(target);
+  return redactIds(masked)
+    .split(source)
+    .join(row.source_entity_id)
+    .split(target)
+    .join(row.target_entity_id);
+}
+
 function projectRelationship(row: RelationshipRow) {
   return {
-    relationship_key: redactIds(row.relationship_key),
+    relationship_key: projectRelationshipKey(row),
     relationship_type: redactIds(row.relationship_type),
     source_entity_id: row.source_entity_id,
     target_entity_id: row.target_entity_id,
@@ -1355,7 +1370,7 @@ export async function handleScopedEntityRead(
       view === "observations"
         ? ["limit", "offset"]
         : view === "relationships"
-          ? ["limit", "offset", "expand_entities"]
+          ? ["expand_entities"]
           : []
     );
     if (unknown) return unknown;
@@ -1378,14 +1393,25 @@ export async function handleScopedEntityRead(
         expand !== false
       )
         return badRequest("expand_entities must be true or false");
-      const listed = await scopedRelationships(
-        db,
-        { ...rest, entity_id: root.id },
-        userId,
-        allowed
-      );
-      if (listed.status !== 200) return listed;
-      const rows = (listed.body as { relationships: Array<Record<string, unknown>> }).relationships;
+      // The documented route has no paging controls, so return every allowed edge.
+      const rows: Array<Record<string, unknown>> = [];
+      let total = 0;
+      for (let offset = 0; ; offset += 500) {
+        const listed = await scopedRelationships(
+          db,
+          { ...rest, entity_id: root.id, limit: 500, offset },
+          userId,
+          allowed
+        );
+        if (listed.status !== 200) return listed;
+        const pageBody = listed.body as {
+          relationships: Array<Record<string, unknown>>;
+          total: number;
+        };
+        rows.push(...pageBody.relationships);
+        total = pageBody.total;
+        if (pageBody.relationships.length < 500 || rows.length >= total) break;
+      }
       const related: Record<string, unknown> = {};
       let decorated = rows;
       if (expand === "true" || expand === true) {
@@ -1423,7 +1449,7 @@ export async function handleScopedEntityRead(
           incoming: decorated.filter((edge) => edge.target_entity_id === root.id),
           relationships: decorated,
           ...(expand === "true" || expand === true ? { related_entities: related } : {}),
-          total: (listed.body as { total: number }).total,
+          total,
         },
       };
     }
