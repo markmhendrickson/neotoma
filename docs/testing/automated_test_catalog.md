@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **947**
-- Backend and repo Vitest files: **893**
+- Total automated test files: **948**
+- Backend and repo Vitest files: **894**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -74,7 +74,7 @@ flowchart TD
 | Source-adjacent tests | 73 |
 | Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
-| Vitest contract tests | 34 |
+| Vitest contract tests | 35 |
 | Vitest security tests | 39 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
@@ -945,7 +945,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/contract`
 **Requirements:** Generated contract artifacts present when the suite expects them.
-**Files (34):**
+**Files (35):**
 - `tests/contract/cli_handler_dist_smoke.test.ts`
 - `tests/contract/contract_mapping.test.ts`
 - `tests/contract/contract_mcp_cli_parity.test.ts`
@@ -975,6 +975,7 @@ flowchart TD
 - `tests/contract/sdk_client_store_shape.test.ts`
 - `tests/contract/security_gates_ci_wiring.test.ts`
 - `tests/contract/snapshot_temporal_cutoff_wording.test.ts`
+- `tests/contract/store_dry_run_batch_collision.test.ts`
 - `tests/contract/store_marker_unconfirmed.test.ts`
 - `tests/contract/store_plan_mode_response_schema.test.ts`
 - `tests/contract/sync_issues_contract.test.ts`
