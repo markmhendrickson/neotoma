@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **945**
-- Backend and repo Vitest files: **891**
+- Total automated test files: **946**
+- Backend and repo Vitest files: **892**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -70,7 +70,7 @@ flowchart TD
 | Suite | Files |
 |---|---:|
 | Vitest unit tests | 272 |
-| Vitest service tests | 71 |
+| Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
 | Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
@@ -389,7 +389,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/services`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (71):**
+**Files (72):**
 - `tests/services/agent_grant_cross_owner_conflict.test.ts`
 - `tests/services/auto_enhancement_converter_detection.test.ts`
 - `tests/services/auto_enhancement_processor.test.ts`
@@ -444,6 +444,7 @@ flowchart TD
 - `tests/services/schema_seeding_preserves_custom_identity.test.ts`
 - `tests/services/schema_stored_pattern_load.test.ts`
 - `tests/services/scoped_read_authentication.test.ts`
+- `tests/services/scoped_safe_registration_surfaces.test.ts`
 - `tests/services/session_seed_schema.test.ts`
 - `tests/services/store_condition_identity.test.ts`
 - `tests/services/store_condition_keys.test.ts`
