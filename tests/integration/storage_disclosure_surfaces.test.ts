@@ -148,6 +148,46 @@ describe("storage disclosure reports the real DB driver on every surface (#2071)
         expect(["development", "production"]).toContain(body.storage!.environment);
       });
 
+      it("POST /get_authenticated_user from a non-local caller withholds paths", async () => {
+        applyShape(shape);
+        const res = await fetch(`${baseUrl}/get_authenticated_user`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${TEST_BEARER}`,
+            "content-type": "application/json",
+            "x-forwarded-for": "203.0.113.9",
+          },
+          body: "{}",
+        });
+        const raw = await res.text();
+        expect(res.status).toBe(200);
+        expectNoUrlLeak(raw);
+        const body = JSON.parse(raw) as { storage?: Storage };
+        expectStorageMatchesShape(body.storage, shape, false);
+        expect(body.storage).not.toHaveProperty("data_dir");
+        expect(raw).not.toContain(config.sqlitePath);
+      });
+
+      it("MCP get_authenticated_user over an HTTP session withholds paths", async () => {
+        applyShape(shape);
+        const mcp = new NeotomaServer() as unknown as {
+          isHTTPTransportSession: boolean;
+          executeToolForCli: (
+            name: string,
+            args: unknown,
+            userId: string
+          ) => Promise<{ content: Array<{ text: string }> }>;
+        };
+        mcp.isHTTPTransportSession = true;
+        const result = await mcp.executeToolForCli("get_authenticated_user", {}, LOCAL_USER);
+        const raw = result.content[0].text;
+        expectNoUrlLeak(raw);
+        const body = JSON.parse(raw) as { storage?: Storage };
+        expectStorageMatchesShape(body.storage, shape, false);
+        expect(body.storage).not.toHaveProperty("data_dir");
+        expect(raw).not.toContain(config.sqlitePath);
+      });
+
       it("MCP get_authenticated_user reports the driver", async () => {
         applyShape(shape);
         const mcp = new NeotomaServer() as unknown as {

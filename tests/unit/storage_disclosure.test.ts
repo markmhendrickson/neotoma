@@ -1,5 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { fileUrlToPath } from "../../src/repositories/db/file_url.js";
 
 import {
   buildStorageDisclosure,
@@ -57,20 +58,13 @@ describe("buildStorageDisclosure (#2071)", () => {
   });
 
   it("libsql URL forms the client treats as local are not reported remote", () => {
-    for (const dbUrl of ["FILE:/tmp/neotoma-test/up.db", "File:///tmp/neotoma-test/mixed.db"]) {
+    for (const dbUrl of ["FILE:/tmp/neotoma-test/up.db", ":memory:"]) {
       const out = buildStorageDisclosure(
         { includePaths: true },
         { ...base, dbBackend: "libsql", dbUrl }
       );
       expect(out?.db_url_configured, dbUrl).toBe(false);
-      expect(out?.db_path, dbUrl).toBe(dbUrl.replace(/^file:(\/\/)?/i, "").replace(/^/, ""));
-    }
-    for (const dbUrl of [":memory:", "file::memory:", "file:/tmp/x.db?mode=memory"]) {
-      const out = buildStorageDisclosure(
-        { includePaths: true },
-        { ...base, dbBackend: "libsql", dbUrl }
-      );
-      expect(out?.db_url_configured, dbUrl).toBe(false);
+      // Opened in process by the client: no file path to state.
       expect(out?.db_path, dbUrl).toBeUndefined();
     }
     for (const dbUrl of [
@@ -84,6 +78,17 @@ describe("buildStorageDisclosure (#2071)", () => {
       );
       expect(out?.db_url_configured, dbUrl).toBe(true);
       expect(out?.db_path, dbUrl).toBeUndefined();
+    }
+  });
+
+  it("a file: URL is reported as the exact path the file driver opens, query text included", () => {
+    for (const dbUrl of ["file:/tmp/x.db?mode=memory", "file::memory:", "file:///tmp/plain.db"]) {
+      const out = buildStorageDisclosure(
+        { includePaths: true },
+        { ...base, dbBackend: "libsql", dbUrl }
+      );
+      expect(out?.db_url_configured, dbUrl).toBe(false);
+      expect(out?.db_path, dbUrl).toBe(path.resolve(fileUrlToPath(dbUrl)));
     }
   });
 

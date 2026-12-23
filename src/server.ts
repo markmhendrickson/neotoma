@@ -1637,7 +1637,9 @@ export class NeotomaServer {
 
     // Get authenticated user_id (will throw if not authenticated)
     const userId = this.getAuthenticatedUserId();
-    const storage = buildStorageDisclosure({ includePaths: true });
+    // SECURITY: an HTTP MCP session may be remote, so only the stdio transport
+    // (the caller's own process) is shown filesystem paths.
+    const storage = buildStorageDisclosure({ includePaths: !this.isHTTPTransportSession });
 
     return this.buildTextResponse({
       user_id: userId,

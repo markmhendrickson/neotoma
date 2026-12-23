@@ -52,21 +52,12 @@ export interface StorageDisclosureConfig {
  */
 /**
  * The libSQL client reads the URL scheme case-insensitively and opens
- * `:memory:` (and `file::memory:`, `?mode=memory`) in process, so those are
- * local too even though the opener's own `file:` test is case-sensitive.
+ * `:memory:` in process, so those are local too even though the opener's own
+ * `file:` test is case-sensitive.
  */
 function isLocalLibsqlUrl(url: string): boolean {
   const trimmed = url.trim();
   return /^file:/i.test(trimmed) || trimmed === ":memory:";
-}
-
-function isInMemoryUrl(url: string): boolean {
-  const trimmed = url.trim();
-  return (
-    trimmed === ":memory:" ||
-    /^file:(\/\/)?:memory:/i.test(trimmed) ||
-    /[?&]mode=memory(&|$)/i.test(trimmed)
-  );
 }
 
 function activeDatabaseIsRemote(cfg: StorageDisclosureConfig): boolean {
@@ -82,8 +73,11 @@ function resolveDbPath(cfg: StorageDisclosureConfig): string | undefined {
   // `NEOTOMA_SQLITE_PATH` may be relative; the opener resolves it against the
   // working directory, so the disclosed path is that absolute file.
   if (cfg.dbBackend !== "libsql" || !cfg.dbUrl) return path.resolve(cfg.sqlitePath);
-  if (!isLocalLibsqlUrl(cfg.dbUrl) || isInMemoryUrl(cfg.dbUrl)) return undefined;
-  return path.resolve(fileUrlToPath(cfg.dbUrl.trim()).replace(/\?.*$/, ""));
+  // Only a lowercase `file:` prefix reaches the file driver, which opens
+  // exactly this path (query text included). The client-handled local forms
+  // (other scheme case, `:memory:`) open in process and name no file we can state.
+  if (!cfg.dbUrl.startsWith("file:")) return undefined;
+  return path.resolve(fileUrlToPath(cfg.dbUrl));
 }
 
 export function buildStorageDisclosure(

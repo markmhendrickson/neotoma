@@ -14441,7 +14441,11 @@ app.post("/get_authenticated_user", async (req, res) => {
     // development; exposing `environment` here lets a caller detect the split
     // instead of discovering it via silent-empty results. The driver and
     // remote flag come from the shared builder (#2071).
-    const storage = buildStorageDisclosure({ includePaths: true, includeEnvironment: true });
+    // SECURITY: filesystem paths go to loopback callers only, as on GET /me.
+    const storage = buildStorageDisclosure({
+      includePaths: isLocalRequest(req),
+      includeEnvironment: true,
+    });
 
     logDebug("Success:get_authenticated_user", req, { user_id: userId });
     return res.json({ user_id: userId, storage });
