@@ -324,7 +324,7 @@ describe("scoped read sign-in over MCP", () => {
       });
       expect(http.status).toBe(503);
       const httpText = await http.text();
-      expect(JSON.parse(httpText).error.error_code).toBe("INSTRUCTIONS_UNAVAILABLE");
+      expect(JSON.parse(httpText).error_code).toBe("INSTRUCTIONS_UNAVAILABLE");
       expect(httpText).not.toContain("[TURN LIFECYCLE]");
       expect(httpText).not.toContain("[STANDING RULES]");
 
