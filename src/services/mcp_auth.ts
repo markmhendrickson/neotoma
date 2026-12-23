@@ -208,9 +208,7 @@ export async function classifyScopedEntrance(request: {
   const wireHeaders = request.rawHeaders;
   const headerValues = wireHeaders
     ? wireHeaders.flatMap((name, index) =>
-        index % 2 === 0 && name.toLowerCase() === "authorization"
-          ? [wireHeaders[index + 1]]
-          : []
+        index % 2 === 0 && name.toLowerCase() === "authorization" ? [wireHeaders[index + 1]] : []
       )
     : [request.headers.authorization, request.headers.Authorization].flatMap((value) =>
         typeof value === "string"
@@ -227,8 +225,7 @@ export async function classifyScopedEntrance(request: {
     if (await bearerIsScopedCredential(value)) scoped = true;
   }
   if (!scoped) return "none";
-  const exact =
-    headerValues.length === 1 ? /^Bearer\s+([^\s,;]+)$/i.exec(headerValues[0]) : null;
+  const exact = headerValues.length === 1 ? /^Bearer\s+([^\s,;]+)$/i.exec(headerValues[0]) : null;
   const hasOther =
     !exact ||
     request.headers.cookie !== undefined ||
