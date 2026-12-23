@@ -10,7 +10,7 @@
  * canonical_name stayed frozen at its creation value.
  *
  * Observed in production on a leads graph: a contact created as
- * "🦄 Rani Sweis" and later corrected to "Rani Sweis" kept the emoji in
+ * "🦄 Rowan Example" and later corrected to "Rowan Example" kept the emoji in
  * entities.canonical_name indefinitely — and canonical_name is the field
  * entity lists and search display, so the stale value is what users see.
  *
@@ -112,15 +112,15 @@ describe("store: entities.canonical_name re-derives on corrective observation", 
   it("refreshes entities.canonical_name after a corrective store via target_id", async () => {
     await registerSchema();
 
-    const created = await storeEntity({ name: "🦄 Rani Sweis", title: "Chief Creative" });
+    const created = await storeEntity({ name: "🦄 Rowan Example", title: "Design Lead" });
     const entityId = created.entities[0].entity_id;
     expect(created.entities[0].action).toBe("created");
 
     // Precondition: the emoji name is what got persisted at creation.
-    expect((await readEntityRow(entityId))?.canonical_name).toBe("🦄 Rani Sweis");
+    expect((await readEntityRow(entityId))?.canonical_name).toBe("🦄 Rowan Example");
 
     // Corrective observation — the exact shape an emoji cleanup uses.
-    const corrected = await storeEntity({ target_id: entityId, name: "Rani Sweis" });
+    const corrected = await storeEntity({ target_id: entityId, name: "Rowan Example" });
     expect(corrected.entities[0].action).toBe("extended");
     expect(corrected.unknown_fields_count).toBe(0);
 
@@ -130,15 +130,15 @@ describe("store: entities.canonical_name re-derives on corrective observation", 
       .select("snapshot")
       .eq("entity_id", entityId)
       .maybeSingle();
-    expect((snap?.snapshot as Record<string, unknown>)?.name).toBe("Rani Sweis");
+    expect((snap?.snapshot as Record<string, unknown>)?.name).toBe("Rowan Example");
 
     const row = await readEntityRow(entityId);
-    expect(row?.canonical_name).toBe("Rani Sweis");
+    expect(row?.canonical_name).toBe("Rowan Example");
     expect(row?.canonical_name).not.toContain("🦄");
 
     // The prior name is preserved so lookups by the old identifier still work.
     const aliases = Array.isArray(row?.aliases) ? (row?.aliases as string[]) : [];
-    expect(aliases).toContain("🦄 Rani Sweis");
+    expect(aliases).toContain("🦄 Rowan Example");
   });
 
   it("refuses the write rather than converging two entities on one canonical_name", async () => {

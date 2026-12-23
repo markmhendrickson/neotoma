@@ -3,8 +3,8 @@
  *
  * The entity list, search, and board views previously rendered
  * `canonical_name || snapshot.name || snapshot.title`. That is wrong whenever
- * canonical_name is an *identity key* rather than a label — e.g. on the
- * Bottega8 leads graph a contact's canonical_name is `contact:<name>` or, once
+ * canonical_name is an *identity key* rather than a label — e.g. in a
+ * contact graph where a contact's canonical_name is `contact:<name>` or, once
  * keyed on LinkedIn URL (issue #2018), `contact:https://www.linkedin.com/...`.
  * Rendering canonical-first surfaced those keys (and, earlier, emoji) as the
  * person's name.
@@ -12,7 +12,7 @@
  * This mirrors the shared `getEntityDisplayName` precedence
  * (src/shared/entity_display_name.ts): prefer real snapshot fields over the
  * canonical key, and lead with `name` for person-like types so a contact shows
- * "Rani Sweis", not their job title "Chief Creative". Kept as a small
+ * "Rowan Example", not their job title "Design Lead". Kept as a small
  * Inspector-local copy because the Inspector build has no path alias to the
  * top-level shared module.
  */

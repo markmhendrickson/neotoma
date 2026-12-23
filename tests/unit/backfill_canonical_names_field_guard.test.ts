@@ -19,17 +19,17 @@ import {
 
 describe("sourceFieldOf", () => {
   it("finds the snapshot field whose value matches the canonical name", () => {
-    const snapshot = { name: "Rani Sweis", email: "rani@example.com" };
-    expect(sourceFieldOf("Rani Sweis", snapshot)).toBe("name");
+    const snapshot = { name: "Rowan Example", email: "rowan@example.com" };
+    expect(sourceFieldOf("Rowan Example", snapshot)).toBe("name");
   });
 
   it("matches case-insensitively and whitespace-normalized", () => {
-    const snapshot = { name: "  Rani   Sweis  " };
-    expect(sourceFieldOf("rani sweis", snapshot)).toBe("name");
+    const snapshot = { name: "  Rowan   Example  " };
+    expect(sourceFieldOf("rowan example", snapshot)).toBe("name");
   });
 
   it("returns null when no field matches", () => {
-    const snapshot = { name: "Rani Sweis" };
+    const snapshot = { name: "Rowan Example" };
     expect(sourceFieldOf("Someone Else", snapshot)).toBeNull();
   });
 
@@ -62,7 +62,7 @@ describe("sourceFieldOf", () => {
   it("does NOT attribute a different person to `name` via subset matching", () => {
     // Guard against the subset rule being too loose: a first-name-only match
     // must not silently attribute, since that would permit a real rename.
-    expect(sourceFieldOf("Completely Different", { name: "Rani Sweis" })).toBeNull();
+    expect(sourceFieldOf("Completely Different", { name: "Rowan Example" })).toBeNull();
   });
 
   it("still attributes an email-valued derivation to `email`, not `name`", () => {
@@ -71,15 +71,15 @@ describe("sourceFieldOf", () => {
   });
 
   it("ignores non-string snapshot fields", () => {
-    const snapshot = { name: "Rani Sweis", tags: ["a", "b"], age: 30 };
-    expect(sourceFieldOf("Rani Sweis", snapshot)).toBe("name");
+    const snapshot = { name: "Rowan Example", tags: ["a", "b"], age: 30 };
+    expect(sourceFieldOf("Rowan Example", snapshot)).toBe("name");
   });
 });
 
 describe("changesSourceField", () => {
   it("returns false when the new name still comes from a name-ish field", () => {
-    const snapshot = { name: "Rani Sweis", email: "rani@example.com" };
-    expect(changesSourceField("🦄 Rani Sweis", "Rani Sweis", snapshot)).toBe(false);
+    const snapshot = { name: "Rowan Example", email: "rowan@example.com" };
+    expect(changesSourceField("🦄 Rowan Example", "Rowan Example", snapshot)).toBe(false);
   });
 
   it("returns true when the new name would come from email (the reported production risk)", () => {
@@ -94,8 +94,8 @@ describe("changesSourceField", () => {
   });
 
   it("returns true when the new name matches no snapshot field at all", () => {
-    const snapshot = { name: "Rani Sweis" };
-    expect(changesSourceField("Rani Sweis", "Someone Unattributed", snapshot)).toBe(true);
+    const snapshot = { name: "Rowan Example" };
+    expect(changesSourceField("Rowan Example", "Someone Unattributed", snapshot)).toBe(true);
   });
 
   it("accepts every field in NAME_FIELDS as a legitimate source", () => {
