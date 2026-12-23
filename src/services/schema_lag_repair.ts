@@ -92,8 +92,15 @@ export async function auditEntityType(
     .eq("entity_type", entityType);
   query = userIdQuery(query, userId) as any;
 
-  const { data: fragments } = await (query as any);
-  if (!fragments || fragments.length === 0) return null;
+  const { data: fragments, error: readError } = await (query as any);
+  // An unreadable fragment read is not "nothing misfiled": fail so the caller
+  // cannot record the job as completed.
+  if (readError || !Array.isArray(fragments)) {
+    throw new Error(
+      `raw_fragments audit read failed for ${entityType}: ${readError?.message ?? "no data returned"}`
+    );
+  }
+  if (fragments.length === 0) return null;
 
   const misfiled = (fragments as any[]).filter(
     (f) => f.fragment_envelope?.reason === "unknown_field" && declaredFields.has(f.fragment_key)
@@ -164,8 +171,14 @@ export async function repairEntityType(
     .in("fragment_key", fieldNames);
   fragQuery = userIdQuery(fragQuery, userId) as any;
 
-  const { data: allFragments } = await (fragQuery as any);
-  if (!allFragments) return { inserted, recomputed, errors };
+  const { data: allFragments, error: fragReadError } = await (fragQuery as any);
+  if (fragReadError || !Array.isArray(allFragments)) {
+    // Unreadable fragments mean the repair outcome is unknown, not empty.
+    errors.push(
+      `raw_fragments repair read failed for ${entityType}: ${fragReadError?.message ?? "no data returned"}`
+    );
+    return { inserted, recomputed, errors };
+  }
 
   const fragments = (allFragments as any[]).filter(
     (f) => f.fragment_envelope?.reason === "unknown_field"
@@ -220,7 +233,14 @@ export async function repairEntityType(
       obsQ = (obsQ as any).is("interpretation_id", null);
     }
 
-    const { data: existing } = await (obsQ as any);
+    const { data: existing, error: obsReadError } = await (obsQ as any);
+    if (obsReadError || !Array.isArray(existing)) {
+      errors.push(
+        `Observation read failed for source ${group.sourceId}: ${obsReadError?.message ?? "no data returned"}`
+      );
+      groups.delete(key);
+      continue;
+    }
     const ids = new Set(
       (existing ?? [])
         .map((o: any) => o.entity_id)

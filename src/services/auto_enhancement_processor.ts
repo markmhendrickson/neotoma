@@ -196,7 +196,17 @@ export async function processAutoEnhancementQueue(): Promise<QueueRunResult> {
         // Schema-lag repair jobs take a separate path from auto-enhancement.
         if (item.job_type === "schema_lag_repair") {
           const { auditEntityType, repairEntityType } = await import("./schema_lag_repair.js");
-          const audit = await auditEntityType(item.entity_type, item.user_id);
+          let audit: Awaited<ReturnType<typeof auditEntityType>>;
+          try {
+            audit = await auditEntityType(item.entity_type, item.user_id);
+          } catch (auditError) {
+            // An unreadable audit is not "nothing found": never record the job
+            // completed. The catch below parks it for a bounded retry.
+            logger.error(
+              `[AUTO_ENHANCE_QUEUE] Outcome unknown for item ${item.id}: schema lag audit unreadable (${boundedReason(auditError)})`
+            );
+            throw auditError;
+          }
           const runId = `schema_lag_bg_${new Date().toISOString()}`;
 
           if (!audit || audit.misfiled_fields.length === 0) {
@@ -221,7 +231,14 @@ export async function processAutoEnhancementQueue(): Promise<QueueRunResult> {
             audit.misfiled_fields
           );
 
-          const repairFailed = errors.length > 0 && inserted === 0;
+          // Any error leaves work unfinished, even alongside some inserts: keep
+          // the job queued for retry rather than recording it completed.
+          const repairFailed = errors.length > 0;
+          if (repairFailed && inserted > 0) {
+            logger.error(
+              `[AUTO_ENHANCE_QUEUE] Item ${item.id} repair partly applied (inserted=${inserted}, errors=${errors.length}); not completed`
+            );
+          }
           const retryCount = (item.retry_count || 0) + (repairFailed ? 1 : 0);
 
           const repairStatus = repairFailed

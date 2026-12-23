@@ -189,3 +189,63 @@ describe.each(Object.keys(paths))("post-claim write on path: %s", (name) => {
     }
   );
 });
+
+async function readRow() {
+  return (await state
+    .database!.prepare("SELECT status, retry_count FROM auto_enhancement_queue WHERE id = ?")
+    .get("row-1")) as { status: string; retry_count: number };
+}
+
+describe("schema lag repair reads fail closed", () => {
+  it("an unreadable audit leaves the job not completed and reports an unknown outcome", async () => {
+    await seed("schema_lag_repair");
+    audit.mockRejectedValue(new Error("raw_fragments audit read failed for example: synthetic"));
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 1 });
+    expect(repair).not.toHaveBeenCalled();
+    const row = await readRow();
+    expect(row.status).toBe("failed");
+    expect(row.retry_count).toBe(1);
+    const unknown = errors.mock.calls.filter((c) =>
+      String(c[0]).includes("Outcome unknown for item row-1: schema lag audit unreadable")
+    );
+    expect(unknown).toHaveLength(1);
+  });
+
+  it("an unreadable repair read is not recorded as completed", async () => {
+    await seed("schema_lag_repair");
+    audit.mockResolvedValue({ misfiled_fields: ["x"] } as any);
+    repair.mockResolvedValue({
+      inserted: 0,
+      recomputed: 0,
+      errors: ["raw_fragments repair read failed for example: synthetic"],
+    });
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 1 });
+    expect((await readRow()).status).toBe("failed");
+  });
+
+  it("a repair with both inserts and errors stays queued, not completed", async () => {
+    await seed("schema_lag_repair");
+    audit.mockResolvedValue({ misfiled_fields: ["x"] } as any);
+    repair.mockResolvedValue({
+      inserted: 2,
+      recomputed: 2,
+      errors: ["Insert failed for e-1: synthetic"],
+    });
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 1 });
+    const row = await readRow();
+    expect(row.status).toBe("failed");
+    expect(row.retry_count).toBe(1);
+    expect(
+      errors.mock.calls.some((c) => String(c[0]).includes("row-1 repair partly applied"))
+    ).toBe(true);
+  });
+});
