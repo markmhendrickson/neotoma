@@ -14,9 +14,10 @@ import { createServer, request as httpRequest } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../../src/actions.js";
+import * as instructionDoc from "../../src/mcp_instruction_doc.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 
 const API_PORT = 18531;
@@ -312,6 +313,32 @@ describe("scoped read sign-in over MCP", () => {
       expect(await http.text()).toBe(initialize);
     } finally {
       await client.close();
+    }
+  });
+
+  it("fails closed when the canonical scoped instruction block cannot be read", async () => {
+    const reader = vi.spyOn(instructionDoc, "readMcpInstructionsMarkdown").mockReturnValue(null);
+    try {
+      const http = await fetch(`${API_BASE}/mcp-interaction-instructions`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(http.status).toBe(503);
+      const httpText = await http.text();
+      expect(JSON.parse(httpText).error.error_code).toBe("INSTRUCTIONS_UNAVAILABLE");
+      expect(httpText).not.toContain("[TURN LIFECYCLE]");
+      expect(httpText).not.toContain("[STANDING RULES]");
+
+      for (const response of [await rawInitialize(), await rawMcp("server/discover", {})]) {
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body.error.code).toBe(-32600);
+        expect(body.result).toBeUndefined();
+        const text = JSON.stringify(body);
+        expect(text).not.toContain("[TURN LIFECYCLE]");
+        expect(text).not.toContain("[STANDING RULES]");
+      }
+    } finally {
+      reader.mockRestore();
     }
   });
 
