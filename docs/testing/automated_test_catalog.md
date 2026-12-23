@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **956**
-- Backend and repo Vitest files: **902**
+- Total automated test files: **957**
+- Backend and repo Vitest files: **903**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -73,7 +73,7 @@ flowchart TD
 | Vitest service tests | 80 |
 | Source-adjacent tests | 74 |
 | Vitest integration tests | 283 |
-| Vitest CLI tests | 100 |
+| Vitest CLI tests | 101 |
 | Vitest contract tests | 34 |
 | Vitest security tests | 39 |
 | Vitest subscription tests | 7 |
@@ -847,7 +847,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/cli`
 **Requirements:** Basic `.env`; some tests provision temp config homes automatically.
-**Files (100):**
+**Files (101):**
 - `tests/cli/api_client_offline_fallback.test.ts`
 - `tests/cli/backup_verify.test.ts`
 - `tests/cli/cli_aauth_bearer.test.ts`
@@ -910,6 +910,7 @@ flowchart TD
 - `tests/cli/cursor_hooks_global.test.ts`
 - `tests/cli/db_migrate_encryption.test.ts`
 - `tests/cli/db_migrate_env_split.test.ts`
+- `tests/cli/db_repair_schema_lag_audit_failure.test.ts`
 - `tests/cli/db_repair_schema_lag.test.ts`
 - `tests/cli/discover_to_parse_roundtrip.test.ts`
 - `tests/cli/discovery_codex_sessions.test.ts`
