@@ -90,6 +90,9 @@ describe("neotoma instructions print with standing rules", { timeout: 180_000 },
     // The remote-database write guard (#2071) must reach the served text.
     expect(stdout).toContain("storage.db_url_configured");
     expect(stdout).toContain("confirm the database URL with the operator before writing");
+    expect(stdout).toContain(
+      "Before the first write of a session call `get_authenticated_user` once"
+    );
 
     const served = await fetch(`${server.baseUrl}/mcp-interaction-instructions`, {
       headers: { Authorization: `Bearer ${server.token}` },
