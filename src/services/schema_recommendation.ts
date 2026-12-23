@@ -13,7 +13,10 @@ import {
   type SchemaRegistryEntry,
 } from "./schema_registry.js";
 import { logger } from "../utils/logger.js";
-import { classifyQueueStatusForRequeue } from "./auto_enhancement_queue_status.js";
+import {
+  classifyQueueLookup,
+  classifyQueueStatusForRequeue,
+} from "./auto_enhancement_queue_status.js";
 
 export interface FieldRecommendation {
   field_name: string;
@@ -956,11 +959,16 @@ Return your recommendations in JSON format:
         query = query.is("user_id", null);
       }
 
-      const { data: existing, error: checkError } = await query.maybeSingle();
+      const lookup = await query.maybeSingle();
+      const { data: existing } = lookup;
 
-      if (checkError && checkError.code !== "PGRST116") {
-        // PGRST116 is "no rows" which is fine
-        throw checkError;
+      // Only "no error and no row" is an absent row. A read error, whatever its
+      // code, could hide a parked or exhausted row, so nothing is written.
+      if (classifyQueueLookup(lookup) === "read_error") {
+        logger.error(
+          `[AUTO_ENHANCE] Queue lookup for ${options.entity_type} failed (${String((lookup.error as any)?.code ?? "no code")}); outcome unknown, not queued`
+        );
+        return;
       }
 
       if (existing) {

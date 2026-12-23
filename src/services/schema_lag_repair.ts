@@ -26,7 +26,10 @@ import {
   upsertEntitySnapshotWithEmbedding,
 } from "./entity_snapshot_embedding.js";
 import { logger } from "../utils/logger.js";
-import { classifyQueueStatusForRequeue } from "./auto_enhancement_queue_status.js";
+import {
+  classifyQueueLookup,
+  classifyQueueStatusForRequeue,
+} from "./auto_enhancement_queue_status.js";
 
 const DEFAULT_USER_ID = "00000000-0000-0000-0000-000000000000";
 const BATCH_SIZE = 100;
@@ -473,8 +476,9 @@ export async function queueSchemaLagRepair(
       ? (q as any).eq("user_id", normalizedUserId)
       : (q as any).is("user_id", null);
 
-    const { data: existing, error: readError } = await (q as any).maybeSingle();
-    if (readError) {
+    const lookup = await (q as any).maybeSingle();
+    const existing = lookup?.data;
+    if (classifyQueueLookup(lookup) === "read_error") {
       // Without the existing row we cannot tell a parked job from a missing
       // one, so writing now could re-arm a dead job. Queue nothing this time.
       logger.warn(`[SCHEMA_LAG_REPAIR] Could not read repair job for ${entityType}; not queued`);

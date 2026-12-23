@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **953**
-- Backend and repo Vitest files: **899**
+- Total automated test files: **954**
+- Backend and repo Vitest files: **900**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -70,7 +70,7 @@ flowchart TD
 | Suite | Files |
 |---|---:|
 | Vitest unit tests | 272 |
-| Vitest service tests | 78 |
+| Vitest service tests | 79 |
 | Source-adjacent tests | 74 |
 | Vitest integration tests | 283 |
 | Vitest CLI tests | 100 |
@@ -389,7 +389,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/services`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (78):**
+**Files (79):**
 - `tests/services/agent_grant_cross_owner_conflict.test.ts`
 - `tests/services/auto_enhancement_converter_detection.test.ts`
 - `tests/services/auto_enhancement_processor.test.ts`
@@ -438,6 +438,7 @@ flowchart TD
 - `tests/services/relationship_type_security.test.ts`
 - `tests/services/schema_definitions_agent_runtime.test.ts`
 - `tests/services/schema_definitions.test.ts`
+- `tests/services/schema_lag_repair_read_failures.test.ts`
 - `tests/services/schema_lag_repair_requeue.test.ts`
 - `tests/services/schema_planning_declarations.test.ts`
 - `tests/services/schema_recommendation.test.ts`

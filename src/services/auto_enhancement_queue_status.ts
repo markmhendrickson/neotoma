@@ -22,3 +22,20 @@ export function classifyQueueStatusForRequeue(status: unknown): QueueRequeueActi
   if ((KEPT_QUEUE_STATUSES as readonly string[]).includes(status)) return "keep";
   return "unknown";
 }
+
+/**
+ * Outcome of the single-row lookup a re-queue writer makes before writing.
+ *
+ * Only a result with no error and a null row is an absent row. Any error,
+ * including PGRST116 (which maybeSingle raises for more than one row, and which
+ * a failing read can carry alongside a real error), is a read error: the caller
+ * cannot tell a parked row from a missing one and must not insert.
+ */
+export function classifyQueueLookup(result: {
+  data?: unknown;
+  error?: unknown;
+}): "found" | "absent" | "read_error" {
+  if (!result || result.error) return "read_error";
+  if (result.data === null || result.data === undefined) return "absent";
+  return typeof result.data === "object" ? "found" : "read_error";
+}
