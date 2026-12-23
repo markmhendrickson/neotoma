@@ -157,6 +157,7 @@ function SpanishSkillRoute() {
 
 const APP_ROUTES: readonly AppRoute[] = [
   { path: "/", element: <MdxSitePage canonicalPath="/" shell="bare" /> },
+  { path: "/ateles", element: <MdxSitePage canonicalPath="/ateles" shell="bare" /> },
   { path: "/terminology", element: <TerminologyPage /> },
   { path: "/agent-instructions", element: <AgentInstructionsPage /> },
   { path: "/agent-instructions/store-recipes", element: <AgentInstructionsStoreRecipesPage /> },

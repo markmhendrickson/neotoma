@@ -24,7 +24,7 @@ const BLOB = `${GITHUB_REPO}/blob/main/`;
 const TREE = `${GITHUB_REPO}/tree/main/`;
 
 /** Routes that are real pages on the one-pager site. */
-export const LIVE_ROUTES: readonly string[] = ["/", "/install", "/compare"];
+export const LIVE_ROUTES: readonly string[] = ["/", "/install", "/compare", "/ateles"];
 
 const MARKDOWN_MIRROR_REASON =
   "Markdown mirrors of site pages that are themselves served, linked from each page for agents and crawlers; llms.txt points at them.";

@@ -18,6 +18,7 @@ import { NON_DEFAULT_LOCALES } from "../frontend/src/i18n/config";
 import { localizePath } from "../frontend/src/i18n/routing";
 import { DOCS_VIEWER_INDEX, SPANISH_DOCS_VIEWER_INDEX, SPANISH_DOCS_VIEWER_MANIFEST, isDocsViewerRoute } from "../frontend/src/site/docs_viewer_manifest";
 import { SPANISH_RETAINED_BASE_ROUTES } from "../frontend/src/site/spanish_route_set";
+import { ATELES_AIMS, ATELES_STANDS } from "../frontend/src/components/ateles/ateles_copy";
 import { assertExportedUiEntry } from "./site_ui_source_binding";
 import {
   LIVE_ROUTES,
@@ -420,6 +421,7 @@ const heldRoutes: string[] = [
   "/evaluate",
   "/evaluate/agent-instructions",
   "/markdown/install",
+  "/markdown/ateles",
   "/skills/ensure-neotoma",
   "/privacy",
   "/terms",
@@ -454,6 +456,35 @@ for (const route of heldRoutes) {
   } else if (notFoundHeading && firstHeading(html) === notFoundHeading) {
     fail(`held route ${route} renders the not-found page instead of its content`);
     routeFailures++;
+  }
+}
+// The /ateles page is live. Its prerendered HTML is what the /markdown/ateles mirror fetches and
+// converts, so it must carry the five design aims and every stated current limit; an empty shell
+// would pass the "real page" check above while giving crawlers and agents nothing.
+{
+  const atelesPath = path.join(siteDir, "ateles", "index.html");
+  if (!fs.existsSync(atelesPath)) {
+    fail("live route /ateles is missing from the export (site_pages/ateles/index.html)");
+    routeFailures++;
+  } else {
+    const text = fs
+      .readFileSync(atelesPath, "utf-8")
+      .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&#x27;|&#39;/g, "'")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ");
+    const expected = [
+      ...ATELES_AIMS.flatMap((aim) => [aim.heading, aim.body]),
+      ATELES_STANDS.heading,
+      ...ATELES_STANDS.items,
+    ];
+    for (const phrase of expected) {
+      if (!text.includes(phrase.replace(/\s+/g, " "))) {
+        fail(`site_pages/ateles/index.html is missing page content: "${phrase.slice(0, 60)}"`);
+        routeFailures++;
+      }
+    }
   }
 }
 {

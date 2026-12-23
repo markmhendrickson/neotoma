@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-10-29T16:29:39.775Z",
-  "total_files": 812,
+  "generated_at": "2026-12-22T10:02:27.894Z",
+  "total_files": 824,
   "by_top_level_folder": {
     "api": 1,
-    "architecture": 20,
+    "architecture": 21,
     "bundles": 2,
     "conventions": 12,
     "coverage_manifest.md": 1,
-    "developer": 128,
+    "developer": 132,
     "examples": 1,
     "feature_units": 20,
     "foundation": 25,
@@ -24,21 +24,21 @@
     "observability": 3,
     "onboarding_elicitation_flow.md": 1,
     "onboarding_elicitation_script.md": 1,
-    "operations": 9,
-    "performance": 2,
-    "plans": 69,
-    "proposals": 10,
+    "operations": 10,
+    "performance": 3,
+    "plans": 71,
+    "proposals": 11,
     "prototypes": 2,
     "README.md": 1,
     "reference": 1,
     "rendered_page.md": 1,
     "reports": 48,
     "research": 1,
-    "security": 10,
+    "security": 11,
     "site": 181,
     "skills": 4,
     "specs": 14,
-    "subsystems": 51,
+    "subsystems": 52,
     "templates": 2,
     "testing": 10,
     "topics": 42,
@@ -101,6 +101,10 @@
     },
     {
       "rel": "docs/architecture/ner_vs_schema_first_extraction.md",
+      "top": "architecture"
+    },
+    {
+      "rel": "docs/architecture/observation_append_only_erasure_design.md",
       "top": "architecture"
     },
     {
@@ -324,6 +328,10 @@
       "top": "developer"
     },
     {
+      "rel": "docs/developer/embedded_configuration.md",
+      "top": "developer"
+    },
+    {
       "rel": "docs/developer/environment_distinction_audit.md",
       "top": "developer"
     },
@@ -365,6 +373,10 @@
     },
     {
       "rel": "docs/developer/exit_rebuild_test.md",
+      "top": "developer"
+    },
+    {
+      "rel": "docs/developer/field_provenance.md",
       "top": "developer"
     },
     {
@@ -536,6 +548,10 @@
       "top": "developer"
     },
     {
+      "rel": "docs/developer/mcp_starter_prompts.md",
+      "top": "developer"
+    },
+    {
       "rel": "docs/developer/mcp_vscode_setup.md",
       "top": "developer"
     },
@@ -701,6 +717,10 @@
     },
     {
       "rel": "docs/developer/vite_troubleshooting.md",
+      "top": "developer"
+    },
+    {
+      "rel": "docs/developer/worktree_env.mdc",
       "top": "developer"
     },
     {
@@ -1248,6 +1268,10 @@
       "top": "operations"
     },
     {
+      "rel": "docs/operations/health_checks.md",
+      "top": "operations"
+    },
+    {
       "rel": "docs/operations/runbook.md",
       "top": "operations"
     },
@@ -1261,6 +1285,10 @@
     },
     {
       "rel": "docs/performance/graph_traversal.md",
+      "top": "performance"
+    },
+    {
+      "rel": "docs/performance/history_independent_reads.md",
       "top": "performance"
     },
     {
@@ -1472,6 +1500,14 @@
       "top": "plans"
     },
     {
+      "rel": "docs/plans/read_only_type_scoped_sign_in_read_surfaces.md",
+      "top": "plans"
+    },
+    {
+      "rel": "docs/plans/read_only_type_scoped_sign_in.md",
+      "top": "plans"
+    },
+    {
       "rel": "docs/plans/redo-lost-design-system-surface-unification.md",
       "top": "plans"
     },
@@ -1573,6 +1609,10 @@
     },
     {
       "rel": "docs/proposals/README.md",
+      "top": "proposals"
+    },
+    {
+      "rel": "docs/proposals/target_instance_check.md",
       "top": "proposals"
     },
     {
@@ -1817,6 +1857,10 @@
     },
     {
       "rel": "docs/security/advisories/2026-08-26-jwt-bearer-unverified-fallback-auth-bypass.md",
+      "top": "security"
+    },
+    {
+      "rel": "docs/security/advisories/2026-11-04-peer-sync-and-agent-grant-scope.md",
       "top": "security"
     },
     {
@@ -2813,6 +2857,10 @@
     },
     {
       "rel": "docs/subsystems/sources.md",
+      "top": "subsystems"
+    },
+    {
+      "rel": "docs/subsystems/standing_rules_delivery.md",
       "top": "subsystems"
     },
     {
