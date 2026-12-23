@@ -3,8 +3,9 @@
  *
  * Interim contract (docs/plans/read_only_type_scoped_sign_in_read_surfaces.md,
  * "Before activation"): every transport, including POST /mcp tool and resource
- * calls, is refused at admission with HTTP 403 and the standard envelope until
- * the scoped MCP transport lands. The JSON-RPC mapping applies after that unit.
+ * calls, is refused at admission with HTTP 403 and the unwrapped error body
+ * (top-level error_code, message, timestamp) until the scoped MCP transport
+ * lands. GET /health stays public. The JSON-RPC mapping applies after that unit.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -166,6 +167,24 @@ describe("first-release scoped refusals", () => {
       for (const uri of [`neotoma://source/${sourceId}`, "neotoma://sources"]) {
         await assertRefused(await mcp("resources/read", { uri }), `MCP ${uri}`);
       }
+      for (const method of ["resources/list", "resources/templates/list"]) {
+        await assertRefused(await mcp(method, {}), `MCP ${method}`);
+      }
     }
   );
+
+  it("refuses scoped MCP requests the same way while scoped reads are off (the default)", async () => {
+    delete process.env.NEOTOMA_SCOPED_READS_ENABLED;
+    await assertRefused(
+      await mcp("tools/call", { name: "list_subscriptions", arguments: {} }),
+      "MCP tools/call, reads off"
+    );
+    await assertRefused(
+      await mcp("resources/read", { uri: "neotoma://sources" }),
+      "MCP resources/read, reads off"
+    );
+    for (const method of ["resources/list", "resources/templates/list"]) {
+      await assertRefused(await mcp(method, {}), `MCP ${method}, reads off`);
+    }
+  });
 });
