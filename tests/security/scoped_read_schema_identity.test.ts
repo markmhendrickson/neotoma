@@ -257,6 +257,31 @@ describe("scoped read sign-in: schema reads limited to allowed types", () => {
     expect(named.status).toBe(404);
   });
 
+  it("matches a keyword case-insensitively on allowed type names only, never on field names", async () => {
+    const upper = await get("/schemas?keyword=TASK");
+    expect(upper.status).toBe(200);
+    const upperBody = (await upper.json()) as {
+      schemas: Array<{ entity_type: string }>;
+      total: number;
+    };
+    expect(upperBody.schemas.map((x) => x.entity_type)).toEqual(["task"]);
+    expect(upperBody.total).toBe(1);
+    // "title" is a task field name, not a type name: no match.
+    const fieldOnly = await get("/schemas?keyword=title");
+    expect(fieldOnly.status).toBe(200);
+    const fieldBody = (await fieldOnly.json()) as { schemas: unknown[]; total: number };
+    expect(fieldBody.schemas).toEqual([]);
+    expect(fieldBody.total).toBe(0);
+  });
+
+  it("answers an unregistered type in the list filter with the exact body of an excluded one", async () => {
+    const excluded = await get(`/schemas?entity_type=${EXCLUDED}`);
+    const unregistered = await get("/schemas?entity_type=zz_synthetic_unregistered_type");
+    expect(excluded.status).toBe(404);
+    expect(unregistered.status).toBe(404);
+    expect(await unregistered.text()).toBe(await excluded.text());
+  });
+
   it("accepts every documented scoped call shape and refuses the parameters the contract marks unavailable", async () => {
     for (const path of [
       "/schemas",

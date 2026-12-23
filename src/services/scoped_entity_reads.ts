@@ -43,6 +43,7 @@ import { getDb } from "../repositories/db/connection.js";
 import { runtimeEnv } from "../config_embedded.js";
 import type { ScopedReadPrincipal } from "./scoped_read_connection.js";
 import type { SchemaDefinition } from "./schema_registry.js";
+import { SCOPED_INTERNAL_FIELD, SCOPED_SAFE_FIELD_TYPES } from "./scoped_field_rules.js";
 
 export const SCOPED_REFUSAL_CODE = "AUTH_SCOPED_READ_NOT_PERMITTED";
 
@@ -151,8 +152,6 @@ export function allowlistOf(principal: ScopedReadPrincipal): string[] {
   }
   return types;
 }
-
-const SAFE_FIELD_TYPES: ReadonlySet<string> = new Set(["string", "number", "boolean", "date"]);
 
 export type SafeFieldSets = ReadonlyMap<string, ReadonlySet<string>>;
 
@@ -388,14 +387,6 @@ async function snapshotOf(
 }
 
 /**
- * Field names always dropped from a scoped value projection: source, file,
- * interpretation, agent-attribution and provenance carriers, and any field
- * that holds an id (it may name a record outside the allowlist).
- */
-const INTERNAL_FIELD =
-  /^(_|raw_fragments$|provenance$|schema_version$)|(^|_)(source|sources|file|files|interpretation|agent|idempotency|provenance)(_|$)|_ids?$/i;
-
-/**
  * Identifier-shaped substrings replaced inside kept strings and canonical
  * names, wherever they sit (adjoining letters or digits do not shield them):
  * entity ids (`ent_` + 24 hex), UUIDs, the contract's scoped connection ids
@@ -455,12 +446,13 @@ export async function exposableFields(
   const references = new Set((definition?.reference_fields ?? []).map((ref) => ref.field));
   return new Set(
     Object.keys(fields).filter((name) => {
-      if (!granted.has(name) || references.has(name) || INTERNAL_FIELD.test(name)) return false;
+      if (!granted.has(name) || references.has(name) || SCOPED_INTERNAL_FIELD.test(name))
+        return false;
       // The live classification must still call the field safe: explicit
       // `scoped_safe: true` on a plain scalar. Arrays, objects and anything
       // unclassified are dropped, and a field later marked unsafe disappears.
       const declared = fields[name];
-      return declared?.scoped_safe === true && SAFE_FIELD_TYPES.has(declared.type);
+      return declared?.scoped_safe === true && SCOPED_SAFE_FIELD_TYPES.has(declared.type);
     })
   );
 }
@@ -522,7 +514,7 @@ export function projectValues(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(values).sort()) {
-    if (!exposable.has(key) || INTERNAL_FIELD.test(key)) continue;
+    if (!exposable.has(key) || SCOPED_INTERNAL_FIELD.test(key)) continue;
     const value = values[key];
     if (typeof value === "string") out[key] = redactIds(value);
     else if (value === null || typeof value === "number" || typeof value === "boolean") {
