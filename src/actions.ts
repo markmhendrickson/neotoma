@@ -19,7 +19,7 @@ import {
   callScopedMcpReadTool,
   isScopedMcpRequestAllowed,
   scopedMcpErrorCode,
-  scopedMcpReadTools,
+  scopedMcpToolDefinitions,
 } from "./services/scoped_mcp.js";
 import {
   assertNoScopedCredentialInRequest,
@@ -740,9 +740,8 @@ app.use(async (req, res, next) => {
     }
     if (message.method === "tools/list") {
       const { buildToolDefinitions } = await import("./tool_definitions.js");
-      const allowed = scopedMcpReadTools();
       return reply({
-        result: { tools: buildToolDefinitions().filter((tool) => allowed.has(tool.name)) },
+        result: { tools: scopedMcpToolDefinitions(buildToolDefinitions()) },
       });
     }
     const { NeotomaServer } = await import("./server.js");

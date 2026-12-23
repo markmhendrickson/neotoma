@@ -18,7 +18,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { app } from "../../src/actions.js";
 import { getDb } from "../../src/repositories/db/connection.js";
-import { scopedMcpReadTools } from "../../src/services/scoped_mcp.js";
 
 const API_PORT = 18531;
 const API_BASE = `http://127.0.0.1:${API_PORT}`;
@@ -276,8 +275,55 @@ describe("scoped read sign-in over MCP", () => {
   it("lists only the classified read tools and refuses a write tool call", async () => {
     const client = await connectClient();
     try {
-      const listed = (await client.listTools()).tools.map((tool) => tool.name).sort();
-      expect(listed).toEqual([...scopedMcpReadTools().keys()].sort());
+      const tools = (await client.listTools()).tools;
+      const listed = tools.map((tool) => tool.name).sort();
+      // Written out by hand, independent of the classifier and the mapping.
+      const expected: Record<string, string[]> = {
+        get_authenticated_user: [],
+        get_relationship_snapshot: ["relationship_type", "source_entity_id", "target_entity_id"],
+        get_session_identity: [],
+        list_entity_types: ["entity_type", "keyword", "limit", "offset"],
+        list_observations: ["entity_id", "entity_type", "entity_types", "limit", "offset"],
+        list_relationships: [
+          "direction",
+          "entity_id",
+          "limit",
+          "offset",
+          "relationship_type",
+          "source_entity_id",
+          "target_entity_id",
+        ],
+        list_timeline_events: [
+          "end_date",
+          "entity_id",
+          "event_type",
+          "limit",
+          "offset",
+          "start_date",
+        ],
+        retrieve_entities: ["entity_type", "entity_types", "limit", "offset", "search"],
+        retrieve_entity_by_identifier: ["entity_type", "identifier", "limit"],
+        retrieve_entity_snapshot: ["entity_id"],
+        retrieve_related_entities: [
+          "direction",
+          "entity_id",
+          "include_entities",
+          "max_hops",
+          "relationship_types",
+        ],
+      };
+      expect(listed).toEqual(Object.keys(expected).sort());
+      for (const tool of tools) {
+        const accepted = Object.keys(tool.inputSchema.properties ?? {}).sort();
+        // Every listed argument is one the scoped handler accepts.
+        for (const key of accepted) expect(expected[tool.name], tool.name).toContain(key);
+      }
+      const snapshotTool = tools.find((tool) => tool.name === "get_relationship_snapshot");
+      expect(snapshotTool?.description).toContain("observations is always empty");
+      const relatedTool = tools.find((tool) => tool.name === "retrieve_related_entities");
+      expect(Object.keys(relatedTool?.inputSchema.properties ?? {})).not.toContain("at");
+      expect(listed).not.toContain("retrieve_field_provenance");
+      expect(listed).not.toContain("list_potential_duplicates");
       for (const name of [
         "list_relationships",
         "get_relationship_snapshot",
@@ -298,6 +344,7 @@ describe("scoped read sign-in over MCP", () => {
     for (const [method, params] of [
       ["tools/call", { name: "store", arguments: { entities: [] } }],
       ["tools/call", { name: "retrieve_graph_neighborhood", arguments: {} }],
+      ["tools/call", { name: "retrieve_field_provenance", arguments: { entity_id: "x" } }],
       ["resources/list", {}],
       ["resources/read", { uri: "neotoma://sources" }],
       ["prompts/list", {}],

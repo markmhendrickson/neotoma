@@ -113,6 +113,52 @@ export function scopedReadsEnabled(): boolean {
   return runtimeEnv().NEOTOMA_SCOPED_READS_ENABLED === "1";
 }
 
+/**
+ * The MCP tools a scoped principal can call, with the arguments the scoped
+ * handler for each tool accepts. This is the single list behind scoped
+ * tools/list, tools/call admission and the scoped tool definitions; it is
+ * written from what the handlers below (and in scoped_meta_reads.ts) serve.
+ * A tool whose handler refuses every in-scope call (retrieve_field_provenance,
+ * list_potential_duplicates) is deliberately absent. Arguments a handler
+ * refuses (for example the as-of `at` and `at_ingested` cutoffs on
+ * retrieve_related_entities) are absent too.
+ */
+export const SCOPED_MCP_TOOL_ARGUMENTS: Readonly<Record<string, readonly string[]>> = {
+  retrieve_entities: ["entity_type", "entity_types", "search", "limit", "offset"],
+  retrieve_entity_snapshot: ["entity_id"],
+  retrieve_entity_by_identifier: ["identifier", "entity_type", "limit"],
+  list_observations: ["entity_id", "entity_type", "entity_types", "limit", "offset"],
+  list_relationships: [
+    "entity_id",
+    "relationship_type",
+    "source_entity_id",
+    "target_entity_id",
+    "direction",
+    "limit",
+    "offset",
+  ],
+  get_relationship_snapshot: ["relationship_type", "source_entity_id", "target_entity_id"],
+  retrieve_related_entities: [
+    "entity_id",
+    "relationship_types",
+    "direction",
+    "max_hops",
+    "include_entities",
+  ],
+  list_timeline_events: ["entity_id", "event_type", "start_date", "end_date", "limit", "offset"],
+  list_entity_types: ["entity_type", "keyword", "limit", "offset"],
+  get_authenticated_user: [],
+  get_session_identity: [],
+};
+
+/** Extra description text for scoped tool definitions whose scoped answer differs. */
+export const SCOPED_MCP_TOOL_NOTES: Readonly<Record<string, string>> = {
+  get_relationship_snapshot:
+    "With a read-only sign-in, the snapshot carries no provenance: observations is always empty.",
+  retrieve_related_entities:
+    "With a read-only sign-in, as-of reads (at, at_ingested) are not available.",
+};
+
 /** Routes a scoped principal may reach. Anything else stays refused by the gate. */
 const ENTITY_ID_ROUTE = /^\/entities\/([^/]+)(?:\/(observations|relationships|markdown|html))?$/;
 const RELATIONSHIP_ID_ROUTE = /^\/relationships\/([^/]+)$/;

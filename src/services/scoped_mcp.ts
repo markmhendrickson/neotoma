@@ -14,6 +14,8 @@ import type { ScopedReadPrincipal } from "./scoped_read_connection.js";
 import {
   handleScopedEntityRead,
   isScopedEntityReadRoute,
+  SCOPED_MCP_TOOL_ARGUMENTS,
+  SCOPED_MCP_TOOL_NOTES,
   type ScopedReadResponse,
 } from "./scoped_entity_reads.js";
 import { handleScopedMetaRead, isScopedMetaReadRoute } from "./scoped_meta_reads.js";
@@ -25,14 +27,16 @@ export interface ScopedMcpToolRoute {
 
 /**
  * Read tools a scoped principal may call, keyed by MCP tool name. A tool is
- * included only when its mapped REST route is a fixed path (no path
- * parameter) that the scoped read gate classifies as an allowed read.
- * Anything else, including a tool with no mapping, stays refused.
+ * included only when it is on the explicit scoped allowlist
+ * (SCOPED_MCP_TOOL_ARGUMENTS, next to the scoped handlers) and its mapped REST
+ * route is a fixed path that the scoped read gate classifies as an allowed
+ * read. Anything else, including a tool with no mapping, stays refused.
  */
 export function scopedMcpReadTools(): ReadonlyMap<string, ScopedMcpToolRoute> {
   const tools = new Map<string, ScopedMcpToolRoute>();
   for (const row of OPENAPI_OPERATION_MAPPINGS) {
     if (!row.mcpTool || row.path.includes("{")) continue;
+    if (!Object.hasOwn(SCOPED_MCP_TOOL_ARGUMENTS, row.mcpTool)) continue;
     const method = row.method.toUpperCase();
     if (method !== "GET" && method !== "POST") continue;
     if (!isScopedEntityReadRoute(method, row.path) && !isScopedMetaReadRoute(method, row.path)) {
@@ -41,6 +45,44 @@ export function scopedMcpReadTools(): ReadonlyMap<string, ScopedMcpToolRoute> {
     tools.set(row.mcpTool, { method, path: row.path });
   }
   return tools;
+}
+
+interface ToolDefinitionLike {
+  name: string;
+  description?: string;
+  inputSchema: { properties?: Record<string, unknown>; required?: string[] } & Record<
+    string,
+    unknown
+  >;
+}
+
+/**
+ * Tool definitions for a scoped caller: only the callable tools, each with
+ * its input schema narrowed to the arguments its scoped handler accepts and
+ * its description noting where the scoped answer differs.
+ */
+export function scopedMcpToolDefinitions<T extends ToolDefinitionLike>(definitions: T[]): T[] {
+  const allowed = scopedMcpReadTools();
+  return definitions
+    .filter((tool) => allowed.has(tool.name))
+    .map((tool) => {
+      const accepted = SCOPED_MCP_TOOL_ARGUMENTS[tool.name];
+      const properties = Object.fromEntries(
+        Object.entries(tool.inputSchema.properties ?? {}).filter(([key]) => accepted.includes(key))
+      );
+      const required = (tool.inputSchema.required ?? []).filter((key) => accepted.includes(key));
+      const note = SCOPED_MCP_TOOL_NOTES[tool.name];
+      return {
+        ...tool,
+        description: note ? `${tool.description ?? ""}\n\n${note}`.trim() : tool.description,
+        inputSchema: {
+          ...tool.inputSchema,
+          properties,
+          ...(required.length > 0 ? { required } : { required: undefined }),
+          additionalProperties: false,
+        },
+      };
+    });
 }
 
 /** JSON-RPC methods the scoped principal may send. */
