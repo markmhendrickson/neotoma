@@ -13,6 +13,7 @@ import {
   SCOPED_REFUSAL_CODE,
   scopedReadsEnabled,
 } from "./services/scoped_entity_reads.js";
+import { handleScopedMetaRead, isScopedMetaReadRoute } from "./services/scoped_meta_reads.js";
 import {
   assertNoScopedCredentialInRequest,
   resolveScopedReadBearer,
@@ -423,7 +424,10 @@ app.use(async (req, res, next) => {
     // scoped principal alone; every other scoped request is refused here.
     // Admitted only once the instance opts in (default off); otherwise the
     // scoped credential is refused below exactly as before.
-    if (scopedReadsEnabled() && isScopedEntityReadRoute(req.method, req.path)) {
+    if (
+      scopedReadsEnabled() &&
+      (isScopedEntityReadRoute(req.method, req.path) || isScopedMetaReadRoute(req.method, req.path))
+    ) {
       const principal = await resolveScopedReadBearer(req);
       if (principal) {
         res.locals.scopedReadPrincipal = principal;
@@ -631,12 +635,15 @@ app.use(async (req, res, next) => {
   const principal = res.locals.scopedReadPrincipal as ScopedReadPrincipal | undefined;
   if (!principal) return next();
   try {
-    const result = await handleScopedEntityRead(principal, {
+    const request = {
       method: req.method,
       path: req.path,
       query: req.query as Record<string, unknown>,
       body: req.body,
-    });
+    };
+    const result = isScopedMetaReadRoute(req.method, req.path)
+      ? await handleScopedMetaRead(principal, request)
+      : await handleScopedEntityRead(principal, request);
     if (result.contentType) {
       res.setHeader("Content-Type", result.contentType);
       return res.status(result.status).send(result.body as string);

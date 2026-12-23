@@ -39,8 +39,8 @@ components:
         found or not available to this sign-in" and no other field (no timestamp), whether the
         record is missing, outside the sign-in's allowed types, in a mixed merge
         chain, or in an undecidable (unavailable) chain. An explicit entity_type
-        filter naming an unregistered or excluded type answers it too. Scoped
-        reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1.
+        filter or a schema read naming an unregistered or excluded type answers
+        it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1.
       content:
         application/json:
           schema:
@@ -614,6 +614,45 @@ components:
       properties:
         error:
           type: string
+    ScopedReadIdentity:
+      type: object
+      additionalProperties: false
+      description: |
+        Identity returned to a read-only scoped sign-in by `GET /me`,
+        `GET /session` and `POST /get_authenticated_user`: the access mode,
+        the effective allowed record types and the grant expiry only. It has
+        no user id, email, credential or count. Reachable only when
+        NEOTOMA_SCOPED_READS_ENABLED=1.
+      required: [access_mode, allowed_entity_types, grant_expires_at]
+      properties:
+        access_mode:
+          type: string
+          enum: [read_only_types]
+        allowed_entity_types:
+          type: array
+          items: { type: string }
+        grant_expires_at:
+          type: string
+          format: date-time
+    ScopedSchemaProjection:
+      type: object
+      additionalProperties: false
+      description: |
+        Schema of one allowed type as a read-only scoped sign-in sees it:
+        the type name and the field names the grant's safe-field set and the
+        live schema both allow, each with its declared type only. No
+        description, metadata or reference target.
+      required: [entity_type, fields]
+      properties:
+        entity_type: { type: string }
+        fields:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required: [type]
+            properties:
+              type: { type: string }
     ScopedErrorEnvelope:
       type: object
       description: |
@@ -4485,52 +4524,54 @@ paths:
       operationId: getMe
       responses:
         "200":
-          description: Current user details
+          description: Current user details, or the scoped identity for a read-only scoped sign-in
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  user_id:
-                    type: string
-                    description: >-
-                      Graph scope: the user_id all reads and writes are scoped
-                      to. Under shared-graph mode this is the shared graph
-                      owner, not the signed-in user.
-                  email:
-                    type: string
-                    description: >-
-                      Email of the signed-in user when known. Under shared-graph
-                      mode this is the verified address of the teammate who
-                      signed in, not the graph owner's. May be absent when the
-                      signed-in identity was never recorded (pre-migration
-                      shared-graph residual); consumers must treat absence as
-                      unknown, not as the graph owner.
-                  authenticated_user_id:
-                    type: string
-                    description: >-
-                      Per-email user_id of the signed-in user. Present only when
-                      it differs from user_id (fully remapped shared-graph
-                      session). Omitted on non-shared-graph sessions and on
-                      degraded shared-graph residuals that have no recorded
-                      signer (shared_graph may still be true).
-                  shared_graph:
-                    type: boolean
-                    description: >-
-                      True when this session operates on a shared graph. May be
-                      true without authenticated_user_id when the connection row
-                      predates identity columns (degraded residual until
-                      re-auth). Omitted on non-shared-graph sessions.
-                  storage:
-                    type: object
+                anyOf:
+                  - $ref: "#/components/schemas/ScopedReadIdentity"
+                  - type: object
                     properties:
-                      storage_backend:
+                      user_id:
                         type: string
-                        enum: [local]
-                      data_dir:
+                        description: >-
+                          Graph scope: the user_id all reads and writes are scoped
+                          to. Under shared-graph mode this is the shared graph
+                          owner, not the signed-in user.
+                      email:
                         type: string
-                      sqlite_db:
+                        description: >-
+                          Email of the signed-in user when known. Under shared-graph
+                          mode this is the verified address of the teammate who
+                          signed in, not the graph owner's. May be absent when the
+                          signed-in identity was never recorded (pre-migration
+                          shared-graph residual); consumers must treat absence as
+                          unknown, not as the graph owner.
+                      authenticated_user_id:
                         type: string
+                        description: >-
+                          Per-email user_id of the signed-in user. Present only when
+                          it differs from user_id (fully remapped shared-graph
+                          session). Omitted on non-shared-graph sessions and on
+                          degraded shared-graph residuals that have no recorded
+                          signer (shared_graph may still be true).
+                      shared_graph:
+                        type: boolean
+                        description: >-
+                          True when this session operates on a shared graph. May be
+                          true without authenticated_user_id when the connection row
+                          predates identity columns (degraded residual until
+                          re-auth). Omitted on non-shared-graph sessions.
+                      storage:
+                        type: object
+                        properties:
+                          storage_backend:
+                            type: string
+                            enum: [local]
+                          data_dir:
+                            type: string
+                          sqlite_db:
+                            type: string
         "401":
           description: Not authenticated
           content:
@@ -7050,8 +7091,15 @@ paths:
                   offset: { type: integer }
                   schemas:
                     type: array
+                    description: |
+                      For a read-only scoped sign-in, only allowed registered
+                      types, each as a `ScopedSchemaProjection`; `total` counts
+                      allowed types only and `registry_coverage` is omitted.
                     items:
-                      $ref: "#/components/schemas/EntitySchema"
+                      anyOf:
+                        - $ref: "#/components/schemas/EntitySchema"
+                        - $ref: "#/components/schemas/ScopedSchemaProjection"
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
 
   /schemas/{entity_type}:
     get:
@@ -7075,10 +7123,14 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: Schema
+          description: Schema, or the scoped projection for a read-only scoped sign-in
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/EntitySchema" }
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/EntitySchema"
+                  - $ref: "#/components/schemas/ScopedSchemaProjection"
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
 
   /instance-policy:
     get:
@@ -10566,31 +10618,33 @@ paths:
               type: object
       responses:
         "200":
-          description: User ID
+          description: User ID, or the scoped identity for a read-only scoped sign-in
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  user_id:
-                    type: string
-                  storage:
-                    type: object
+                anyOf:
+                  - $ref: "#/components/schemas/ScopedReadIdentity"
+                  - type: object
                     properties:
-                      storage_backend:
+                      user_id:
                         type: string
-                        enum: [local]
-                      environment:
-                        type: string
-                        description: |
-                          Active NEOTOMA_ENV for the local backend
-                          (development vs production), so a caller can
-                          confirm which graph it resolved to before writing.
-                        enum: [development, production]
-                      data_dir:
-                        type: string
-                      sqlite_db:
-                        type: string
+                      storage:
+                        type: object
+                        properties:
+                          storage_backend:
+                            type: string
+                            enum: [local]
+                          environment:
+                            type: string
+                            description: |
+                              Active NEOTOMA_ENV for the local backend
+                              (development vs production), so a caller can
+                              confirm which graph it resolved to before writing.
+                            enum: [development, production]
+                          data_dir:
+                            type: string
+                          sqlite_db:
+                            type: string
 
   /session:
     get:
@@ -10625,11 +10679,13 @@ paths:
           required: false
       responses:
         "200":
-          description: Session attribution + policy
+          description: Session attribution + policy, or the scoped identity for a read-only scoped sign-in
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SessionInfo"
+                anyOf:
+                  - $ref: "#/components/schemas/SessionInfo"
+                  - $ref: "#/components/schemas/ScopedReadIdentity"
 
   /guest-access-tokens/{id}/revoke:
     post:

@@ -691,7 +691,9 @@ describe("scoped read sign-in: entity reads limited to allowed types", () => {
       "store"
     );
     await expectRefused(await get("/sources"), "sources");
-    await expectRefused(await get("/me"), "identity");
+    // Identity reads are answered from the scoped principal since unit 7;
+    // operator views stay refused.
+    await expectRefused(await get("/instance-policy"), "instance policy");
   });
 
   it("refuses a revoked grant on entity reads", async () => {

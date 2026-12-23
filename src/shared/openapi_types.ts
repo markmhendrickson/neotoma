@@ -2950,6 +2950,34 @@ export interface components {
       error?: string;
     };
     /**
+     * @description Identity returned to a read-only scoped sign-in by `GET /me`,
+     *     `GET /session` and `POST /get_authenticated_user`: the access mode,
+     *     the effective allowed record types and the grant expiry only. It has
+     *     no user id, email, credential or count. Reachable only when
+     *     NEOTOMA_SCOPED_READS_ENABLED=1.
+     */
+    ScopedReadIdentity: {
+      /** @enum {string} */
+      access_mode: "read_only_types";
+      allowed_entity_types: string[];
+      /** Format: date-time */
+      grant_expires_at: string;
+    };
+    /**
+     * @description Schema of one allowed type as a read-only scoped sign-in sees it:
+     *     the type name and the field names the grant's safe-field set and the
+     *     live schema both allow, each with its declared type only. No
+     *     description, metadata or reference target.
+     */
+    ScopedSchemaProjection: {
+      entity_type: string;
+      fields: {
+        [key: string]: {
+          type: string;
+        };
+      };
+    };
+    /**
      * @description Standard error envelope as sent on HTTP data routes for a read-only
      *     scoped sign-in: the inner `ErrorEnvelope` under `error`. The scoped
      *     not-found carries only `error_code` and `message`, so replies are
@@ -5460,7 +5488,7 @@ export interface components {
         };
   };
   responses: {
-    /** @description Not found, in the standard error envelope (wrapped as `{ error: {...} }`). For a read-only scoped sign-in every named lookup (entity, snapshot, observations, rendered forms, field provenance, exact-id identifier lookup) answers the same envelope, `error_code` RESOURCE_NOT_FOUND with the fixed message "Not found or not available to this sign-in" and no other field (no timestamp), whether the record is missing, outside the sign-in's allowed types, in a mixed merge chain, or in an undecidable (unavailable) chain. An explicit entity_type filter naming an unregistered or excluded type answers it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1. */
+    /** @description Not found, in the standard error envelope (wrapped as `{ error: {...} }`). For a read-only scoped sign-in every named lookup (entity, snapshot, observations, rendered forms, field provenance, exact-id identifier lookup) answers the same envelope, `error_code` RESOURCE_NOT_FOUND with the fixed message "Not found or not available to this sign-in" and no other field (no timestamp), whether the record is missing, outside the sign-in's allowed types, in a mixed merge chain, or in an undecidable (unavailable) chain. An explicit entity_type filter or a schema read naming an unregistered or excluded type answers it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1. */
     ScopedReadNotFound: {
       headers: {
         [name: string]: unknown;
@@ -5976,28 +6004,30 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Current user details */
+      /** @description Current user details, or the scoped identity for a read-only scoped sign-in */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            /** @description Graph scope: the user_id all reads and writes are scoped to. Under shared-graph mode this is the shared graph owner, not the signed-in user. */
-            user_id?: string;
-            /** @description Email of the signed-in user when known. Under shared-graph mode this is the verified address of the teammate who signed in, not the graph owner's. May be absent when the signed-in identity was never recorded (pre-migration shared-graph residual); consumers must treat absence as unknown, not as the graph owner. */
-            email?: string;
-            /** @description Per-email user_id of the signed-in user. Present only when it differs from user_id (fully remapped shared-graph session). Omitted on non-shared-graph sessions and on degraded shared-graph residuals that have no recorded signer (shared_graph may still be true). */
-            authenticated_user_id?: string;
-            /** @description True when this session operates on a shared graph. May be true without authenticated_user_id when the connection row predates identity columns (degraded residual until re-auth). Omitted on non-shared-graph sessions. */
-            shared_graph?: boolean;
-            storage?: {
-              /** @enum {string} */
-              storage_backend?: "local";
-              data_dir?: string;
-              sqlite_db?: string;
-            };
-          };
+          "application/json":
+            | components["schemas"]["ScopedReadIdentity"]
+            | {
+                /** @description Graph scope: the user_id all reads and writes are scoped to. Under shared-graph mode this is the shared graph owner, not the signed-in user. */
+                user_id?: string;
+                /** @description Email of the signed-in user when known. Under shared-graph mode this is the verified address of the teammate who signed in, not the graph owner's. May be absent when the signed-in identity was never recorded (pre-migration shared-graph residual); consumers must treat absence as unknown, not as the graph owner. */
+                email?: string;
+                /** @description Per-email user_id of the signed-in user. Present only when it differs from user_id (fully remapped shared-graph session). Omitted on non-shared-graph sessions and on degraded shared-graph residuals that have no recorded signer (shared_graph may still be true). */
+                authenticated_user_id?: string;
+                /** @description True when this session operates on a shared graph. May be true without authenticated_user_id when the connection row predates identity columns (degraded residual until re-auth). Omitted on non-shared-graph sessions. */
+                shared_graph?: boolean;
+                storage?: {
+                  /** @enum {string} */
+                  storage_backend?: "local";
+                  data_dir?: string;
+                  sqlite_db?: string;
+                };
+              };
         };
       };
       /** @description Not authenticated */
@@ -8225,10 +8255,19 @@ export interface operations {
             total?: number;
             limit?: number;
             offset?: number;
-            schemas?: components["schemas"]["EntitySchema"][];
+            /**
+             * @description For a read-only scoped sign-in, only allowed registered
+             *     types, each as a `ScopedSchemaProjection`; `total` counts
+             *     allowed types only and `registry_coverage` is omitted.
+             */
+            schemas?: (
+              | components["schemas"]["EntitySchema"]
+              | components["schemas"]["ScopedSchemaProjection"]
+            )[];
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getSchemaByEntityType: {
@@ -8244,15 +8283,18 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Schema */
+      /** @description Schema, or the scoped projection for a read-only scoped sign-in */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["EntitySchema"];
+          "application/json":
+            | components["schemas"]["EntitySchema"]
+            | components["schemas"]["ScopedSchemaProjection"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   describeInstancePolicy: {
@@ -11014,28 +11056,30 @@ export interface operations {
       };
     };
     responses: {
-      /** @description User ID */
+      /** @description User ID, or the scoped identity for a read-only scoped sign-in */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            user_id?: string;
-            storage?: {
-              /** @enum {string} */
-              storage_backend?: "local";
-              /**
-               * @description Active NEOTOMA_ENV for the local backend
-               *     (development vs production), so a caller can
-               *     confirm which graph it resolved to before writing.
-               * @enum {string}
-               */
-              environment?: "development" | "production";
-              data_dir?: string;
-              sqlite_db?: string;
-            };
-          };
+          "application/json":
+            | components["schemas"]["ScopedReadIdentity"]
+            | {
+                user_id?: string;
+                storage?: {
+                  /** @enum {string} */
+                  storage_backend?: "local";
+                  /**
+                   * @description Active NEOTOMA_ENV for the local backend
+                   *     (development vs production), so a caller can
+                   *     confirm which graph it resolved to before writing.
+                   * @enum {string}
+                   */
+                  environment?: "development" | "production";
+                  data_dir?: string;
+                  sqlite_db?: string;
+                };
+              };
         };
       };
     };
@@ -11058,13 +11102,15 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Session attribution + policy */
+      /** @description Session attribution + policy, or the scoped identity for a read-only scoped sign-in */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SessionInfo"];
+          "application/json":
+            | components["schemas"]["SessionInfo"]
+            | components["schemas"]["ScopedReadIdentity"];
         };
       };
     };
