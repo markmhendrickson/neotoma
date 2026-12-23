@@ -219,12 +219,21 @@ function duplicateAuthorization(path: string, method: "GET" | "POST", scopedFirs
           })
         : "";
     const headers = [
+      "Host",
+      `127.0.0.1:${API_PORT}`,
       "Authorization",
       `Bearer ${scopedFirst ? token : ordinaryToken}`,
       "authorization",
       `Bearer ${scopedFirst ? ordinaryToken : token}`,
       ...(method === "POST"
-        ? ["Content-Type", "application/json", "Accept", "application/json, text/event-stream"]
+        ? [
+            "Content-Type",
+            "application/json",
+            "Content-Length",
+            String(Buffer.byteLength(body)),
+            "Accept",
+            "application/json, text/event-stream",
+          ]
         : []),
     ];
     const request = httpRequest(
