@@ -65,6 +65,7 @@ interface FieldDefinition {
   preserveWhitespace?: boolean; // Preserve exact whitespace, including line endings
   description?: string; // Field description
   converters?: ConverterDefinition[]; // Field type converters
+  scoped_safe?: boolean; // Read-only scoped sign-in: value may be returned only when true (default unsafe); true only on string/number/boolean/date, never a reference or internal field; validated at registration
 }
 
 interface ConverterDefinition {

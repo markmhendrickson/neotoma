@@ -4363,6 +4363,16 @@ export interface components {
             type?: string;
             required?: boolean;
             description?: string;
+            /**
+             * @description Read-only scoped sign-in classification. A scoped read may return this
+             *     field's value only when it is `true` here AND the field is named in the
+             *     grant's issuance-time safe-field set. Absent means unsafe. Accepted as
+             *     `true` only on a `string`, `number`, `boolean` or `date` field that is not
+             *     a reference field and whose name is not internal (source, file,
+             *     interpretation, agent, provenance or id carriers); registration rejects
+             *     any other use.
+             */
+            scoped_safe?: boolean;
           } & {
             [key: string]: unknown;
           };
@@ -10397,6 +10407,26 @@ export interface operations {
           entity_type: string;
           schema_definition: {
             planning?: components["schemas"]["PlanningDeclaration"];
+            /** @description Map of field name to its declaration. */
+            fields?: {
+              [key: string]: {
+                /** @enum {string} */
+                type?: "string" | "number" | "date" | "boolean" | "array" | "object";
+                required?: boolean;
+                /**
+                 * @description Read-only scoped sign-in classification. A scoped read may return this
+                 *     field's value only when it is `true` here AND the field is named in the
+                 *     grant's issuance-time safe-field set. Absent means unsafe. Accepted as
+                 *     `true` only on a `string`, `number`, `boolean` or `date` field that is not
+                 *     a reference field and whose name is not internal (source, file,
+                 *     interpretation, agent, provenance or id carriers); registration rejects
+                 *     any other use.
+                 */
+                scoped_safe?: boolean;
+              } & {
+                [key: string]: unknown;
+              };
+            };
           } & {
             [key: string]: unknown;
           };

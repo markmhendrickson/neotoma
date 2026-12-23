@@ -2587,6 +2587,16 @@ components:
                     type: boolean
                   description:
                     type: string
+                  scoped_safe:
+                    type: boolean
+                    description: |
+                      Read-only scoped sign-in classification. A scoped read may return this
+                      field's value only when it is `true` here AND the field is named in the
+                      grant's issuance-time safe-field set. Absent means unsafe. Accepted as
+                      `true` only on a `string`, `number`, `boolean` or `date` field that is not
+                      a reference field and whose name is not internal (source, file,
+                      interpretation, agent, provenance or id carriers); registration rejects
+                      any other use.
     Interpretation:
       type: object
       properties:
@@ -9887,6 +9897,28 @@ paths:
                   properties:
                     planning:
                       $ref: "#/components/schemas/PlanningDeclaration"
+                    fields:
+                      type: object
+                      description: Map of field name to its declaration.
+                      additionalProperties:
+                        type: object
+                        additionalProperties: true
+                        properties:
+                          type:
+                            type: string
+                            enum: [string, number, date, boolean, array, object]
+                          required:
+                            type: boolean
+                          scoped_safe:
+                            type: boolean
+                            description: |
+                              Read-only scoped sign-in classification. A scoped read may return this
+                              field's value only when it is `true` here AND the field is named in the
+                              grant's issuance-time safe-field set. Absent means unsafe. Accepted as
+                              `true` only on a `string`, `number`, `boolean` or `date` field that is not
+                              a reference field and whose name is not internal (source, file,
+                              interpretation, agent, provenance or id carriers); registration rejects
+                              any other use.
                 reducer_config:
                   type: object
                   additionalProperties: true
