@@ -1,4 +1,11 @@
-/** First-release refusals for a valid type-scoped read credential. */
+/**
+ * First-release refusals for a valid type-scoped read credential.
+ *
+ * Interim contract (docs/plans/read_only_type_scoped_sign_in_read_surfaces.md,
+ * "Before activation"): every transport, including POST /mcp tool and resource
+ * calls, is refused at admission with HTTP 403 and the standard envelope until
+ * the scoped MCP transport lands. The JSON-RPC mapping applies after that unit.
+ */
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -87,6 +94,13 @@ beforeEach(async () => {
 });
 
 describe("first-release scoped refusals", () => {
+  it("is the interim contract the plan document states", async () => {
+    const { readFileSync } = await import("node:fs");
+    const plan = readFileSync("docs/plans/read_only_type_scoped_sign_in_read_surfaces.md", "utf8");
+    expect(plan).toContain("Before activation (first release, units 5 through 10)");
+    expect(plan).toContain("AUTH_SCOPED_READ_NOT_PERMITTED");
+  });
+
   it.each(["off", "audit"])(
     "allows scoped identity but refuses source, file, instance, and stream reads with retrieve flag %s",
     async (mode) => {
