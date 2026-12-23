@@ -342,6 +342,19 @@ describe("processor retry timestamp handling", () => {
     expect(reports[0]).toContain("not a valid timestamp");
   });
 
+  it("a failed row with a calendar-impossible timestamp is not run and is reported", async () => {
+    await seedFailed("failed-1", "2026-02-30T00:00:00.000Z");
+
+    const result = await processAutoEnhancementQueue();
+
+    expect(result).toMatchObject({ processed: 0, skipped: 0, queue_read: "ok" });
+    expect(eligibility).not.toHaveBeenCalled();
+    expect(await statusOf("failed-1")).toBe("failed");
+    const reports = retryStateReports();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toContain("not a valid timestamp");
+  });
+
   it("a failed row whose backoff has expired runs", async () => {
     await seedFailed("failed-1", new Date(Date.now() - 10 * 60_000).toISOString());
 

@@ -23,7 +23,9 @@ class ExitCalled extends Error {
   }
 }
 
-async function runRepair(): Promise<{ stdout: string; stderr: string; exitCode?: number }> {
+async function runRepair(
+  args: string[] = ["--dry-run"]
+): Promise<{ stdout: string; stderr: string; exitCode?: number }> {
   let stdout = "";
   let stderr = "";
   vi.spyOn(process.stdout, "write").mockImplementation(((chunk: unknown) => {
@@ -43,7 +45,7 @@ async function runRepair(): Promise<{ stdout: string; stderr: string; exitCode?:
   registerDbCommand(program, { resolveDbPath: async () => "/unused" });
   let exitCode: number | undefined;
   try {
-    await program.parseAsync(["node", "neotoma", "db", "repair-schema-lag", "--dry-run"]);
+    await program.parseAsync(["node", "neotoma", "db", "repair-schema-lag", ...args]);
   } catch (err) {
     if (!(err instanceof ExitCalled)) throw err;
     exitCode = err.code;
@@ -75,5 +77,39 @@ describe("db repair-schema-lag audit failure", () => {
     expect(exitCode).toBeUndefined();
     expect(stdout).toContain("Nothing to repair");
     expect(stderr).toBe("");
+  });
+
+  it("reports an incomplete repair and exits non-zero when a repair step failed after a good audit", async () => {
+    auditAll.mockResolvedValue([
+      { entity_type: "example", misfiled_fields: ["a"], fragment_count: 1 },
+    ]);
+    repairAll.mockResolvedValue({
+      run_id: "run-1",
+      repaired_entity_types: 0,
+      inserted_observations: 0,
+      recomputed_snapshots: 0,
+      errors: ["example: fragment read failed: synthetic"],
+    });
+    const { stdout, exitCode } = await runRepair([]);
+    expect(exitCode).toBe(1);
+    expect(stdout).toContain("Repair incomplete");
+    expect(stdout).not.toContain("Repair complete");
+    expect(stdout).toContain("fragment read failed: synthetic");
+  });
+
+  it("reports complete and exits zero when the repair finished without errors", async () => {
+    auditAll.mockResolvedValue([
+      { entity_type: "example", misfiled_fields: ["a"], fragment_count: 1 },
+    ]);
+    repairAll.mockResolvedValue({
+      run_id: "run-2",
+      repaired_entity_types: 1,
+      inserted_observations: 1,
+      recomputed_snapshots: 1,
+      errors: [],
+    });
+    const { stdout, exitCode } = await runRepair([]);
+    expect(exitCode).toBeUndefined();
+    expect(stdout).toContain("Repair complete");
   });
 });

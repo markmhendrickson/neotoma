@@ -268,18 +268,24 @@ export function registerDbCommand(program: Command, hooks: DbCliHooks): void {
       process.stdout.write("\nRepairing...\n");
       const result = await repairAll(filterTypes);
 
-      process.stdout.write(`\n✅ Repair complete.\n`);
+      const incomplete = result.errors.length > 0;
+      process.stdout.write(
+        incomplete
+          ? `\n⚠️  Repair incomplete: ${result.errors.length} error(s); some entity types were not repaired.\n`
+          : `\n✅ Repair complete.\n`
+      );
       process.stdout.write(`   Entity types repaired : ${result.repaired_entity_types}\n`);
       process.stdout.write(`   Observations inserted : ${result.inserted_observations}\n`);
       process.stdout.write(`   Snapshots recomputed  : ${result.recomputed_snapshots}\n`);
       process.stdout.write(`   run_id                : ${result.run_id}\n`);
-      if (result.errors.length > 0) {
+      if (incomplete) {
         process.stdout.write(`\n   Errors (${result.errors.length}):\n`);
         for (const e of result.errors) process.stdout.write(`     - ${e}\n`);
       }
       process.stdout.write(
         `\nTo roll back: neotoma db repair-schema-lag --rollback "${result.run_id}"\n`
       );
+      if (incomplete) process.exit(1);
     });
 
   dbCommand

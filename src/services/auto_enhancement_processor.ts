@@ -117,8 +117,13 @@ function readiness(item: QueueItem, now: number): Readiness {
   if (raw === null || raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
     return { kind: "retry_state_unknown", reason: "last_retry_at is missing" };
   }
-  const lastRetry =
-    typeof raw === "string" && CANONICAL_RETRY_TIMESTAMP.test(raw) ? Date.parse(raw) : NaN;
+  // The shape check alone accepts an impossible date (2026-02-30 parses as
+  // March 2), so the parsed value must print back as the same text.
+  let lastRetry = NaN;
+  if (typeof raw === "string" && CANONICAL_RETRY_TIMESTAMP.test(raw)) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed) && new Date(parsed).toISOString() === raw) lastRetry = parsed;
+  }
   if (!Number.isFinite(lastRetry)) {
     return { kind: "retry_state_unknown", reason: "last_retry_at is not a valid timestamp" };
   }
