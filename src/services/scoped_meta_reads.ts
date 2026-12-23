@@ -135,7 +135,10 @@ export async function handleScopedMetaRead(
     let candidates = [...allowed].sort();
     if (filterType !== undefined) {
       // Unregistered and excluded types answer alike: neither is distinguishable.
+      // The generic not-found is for those two only; a keyword that matches
+      // nothing is an empty list, as on the ordinary schema list.
       if (!allowed.includes(filterType)) return notFound();
+      if (!(await projectSchema(filterType, userId, safe))) return notFound();
       candidates = [filterType];
     }
     if (keyword) {
@@ -147,7 +150,6 @@ export async function handleScopedMetaRead(
       const projection = await projectSchema(type, userId, safe);
       if (projection) schemas.push(projection);
     }
-    if (filterType !== undefined && schemas.length === 0) return notFound();
     return {
       status: 200,
       body: {

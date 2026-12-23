@@ -161,6 +161,17 @@ describe("scoped read sign-in: schema reads limited to allowed types", () => {
     expect(await filtered.text()).toBe(excludedText);
   });
 
+  it("answers an empty list, not not-found, when a keyword matches nothing for an allowed type", async () => {
+    const response = await get("/schemas?entity_type=task&keyword=no-match-anywhere");
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { schemas: unknown[]; total: number };
+    expect(body.schemas).toEqual([]);
+    expect(body.total).toBe(0);
+    // A keyword on an excluded type is still the identical not-found.
+    const excluded = await get(`/schemas?entity_type=${EXCLUDED}&keyword=x`);
+    expect(excluded.status).toBe(404);
+  });
+
   it("refuses a parameter it has not classified, such as user_id", async () => {
     await expectRefused(await get(`/schemas?user_id=${owner}`), "user_id");
     await expectRefused(await get("/schemas/task?user_id=x"), "named user_id");
@@ -207,6 +218,18 @@ describe("scoped read sign-in: schema reads limited to allowed types", () => {
       { method: "GET", path: "/schemas", query: {}, body: undefined }
     );
     expect(bad.status).toBe(403);
+    // An absent set is the restrictive branch: no field name is exposed for any type.
+    for (const scopedSafeFields of [undefined, null, {}]) {
+      const none = await handleScopedMetaRead(
+        {
+          ...principal,
+          scopedSafeFields: scopedSafeFields as unknown as Record<string, string[]> | undefined,
+        },
+        { method: "GET", path: "/schemas/task", query: {}, body: undefined }
+      );
+      expect(none.status).toBe(200);
+      expect(none.body).toEqual({ entity_type: "task", fields: {} });
+    }
   });
 });
 
