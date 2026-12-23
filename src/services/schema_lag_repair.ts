@@ -123,12 +123,16 @@ export async function auditEntityType(
 
 /** Audit all entity types present in raw_fragments. */
 export async function auditAll(): Promise<RepairAuditResult[]> {
-  const { data: combos } = await db
+  const { data: combos, error: readError } = await db
     .from("raw_fragments")
     .select("entity_type, user_id")
     .not("fragment_envelope", "is", null);
 
-  if (!combos || combos.length === 0) return [];
+  // An unreadable read is an unknown audit outcome, not "nothing to repair".
+  if (readError || !Array.isArray(combos)) {
+    throw new Error(`raw_fragments audit read failed: ${readError?.message ?? "no data returned"}`);
+  }
+  if (combos.length === 0) return [];
 
   const seen = new Set<string>();
   const pairs: Array<{ entity_type: string; user_id: string | null }> = [];

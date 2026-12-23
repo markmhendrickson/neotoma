@@ -233,7 +233,16 @@ export function registerDbCommand(program: Command, hooks: DbCliHooks): void {
       }
 
       process.stdout.write("Auditing raw_fragments for schema-lag misfiles...\n\n");
-      const hits = await auditAll();
+      let hits: Awaited<ReturnType<typeof auditAll>>;
+      try {
+        hits = await auditAll();
+      } catch (err) {
+        // A failed audit read is an unknown outcome; never report it as clean.
+        process.stderr.write(
+          `Error: audit failed, repair status unknown: ${err instanceof Error ? err.message : String(err)}\n`
+        );
+        process.exit(1);
+      }
       const filtered = filterTypes ? hits.filter((h) => filterTypes.includes(h.entity_type)) : hits;
 
       if (filtered.length === 0) {
