@@ -416,16 +416,21 @@ export default function SettingsPage() {
                   <>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Backend</span>
-                      <Badge variant="secondary">{me.data.storage.storage_backend}</Badge>
+                      <Badge variant="secondary">
+                        {me.data.storage.storage_backend}
+                        {me.data.storage.db_url_configured ? " (remote)" : ""}
+                      </Badge>
                     </div>
                     <div className="space-y-1">
                       <span className="text-muted-foreground">Data Dir</span>
                       <p className="font-mono text-xs break-all">{me.data.storage.data_dir}</p>
                     </div>
-                    <div className="space-y-1">
-                      <span className="text-muted-foreground">SQLite DB</span>
-                      <p className="font-mono text-xs break-all">{me.data.storage.sqlite_db}</p>
-                    </div>
+                    {me.data.storage.db_path && (
+                      <div className="space-y-1">
+                        <span className="text-muted-foreground">Database file</span>
+                        <p className="font-mono text-xs break-all">{me.data.storage.db_path}</p>
+                      </div>
+                    )}
                   </>
                 )}
               </>

@@ -847,10 +847,13 @@ paths:
                       storage_backend:
                         type: string
                         enum:
-                        - local
+                        - sqlite
+                        - libsql
+                      db_url_configured:
+                        type: boolean
                       data_dir:
                         type: string
-                      sqlite_db:
+                      db_path:
                         type: string
         '401':
           description: Not authenticated
