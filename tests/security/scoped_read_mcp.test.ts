@@ -544,6 +544,51 @@ describe("scoped read sign-in over MCP", () => {
     }
   });
 
+  it("keeps the other six advertised tools in parity with scoped REST", async () => {
+    await seedGraph();
+    const client = await connectClient();
+    const pairs: Array<{
+      tool: string;
+      args: Record<string, unknown>;
+      method: "GET" | "POST";
+      path: string;
+      refused: Record<string, unknown>;
+    }> = [
+      { tool: "get_authenticated_user", args: {}, method: "POST", path: "/get_authenticated_user", refused: { user_id: owner } },
+      { tool: "get_session_identity", args: {}, method: "GET", path: "/session", refused: { user_id: owner } },
+      { tool: "list_entity_types", args: {}, method: "GET", path: "/schemas", refused: { entity_type: "secret_note" } },
+      { tool: "list_observations", args: { entity_id: ids.issue }, method: "POST", path: "/list_observations", refused: { entity_id: ids.excluded } },
+      { tool: "retrieve_entities", args: { entity_type: "issue" }, method: "POST", path: "/entities/query", refused: { entity_type: "secret_note" } },
+      { tool: "retrieve_entity_by_identifier", args: { identifier: ids.issue }, method: "POST", path: "/retrieve_entity_by_identifier", refused: { identifier: ids.excluded } },
+    ];
+    const requestRest = (method: "GET" | "POST", path: string, args: Record<string, unknown>) =>
+      rest(method, method === "GET" ? `${path}?${new URLSearchParams(args as Record<string, string>)}` : path, method === "POST" ? args : undefined);
+    try {
+      for (const { tool, args, method, path, refused } of pairs) {
+        const response = await requestRest(method, path, args);
+        expect(response.status, tool).toBe(200);
+        const restBody = await response.json();
+        const mcpBody = await toolJson(client, tool, args);
+        expect(mcpBody, tool).toEqual(restBody);
+        const text = JSON.stringify(mcpBody);
+        expect(text, tool).not.toContain(ids.excluded);
+        expect(text, tool).not.toContain(owner);
+
+        const deniedRest = await requestRest(method, path, refused);
+        expect(deniedRest.status, tool).toBeGreaterThanOrEqual(400);
+        const deniedRestBody = await deniedRest.json();
+        const deniedMcp = await rawMcp("tools/call", { name: tool, arguments: refused });
+        expect(deniedMcp.status, tool).toBe(200);
+        const deniedMcpBody = await deniedMcp.json();
+        expect(deniedMcpBody.error.code, tool).toBe(-32600);
+        expect(deniedMcpBody.error.data.error_code, tool).toBe(deniedRestBody.error.error_code);
+        expect(deniedMcpBody.result, tool).toBeUndefined();
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
   it("refuses an expired grant, a mixed bearer and a scoped bearer with another connection", async () => {
     await insertOrdinary();
     const mixed = await rawInitialize({
