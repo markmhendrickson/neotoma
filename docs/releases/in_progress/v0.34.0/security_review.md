@@ -4,22 +4,78 @@ Prepared manually using the `scripts/security/ai_review.js` review sections. Pro
 
 ## Scope and limits of this review
 
-- Compare base: `v0.33.0`. Head: the `release/v0.34.0` candidate (version bump commit on top of `160aa27`).
-- **The pull request list could not be derived from git history in this checkout.** The checkout is a shallow clone holding a single base commit (`160aa27`, "Read-only sign-in unit 7 of 9 ... (#3051)"). The `v0.33.0` tag and the commit that set `package.json` to `0.33.0` are not present, and the run had no network to deepen the clone. The range is reported as about 43 commits and 33 pull requests touching about 210 files, but no individual pull request other than #3051 can be named from the checkout.
-- This review is therefore organized by **change area**, one section per item in the approved release notes, in risk order. Each area names the source and test files found in the tree at head and what their test bodies assert. Before execute, a reviewer with full history MUST run `git log --oneline --merges v0.33.0..HEAD` and confirm every pull request in the range maps to one of the areas below; any pull request that does not map is not covered by this review.
-- Pull requests not individually identified: all of them except #3051. Each is covered only through the change area it belongs to.
+- Compare base: `v0.33.0`. Head: the release candidate head of pull request #3055.
+- The first draft of this review was written on a shallow clone and was organized by change area without the commit list. The session has since run the gates on a full-history checkout and supplied the commit list; both are recorded below. This build is still a shallow clone, so the G1 result and the range below are the session's results, not reruns in this build.
+- Range: `git log v0.33.0..HEAD` lists 49 commits. Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
+
+### Commit to change area
+
+Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return addresses; 2a refused store and in-batch collisions; 2b refused relationships; 2c file bytes restore and CLI resend; 2d merge reversal; 2e identity matching and schema patterns; 3 storage disclosure and Inspector; 4 publishing; 5 remaining areas; release and docs.
+
+| Commit | Subject | Area |
+|--------|---------|------|
+| `0c8f73064` | docs: state the 0.34.0 version in the README and known limitations | release and docs |
+| `0cbd3e392` | Correct signed-request wording in v0.34.0 coverage review | release and docs |
+| `f9b24049c` | Add v0.34.0 test coverage review | release and docs |
+| `536ff0199` | Add v0.34.0 security review | release and docs |
+| `d8c987dc4` | Bump version to 0.34.0 and update supported versions table | release and docs |
+| `e98421cea` | Add v0.34.0 release supplement | release and docs |
+| `160aa2701` | Read-only sign-in unit 7 of 9 (#3051) | 1a |
+| `b0e7b88c0` | Disclose the real database to agents and the Inspector (#3049) | 3 |
+| `f2cc629bd` | Read-only sign-in unit 5 of 9 (#3044) | 1a |
+| `c5a85b97b` | docs: reconcile business data scope across core pages (#3038) | release and docs |
+| `5e2be444d` | Scoped grants: operator issue and revoke over REST (#3037) | 1a |
+| `686c1fa5e` | npm publish: try trusted publishing first, keep the token as a bridge (#3035) | 4 |
+| `7228c5884` | Read-only sign-in: default-deny scoped dispatch and grant-only connection inventory (#3030) | 1a |
+| `86f75e8c6` | docs: read-surface contract for the read-only, type-scoped sign-in (#3025) | 1a (design) |
+| `8facdb2e8` | Scoped read authentication (#3028) | 1a |
+| `cf0128829` | Read-only sign-in unit 1 of 9: scope columns and strict validation (#3026) | 1a |
+| `f6c1e2efd` | Neotoma design: read-only type-scoped sign-in (#2994) | 1a (design) |
+| `a26ac55fb` | Setup guides: after-connect starter prompts and parity test (#3022) | 5 |
+| `9a28bd2d8` | Detect restart-policy drift in Fly configs (#3018) | 5 |
+| `5096f02c1` | Use npm latest in public site builds (#3014) | 5 |
+| `dddf61001` | Show server identity on every Inspector page (#3011) | 3 |
+| `2988826aa` | Design observation append-only guard, lawful erasure, and compaction order (#3001) | release and docs (design only) |
+| `3efb6503f` | Merge recovery slice: record and apply an inverse for entity merges (#2998) | 2d |
+| `f460408e0` | Test incremental schema metadata after activation (#3000) | 2e (test only) |
+| `85db5cd6f` | State history claims by write path in the public guides (#3006) | release and docs |
+| `458399fb0` | Say when a correction wins, the same way in tool text, specs and sync docs (#3004) | release and docs |
+| `abb74eb00` | Prevent indexing of private instances and guide signed-out visitors (#2992) | 3 |
+| `4756c9849` | Bind Ed25519 request signatures to a timestamp, nonce, method and path (#2997) | 1b |
+| `af80261a1` | State the correction condition in the sync, conflict and Inspector guides (#2990) | release and docs |
+| `0c7881682` | Remove history guarantees from API descriptions and the deletion and compliance pages (#2985) | release and docs |
+| `438c6c1f6` | CLI resends file bytes when the server refuses a file path (#2984) | 2c |
+| `cda794ffa` | Pin the published version in site install guidance (#2979) | 5 |
+| `0d04434dd` | Keep title-like URL tokens in person and contact identities (#2976) | 2e |
+| `831145d4d` | store answers success when it refuses some or all of the call's relationships (#2965) | 2b |
+| `694287939` | Lighten the Follow a Record visual plates (#2973) | release and docs |
+| `791166561` | Match OAuth redirects to documented callback paths (#2971) | 1c |
+| `bf254c43d` | Storing the same bytes again restores a missing stored file (#2977) | 2c |
+| `91a3ce74d` | Health check that fails when the store cannot write (#2949) | 5 |
+| `4a83930e3` | Point AGENTS.md and foundation-config at instruction files that exist (#2960) | 5 |
+| `5ba8c1b2a` | Merge pull request #2959 | 2a |
+| `a06294d42` | Merge pull request #2958 | 2a |
+| `a80b8686c` | Refuse a target_id conflict against a record the same batch would create | 2a |
+| `742a24bc4` | Regenerate the test catalog for the new store test | 2a |
+| `d0f478242` | Fix the identity-basis type and reject-policy fixture; run the refused-store tests in CI | 2a |
+| `aea283d26` | Refuse colliding new records of one batch in the dry run | 2a |
+| `f0ff4fcbf` | Narrow the separator exception and add refusal tests | 2e |
+| `a029c5edc` | Format actions.ts and give the refusal test's schema an identity rule | 2a |
+| `0d29565b1` | fix(store): a refused store leaves no half-created entity row | 2a |
+| `962466d40` | Accept separator-led repeated groups in schema patterns | 2e |
 
 ## Gate results
 
 | Gate | Command | Result |
 |------|---------|--------|
-| G1 | `npm run security:classify-diff -- --base v0.33.0 --head HEAD --json` | **Not run.** The base ref is not present in the shallow checkout. Treated as `sensitive=true` by inspection: the range changes `src/actions.ts` (signed requests, scoped grant routes), `src/services/mcp_oauth.ts`, `src/crypto/auth.ts` and new authentication paths for scoped read principals. |
-| G2 | `npm run security:lint` | **Ran.** 0 errors, 142 warnings across 499 files: 134 `unauth-public-route` and 8 `local-dev-user-widening`. These warning classes match the existing baseline (for example `src/services/sandbox_mode.ts`, `src/shared/harness_force_mode.ts`); this run cannot diff them against v0.33.0. |
-| G3 | `npm run security:manifest:check` | **Not run successfully.** Fails at import: `js-yaml` is not installed (no `node_modules`, no network to install). |
-| G3 | `npm run test:security:auth-matrix` | **Not run.** `vitest` is not installed in this checkout. |
-| G4 | `npm run security:ai-review` | Not run; this file was written manually. |
+| G1 | `npm run security:classify-diff` (base `v0.33.0`, head the release head) | **sensitive: true.** 215 changed files; 8 concerns: openapi-security (`openapi.yaml`); protected-routes-manifest and security-gates (`scripts/security/protected_routes_manifest.json`); auth-middleware (`src/actions.ts`); inspector-mount (`src/services/inspector_mount.ts`); root-landing (`src/services/root_landing/html_template.ts`, `src/services/root_landing/index.ts`); local-auth; sync. Run by the session on a full-history checkout, not in this build. |
+| G2 | `npm run security:lint` | **Passed** in the `security_gates` CI job on this head. The earlier local run reported 0 errors and 142 warnings (134 `unauth-public-route`, 8 `local-dev-user-widening`), matching the existing baseline classes. |
+| G3 | `npm run security:manifest:check` | **Passed** in the `security_gates` CI job on this head. Both scoped grant routes (`/mcp/oauth/scoped-grants`, `/mcp/oauth/scoped-grants/{grant_id}`) are in the manifest. |
+| G3 | `npm run test:security:auth-matrix` | **Passed** in the `security_gates` CI job on this head. |
+| Baseline | CI `baseline` job | **Passed** on this head. |
+| G4 | `npm run security:ai-review` | **Not run: provider none.** This file was written manually. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
 
-CI or the operator MUST run G1 against `v0.33.0`, `npm run security:manifest:check`, `npm run test:security:auth-matrix`, and the test files named below before Step 4.
+Still open for CI or the operator: none of the gates above. The pull request's lens reviews must pass on the final head, and the open test coverage finding (MCP `store` plan mode, recorded in `test_coverage_review.md` surface 4) must be decided before Step 4.
 
 ## Findings by change area (risk order)
 
@@ -31,7 +87,7 @@ CI or the operator MUST run G1 against `v0.33.0`, `npm run security:manifest:che
 - Alternate-path auth: a scoped principal authenticates only through the stored credential digest; grant ids and connection ids are not accepted as bearers; revoked and expired grants are refused. Issue requires a signed request from a declared operator key.
 - Guest-access widening: none found. Reads are limited to allowed types; a missing record and an excluded record give the same not-found answer. Instance, peer, stats and relationship-type views stay refused for the scoped principal.
 - Tests read: `tests/security/scoped_grant_operations.test.ts`, `scoped_grant_real_verifier`, `scoped_grant_policy_http`, `scoped_grant_remote_branch`, `scoped_grant_status_remote_route`, `scoped_connections_remote_route`, `scoped_read_rest_auth`, `scoped_read_entity_reads`, `scoped_read_schema_identity`, `scoped_source_and_relationship_reads`; `tests/services/scoped_read_authentication.test.ts`; `src/services/__tests__/scoped_read_connection.test.ts`. They drive a real Express app over HTTP, including refusal while each flag is off.
-- New routes: the two grant routes MUST appear in `scripts/security/protected_routes_manifest.json`; this could not be confirmed (G3 not run).
+- New routes: both grant routes appear in `scripts/security/protected_routes_manifest.json`, and the manifest check passed in CI on this head.
 
 **1b. Signed request checking.**
 - Source: `src/crypto/auth.ts`, `src/services/signed_request_nonce_store.ts`, `src/actions.ts`.
@@ -44,7 +100,7 @@ CI or the operator MUST run G1 against `v0.33.0`, `npm run security:manifest:che
 
 ### 2. Store and schema
 
-**2a. Refused store leaves no record; in-batch collisions refused.** `storeStructuredForApi` in `src/actions.ts`. Tests `tests/integration/store_refusal_leaves_no_entity_row.test.ts` and `tests/integration/store_partial_write_2144.test.ts` assert no entity row remains after a refusal, including on replay. No authorization change.
+**2a. Refused store leaves no record; in-batch collisions refused.** `storeStructuredForApi` in `src/actions.ts`. Tests `tests/integration/store_refusal_leaves_no_entity_row.test.ts` and `tests/integration/store_partial_write_2144.test.ts` assert no entity row remains after a refusal, including on replay; `tests/contract/store_dry_run_batch_collision.test.ts` asserts the REST dry run reports an in-batch collision and writes nothing. No authorization change.
 
 **2b. Refused relationships reported.** `src/services/store_relationships.ts` (`relationships_refused`, `complete`). Tests in `tests/integration/relationship_write_capability_surfaces.test.ts` assert only allowed edges are written and refused edges are listed, on MCP and REST. Improves visibility of capability refusals; no widening.
 
@@ -71,18 +127,16 @@ CI or the operator MUST run G1 against `v0.33.0`, `npm run security:manifest:che
 
 - A scoped principal requesting a type count or stats view is refused (asserted for `/stats`; repeat for any new count route if one is added).
 - Grant issue and revoke routes refused without the operator flag on a deployed instance (post-deploy probe).
-- Protected-routes manifest contains both scoped grant routes (G3 check).
 - A storage disclosure request through a proxy hop with a local forwarded address does not receive the path when the instance is behind a trusted proxy.
 - Run `tests/integration/inspector_bundled_mount.test.ts` in a CI lane so the noindex headers are enforced.
 
 ## Residual risks
 
-- Pull request coverage is by change area, not by pull request, because history was unavailable. A pull request in the range that does not map to an area above is unreviewed.
-- G1, G3 and the auth matrix did not run in this checkout.
+- G1 was run by the session, not in this build; the result recorded above is the session's.
 - The signed-request nonce record is process-local; another or a restarted process relies on the timestamp window alone (documented in known limitations).
 - The scoped read feature is off by default; its security posture when enabled depends on operator configuration of declared operator keys.
-- The release notes do not carry a "Breaking changes" section. The v0.33.1 notes listed the signed-request header change and the account-check storage field rename as breaking, and both ship to npm users for the first time in this release.
+- The signed-request header change and the account-check storage field rename were listed as breaking in the unpublished v0.33.1 notes and reach npm users first in this release; the v0.34.0 supplement now carries them in its "Breaking changes" section.
 
 ## Sign-off
 
-Verdict: **with-caveats**. No blocking finding was identified in the areas reviewed. Caveats: G1, G3 and the auth matrix must run in CI against the release head, and the pull request to change-area mapping must be confirmed from full history before Step 4.
+Verdict: **with-caveats**. No blocking security finding was identified in the areas reviewed. G1 (sensitive), G2, G3 and the auth matrix have results recorded above, and every commit in the range maps to a change area. Caveats: `security:ai-review` was not run (provider none), so the independent review is the five-lens review of pull request #3055; the signed-request nonce record is per process.
