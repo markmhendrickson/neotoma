@@ -430,6 +430,28 @@ describe("Local sign-in confirmation", () => {
       expect(result.body).not.toContain("/mcp/oauth/authorize");
     });
 
+    it("never links a parameterless route for a missing or reused sign-in link when key authentication is enabled", async () => {
+      config.requireKeyForOauth = true;
+      const reused = createGoogleSigninNonce("/mcp/oauth/local-login?state=sample-state");
+      for (const query of [
+        { error: "access_denied" },
+        { code: "sample-code" },
+        { code: "sample-code", state: "never-issued" },
+        { code: "sample-code", state: reused, error: "access_denied" },
+      ]) {
+        const result = await route("get", "/mcp/oauth/google/callback", query);
+        expect(result.statusCode).toBe(401);
+        expect(result.body).not.toContain('href="/mcp/oauth/key-auth"');
+        expect(result.body).not.toContain("/mcp/oauth/authorize");
+      }
+      const again = await route("get", "/mcp/oauth/google/callback", {
+        code: "sample-code",
+        state: reused,
+      });
+      expect(again.body).toContain("Start again from your client");
+      expect(again.body).not.toContain('href="/mcp/oauth/key-auth"');
+    });
+
     it("keeps the authentication link, carrying the request, when key authentication is enabled", async () => {
       config.requireKeyForOauth = true;
       const resume = "/mcp/oauth/local-login?state=sample-state";
@@ -441,6 +463,39 @@ describe("Local sign-in confirmation", () => {
       expect(result.body).toContain(`/mcp/oauth/key-auth?next=${encodeURIComponent(resume)}`);
       expect(result.body).toContain("/mcp/oauth/google/start?next=");
     });
+  });
+
+  it("refuses_confirmation_when_state_read_fails", async () => {
+    const request = await pending();
+    const session = oauthKeySessions.create();
+    const nonce = await confirmation(request, session);
+    const db = await getDb();
+    const failing = vi.spyOn(db, "prepare").mockImplementation(() => {
+      throw new Error("state store unavailable");
+    });
+    try {
+      const page = await route(
+        "get",
+        "/mcp/oauth/local-login",
+        { state: request.state, approve: "1" },
+        session
+      );
+      expect(page.statusCode).toBe(400);
+      expect(page.location).toBeUndefined();
+      expect(page.body).not.toContain('method="post"');
+      const posted = await route(
+        "post",
+        "/mcp/oauth/local-login",
+        { state: request.state, confirmation: nonce, decision: "approve" },
+        session
+      );
+      expect(posted.statusCode).toBeGreaterThanOrEqual(400);
+      expect(posted.location).toBeUndefined();
+      expect(posted.body).toContain("Start again from your client");
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await oauth.getConnectionStatus(request.connectionId)).toBe("pending");
   });
 
   it("shows recovery instructions for unavailable and reused confirmations", async () => {

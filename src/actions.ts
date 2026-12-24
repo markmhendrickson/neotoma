@@ -3825,10 +3825,8 @@ app.get("/mcp/oauth/google/callback", async (req, res) => {
         `<a class="btn-link" href="/mcp/oauth/google/start?next=${encodeURIComponent(resumeNext)}">Try Google sign-in again</a>`
       );
     }
-    if (config.requireKeyForOauth) {
-      const keyAuthHref = resumeNext
-        ? `/mcp/oauth/key-auth?next=${encodeURIComponent(resumeNext)}`
-        : "/mcp/oauth/key-auth";
+    if (config.requireKeyForOauth && resumeNext) {
+      const keyAuthHref = `/mcp/oauth/key-auth?next=${encodeURIComponent(resumeNext)}`;
       actions.push(
         `<a class="btn-link secondary" href="${escapeHtml(keyAuthHref)}">Back to authentication</a>`
       );
