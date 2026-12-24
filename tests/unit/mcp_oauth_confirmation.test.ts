@@ -5,6 +5,7 @@ import { config } from "../../src/config.js";
 import * as oauth from "../../src/services/mcp_oauth.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import { ensureLocalDevUser } from "../../src/services/local_auth.js";
+import { createGoogleSigninNonce } from "../../src/services/google_oidc.js";
 
 beforeAll(() => {
   config.requireKeyForOauth = true;
@@ -59,6 +60,9 @@ async function route(
     },
     type(value: string) {
       this.headers["content-type"] = value;
+      return this;
+    },
+    clearCookie() {
       return this;
     },
     getHeader(key: string) {
@@ -384,6 +388,59 @@ describe("Local sign-in confirmation", () => {
       if (previous.emails === undefined) delete process.env.NEOTOMA_APPROVED_EMAILS;
       else process.env.NEOTOMA_APPROVED_EMAILS = previous.emails;
     }
+  });
+
+  describe("failed Google sign-in", () => {
+    const previous = {
+      id: process.env.NEOTOMA_GOOGLE_CLIENT_ID,
+      emails: process.env.NEOTOMA_APPROVED_EMAILS,
+    };
+    beforeEach(() => {
+      process.env.NEOTOMA_GOOGLE_CLIENT_ID = "sample-client-id";
+      process.env.NEOTOMA_APPROVED_EMAILS = "owner@example.com";
+    });
+    afterEach(() => {
+      if (previous.id === undefined) delete process.env.NEOTOMA_GOOGLE_CLIENT_ID;
+      else process.env.NEOTOMA_GOOGLE_CLIENT_ID = previous.id;
+      if (previous.emails === undefined) delete process.env.NEOTOMA_APPROVED_EMAILS;
+      else process.env.NEOTOMA_APPROVED_EMAILS = previous.emails;
+    });
+
+    it("offers a retry that resumes the pending request when key authentication is disabled", async () => {
+      config.requireKeyForOauth = false;
+      const resume = "/mcp/oauth/local-login?state=sample-state";
+      const nonce = createGoogleSigninNonce(resume);
+      const result = await route("get", "/mcp/oauth/google/callback", {
+        error: "access_denied",
+        state: nonce,
+      });
+      expect(result.statusCode).toBe(401);
+      expect(result.body).toContain(`/mcp/oauth/google/start?next=${encodeURIComponent(resume)}`);
+      expect(result.body).not.toContain('href="/mcp/oauth/key-auth');
+    });
+
+    it("never links a parameterless route when the request cannot be resumed", async () => {
+      config.requireKeyForOauth = false;
+      const result = await route("get", "/mcp/oauth/google/callback", {
+        error: "access_denied",
+      });
+      expect(result.statusCode).toBe(401);
+      expect(result.body).toContain("Start again from your client");
+      expect(result.body).not.toContain("/mcp/oauth/key-auth");
+      expect(result.body).not.toContain("/mcp/oauth/authorize");
+    });
+
+    it("keeps the authentication link, carrying the request, when key authentication is enabled", async () => {
+      config.requireKeyForOauth = true;
+      const resume = "/mcp/oauth/local-login?state=sample-state";
+      const nonce = createGoogleSigninNonce(resume);
+      const result = await route("get", "/mcp/oauth/google/callback", {
+        error: "access_denied",
+        state: nonce,
+      });
+      expect(result.body).toContain(`/mcp/oauth/key-auth?next=${encodeURIComponent(resume)}`);
+      expect(result.body).toContain("/mcp/oauth/google/start?next=");
+    });
   });
 
   it("shows recovery instructions for unavailable and reused confirmations", async () => {

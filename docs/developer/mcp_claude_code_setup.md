@@ -372,10 +372,10 @@ The OAuth connection doesn't exist, was revoked, or the connection ID is incorre
 
 2. **If connection doesn't exist or was revoked:**
    - Create a new connection via web UI (MCP Setup → OAuth Connection tab)
-   - Follow OAuth flow: enter connection ID → Start OAuth Flow → Approve in browser
+   - Follow OAuth flow: Start OAuth Flow (the server assigns the ID) → Approve in browser
    - Wait for "active" status confirmation
 
-3. **Update config file** with the correct connection ID
+3. **Update config file** with the connection ID the server returned
 
 4. **Restart Claude Code** completely
 

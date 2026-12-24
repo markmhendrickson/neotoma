@@ -3808,18 +3808,39 @@ app.get("/mcp/oauth/google/callback", async (req, res) => {
   const code = (req.query.code as string | undefined)?.trim();
   const nonceParam = (req.query.state as string | undefined)?.trim();
 
+  // The pending request this sign-in was started for, once the sign-in link's
+  // nonce is read. A failure page uses it to offer a retry that resumes the
+  // request instead of a route that needs parameters.
+  const nonceEntry = nonceParam ? consumeGoogleSigninNonce(nonceParam) : undefined;
+  const resumeNext = nonceEntry ? normalizeOauthNextPath(nonceEntry.next) : undefined;
+
   const failWith = (subtitle: string) => {
     // Same rule as the key/mnemonic/bearer form: a failed sign-in ends any
     // session this browser already holds.
     endOAuthKeySession(req, res);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
+    const actions: string[] = [];
+    if (resumeNext) {
+      actions.push(
+        `<a class="btn-link" href="/mcp/oauth/google/start?next=${encodeURIComponent(resumeNext)}">Try Google sign-in again</a>`
+      );
+    }
+    if (config.requireKeyForOauth) {
+      const keyAuthHref = resumeNext
+        ? `/mcp/oauth/key-auth?next=${encodeURIComponent(resumeNext)}`
+        : "/mcp/oauth/key-auth";
+      actions.push(
+        `<a class="btn-link secondary" href="${escapeHtml(keyAuthHref)}">Back to authentication</a>`
+      );
+    }
+    const contentHtml = actions.length
+      ? `<div class="actions">${actions.join("")}</div>`
+      : "<p>Start again from your client to request a new connection.</p>";
     return res.status(401).send(
       renderOauthPage({
         title: "Google sign-in failed",
         subtitle,
-        contentHtml: `<div class="actions">
-          <a class="btn-link secondary" href="/mcp/oauth/key-auth">Back to authentication</a>
-        </div>`,
+        contentHtml,
       })
     );
   };
@@ -3832,14 +3853,13 @@ app.get("/mcp/oauth/google/callback", async (req, res) => {
     return failWith("Missing code or state from Google callback.");
   }
 
-  const nonceEntry = consumeGoogleSigninNonce(nonceParam);
   if (!nonceEntry) {
     return failWith("This sign-in link has expired or was already used. Please try again.");
   }
   // Same nextPath contract as the key/mnemonic/bearer path above: normalized
   // back to a /mcp/oauth/* path (typically /mcp/oauth/authorize?...), never
   // an external URL.
-  const nextPath = normalizeOauthNextPath(nonceEntry.next);
+  const nextPath = resumeNext as string;
 
   const redirectUri = `${req.protocol}://${req.get("host") || ""}/mcp/oauth/google/callback`;
 

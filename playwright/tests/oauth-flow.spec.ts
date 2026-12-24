@@ -222,12 +222,24 @@ test.describe('OAuth Page (/oauth)', () => {
     const connectionId = await connectionIdInput.inputValue();
     expect(connectionId).toMatch(/^cursor-\d{4}-\d{2}-\d{2}-[a-z0-9]+$/);
     
-    // Mock OAuth initiate endpoint
+    // Mock OAuth initiate endpoint; the server-assigned ID differs from the typed one
+    const serverAssignedId = `server-${connectionId}`;
+    const polledIds: string[] = [];
+    await page.route('**/api/mcp/oauth/status**', async (route) => {
+      const polled = new URL(route.request().url()).searchParams.get('connection_id');
+      if (polled) polledIds.push(polled);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'pending' }),
+      });
+    });
     let capturedAuthUrl = '';
     await page.route('**/api/mcp/oauth/initiate', async (route) => {
       const mockResponse = {
         authUrl: `http://127.0.0.1:54321/auth/v1/oauth/authorize?state=test-state&code_challenge=test-challenge`,
-        connectionId: connectionId,
+        // The server assigns its own ID and ignores the one the client sent.
+        connectionId: serverAssignedId,
         expiresAt: new Date(Date.now() + 600000).toISOString(),
       };
       capturedAuthUrl = mockResponse.authUrl;
@@ -247,6 +259,9 @@ test.describe('OAuth Page (/oauth)', () => {
     await expect(openAuthButton).toBeVisible({ timeout: 10_000 });
     const pollingIndicator = page.getByText(/Waiting for authorization/i);
     await expect(pollingIndicator).toBeVisible({ timeout: 10_000 });
+    // Status polling must use the ID the server returned, never the one typed in.
+    await expect.poll(() => polledIds.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(polledIds.every((id) => id === serverAssignedId)).toBe(true);
     // Toast "OAuth flow initiated" may be transient; Open button + polling text are sufficient
   });
 });
@@ -303,12 +318,24 @@ test.describe('OAuth Flow Integration (Requires Auth)', () => {
     const connectionId = await connectionIdInput.inputValue();
     expect(connectionId).toMatch(/^cursor-\d{4}-\d{2}-\d{2}-[a-z0-9]+$/);
     
-    // Mock OAuth initiate endpoint
+    // Mock OAuth initiate endpoint; the server-assigned ID differs from the typed one
+    const serverAssignedId = `server-${connectionId}`;
+    const polledIds: string[] = [];
+    await page.route('**/api/mcp/oauth/status**', async (route) => {
+      const polled = new URL(route.request().url()).searchParams.get('connection_id');
+      if (polled) polledIds.push(polled);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'pending' }),
+      });
+    });
     let capturedAuthUrl = '';
     await page.route('**/api/mcp/oauth/initiate', async (route) => {
       const mockResponse = {
         authUrl: `http://127.0.0.1:54321/auth/v1/oauth/authorize?state=test-state&code_challenge=test-challenge`,
-        connectionId: connectionId,
+        // The server assigns its own ID and ignores the one the client sent.
+        connectionId: serverAssignedId,
         expiresAt: new Date(Date.now() + 600000).toISOString(),
       };
       capturedAuthUrl = mockResponse.authUrl;
@@ -327,6 +354,9 @@ test.describe('OAuth Flow Integration (Requires Auth)', () => {
     await expect(openAuthButton).toBeVisible({ timeout: 10_000 });
     const pollingIndicator = page.getByText(/Waiting for authorization/i);
     await expect(pollingIndicator).toBeVisible({ timeout: 10_000 });
+    // Status polling must use the ID the server returned, never the one typed in.
+    await expect.poll(() => polledIds.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(polledIds.every((id) => id === serverAssignedId)).toBe(true);
   });
 
   /**
