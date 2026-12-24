@@ -193,6 +193,24 @@ describe("operator-configured OAuth trusted callback URLs (HTTP authorize surfac
     expect(unrelated.body).toContain("NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS");
   });
 
+  it("applies the same callback allow-list when the storage backend is remote", async () => {
+    // The check must not depend on the backend: an unlisted callback is refused
+    // before any authorization state is created, whichever backend serves it.
+    currentTempDir = path.join(process.cwd(), "tmp", `neotoma-oauth-trusted-${Date.now()}`);
+    const { app } = await loadAppWithTrustedCallbacks(currentTempDir, CONFIGURED_CALLBACK);
+    const { config } = await import(new URL("../../src/config.js", import.meta.url).href);
+    const previousBackend = config.storageBackend;
+    config.storageBackend = "remote";
+    try {
+      const unlisted = await authorizeOverTunnel(app, "https://not-configured.example.com/cb");
+      expect(unlisted.rejectedByAllowlist).toBe(true);
+      const lookalike = await authorizeOverTunnel(app, "http://127.0.0.1.example.com/cb");
+      expect(lookalike.rejectedByAllowlist).toBe(true);
+    } finally {
+      config.storageBackend = previousBackend;
+    }
+  });
+
   it("leaves the pre-existing hardcoded allowlist deciding exactly as before", async () => {
     // The default-unset regression guard at the HTTP surface. The unit suite
     // (tests/services/__tests__/tunnel_oauth.test.ts) covers the full matrix;

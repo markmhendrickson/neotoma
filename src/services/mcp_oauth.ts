@@ -929,6 +929,24 @@ export function isRedirectUriAllowedForTunnel(redirectUri: string): boolean {
   }
 }
 
+/**
+ * True only for client callbacks that receive the connection directly: the
+ * cursor app scheme or an exact loopback host, judged on the parsed URL.
+ */
+export function isDirectClientCallbackUri(redirectUri: string | undefined | null): boolean {
+  if (!redirectUri) return false;
+  try {
+    const url = new URL(redirectUri);
+    if (url.username || url.password) return false;
+    if (url.protocol === "cursor:") return true;
+    if (url.protocol !== "http:") return false;
+    const host = url.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 /** True only for the hosted callback origins used by OpenAI Custom GPT actions. */
 export function isOpenAiCustomGptRedirectUri(redirectUri: string): boolean {
   try {

@@ -3551,15 +3551,12 @@ app.get("/mcp/oauth/callback", oauthCallbackLimit, async (req, res) => {
       return res.status(400).send("Missing code or state parameter");
     }
 
-    const { handleOAuthCallback } = await import("./services/mcp_oauth.js");
+    const { handleOAuthCallback, isDirectClientCallbackUri } =
+      await import("./services/mcp_oauth.js");
     const { connectionId, redirectUri, clientState } = await handleOAuthCallback(code, state);
 
     // If client provided a redirect_uri (Cursor, CLI, or other), send code+state there
-    const isLocalCallback =
-      redirectUri &&
-      (redirectUri.startsWith("cursor://") ||
-        redirectUri.startsWith("http://127.0.0.1") ||
-        redirectUri.startsWith("http://localhost"));
+    const isLocalCallback = isDirectClientCallbackUri(redirectUri);
     if (isLocalCallback) {
       const params = new URLSearchParams({ code: connectionId, state: clientState ?? state });
       const redirectUrl = `${redirectUri}?${params.toString()}`;
@@ -3961,7 +3958,7 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
         "code_challenge and code_challenge_method=S256 are required"
       );
     }
-    if (config.storageBackend === "local") {
+    {
       const { isRedirectUriAllowedForTunnel } = await import("./services/mcp_oauth.js");
       if (!isRedirectUriAllowedForTunnel(redirect_uri)) {
         logger.warn("[MCP OAuth] Authorize callback did not match the allow-list", {
