@@ -63,13 +63,12 @@ Create `.env` in the project root if needed. For local storage, no env vars are 
 1. **Sign in** to the Neotoma web UI (http://localhost:5195)
 2. **Navigate** to MCP Setup page
 3. **Go to** "OAuth Connection" tab
-4. **Enter a connection ID** (or click "Generate"):
-   - Example: `claude-2025-01-21-abc123`
-5. **Click** "Start OAuth Flow"
-6. **Click** "Open Authorization Page" to open browser
-7. **Approve** the connection in your browser
-8. **Wait** for confirmation that connection is active
-9. **Copy** your `connection_id` for use in MCP configuration
+4. **Click** "Start OAuth Flow". The server assigns the connection ID; an ID you type in is ignored
+5. **Click** "Open Authorization Page" to open browser
+6. **Sign in** as the owner if asked, then **approve** the connection in your browser (on a local instance this is an explicit confirmation step)
+7. **Wait** for confirmation that connection is active
+8. If the page says the request is invalid or expired, start again from step 4: the old ID no longer works
+9. **Copy** the `connection_id` the server returned for use in MCP configuration
 
 **Benefits:**
 - Tokens automatically refresh (no manual updates)
@@ -134,7 +133,7 @@ Replace `/absolute/path/to/neotoma` with your repo path. No `cwd` or `args` need
       "cwd": "/absolute/path/to/neotoma",
       "env": {
         "NEOTOMA_ENV": "development",
-        "NEOTOMA_CONNECTION_ID": "claude-2025-01-21-abc123"
+        "NEOTOMA_CONNECTION_ID": "<connection-id-returned-by-the-server>"
       }
     }
   }

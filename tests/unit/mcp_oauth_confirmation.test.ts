@@ -359,6 +359,33 @@ describe("Local sign-in confirmation", () => {
     expect(await oauth.getConnectionStatus(request.connectionId)).toBe("pending");
   });
 
+  it("offers a sign-in link that resumes the request when Google sign-in is configured", async () => {
+    config.requireKeyForOauth = false;
+    const previous = {
+      id: process.env.NEOTOMA_GOOGLE_CLIENT_ID,
+      emails: process.env.NEOTOMA_APPROVED_EMAILS,
+    };
+    process.env.NEOTOMA_GOOGLE_CLIENT_ID = "sample-client-id";
+    process.env.NEOTOMA_APPROVED_EMAILS = "owner@example.com";
+    try {
+      const request = await pending();
+      for (const method of ["get", "post"]) {
+        const result = await route(method, "/mcp/oauth/local-login", { state: request.state });
+        expect(result.statusCode).toBe(400);
+        expect(result.location).toBeUndefined();
+        expect(result.body).toContain("/mcp/oauth/google/start?next=");
+        expect(result.body).toContain(encodeURIComponent("/mcp/oauth/local-login?state="));
+        expect(result.body).toContain(encodeURIComponent(request.state));
+      }
+      expect(await oauth.getConnectionStatus(request.connectionId)).toBe("pending");
+    } finally {
+      if (previous.id === undefined) delete process.env.NEOTOMA_GOOGLE_CLIENT_ID;
+      else process.env.NEOTOMA_GOOGLE_CLIENT_ID = previous.id;
+      if (previous.emails === undefined) delete process.env.NEOTOMA_APPROVED_EMAILS;
+      else process.env.NEOTOMA_APPROVED_EMAILS = previous.emails;
+    }
+  });
+
   it("shows recovery instructions for unavailable and reused confirmations", async () => {
     const session = oauthKeySessions.create();
     const request = await pending();

@@ -67,9 +67,9 @@ describe("aauthVerify middleware", () => {
   });
 
   it("populates req.aauth with thumbprint and JWT sub/iss on success", async () => {
-    const headerB64 = Buffer.from(
-      JSON.stringify({ alg: "ES256", typ: "aa-agent+jwt" })
-    ).toString("base64url");
+    const headerB64 = Buffer.from(JSON.stringify({ alg: "ES256", typ: "aa-agent+jwt" })).toString(
+      "base64url"
+    );
     const payloadB64 = Buffer.from(
       JSON.stringify({
         sub: "agent:test",
@@ -93,7 +93,7 @@ describe("aauthVerify middleware", () => {
     const req = buildReq({
       headers: {
         signature: "sig=:abc:",
-        "signature-input": "sig=(\"@method\");created=1",
+        "signature-input": 'sig=("@method");created=1',
         "signature-key": "sk",
       },
     });
@@ -136,13 +136,13 @@ describe("aauthVerify middleware", () => {
   });
 
   it("rejects expired JWTs and does not set aauth", async () => {
-    const headerB64 = Buffer.from(
-      JSON.stringify({ alg: "EdDSA", typ: "aa-agent+jwt" })
-    ).toString("base64url");
+    const headerB64 = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "aa-agent+jwt" })).toString(
+      "base64url"
+    );
     // exp far in the past
-    const payloadB64 = Buffer.from(
-      JSON.stringify({ sub: "x", iss: "y", exp: 1000 })
-    ).toString("base64url");
+    const payloadB64 = Buffer.from(JSON.stringify({ sub: "x", iss: "y", exp: 1000 })).toString(
+      "base64url"
+    );
     const jwtRaw = `${headerB64}.${payloadB64}.sig`;
 
     verifyMock.mockResolvedValue({
@@ -210,21 +210,19 @@ describe("aauthVerify middleware", () => {
 
       expect(next).not.toHaveBeenCalled();
       expect(status).toHaveBeenCalledWith(401);
-      expect(json).toHaveBeenCalledWith(
-        expect.objectContaining({ error_code: "AAUTH_REQUIRED" }),
-      );
+      expect(json).toHaveBeenCalledWith(expect.objectContaining({ error_code: "AAUTH_REQUIRED" }));
     });
 
     it("rejects pinned-label requests signed by a key no grant pins", async () => {
-      const headerB64 = Buffer.from(
-        JSON.stringify({ alg: "ES256", typ: "aa-agent+jwt" }),
-      ).toString("base64url");
+      const headerB64 = Buffer.from(JSON.stringify({ alg: "ES256", typ: "aa-agent+jwt" })).toString(
+        "base64url"
+      );
       const payloadB64 = Buffer.from(
         JSON.stringify({
           sub: "someone-else@example.com",
           iss: "https://agent.neotoma.io",
           exp: Math.floor(Date.now() / 1000) + 3600,
-        }),
+        })
       ).toString("base64url");
       const jwtRaw = `${headerB64}.${payloadB64}.sig`;
 
@@ -243,7 +241,7 @@ describe("aauthVerify middleware", () => {
         headers: {
           "x-agent-label": "agent-site@neotoma.io",
           signature: "sig=:abc:",
-          "signature-input": "sig=(\"@method\");created=1",
+          "signature-input": 'sig=("@method");created=1',
           "signature-key": "sk",
         },
       });
@@ -255,9 +253,7 @@ describe("aauthVerify middleware", () => {
       expect(next).not.toHaveBeenCalled();
       expect(req.aauth).toBeUndefined();
       expect(status).toHaveBeenCalledWith(401);
-      expect(json).toHaveBeenCalledWith(
-        expect.objectContaining({ error_code: "AAUTH_REQUIRED" }),
-      );
+      expect(json).toHaveBeenCalledWith(expect.objectContaining({ error_code: "AAUTH_REQUIRED" }));
     });
 
     it("accepts pinned-label requests signed by a key whose grant records the sub", async () => {
@@ -270,15 +266,15 @@ describe("aauthVerify middleware", () => {
         match_thumbprint: "tp-match",
         match_sub: "agent-site@neotoma.io",
       });
-      const headerB64 = Buffer.from(
-        JSON.stringify({ alg: "ES256", typ: "aa-agent+jwt" }),
-      ).toString("base64url");
+      const headerB64 = Buffer.from(JSON.stringify({ alg: "ES256", typ: "aa-agent+jwt" })).toString(
+        "base64url"
+      );
       const payloadB64 = Buffer.from(
         JSON.stringify({
           sub: "agent-site@neotoma.io",
           iss: "https://agent.neotoma.io",
           exp: Math.floor(Date.now() / 1000) + 3600,
-        }),
+        })
       ).toString("base64url");
       const jwtRaw = `${headerB64}.${payloadB64}.sig`;
 
@@ -297,7 +293,7 @@ describe("aauthVerify middleware", () => {
         headers: {
           "x-agent-label": "agent-site@neotoma.io",
           signature: "sig=:abc:",
-          "signature-input": "sig=(\"@method\");created=1",
+          "signature-input": 'sig=("@method");created=1',
           "signature-key": "sk",
         },
       });
@@ -321,5 +317,92 @@ describe("aauthVerify middleware", () => {
       expect(next).toHaveBeenCalledTimes(1);
       expect(req.aauth).toBeUndefined();
     });
+  });
+});
+
+describe("aauthVerify middleware: signed write failures", () => {
+  beforeEach(() => {
+    verifyMock.mockReset();
+    pinnedGrants.clear();
+  });
+
+  function writeRes() {
+    const json = vi.fn();
+    const res = { status: vi.fn().mockReturnValue({ json }) };
+    return { res, json };
+  }
+
+  it("refuses a signed POST whose agent token is expired", async () => {
+    const headerB64 = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "aa-agent+jwt" })).toString(
+      "base64url"
+    );
+    const payloadB64 = Buffer.from(JSON.stringify({ sub: "x", iss: "y", exp: 1000 })).toString(
+      "base64url"
+    );
+    verifyMock.mockResolvedValue({
+      verified: true,
+      label: "sig",
+      keyType: "jwt",
+      publicKey: { kty: "OKP", crv: "Ed25519", alg: "EdDSA" },
+      thumbprint: "tp-expired-write",
+      created: Math.floor(Date.now() / 1000),
+      jwt: { header: {}, payload: {}, raw: `${headerB64}.${payloadB64}.sig` },
+    } as any);
+    const body = Buffer.from("{}");
+    const req = buildReq({
+      method: "POST",
+      rawBody: body,
+      headers: {
+        signature: "sig=:abc:",
+        "signature-input": 'sig=("@method" "@path" "signature-key" "content-digest")',
+      },
+    });
+    const next = vi.fn();
+    const { res, json } = writeRes();
+
+    await aauthVerify({ authority: "neotoma.io" })(req, res as any, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error_code: "AAUTH_SIGNATURE_INVALID",
+        details: expect.objectContaining({ reason: expect.any(String) }),
+      })
+    );
+    expect(req.aauth).toBeUndefined();
+  });
+
+  it("refuses a signed POST when verification throws", async () => {
+    verifyMock.mockRejectedValue(new Error("verifier unavailable"));
+    const req = buildReq({
+      method: "POST",
+      rawBody: Buffer.from("{}"),
+      headers: { signature: "sig=:abc:" },
+    });
+    const next = vi.fn();
+    const { res, json } = writeRes();
+
+    await aauthVerify({ authority: "neotoma.io" })(req, res as any, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error_code: "AAUTH_SIGNATURE_INVALID",
+        details: expect.objectContaining({ reason: "verification_threw" }),
+      })
+    );
+  });
+
+  it("still lets a signed GET continue unattributed when verification throws", async () => {
+    verifyMock.mockRejectedValue(new Error("verifier unavailable"));
+    const req = buildReq({ headers: { signature: "sig=:abc:" } });
+    const next = vi.fn();
+
+    await aauthVerify({ authority: "neotoma.io" })(req, {} as any, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.aauth).toBeUndefined();
   });
 });

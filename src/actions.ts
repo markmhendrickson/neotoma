@@ -4073,8 +4073,12 @@ function sendOauthRestartPage(res: express.Response, status = 400) {
     );
 }
 
-function sendOauthOwnerSessionPage(res: express.Response) {
+function sendOauthOwnerSessionPage(res: express.Response, nextPath: string) {
   res.setHeader("Cache-Control", "no-store");
+  const googleHref = `/mcp/oauth/google/start?next=${encodeURIComponent(normalizeOauthNextPath(nextPath))}`;
+  const signIn = isGoogleSigninEnabled()
+    ? `<div class="actions"><a class="btn-link" href="${escapeHtml(googleHref)}">Sign in with Google</a></div><p>After you sign in, this request continues where it stopped.</p>`
+    : "<p>Google sign-in is not configured on this server, so set <code>NEOTOMA_REQUIRE_KEY_FOR_OAUTH=true</code> to enable key authentication, then start again from your client.</p>";
   return res
     .status(400)
     .type("html")
@@ -4082,8 +4086,7 @@ function sendOauthOwnerSessionPage(res: express.Response) {
       renderOauthPage({
         title: "Sign-in session required",
         subtitle: "NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false does not create an owner session.",
-        contentHtml:
-          "<p>Set <code>NEOTOMA_REQUIRE_KEY_FOR_OAUTH=true</code> to enable key authentication, or sign in with configured Google sign-in, then start again from your client.</p>",
+        contentHtml: signIn,
       })
     );
 }
@@ -4141,8 +4144,8 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
   }
 
   if (!hasValidOAuthKeySession(req)) {
-    if (!config.requireKeyForOauth) return sendOauthOwnerSessionPage(res);
     const nextPath = normalizeOauthNextPath(req.originalUrl);
+    if (!config.requireKeyForOauth) return sendOauthOwnerSessionPage(res, nextPath);
     return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(nextPath)}`);
   }
   try {
@@ -4181,10 +4184,9 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
 app.post("/mcp/oauth/local-login", express.urlencoded({ extended: false }), async (req, res) => {
   if (config.storageBackend !== "local") return res.status(404).send("Not found");
   if (!hasValidOAuthKeySession(req)) {
-    if (!config.requireKeyForOauth) return sendOauthOwnerSessionPage(res);
-    return res.redirect(
-      `/mcp/oauth/key-auth?next=${encodeURIComponent("/mcp/oauth/local-login?state=" + encodeURIComponent(req.body?.state ?? ""))}`
-    );
+    const resumePath = "/mcp/oauth/local-login?state=" + encodeURIComponent(req.body?.state ?? "");
+    if (!config.requireKeyForOauth) return sendOauthOwnerSessionPage(res, resumePath);
+    return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(resumePath)}`);
   }
   if (config.encryption.enabled)
     return res.status(400).send("OAuth is unavailable with encryption");

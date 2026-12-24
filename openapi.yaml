@@ -5056,6 +5056,7 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               type: object
+              description: Browser form body. Fields other than those listed are ignored, so a form that adds its own fields still confirms or declines normally.
               required: [state, confirmation]
               properties:
                 state: { type: string }
