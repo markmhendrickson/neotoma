@@ -11,15 +11,10 @@
  * code (the MCP handler threads it into {@link NeotomaServer} and write-path
  * services stamp it into provenance).
  *
- * When verification fails (bad signature, expired JWT, JWKS fetch error),
- * the middleware logs a warning and — in the default (non-strict) mode —
- * treats the request as unauthenticated; it does NOT reject with 401.
- * Rationale: Phase 1 rolls AAuth out alongside existing auth; failing closed
- * would break every OAuth client the moment a misbehaving agent sends a
- * malformed signature. Set `NEOTOMA_AAUTH_STRICT=1` (or `options.strict`) to
- * reject signed-but-invalid requests with 401. Unsigned requests continue
- * to flow through even in strict mode so OAuth / Bearer clients keep
- * working. See docs/reports/security_audit_2026_04_22.md S-6.
+ * Signed writes require method, path and body coverage and return 401 when
+ * verification fails. Read methods retain non-strict attribution fallback;
+ * `NEOTOMA_AAUTH_STRICT=1` also rejects signed read verification failures.
+ * Unsigned requests continue through existing authentication rules.
  *
  * See the AAuth Neotoma integration plan and
  * docs/proposals/agent-trust-framework.md.
@@ -84,7 +79,7 @@ function logAttributionDecision(decision: AttributionDecisionDiagnostics): void 
  * - `jwksCacheTtlMs` defaults to the httpsig library's 1h.
  * - `maxClockSkewSec` defaults to 60s.
  * - `strict` (docs/reports/security_audit_2026_04_22.md S-6): when true,
- *   signed requests that fail verification are rejected with 401 instead of
+ *   signed read requests that fail verification are rejected with 401 instead of
  *   falling through as unauthenticated. Unsigned requests are still passed
  *   through so OAuth / bearer clients keep working. Controlled at runtime by
  *   `NEOTOMA_AAUTH_STRICT=1` when the caller does not set this explicitly.
@@ -100,7 +95,7 @@ export interface AAuthVerifyOptions {
    */
   verbose?: boolean;
   /**
-   * Reject signed-but-invalid requests with 401 (see S-6 above). Defaults
+   * Reject signed read verification failures with 401. Defaults
    * to the value of `NEOTOMA_AAUTH_STRICT` at middleware-build time.
    */
   strict?: boolean;
@@ -115,6 +110,53 @@ const AAUTH_HEADERS = ["signature", "signature-input", "signature-key"] as const
 
 function hasAAuthHeaders(req: Request): boolean {
   return AAUTH_HEADERS.some((h) => req.headers[h] !== undefined);
+}
+
+const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+interface WriteCoverageError {
+  reason: "signature_components_missing" | "raw_body_unavailable";
+  missingComponents?: string[];
+}
+
+function writeCoverageError(
+  req: Request,
+  label: string,
+  body: Buffer | string | undefined
+): WriteCoverageError | null {
+  const input = req.headers["signature-input"];
+  const entries =
+    typeof input === "string"
+      ? input
+          .split(",")
+          .map((entry) => entry.trim().match(/^([^=]+)=\(([^)]*)\);/))
+          .filter((entry) => entry?.[1].trim() === label)
+      : [];
+  const componentList = entries.length === 1 ? entries[0]![2].trim() : "";
+  const components = new Set(
+    /^"[^" ]+"(?:\s+"[^" ]+")*$/.test(componentList)
+      ? componentList.split(/\s+/).map((value) => value.slice(1, -1))
+      : []
+  );
+  const parsedBodyPresent =
+    req.body != null &&
+    (typeof req.body !== "object" || Buffer.isBuffer(req.body) || Object.keys(req.body).length > 0);
+  const hasBody =
+    body !== undefined ||
+    parsedBodyPresent ||
+    req.headers["content-digest"] !== undefined ||
+    req.headers["transfer-encoding"] !== undefined ||
+    (req.headers["content-length"] !== undefined && req.headers["content-length"] !== "0");
+  const required = ["@method", "@path", ...(hasBody ? ["content-digest"] : [])];
+  const missingComponents = required.filter(
+    (component) =>
+      !components.has(component) ||
+      (component === "content-digest" && typeof req.headers["content-digest"] !== "string")
+  );
+  if (missingComponents.length)
+    return { reason: "signature_components_missing", missingComponents };
+  if (hasBody && body === undefined) return { reason: "raw_body_unavailable" };
+  return null;
 }
 
 /**
@@ -360,9 +402,11 @@ export function aauthVerify(options: AAuthVerifyOptions) {
     next: NextFunction,
     code: string,
     message: string,
-    forceReject = false
+    forceReject = false,
+    writeRequest = false,
+    missingComponents?: string[]
   ): void {
-    if (!strict && !forceReject) {
+    if (!strict && !forceReject && !writeRequest) {
       next();
       return;
     }
@@ -370,7 +414,15 @@ export function aauthVerify(options: AAuthVerifyOptions) {
     res.status(401).json({
       error_code: forceReject ? "AAUTH_REQUIRED" : "AAUTH_SIGNATURE_INVALID",
       message,
-      details: { reason: code },
+      details: {
+        reason: code,
+        ...(missingComponents
+          ? {
+              missing_components: missingComponents,
+              hint: "Sign @method, @path and signature-key on writes; include content-digest whenever a body is supplied, including an empty body.",
+            }
+          : {}),
+      },
       timestamp: new Date().toISOString(),
     });
   }
@@ -380,6 +432,7 @@ export function aauthVerify(options: AAuthVerifyOptions) {
     res: Response,
     next: NextFunction
   ): Promise<void> {
+    const writeRequest = WRITE_METHODS.has(req.method.toUpperCase());
     const strictSubs = getStrictAAuthSubs();
     const claimedLabel = getAgentLabelHeader(req);
     const labelClaimsStrictSub = !!claimedLabel && strictSubs.has(claimedLabel);
@@ -428,7 +481,15 @@ export function aauthVerify(options: AAuthVerifyOptions) {
     const rawBody = (req as Request & { rawBody?: Buffer | string }).rawBody;
     const bodyForVerify: Buffer | string | undefined =
       rawBody ??
-      (typeof req.body === "string" ? req.body : Buffer.isBuffer(req.body) ? req.body : undefined);
+      (typeof req.body === "string"
+        ? req.body
+        : Buffer.isBuffer(req.body)
+          ? req.body
+          : writeRequest &&
+              req.headers["content-length"] === "0" &&
+              req.headers["content-digest"] !== undefined
+            ? Buffer.alloc(0)
+            : undefined);
 
     try {
       const result = await expressVerify(
@@ -465,7 +526,33 @@ export function aauthVerify(options: AAuthVerifyOptions) {
           next,
           result.error ?? "signature_invalid",
           "AAuth signature verification failed",
-          labelClaimsStrictSub
+          labelClaimsStrictSub,
+          writeRequest
+        );
+      }
+
+      const coverageError = writeRequest
+        ? writeCoverageError(req, result.label, bodyForVerify)
+        : null;
+      if (coverageError) {
+        const decision: AttributionDecisionDiagnostics = {
+          signature_present: true,
+          signature_verified: false,
+          signature_error_code: coverageError.reason,
+          resolved_tier: "anonymous",
+        };
+        setAttributionDecision(req, decision);
+        logAttributionDecision(decision);
+        return rejectStrict(
+          res,
+          next,
+          coverageError.reason,
+          coverageError.reason === "raw_body_unavailable"
+            ? "AAuth write verification requires original request body bytes. Send JSON with Content-Type: application/json through the supported server entry point, or ask the server operator to configure original-byte capture for this content type."
+            : `AAuth write signature requires covered components: ${coverageError.missingComponents!.join(", ")}`,
+          labelClaimsStrictSub,
+          true,
+          coverageError.missingComponents
         );
       }
 
@@ -490,7 +577,8 @@ export function aauthVerify(options: AAuthVerifyOptions) {
             next,
             jwtCheck.reason ?? "jwt_invalid",
             "AAuth agent token rejected",
-            labelClaimsStrictSub
+            labelClaimsStrictSub,
+            writeRequest
           );
         }
         sub = jwtCheck.sub;
@@ -628,7 +716,8 @@ export function aauthVerify(options: AAuthVerifyOptions) {
         next,
         "verification_threw",
         "AAuth verification error",
-        labelClaimsStrictSub
+        labelClaimsStrictSub,
+        writeRequest
       );
     }
   };

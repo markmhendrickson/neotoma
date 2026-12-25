@@ -67,7 +67,7 @@ Routes registered in `src/actions.ts` before the authentication middleware, and 
 
 - Discovery and server information: `GET /`, `GET /robots.txt`, `GET /favicon.ico`, `GET /health`, `GET /ready`, `GET /openapi.yaml`, `GET /openapi_actions.yaml`, `GET /server-info`, `GET /mcp-interaction-instructions`, `GET /.well-known/mcp/server-card.json`, `GET /.well-known/aauth-resource.json`, `GET /.well-known/oauth-authorization-server`, and `GET /.well-known/oauth-protected-resource` (also with the `/mcp` suffix). `GET /.well-known/openid-configuration` returns 404.
 - Pages: the bundled docs at `GET /docs` and `GET /docs/*`, and the Inspector page shell at `/inspector`. The Inspector's data calls still need a credential.
-- The MCP OAuth flow: `POST /mcp/oauth/initiate`, `GET /mcp/oauth/callback`, `GET /mcp/oauth/key-auth`, `POST /mcp/oauth/key-auth` (which checks the key it is given), `GET /mcp/oauth/authorize`, `GET /mcp/oauth/local-login`, `POST /mcp/oauth/token`, `POST /mcp/oauth/register`, `GET /mcp/oauth/status`, and `GET /mcp/oauth/google/start` and `/google/callback` (404 unless Google sign-in is configured).
+- The MCP OAuth flow: `POST /mcp/oauth/initiate`, `GET /mcp/oauth/callback`, `GET /mcp/oauth/key-auth`, `POST /mcp/oauth/key-auth` (which checks the key it is given), `GET /mcp/oauth/authorize`, `GET /mcp/oauth/local-login`, `POST /mcp/oauth/local-login` (which checks the owner session and confirmation), `POST /mcp/oauth/token`, `POST /mcp/oauth/register`, `GET /mcp/oauth/status`, and `GET /mcp/oauth/google/start` and `/google/callback` (404 unless Google sign-in is configured).
 - Sandbox forms: `GET /sandbox/terms`, `POST /sandbox/report`, and `GET /sandbox/report/status`.
 - `POST /auth/dev-signin`, which always answers 403.
 - `OPTIONS` preflight requests.
@@ -118,26 +118,27 @@ One 401 remains on the protected-resource paths: a request carrying a stale or u
 
 ```json
 {
-  "connection_id": "cursor-2025-01-21-abc123",
   "client_name": "Cursor"
 }
 ```
 
-- `connection_id`: unique identifier for this connection (required)
+- `connection_id`: omit this field. The server assigns the ID; a supplied value is ignored with a response note. Use the returned `connectionId` for polling and configuration.
 - `client_name`: name of the MCP client (optional)
-- `redirect_uri`: optional. It must parse as a URL with an `http`, `https`, `cursor`, `vscode`, or `app` scheme. When omitted, a local install uses `<frontend>/oauth`, where `<frontend>` is `NEOTOMA_FRONTEND_URL` (or `FRONTEND_URL`, default `http://localhost:5195`)
+- `redirect_uri`: optional. It must match the callback allow-list below. When omitted, a local install uses `<frontend>/oauth`, where `<frontend>` is `NEOTOMA_FRONTEND_URL` (or `FRONTEND_URL`, default `http://localhost:5195`)
 
 **Response:** `200 OK`
 
 ```json
 {
   "authUrl": "https://<your-instance-host>/mcp/oauth/authorize?...",
-  "connectionId": "cursor-2025-01-21-abc123",
+  "connectionId": "8a92c3e1-74b5-4db8-a6f1-0c7d9e8f2b34",
   "expiresAt": "2025-01-21T10:10:00Z"
 }
 ```
 
-**Errors:** `400` when `connection_id` is missing or invalid; `500` when the OAuth state cannot be created.
+The example connection ID is server-issued; use the `connectionId` returned by initiation.
+
+**Errors:** `400 VALIDATION_INVALID_FIELD` for a non-string `client_name`; `400 OAUTH_REDIRECT_URI_INVALID` when the supplied or default callback does not match the allow-list; `500` when OAuth state cannot be created.
 
 ### OAuth callback
 
@@ -153,17 +154,25 @@ Every current build answers this route with `400` and `Local OAuth callback is d
 - PKCE is required (`code_challenge` with `code_challenge_method=S256`), except for OpenAI Custom GPT callbacks on `https://chatgpt.com/aip/g-<id>/oauth/callback` or `https://chat.openai.com/aip/g-<id>/oauth/callback`.
 - Unless `NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false`, a browser without a key session is redirected to `/mcp/oauth/key-auth` first.
 
-When the request does not come from the same machine (for example through a tunnel), `redirect_uri` must be one of these, or the route answers `400` and names the value it compared (`isRedirectUriAllowedForTunnel` in `src/services/mcp_oauth.ts`):
+For every request, including loopback, `redirect_uri` must be one of these, or the route answers `400` and describes the callback rules without repeating callback values (`isRedirectUriAllowedForTunnel` in `src/services/mcp_oauth.ts`):
 
 - A `cursor:`, `vscode:`, or `app:` URL
 - `http` or `https` on `localhost`, `127.0.0.1`, or `[::1]`
-- `https` on this instance's own host (from `X-Forwarded-Host`, or `Host`)
+- `https` on the exact origin configured by `NEOTOMA_HOST_URL` (`config.apiBase`), including its port
 - `https://chatgpt.com/aip/g-<id>/oauth/callback` or `https://chat.openai.com/aip/g-<id>/oauth/callback` for Custom GPT actions
 - `https://chatgpt.com/connector/oauth/<callback_id>` or `https://chatgpt.com/connector_platform_oauth_redirect` for ChatGPT MCP clients
-- `https://claude.ai` (or `www.claude.ai`) with the path `/api/mcp/auth_callback` or `/api/mcp/oauth/callback`
+- `https://claude.ai` (or `www.claude.ai`) without a non-default port, with the path `/api/mcp/auth_callback` or `/api/mcp/oauth/callback`
 - An exact URL listed in `NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS`. Matching ignores the query, fragment, and a trailing slash; plain `http` is accepted only for loopback hosts, and an entry with a user name or password never matches. A malformed entry stops the server at startup.
 
-From the same machine, any `redirect_uri` that passes the scheme check above is accepted.
+URLs containing user information are refused. Built-in hosted callbacks require HTTPS and no non-default port. `NEOTOMA_PUBLIC_BASE_URL` does not replace the OAuth base; configure a separate public frontend callback in `NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS` when needed.
+
+### Confirm or decline a local connection
+
+GET `/mcp/oauth/local-login?state=...` shows the pending client, callback and access. POST the form to the same path with `state`, `confirmation`, the same owner-session cookie and optional `decision` (`approve`, the default, or `decline`). A GET never approves. Approval redirects to the callback; a callback without a host gets a Return to client link. Decline shows a page and creates no connection.
+
+An invalid, expired or reused confirmation returns a styled error page instructing the person to start again from the client. Pending details, confirmation tokens and owner sessions are process-local; a restart or another process cannot resume the flow even with shared SQLite. The pending flow expires after ten minutes.
+
+With `NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false` and no owner session, sign-in stops with a message. Enable key authentication or sign in with Google, then start again from the client.
 
 ### Get connection status
 
@@ -174,7 +183,7 @@ From the same machine, any `redirect_uri` that passes the scheme check above is 
 ```json
 {
   "status": "active",
-  "connection_id": "cursor-2025-01-21-abc123"
+  "connection_id": "8a92c3e1-74b5-4db8-a6f1-0c7d9e8f2b34"
 }
 ```
 
@@ -194,7 +203,7 @@ Status values:
 {
   "connections": [
     {
-      "connectionId": "cursor-2025-01-21-abc123",
+      "connectionId": "8a92c3e1-74b5-4db8-a6f1-0c7d9e8f2b34",
       "clientName": "Cursor",
       "createdAt": "2025-01-21T10:00:00Z",
       "lastUsedAt": "2025-01-21T11:30:00Z"
@@ -323,7 +332,7 @@ Errors use one envelope:
 ```json
 {
   "error_code": "VALIDATION_MISSING_FIELD",
-  "message": "connection_id is required",
+  "message": "Provide exactly one of connection_id or grant_id",
   "timestamp": "2024-01-01T12:00:00Z"
 }
 ```

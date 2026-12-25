@@ -77,6 +77,7 @@ export const OPERATION_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   mcpOAuthKeyAuthPost: EX(AUTH_FLOW),
   mcpOAuthSignOut: EX(AUTH_FLOW),
   mcpOAuthLocalLogin: EX(AUTH_FLOW),
+  mcpOAuthLocalLoginConfirm: EX(AUTH_FLOW),
   mcpOAuthRegister: EX(AUTH_FLOW),
   mcpOAuthAuthorizationDetails: EX(AUTH_FLOW),
   devSignIn: EX(AUTH_FLOW),

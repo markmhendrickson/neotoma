@@ -393,15 +393,14 @@ export const config = {
   oauthClientId: E.NEOTOMA_OAUTH_CLIENT_ID || "",
   /**
    * Additional exact callback URLs an operator trusts to receive an authorization
-   * code when the authorize request arrives via a tunnel (non-local Host).
+   * code. The callback allow-list applies to every request, including loopback.
    *
    * Comma-separated list of FULL callback URLs, not origins — `https://app.example.com/auth/callback`
    * authorises that path and nothing else on that host. Entries must be https: unless
-   * they point at a loopback host. Empty by default: an operator who sets nothing keeps
-   * exactly the behaviour they had before this existed.
+   * they point at a loopback host. Empty by default; the built-in allow-list still applies.
    *
    * Validated at load, fail-closed on the WHOLE list: one malformed entry rejects
-   * every entry and fails startup. See parseTrustedCallbackUrls above for why.
+   * every entry and fails startup. See parseTrustedCallbackUrls above.
    */
   oauthTrustedCallbackUrls: parseTrustedCallbackUrls(E.NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS),
   requireKeyForOauth: (E.NEOTOMA_REQUIRE_KEY_FOR_OAUTH || "true").toLowerCase() !== "false",

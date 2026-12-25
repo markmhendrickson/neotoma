@@ -15,6 +15,7 @@ import {
   createAuthUrl,
   encryptRefreshToken,
   decryptRefreshToken,
+  isDirectClientCallbackUri,
   isRedirectUriAllowedForTunnel,
 } from "../mcp_oauth.js";
 import { OAuthError } from "../mcp_oauth_errors.js";
@@ -1035,5 +1036,28 @@ describe("MCP OAuth Service", () => {
         expect((error as OAuthError).statusCode).toBe(400);
       }
     });
+  });
+});
+
+describe("isDirectClientCallbackUri", () => {
+  it("accepts the cursor scheme and exact loopback hosts", () => {
+    expect(isDirectClientCallbackUri("cursor://auth/callback")).toBe(true);
+    expect(isDirectClientCallbackUri("http://localhost:5195/oauth")).toBe(true);
+    expect(isDirectClientCallbackUri("http://127.0.0.1:8080/cb")).toBe(true);
+    expect(isDirectClientCallbackUri("http://[::1]:8080/cb")).toBe(true);
+  });
+
+  it("refuses hosts that merely begin with a loopback name", () => {
+    expect(isDirectClientCallbackUri("http://127.0.0.1.example.com/cb")).toBe(false);
+    expect(isDirectClientCallbackUri("http://localhost.example.com/cb")).toBe(false);
+    expect(isDirectClientCallbackUri("http://127.0.0.1@example.com/cb")).toBe(false);
+    expect(isDirectClientCallbackUri("http://user:pw@localhost/cb")).toBe(false);
+  });
+
+  it("refuses other schemes, unparsable values and empty values", () => {
+    expect(isDirectClientCallbackUri("https://localhost/cb")).toBe(false);
+    expect(isDirectClientCallbackUri("not a url")).toBe(false);
+    expect(isDirectClientCallbackUri("")).toBe(false);
+    expect(isDirectClientCallbackUri(undefined)).toBe(false);
   });
 });

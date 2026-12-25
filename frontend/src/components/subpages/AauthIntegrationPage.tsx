@@ -24,26 +24,23 @@ export function AauthIntegrationPage() {
       </p>
       <ol className="list-decimal pl-6 space-y-3 mb-6">
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <strong className="text-foreground">AAuth</strong> (RFC 9421 HTTP
-          Message Signatures + AAuth profile). Caller signs the request and
-          sends <code>Signature</code>, <code>Signature-Input</code> (MUST
-          cover <code>@authority</code>, <code>@method</code>,{" "}
-          <code>@target-uri</code>, <code>content-digest</code> when there
-          is a body, and the <code>signature-key</code> header itself), and{" "}
-          <code>Signature-Key</code> (the agent's JWK plus an agent-token
-          JWT with <code>typ: "aa-agent+jwt"</code> carrying stable{" "}
-          <code>sub</code> and <code>iss</code> claims). Neotoma verifies
-          against the canonical <code>authority</code> from{" "}
-          <code>NEOTOMA_AUTH_AUTHORITY</code>; using the <code>Host</code>{" "}
-          header is explicitly unsafe.
+          <strong className="text-foreground">AAuth</strong> (RFC 9421 HTTP Message Signatures +
+          AAuth profile). Caller signs the request and sends <code>Signature</code>,{" "}
+          <code>Signature-Input</code> (MUST cover <code>@method</code>, <code>@path</code>,{" "}
+          <code>content-digest</code> when there is a body, and the <code>signature-key</code>{" "}
+          header itself), and <code>Signature-Key</code> (the agent's JWK plus an agent-token JWT
+          with <code>typ: "aa-agent+jwt"</code> carrying stable <code>sub</code> and{" "}
+          <code>iss</code> claims). Neotoma verifies against the canonical <code>authority</code>{" "}
+          from <code>NEOTOMA_AAUTH_AUTHORITY</code> when authority is covered. First-party signers
+          also supply and cover a digest for an empty body. Authority and query coverage are
+          optional; reads retain their existing rules.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
           <strong className="text-foreground">
             MCP <code>clientInfo</code> fallback
           </strong>
           . On <code>initialize</code> the MCP transport self-reports{" "}
-          <code>{`{ name, version }`}</code>. Self-reported; subject to
-          generic-name normalisation.
+          <code>{`{ name, version }`}</code>. Self-reported; subject to generic-name normalisation.
         </li>
       </ol>
       <p className="text-[15px] leading-7 mb-6">
@@ -347,36 +344,36 @@ neotoma auth session --text # Human-readable summary`}</pre>
       <p className="text-[15px] leading-7 mb-4">Stable fields:</p>
       <ul className="list-none pl-0 space-y-2 mb-6">
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>event</code>, always{" "}
-          <code>"attribution_decision"</code>.
+          <code>event</code>, always <code>"attribution_decision"</code>.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>signature_present</code>, caller sent any of{" "}
-          <code>Signature</code>, <code>Signature-Input</code>, or{" "}
-          <code>Signature-Key</code>.
+          <code>signature_present</code>, caller sent any of <code>Signature</code>,{" "}
+          <code>Signature-Input</code>, or <code>Signature-Key</code>.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
           <code>signature_verified</code>, signature + JWT both valid.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>signature_error_code</code>, short code when{" "}
-          <code>signature_verified</code> is false. Examples:{" "}
-          <code>signature_invalid</code>, <code>jwt_expired</code>,{" "}
-          <code>jwt_invalid</code>, <code>verification_threw</code>.
+          <code>signature_error_code</code>, short code when <code>signature_verified</code> is
+          false. Examples: <code>signature_components_missing</code>,{" "}
+          <code>raw_body_unavailable</code>, <code>jwt_expired</code>, <code>missing_jwt</code>,{" "}
+          <code>jwt_decode_failed:&lt;message&gt;</code>, and <code>verification_threw</code>.{" "}
+          <code>signature_invalid</code> and <code>jwt_invalid</code> are fallback reasons. Library
+          verification errors are passed through as text. Strict-subject responses use{" "}
+          <code>AAUTH_REQUIRED</code> with <code>details.reason</code> set to{" "}
+          <code>signature_missing</code>, <code>key_not_bound</code>, <code>sub_mismatch</code>, or
+          the verification reason.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>client_info_raw_name</code>, added on the{" "}
-          <code>/session</code> response when the caller sent a non-empty
-          clientInfo name.
+          <code>client_info_raw_name</code>, added on the <code>/session</code> response when the
+          caller sent a non-empty clientInfo name.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>client_info_normalised_to_null_reason</code>,{" "}
-          <code>too_generic</code> / <code>empty</code> /{" "}
-          <code>not_a_string</code> when the raw name was dropped.
+          <code>client_info_normalised_to_null_reason</code>, <code>too_generic</code> /{" "}
+          <code>empty</code> / <code>not_a_string</code> when the raw name was dropped.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>resolved_tier</code>, final tier after merging AAuth +
-          clientInfo.
+          <code>resolved_tier</code>, final tier after merging AAuth + clientInfo.
         </li>
       </ul>
       <p className="text-[15px] leading-7 mb-4">
@@ -391,34 +388,42 @@ neotoma auth session --text # Human-readable summary`}</pre>
       </h3>
       <ul className="list-none pl-0 space-y-3 mb-6">
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>signature_verified: false</code>,{" "}
-          <code>signature_error_code: "signature_invalid"</code>, wrong{" "}
-          <code>@authority</code>; body hashing misaligned;{" "}
-          <code>content-digest</code> not covered.
+          <code>signature_verified: false</code>, a library verification error or the fallback{" "}
+          <code>signature_error_code: "signature_invalid"</code>. Check the configured canonical
+          authority and the original body bytes.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>signature_error_code: "jwt_expired"</code>, agent token
-          past its <code>exp</code>. Refresh the token.
+          <code>signature_error_code: "signature_components_missing"</code>. Signed writes must
+          cover <code>@method</code>, <code>@path</code>, and <code>content-digest</code> when a
+          body is present. The 401 response lists missing names in{" "}
+          <code>details.missing_components</code>; its <code>details.reason</code> matches this
+          code. Every signature also requires <code>signature-key</code> coverage.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>signature_error_code: "verification_threw"</code>,
-          unreachable JWKS URL or malformed headers. Check network + header
-          casing.
+          <code>signature_error_code: "raw_body_unavailable"</code>. Operators should check that the
+          server captures original request bytes for the request's content type. Integrators should
+          send JSON with <code>Content-Type: application/json</code> through the supported server
+          entry point, or arrange original-byte capture for another content type.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>tier: "anonymous"</code>, no signature headers, caller
-          forgot to sign; OR <code>Host</code> header rewriting stripped{" "}
-          <code>@authority</code>.
+          <code>signature_error_code: "jwt_expired"</code>, agent token past its <code>exp</code>.
+          Refresh the token.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>tier: "unverified_client"</code> but expected{" "}
-          <code>software</code>/<code>hardware</code>, AAuth not wired;
-          clientInfo.name survived but signature is missing.
+          <code>signature_error_code: "verification_threw"</code>, unreachable JWKS URL or malformed
+          headers. Check network + header casing.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>client_info_normalised_to_null_reason: "too_generic"</code>{" "}
-         , clientInfo.name is in the blocklist (<code>mcp</code>,{" "}
-          <code>client</code>, …). Pick a distinctive name.
+          <code>tier: "anonymous"</code>, no signature headers, caller forgot to sign; OR{" "}
+          <code>Host</code> header rewriting stripped <code>@authority</code>.
+        </li>
+        <li className="text-[15px] leading-7 text-muted-foreground">
+          <code>tier: "unverified_client"</code> but expected <code>software</code>/
+          <code>hardware</code>, AAuth not wired; clientInfo.name survived but signature is missing.
+        </li>
+        <li className="text-[15px] leading-7 text-muted-foreground">
+          <code>client_info_normalised_to_null_reason: "too_generic"</code> , clientInfo.name is in
+          the blocklist (<code>mcp</code>, <code>client</code>, …). Pick a distinctive name.
         </li>
       </ul>
 

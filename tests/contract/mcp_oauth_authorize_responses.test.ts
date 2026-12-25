@@ -1,26 +1,8 @@
 /**
  * Contract coverage for `GET /mcp/oauth/authorize` (operationId
  * `mcpOAuthAuthorize`).
- *
- * Why this file exists: until the change that added it, `openapi.yaml` declared
- * a single `302` for this operation while the handler in `src/actions.ts` also
- * emitted five distinct `400`s and a `500`. Every one of those refusals was an
- * observable response with no declaration behind it, so contract tests and
- * clients were blind to the entire refusal surface — including the one whose
- * body #2383 changed.
- *
- * `docs/architecture/openapi_contract_flow.md` puts handlers downstream of the
- * spec: "When handlers and spec disagree, the contract tests fail and the spec
- * wins". That only has teeth if some test actually compares the two. This is
- * that test for this endpoint: it drives the REAL handler over HTTP for each
- * documented refusal and asserts the status it returns is declared, with the
- * media type the spec says it uses.
- *
- * The `400` is deliberately `text/plain` rather than the canonical
- * `ErrorEnvelope`. This endpoint is reached by a BROWSER mid-OAuth-redirect, so
- * the body renders in the address bar for a human; a JSON envelope shown raw
- * there is strictly worse for the person who has to act on it. That choice is
- * declared in the spec, and asserted here, rather than left implicit.
+ * Checks the handler's HTTP statuses and media types against openapi.yaml,
+ * including the plain-text 400 responses used during browser sign-in.
  */
 
 import { rmSync } from "node:fs";
@@ -60,8 +42,7 @@ async function loadApp(tempDir: string): Promise<{ listen: (port: number) => Ser
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   process.env.MCP_TOKEN_ENCRYPTION_KEY =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-  // Otherwise authorize redirects to the key-auth gate before it evaluates any
-  // of the refusal branches below.
+  // Authorize evaluates callbacks without a key-session cookie in this fixture.
   process.env.NEOTOMA_REQUIRE_KEY_FOR_OAUTH = "false";
   delete process.env.NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS;
 
@@ -189,19 +170,13 @@ describe("mcpOAuthAuthorize response contract", () => {
     });
   }
 
-  it("does not render an echoed redirect_uri as HTML", async () => {
-    // This endpoint is pre-auth and browser-reached, and the 400 now echoes the
-    // sanitized redirect_uri so an operator can self-diagnose a near miss. That
-    // echo is only safe while the response is text/plain: as text/html, a
-    // crafted redirect_uri would execute on this instance's own origin. This
-    // pins the media type at the sink, so a future `res.send(...)` regression
-    // fails here rather than in production.
+  it("returns callback guidance as plain text without echoing the redirect_uri", async () => {
     currentTempDir = path.join(process.cwd(), "tmp", `neotoma-authorize-contract-${Date.now()}`);
     const app = await loadApp(currentTempDir);
 
-    const injected = "https://evil.example.com/cb</p><script>alert(1)</script>";
+    const redirectUri = "https://callback.example/cb</p><script>sample()</script>";
     const response = await authorize(app, {
-      redirect_uri: injected,
+      redirect_uri: redirectUri,
       state: "s",
       code_challenge: VALID_PKCE,
       code_challenge_method: "S256",
@@ -210,18 +185,21 @@ describe("mcpOAuthAuthorize response contract", () => {
     expect(response.status).toBe(400);
     expect(response.contentType).toContain("text/plain");
     expect(response.contentType).not.toContain("text/html");
-    // The sanitizer drops query/fragment; the path is echoed, so the guarantee
-    // that matters is the media type, asserted above.
-    expect(response.body).toContain("The server compared:");
+    expect(response.body).toContain("NEOTOMA_HOST_URL");
+    expect(response.body).toContain("NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS");
+    expect(response.body).not.toContain(redirectUri);
+    expect(response.body).not.toContain("callback.example");
+    expect(response.body).not.toContain("<script>");
   });
 
-  it("never echoes the query string, where the code and state live", async () => {
+  it("omits callback URLs, query values and fragments from refusal text", async () => {
     currentTempDir = path.join(process.cwd(), "tmp", `neotoma-authorize-contract-${Date.now()}`);
     const app = await loadApp(currentTempDir);
 
     const response = await authorize(app, {
-      redirect_uri: "https://evil.example.com/cb?code=SECRET_CODE&token=SECRET_TOKEN",
-      state: "s",
+      redirect_uri:
+        "https://callback.example/cb?code=SECRET_CODE&token=SECRET_TOKEN&state=SECRET_STATE#SECRET_FRAGMENT",
+      state: "SECRET_CLIENT_STATE",
       code_challenge: VALID_PKCE,
       code_challenge_method: "S256",
     });
@@ -229,7 +207,11 @@ describe("mcpOAuthAuthorize response contract", () => {
     expect(response.status).toBe(400);
     expect(response.body).not.toContain("SECRET_CODE");
     expect(response.body).not.toContain("SECRET_TOKEN");
-    expect(response.body).toContain("https://evil.example.com/cb");
+    expect(response.body).not.toContain("SECRET_STATE");
+    expect(response.body).not.toContain("SECRET_CLIENT_STATE");
+    expect(response.body).not.toContain("SECRET_FRAGMENT");
+    expect(response.body).not.toContain("https://callback.example/cb");
+    expect(response.body).toContain("NEOTOMA_HOST_URL");
   });
 
   it("answers a declared 302 when the redirect_uri is allowed", async () => {

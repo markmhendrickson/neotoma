@@ -5,8 +5,9 @@
  * - isRedirectUriAllowedForTunnel allow/deny matrix
  */
 
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
 import { isRedirectUriAllowedForTunnel } from "../mcp_oauth.js";
+import { config } from "../../config.js";
 
 describe("isRedirectUriAllowedForTunnel", () => {
   describe("allowed redirect URIs", () => {
@@ -102,44 +103,40 @@ describe("isRedirectUriAllowedForTunnel", () => {
     });
   });
 
-  describe("same-origin Inspector callback", () => {
-    it("allows a same-origin https callback when selfHost matches", () => {
-      expect(
-        isRedirectUriAllowedForTunnel(
-          "https://tenant-neotoma.fly.dev/oauth/callback",
-          "tenant-neotoma.fly.dev"
-        )
-      ).toBe(true);
+  describe("configured public origin", () => {
+    const originalBase = config.apiBase;
+    afterEach(() => {
+      config.apiBase = originalBase;
     });
 
-    it("ignores a port suffix on selfHost", () => {
-      expect(
-        isRedirectUriAllowedForTunnel(
-          "https://tenant-neotoma.fly.dev/oauth/callback",
-          "tenant-neotoma.fly.dev:443"
-        )
-      ).toBe(true);
+    it("allows the configured https origin and its default port", () => {
+      config.apiBase = "https://instance.example:443";
+      expect(isRedirectUriAllowedForTunnel("https://instance.example/oauth/callback")).toBe(true);
     });
 
-    it("still rejects a different host even when selfHost is provided", () => {
-      expect(
-        isRedirectUriAllowedForTunnel("https://evil.com/steal-code", "tenant-neotoma.fly.dev")
-      ).toBe(false);
-    });
-
-    it("does not allow same-origin over http (only https is publicly served)", () => {
-      expect(
-        isRedirectUriAllowedForTunnel(
-          "http://tenant-neotoma.fly.dev/oauth/callback",
-          "tenant-neotoma.fly.dev"
-        )
-      ).toBe(false);
-    });
-
-    it("without selfHost, an arbitrary tunnel host is still rejected", () => {
-      expect(isRedirectUriAllowedForTunnel("https://tenant-neotoma.fly.dev/oauth/callback")).toBe(
-        false
+    it("compares the configured port", () => {
+      config.apiBase = "https://instance.example:8443";
+      expect(isRedirectUriAllowedForTunnel("https://instance.example:8443/oauth/callback")).toBe(
+        true
       );
+      expect(isRedirectUriAllowedForTunnel("https://instance.example/oauth/callback")).toBe(false);
+    });
+
+    it("declines other origins", () => {
+      config.apiBase = "https://instance.example";
+      expect(isRedirectUriAllowedForTunnel("https://other.example/oauth/callback")).toBe(false);
+      expect(isRedirectUriAllowedForTunnel("http://instance.example/oauth/callback")).toBe(false);
+    });
+
+    it.each([
+      "http://claude.ai/api/mcp/auth_callback",
+      "https://claude.ai:8443/api/mcp/auth_callback",
+      "https://user@claude.ai/api/mcp/auth_callback",
+      "https://user@chatgpt.com/aip/g-example/oauth/callback",
+      "https://user@localhost/callback",
+      "cursor://user@callback",
+    ])("declines callback URL %s", (url) => {
+      expect(isRedirectUriAllowedForTunnel(url)).toBe(false);
     });
   });
 

@@ -495,10 +495,18 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Local login for development (auto-creates dev user) */
+    /**
+     * Show confirmation for a pending local connection
+     * @description Shows the pending client, redirect target and access requested. An owner
+     *     session is required. Pending details and confirmations are process-local
+     *     and expire after ten minutes; start again from the client after a restart
+     *     or a request routed to another process. With key authentication disabled
+     *     and no existing owner session, returns a page explaining how to sign in.
+     */
     get: operations["mcpOAuthLocalLogin"];
     put?: never;
-    post?: never;
+    /** Confirm or decline a pending local connection */
+    post: operations["mcpOAuthLocalLoginConfirm"];
     delete?: never;
     options?: never;
     head?: never;
@@ -5493,15 +5501,20 @@ export interface components {
       }[];
     };
     OAuthInitiateRequest: {
-      connection_id: string;
+      /** @description Ignored client value. The server assigns connectionId; use the returned value for polling and configuration. A supplied value adds a response note. */
+      connection_id?: string;
       client_name?: string;
       redirect_uri?: string;
     };
+    /** @description The initiate response uses authUrl, connectionId and expiresAt in place of auth_url, connection_id and expires_at, respectively. */
     OAuthInitiateResponse: {
-      auth_url?: string;
-      connection_id?: string;
+      authUrl: string;
+      /** @description Server-assigned ID to use for polling and configuration. */
+      connectionId: string;
       /** Format: date-time */
-      expires_at?: string;
+      expiresAt: string;
+      /** @description Guidance when a caller-supplied connection_id was ignored. */
+      notes?: string[];
     };
     /** @description Ordinary connections return connection_id; scoped grants return grant_id instead. */
     OAuthStatusResponse:
@@ -5892,7 +5905,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description OAuth initiation result */
+      /** @description OAuth initiation result using authUrl, connectionId and expiresAt in place of auth_url, connection_id and expires_at, respectively. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -5901,7 +5914,7 @@ export interface operations {
           "application/json": components["schemas"]["OAuthInitiateResponse"];
         };
       };
-      /** @description Invalid request */
+      /** @description Invalid client_name or OAUTH_REDIRECT_URI_INVALID when the supplied or default redirect does not match the callback allow-list, which applies to every request. OAUTH_INVALID_REDIRECT_URI is the service's separate URL-format or unsupported-scheme validation error; registration exposes that error as invalid_redirect_uri. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -5952,7 +5965,7 @@ export interface operations {
        *     Emitted for: a missing `redirect_uri`; a missing `state`; a missing
        *     or non-S256 PKCE challenge on a non-OpenAI redirect; a `dev_stub`
        *     request while dev_stub is disabled; and a `redirect_uri` that is not
-       *     on the tunnel allowlist (built-in entries plus any exact callback
+       *     on the callback allow-list for any request (built-in entries plus any exact callback
        *     URLs configured in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS).
        */
       400: {
@@ -6593,15 +6606,106 @@ export interface operations {
   };
   mcpOAuthLocalLogin: {
     parameters: {
-      query?: never;
+      query: {
+        state: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description Redirect after local login */
+      /** @description Confirmation page for the signed-in owner, or encryption guidance */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Redirect to owner sign-in when key authentication is enabled */
       302: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Missing, invalid or expired state, or an owner session is unavailable */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Local sign-in is unavailable on this backend */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  mcpOAuthLocalLoginConfirm: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/x-www-form-urlencoded": {
+          state: string;
+          confirmation: string;
+          /**
+           * @default approve
+           * @enum {string}
+           */
+          decision?: "approve" | "decline";
+        };
+      };
+    };
+    responses: {
+      /** @description Connection declined, or a Return to client page for a callback without a host */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Redirect after confirmation or to owner sign-in */
+      302: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Confirmation is invalid or expired, encryption is enabled, or an owner session is unavailable */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Authorization could not be completed */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Local sign-in is unavailable on this backend */
+      404: {
         headers: {
           [name: string]: unknown;
         };

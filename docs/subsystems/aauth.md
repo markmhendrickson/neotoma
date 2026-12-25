@@ -76,13 +76,11 @@ order:
 1. **AAuth (signed request).** The request carries:
 
    - `Signature` — the signature bytes (RFC 9421).
-   - `Signature-Input` — the signature parameters. MUST cover, at
-     minimum:
-     - `@authority`
-     - `@method`
-     - `@target-uri`
-     - `content-digest` (when the request has a body)
-     - the `signature-key` header itself
+   - `Signature-Input` — the signature parameters. Signed write methods
+     (`POST`, `PUT`, `PATCH`, `DELETE`) MUST cover `@method`, `@path`,
+     `content-digest` whenever a body is present, and `signature-key`.
+     The CLI and proxy signers also cover `@authority` and, with a body,
+     `content-type`. An empty body supplied by a signer includes a digest.
    - `Signature-Key` — the agent's JWK plus an `aa-agent+jwt` agent
      token. The JWT carries:
      - `typ: "aa-agent+jwt"`
@@ -92,9 +90,10 @@ order:
        [`aauth_attestation.md`](./aauth_attestation.md))
 
    Neotoma verifies against the canonical `authority` configured via
-   `NEOTOMA_AAUTH_AUTHORITY` (defaults to the local dev host). The
-   `authority` value MUST match the server's canonical host — using
-   the `Host` header is explicitly unsafe and is rejected.
+   `NEOTOMA_AAUTH_AUTHORITY`, then `NEOTOMA_PUBLIC_BASE_URL`, then
+   `config.apiBase` (with a final `localhost` fallback). URL values are
+   normalized to host and port. The verifier uses this configured value
+   for covered authority components instead of the request's `Host`.
 
 2. **MCP `clientInfo` fallback.** On `initialize` the MCP transport
    self-reports `{ name, version }`. Generic names (`mcp`, `client`,
@@ -113,29 +112,47 @@ chooses the *trust tier*.
 
 Performed by `src/middleware/aauth_verify.ts`:
 
-1. Parse `Signature-Input` and reject if any required component is
-   missing.
-2. Resolve `@authority` against `NEOTOMA_AAUTH_AUTHORITY`. Mismatch
-   fails with `authority_mismatch`.
-3. Recompute `content-digest` (when the request has a body) and
-   compare to the header. Mismatch fails with `digest_mismatch`.
-4. Parse the `Signature-Key` header into JWK + JWT. Reject if `typ`
-   is not `aa-agent+jwt` or the JWT is malformed.
-5. Verify the JWT signature against the embedded JWK. The JWT MUST
-   bind `cnf.jwk` to the same key used to sign the request.
-6. Check `iat` against the configured AAuth clock-skew window
-   (`NEOTOMA_AUTH_AGENT_TOKEN_MAX_AGE_S`, default 300 s).
-7. Verify the request signature against the JWK. Failure produces
-   `signature_invalid`.
-8. If `cnf.attestation` is present, dispatch to the attestation
-   verifier (see
-   [`aauth_attestation.md`](./aauth_attestation.md)) and capture the
-   per-format `attestation_outcome`.
+1. Requests without AAuth headers continue through existing human-user
+   authentication and attribution rules.
+2. Verify the HTTP signature with `@hellocoop/httpsig`, using the configured
+   canonical authority for covered authority components. The AAuth profile
+   requires coverage of `signature-key` on every signed request.
+3. For signed `POST`, `PUT`, `PATCH` and `DELETE`, require `@method` and
+   `@path` in the component list of the verified signature label. With a
+   body, also require a covered `content-digest` header and original body
+   bytes. Parsed JSON alone is insufficient. The library recomputes the
+   digest from those bytes and compares it with the supplied header before
+   accepting the signature.
+4. Decode the agent-token JWT to obtain identity and optional attestation.
+   Enforce `exp` when present, with 60 seconds of clock leeway. A different
+   `typ` produces a warning; the
+   identity claims retain the existing attribution rules.
+5. Extract `iat` for attestation binding and resolve the signing key's
+   pinned grant, operator allowlist and optional attestation to determine
+   attribution.
 
-Verifier failures **never** reject the request when the underlying
-signature is valid; they only prevent tier promotion. The
-`attribution.decision` block on `GET /session` records the failure
-reason so operators can debug from the Inspector.
+Signed writes that fail verification or coverage return HTTP 401 with
+`error_code: "AAUTH_SIGNATURE_INVALID"`, including in non-strict mode.
+Coverage failures set `details.reason` to `signature_components_missing` and
+list the missing component names in `details.missing_components` and the message;
+missing original body bytes use `raw_body_unavailable` with guidance to send JSON
+through the supported entry point or configure original-byte capture.
+The server captures raw bytes for JSON bodies; other content types require a
+parser that supplies the original bytes. For external clients the minimum write
+component set is `@method`, `@path`, `signature-key`, plus `content-digest` whenever
+a body is present. First-party signers also supply and cover a digest for an
+empty body. `@target-uri` does not replace `@path`.
+The CLI, proxy and agent-site signers supply these components. Deploy updated
+signers before the server. Query and authority coverage are optional; this contract
+does not require a separate replay cache. Other verification
+failures retain the library or JWT reason. Claimed subjects configured in
+`NEOTOMA_STRICT_AAUTH_SUBS` retain `AAUTH_REQUIRED` responses.
+
+Read methods retain their existing verification rules: signed failures
+continue without AAuth attribution unless strict mode or strict-subject
+rules require rejection. Attestation failures prevent tier promotion and
+are recorded in `attribution.decision`; they do not by themselves reject a
+valid HTTP signature.
 
 ## Trust tiers
 
@@ -231,8 +248,8 @@ Every AAuth verification emits a structured log event
 - `signature_present` — was a `Signature` header on the request?
 - `signature_verified` — did the cryptographic check pass?
 - `signature_error_code` — (when applicable) why verification failed
-  (`authority_mismatch`, `digest_mismatch`, `signature_invalid`,
-  `agent_token_expired`, `unsupported_algorithm`, …).
+  (`signature_components_missing`, `raw_body_unavailable`, `signature_invalid`,
+  `jwt_expired`, `jwt_decode_failed`, `verification_threw`, …).
 - `attestation_outcome` — (when present) result of the per-format
   verifier (`verified`, `format_unsupported`, `key_binding_failed`,
   `challenge_mismatch`, `chain_invalid`, …).

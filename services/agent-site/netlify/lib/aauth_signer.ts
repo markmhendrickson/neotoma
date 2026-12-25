@@ -167,6 +167,13 @@ export async function signedFetch(
     signingKey: config.privateJwk as unknown as JsonWebKey,
     signatureKey: { type: "jwt", jwt },
     label: "aasig",
+    components: [
+      "@method",
+      "@authority",
+      "@path",
+      "signature-key",
+      ...(options.body !== undefined ? ["content-digest"] : []),
+    ],
     // Ensure the `alg` selection is audit-visible; httpsig derives it from
     // the key but logs it for operators.
   })) as Response;

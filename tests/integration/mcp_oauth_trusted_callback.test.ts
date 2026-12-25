@@ -100,25 +100,21 @@ async function authorizeOverTunnel(
       code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
       code_challenge_method: "S256",
     });
-    const response = await fetch(
-      `http://127.0.0.1:${address.port}/mcp/oauth/authorize?${query}`,
-      {
-        redirect: "manual",
-        headers: {
-          // Makes the request non-local, which is what puts the tunnel
-          // allowlist in the path at all.
-          "x-forwarded-for": TUNNEL_CLIENT_IP,
-          "x-forwarded-host": "instance.example.com",
-        },
-      }
-    );
+    const response = await fetch(`http://127.0.0.1:${address.port}/mcp/oauth/authorize?${query}`, {
+      redirect: "manual",
+      headers: {
+        // Makes the request non-local, which is what puts the tunnel
+        // allowlist in the path at all.
+        "x-forwarded-for": TUNNEL_CLIENT_IP,
+        "x-forwarded-host": "instance.example.com",
+      },
+    });
     const body = await response.text();
     return {
       status: response.status,
       body,
       rejectedByAllowlist:
-        response.status === 400 &&
-        body.includes("redirect_uri is not allowed when connecting via a tunnel"),
+        response.status === 400 && body.includes("did not match the callback allow-list"),
     };
   } finally {
     await new Promise<void>((resolve, reject) => {
@@ -193,9 +189,26 @@ describe("operator-configured OAuth trusted callback URLs (HTTP authorize surfac
 
     const unrelated = await authorizeOverTunnel(app, "https://not-configured.example.com/callback");
     expect(unrelated.rejectedByAllowlist).toBe(true);
-    // ...and the refusal now reports that entries ARE configured, which is what
-    // distinguishes an exact-match miss from an unset variable.
-    expect(unrelated.body).toContain("1 operator-configured callback URL(s)");
+    // ...and the refusal names the setting that holds the exact-match list.
+    expect(unrelated.body).toContain("NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS");
+  });
+
+  it("applies the same callback allow-list when the storage backend is remote", async () => {
+    // The check must not depend on the backend: an unlisted callback is refused
+    // before any authorization state is created, whichever backend serves it.
+    currentTempDir = path.join(process.cwd(), "tmp", `neotoma-oauth-trusted-${Date.now()}`);
+    const { app } = await loadAppWithTrustedCallbacks(currentTempDir, CONFIGURED_CALLBACK);
+    const { config } = await import(new URL("../../src/config.js", import.meta.url).href);
+    const previousBackend = config.storageBackend;
+    config.storageBackend = "remote";
+    try {
+      const unlisted = await authorizeOverTunnel(app, "https://not-configured.example.com/cb");
+      expect(unlisted.rejectedByAllowlist).toBe(true);
+      const lookalike = await authorizeOverTunnel(app, "http://127.0.0.1.example.com/cb");
+      expect(lookalike.rejectedByAllowlist).toBe(true);
+    } finally {
+      config.storageBackend = previousBackend;
+    }
   });
 
   it("leaves the pre-existing hardcoded allowlist deciding exactly as before", async () => {

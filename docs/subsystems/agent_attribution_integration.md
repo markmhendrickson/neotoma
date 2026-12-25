@@ -20,16 +20,29 @@ interpretations, timeline events):
    shape: the caller signs the request and sends these headers:
 
    - `Signature`: the signature bytes.
-   - `Signature-Input`: the signature params, MUST cover `@authority`,
-     `@method`, `@target-uri`, `content-digest` (when the request has
-     a body), and the `signature-key` header itself.
+   - `Signature-Input`: signed `POST`, `PUT`, `PATCH` and `DELETE`
+     requests MUST cover `@method`, `@path`, `content-digest` when a
+     body is present, and `signature-key`. The CLI and proxy signers
+     also cover `@authority` and `content-type` for bodies, including
+     empty strings. Read requests retain the existing verification rules.
    - `Signature-Key`: the agent's JWK + an agent-token JWT with
      `typ: "aa-agent+jwt"` carrying stable `sub` and `iss` claims.
 
    Neotoma verifies against the canonical `authority` configured via
-   `NEOTOMA_AAUTH_AUTHORITY` (defaults to the local dev host). The
-   `authority` value MUST match the server's canonical host — using the
-   `Host` header is explicitly unsafe.
+   `NEOTOMA_AAUTH_AUTHORITY`, then `NEOTOMA_PUBLIC_BASE_URL`, then
+   `config.apiBase` (with a final `localhost` fallback). URL values are
+   normalized to host and port. Covered authority components use this
+   configured value instead of the request's `Host`.
+
+   The server verifies the digest against the original request body bytes.
+   Preserve those bytes in `rawBody` when using a JSON body parser; a parsed
+   object alone cannot be verified. Signed writes with missing coverage,
+   unavailable body bytes, or failed verification return HTTP 401 with
+   `AAUTH_SIGNATURE_INVALID`, even when `NEOTOMA_AAUTH_STRICT` is disabled.
+   Coverage failures report `details.reason: "signature_components_missing"`;
+   unavailable body bytes report `raw_body_unavailable`. Strict-subject
+   requirements continue to use `AAUTH_REQUIRED`. Unsigned OAuth/Bearer
+   requests continue through their existing authentication rules.
 
 2. **MCP `clientInfo` fallback**. On `initialize` the MCP transport
    self-reports `{ name, version }`. Self-reported; subject to generic-
@@ -402,7 +415,7 @@ Stable fields:
 
 | Symptom                                                   | Root cause                                                                                                      |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `signature_verified: false`, `signature_error_code: "signature_invalid"` | Wrong `@authority`; body hashing misaligned; `content-digest` not covered. |
+| `signature_verified: false`, `signature_error_code: "signature_invalid"` | Check the canonical authority and original body bytes. |
 | `signature_error_code: "jwt_expired"` | Agent token past its `exp`. Refresh the token. |
 | `signature_error_code: "verification_threw"`              | Unreachable JWKS URL or malformed headers. Check network + header casing. |
 | `signature_present: false` on `GET /session`, `POST /entities/query`, or other non-MCP routes | Expected for unsigned Inspector / REST requests. Filter to `POST /mcp` after an MCP tool call before diagnosing MCP signing. |

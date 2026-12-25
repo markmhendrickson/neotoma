@@ -42,29 +42,27 @@ Common issues when connecting MCP clients (Cursor, Claude Code) to Neotoma via O
 
 ## OAuth Flow Failures
 
-### "redirect_uri is not allowed when connecting via a tunnel"
+### Callback does not match the allow-list
 
-The `redirect_uri` passed by the client is not in the allow-list for tunnel requests.
+The server checks the supplied `redirect_uri`, or the default callback when it is
+omitted, for every request, including loopback. See the [complete rules](../api/rest_api.md#authorize-mcp-clients).
+Set `NEOTOMA_HOST_URL` to the public HTTPS server base for same-origin callbacks.
+A separate `NEOTOMA_FRONTEND_URL` defaults to its `/oauth` callback and needs an exact
+`NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS` entry if no built-in rule matches.
+`NEOTOMA_PUBLIC_BASE_URL` does not replace the OAuth server base.
 
-**Allowed redirect URIs for tunnel:**
-- `cursor://...` (Cursor deeplink)
-- `vscode://...`
-- `app://...`
-- `http://localhost:*` (any port)
-- `http://127.0.0.1:*` (any port)
-- `https://localhost:*`
+### Connection request unavailable
 
-**Not allowed:**
-- Any third-party HTTPS domain
-- The tunnel URL itself as redirect
-
-This is a security measure to prevent authorization code theft.
+Start again from your client. Pending details and confirmation tokens live in
+process memory and expire after ten minutes. A restart loses them, and a second
+process cannot resume them even with shared SQLite. Route the pending flow to one
+process when using multiple instances.
 
 ### "state is required" or "redirect_uri is required"
 
 The OAuth authorize request is missing required parameters. This usually means the client is sending a malformed request.
 
-**Fix:** Ensure the client uses the `auth_url` returned by `POST /mcp/oauth/initiate` exactly as-is, or that Cursor's Connect flow is using the correct authorization endpoint from discovery.
+**Fix:** Ensure the client uses the `authUrl` returned by `POST /mcp/oauth/initiate` exactly as-is, or that Cursor's Connect flow is using the correct authorization endpoint from discovery.
 
 ### "code_challenge and code_challenge_method=S256 are required"
 
@@ -81,8 +79,8 @@ PKCE is mandatory for all OAuth clients except OpenAI Custom GPTs.
 When `NEOTOMA_REQUIRE_KEY_FOR_OAUTH=true` (default), all OAuth requests redirect to `/mcp/oauth/key-auth` first.
 
 **Options:**
-1. Complete key-auth by entering your private key hex or mnemonic in the browser
-2. Set `NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false` in `.env` to disable (less secure)
+1. Complete key-auth in the browser, or use configured Google sign-in.
+2. With `NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false`, an existing owner session is still required. Without one, the page stops with a message. Enable key authentication or sign in with Google, then start again from your client.
 
 ### Key-auth cookie expired
 
@@ -139,7 +137,7 @@ Free-tier ngrok/Cloudflare tunnels get new URLs each time.
 | Log message | Meaning |
 |------------|---------|
 | `[MCP OAuth] Starting background state cleanup job` | Normal — state cleanup runs every 5 minutes |
-| `[MCP OAuth] Authorize rejected: redirect_uri not allowed for tunnel` | Redirect URI not in allow-list |
+| `[MCP OAuth] Authorize callback did not match the allow-list` | Redirect URI not in the callback allow-list, which applies to every local-backend authorize request, including loopback |
 | `[MCP OAuth] Tunnel request detected but config.apiBase is localhost` | Server needs `NEOTOMA_HOST_URL` or restart |
 | `[Auth] ... auth_method=bearer_env` | Bearer token matched `NEOTOMA_BEARER_TOKEN` |
 | `[Auth] ... auth_method=local_no_bearer` | Local request auto-authenticated |

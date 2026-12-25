@@ -70,23 +70,21 @@ export function AauthSpecPage() {
           <code>Signature</code>, the signature bytes (RFC 9421).
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>Signature-Input</code>, signature parameters. MUST cover, at
-          minimum: <code>@authority</code>, <code>@method</code>,{" "}
-          <code>@target-uri</code>, <code>content-digest</code> (when the
-          request has a body), and the <code>signature-key</code> header
-          itself.
+          <code>Signature-Input</code>, signature parameters. MUST cover, at minimum for writes:{" "}
+          <code>@method</code>, <code>@path</code>, <code>content-digest</code> (when the request
+          has a body), and the <code>signature-key</code> header itself. First-party signers also
+          supply and cover a digest for an empty body. Authority and query coverage are optional;
+          reads retain their existing rules.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>Signature-Key</code>, the agent's JWK plus an{" "}
-          <code>aa-agent+jwt</code> agent token. The JWT carries{" "}
-          <code>typ: "aa-agent+jwt"</code>, <code>iss</code>, <code>sub</code>,{" "}
-          <code>iat</code>, <code>cnf.jwk</code>, and optionally{" "}
-          <code>cnf.attestation</code>.
+          <code>Signature-Key</code>, the agent's JWK plus an <code>aa-agent+jwt</code> agent token.
+          The JWT carries <code>typ: "aa-agent+jwt"</code>, <code>iss</code>, <code>sub</code>,{" "}
+          <code>iat</code>, <code>cnf.jwk</code>, and optionally <code>cnf.attestation</code>.
         </li>
       </ul>
       <p className="text-[15px] leading-7 mb-6">
         Verification runs against the canonical <code>authority</code>{" "}
-        configured via <code>NEOTOMA_AUTH_AUTHORITY</code> (defaults to the
+        configured via <code>NEOTOMA_AAUTH_AUTHORITY</code> (defaults to the
         local dev host). The <code>authority</code> value MUST match the
         server's canonical host, using the request <code>Host</code> header
         is explicitly unsafe and is rejected.
@@ -122,48 +120,44 @@ export function AauthSpecPage() {
       </p>
       <ol className="list-decimal pl-6 space-y-2 mb-6">
         <li className="text-[15px] leading-7 text-muted-foreground">
-          Parse <code>Signature-Input</code> and reject if any required
-          component is missing.
+          Requests without AAuth headers continue through existing human-user authentication and
+          attribution rules.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          Resolve <code>@authority</code> against{" "}
-          <code>NEOTOMA_AUTH_AUTHORITY</code>. Mismatch fails with{" "}
-          <code>authority_mismatch</code>.
+          Verify the HTTP signature with <code>@hellocoop/httpsig</code>, using the configured
+          canonical authority for covered authority components. Every signed request must cover{" "}
+          <code>signature-key</code>.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          Recompute <code>content-digest</code> (when the request has a body)
-          and compare to the header. Mismatch fails with{" "}
-          <code>digest_mismatch</code>.
+          Signed <code>POST</code>, <code>PUT</code>, <code>PATCH</code> and <code>DELETE</code>{" "}
+          requests must cover <code>@method</code> and <code>@path</code> under the verified
+          signature label. When a body is present, also require a covered{" "}
+          <code>content-digest</code> header and original body bytes. The library compares the
+          digest with those bytes. Parsed JSON alone is insufficient.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          Parse the <code>Signature-Key</code> header into JWK + JWT. Reject
-          if <code>typ</code> is not <code>aa-agent+jwt</code> or the JWT is
-          malformed.
+          Decode the agent-token JWT to obtain identity and optional attestation. Enforce{" "}
+          <code>exp</code> when present, with 60 seconds of clock leeway. A different{" "}
+          <code>typ</code> produces a warning.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          Verify the JWT signature against the embedded JWK. The JWT MUST
-          bind <code>cnf.jwk</code> to the same key used to sign the request.
-        </li>
-        <li className="text-[15px] leading-7 text-muted-foreground">
-          Check <code>iat</code> against the configured AAuth clock-skew
-          window (<code>NEOTOMA_AUTH_AGENT_TOKEN_MAX_AGE_S</code>, default
-          300 s).
-        </li>
-        <li className="text-[15px] leading-7 text-muted-foreground">
-          Verify the request signature against the JWK. Failure produces{" "}
-          <code>signature_invalid</code>.
-        </li>
-        <li className="text-[15px] leading-7 text-muted-foreground">
-          If <code>cnf.attestation</code> is present, dispatch to the
-          attestation verifier and capture the per-format{" "}
-          <code>attestation_outcome</code>.
+          Extract <code>iat</code> for attestation binding. Resolve the signing key's pinned grant,
+          operator allowlist and optional attestation to determine attribution.
         </li>
       </ol>
+      <p className="text-[15px] leading-7 mb-4">
+        Signed write verification failures return HTTP 401 with{" "}
+        <code>error_code: "AAUTH_SIGNATURE_INVALID"</code>, including in non-strict mode. Missing
+        coverage returns <code>details.reason: "signature_components_missing"</code> and{" "}
+        <code>details.missing_components</code>. Missing original body bytes returns{" "}
+        <code>raw_body_unavailable</code>. Subjects configured in{" "}
+        <code>NEOTOMA_STRICT_AAUTH_SUBS</code> use <code>AAUTH_REQUIRED</code>.
+      </p>
       <p className="text-[15px] leading-7 mb-6">
-        Verifier failures <strong>never</strong> reject the request when the
-        underlying signature is valid; they only prevent tier promotion. The{" "}
-        <code>attribution.decision</code> block on <code>GET /session</code>{" "}
-        records the failure reason so operators can debug from the Inspector.
+        Signed read failures continue without AAuth attribution unless strict mode or strict-subject
+        rules require rejection. Attestation failures prevent tier promotion and are recorded in{" "}
+        <code>attribution.decision</code> on <code>GET /session</code>; they do not by themselves
+        reject a valid HTTP signature.
       </p>
 
       <h2 className="text-[18px] font-medium tracking-[-0.01em] mt-8 mb-3">
@@ -318,33 +312,33 @@ OAuth connection id              → connection_id
       </p>
       <ul className="list-none pl-0 space-y-2 mb-6">
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>signature_present</code>, was a <code>Signature</code> header
-          on the request?
+          <code>signature_present</code>, was a <code>Signature</code> header on the request?
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
           <code>signature_verified</code>, did the cryptographic check pass?
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>signature_error_code</code>, when applicable: why
-          verification failed (<code>authority_mismatch</code>,{" "}
-          <code>digest_mismatch</code>, <code>signature_invalid</code>,{" "}
-          <code>agent_token_expired</code>, <code>unsupported_algorithm</code>
-          , …).
+          <code>signature_error_code</code>, when applicable: the middleware emits{" "}
+          <code>signature_components_missing</code>, <code>raw_body_unavailable</code>,{" "}
+          <code>jwt_expired</code>, <code>missing_jwt</code>,{" "}
+          <code>jwt_decode_failed:&lt;message&gt;</code>, or <code>verification_threw</code>.{" "}
+          <code>signature_invalid</code> and <code>jwt_invalid</code> are fallback reasons when no
+          more specific reason is available. Library verification errors are passed through as text;
+          the library's separate <code>signatureError</code> codes are not used here. Strict-subject
+          responses use <code>details.reason</code>: <code>signature_missing</code>,{" "}
+          <code>key_not_bound</code> or <code>sub_mismatch</code>, or the verification reason.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>attestation_outcome</code>, when present: result of the
-          per-format verifier (<code>verified</code>,{" "}
-          <code>format_unsupported</code>, <code>key_binding_failed</code>,{" "}
+          <code>attestation_outcome</code>, when present: result of the per-format verifier (
+          <code>verified</code>, <code>format_unsupported</code>, <code>key_binding_failed</code>,{" "}
           <code>challenge_mismatch</code>, <code>chain_invalid</code>, …).
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>revocation_outcome</code> (v0.12.0+),{" "}
-          <code>not_checked</code>, <code>live</code>, <code>revoked</code>,
-          or <code>error_skipped</code>.
+          <code>revocation_outcome</code> (v0.12.0+), <code>not_checked</code>, <code>live</code>,{" "}
+          <code>revoked</code>, or <code>error_skipped</code>.
         </li>
         <li className="text-[15px] leading-7 text-muted-foreground">
-          <code>resolved_tier</code>, final tier as stamped onto the request
-          context.
+          <code>resolved_tier</code>, final tier as stamped onto the request context.
         </li>
       </ul>
       <p className="text-[15px] leading-7 mb-6">

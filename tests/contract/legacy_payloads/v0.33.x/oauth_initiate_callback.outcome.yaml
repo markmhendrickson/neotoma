@@ -1,0 +1,6 @@
+endpoint: "POST /mcp/oauth/initiate"
+outcome: rejected
+inject_user_id: false
+error_code: OAUTH_REDIRECT_URI_INVALID
+hint_match: NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS
+notes: The supplied callback must match the callback allow-list for every request.
