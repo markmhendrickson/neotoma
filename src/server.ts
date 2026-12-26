@@ -211,7 +211,10 @@ import {
   extractFirstFencedCodeBlock,
   readMcpInstructionsMarkdown,
   resolveNeotomaPackageRoot,
+  ScopedInstructionsUnavailableError,
+  selectMcpInstructions,
 } from "./mcp_instruction_doc.js";
+import type { ValidatedUser } from "./services/mcp_auth.js";
 import {
   addIssueMessage,
   getIssueStatus,
@@ -330,6 +333,9 @@ const NEOTOMA_MCP_DECLARED_CAPABILITIES = {
   tools: { listChanged: true },
   resources: {},
 } as const;
+
+/** Capabilities a scoped read login is offered: read tools only. */
+const SCOPED_READ_MCP_CAPABILITIES = { tools: {} } as const;
 
 /** Set once the stdio entrypoint's process-level signal handlers are installed. */
 let stdioSignalHandlersInstalled = false;
@@ -470,6 +476,21 @@ export class NeotomaServer {
       if (text) return text;
     }
     return MCP_INTERACTION_INSTRUCTIONS_FALLBACK;
+  }
+
+  private getScopedInteractionInstructions(principal: ValidatedUser): string {
+    for (const root of [config.projectRoot, resolveNeotomaPackageRoot()]) {
+      const markdown = readMcpInstructionsMarkdown(root);
+      if (markdown) {
+        try {
+          return selectMcpInstructions(markdown, principal, "");
+        } catch (error) {
+          if (!(error instanceof ScopedInstructionsUnavailableError)) throw error;
+          // A readable but incomplete local copy does not override the bundled source.
+        }
+      }
+    }
+    throw new ScopedInstructionsUnavailableError();
   }
 
   private getUnauthenticatedInstructions(): {
@@ -878,7 +899,7 @@ export class NeotomaServer {
    */
   private statelessRequestAuthenticated = false;
 
-  async buildDiscoverResult(): Promise<Record<string, unknown>> {
+  async buildDiscoverResult(principal?: ValidatedUser): Promise<Record<string, unknown>> {
     // Rules come only from the identity THIS request's credentials resolved
     // to (see handleStatelessRequest). An authenticated request whose user id
     // cannot be resolved reports the rules as unknown, never as none.
@@ -886,7 +907,9 @@ export class NeotomaServer {
     // would (same composition, so the two cannot drift); an unauthenticated
     // build carries no per-user rules or skills, only the fixed notice.
     let instructions: string;
-    if (this.statelessRequestAuthenticated) {
+    if (principal?.scopedRead) {
+      instructions = this.getScopedInteractionInstructions(principal);
+    } else if (this.statelessRequestAuthenticated) {
       const lookupUserId = await this.resolveInstructionLookupUserId();
       instructions = (
         await this.composeSessionInstructions(this.getMcpInteractionInstructions(), lookupUserId)
@@ -901,7 +924,10 @@ export class NeotomaServer {
     return {
       resultType: "complete",
       supportedVersions: [...MCP_MODERN_SUPPORTED_VERSIONS],
-      capabilities: { ...NEOTOMA_MCP_DECLARED_CAPABILITIES },
+      // A scoped read login advertises tools only: it has no resource reads.
+      capabilities: principal?.scopedRead
+        ? { ...SCOPED_READ_MCP_CAPABILITIES }
+        : { ...NEOTOMA_MCP_DECLARED_CAPABILITIES },
       instructions,
       ttlMs: MCP_STATELESS_CACHE_HINT.ttlMs,
       cacheScope: MCP_STATELESS_CACHE_HINT.cacheScope,
@@ -1244,7 +1270,11 @@ export class NeotomaServer {
     }
   }
 
-  private async buildAuthenticatedInitializeResponse(updateNotice: string | null) {
+  private async buildAuthenticatedInitializeResponse(
+    updateNotice: string | null,
+    principal?: ValidatedUser
+  ) {
+    if (principal?.scopedRead) return this.buildScopedInitializeResult(principal, "2025-11-25");
     const baseInstructions = updateNotice
       ? `${updateNotice}\n\n${this.getMcpInteractionInstructions()}`
       : this.getMcpInteractionInstructions();
@@ -1310,6 +1340,29 @@ export class NeotomaServer {
   async buildInstructionsForUser(userId: string | null): Promise<string> {
     return (await this.composeSessionInstructions(this.getMcpInteractionInstructions(), userId))
       .instructions;
+  }
+
+  /**
+   * The `initialize` result for a scoped read login: tools only, the fixed
+   * scoped instruction block, never composed with stored rules or skills.
+   * Throws ScopedInstructionsUnavailableError when the block cannot be read.
+   */
+  buildScopedInitializeResult(
+    principal: ValidatedUser,
+    protocolVersion: string
+  ): Record<string, unknown> {
+    return {
+      protocolVersion,
+      capabilities: { ...SCOPED_READ_MCP_CAPABILITIES },
+      serverInfo: this.getServerInfo(),
+      instructions: this.getScopedInteractionInstructions(principal),
+    };
+  }
+
+  /** Shared server payload selection for a resolved authentication principal. */
+  async buildInstructionsForPrincipal(principal: ValidatedUser): Promise<string> {
+    if (principal.scopedRead) return this.getScopedInteractionInstructions(principal);
+    return this.buildInstructionsForUser(principal.userId);
   }
 
   /**

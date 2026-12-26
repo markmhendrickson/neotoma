@@ -8,7 +8,7 @@ The normative text is the **first fenced code block** in:
 
 - [`docs/developer/mcp/instructions.md`](./mcp/instructions.md)
 
-That block is what the Neotoma MCP server sends to clients at runtime (unless compact mode is enabled; see below).
+That block is what the Neotoma MCP server sends to ordinary clients at runtime (unless compact mode is enabled; see below). The same document's separately marked scoped read block supplies the fixed instructions for a scoped read login.
 
 ## When Neotoma MCP tools are available in the session
 

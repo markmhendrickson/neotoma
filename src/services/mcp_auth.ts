@@ -181,6 +181,61 @@ export async function assertNoScopedCredentialInRequest(request: {
   }
 }
 
+/** Query keys that can carry a credential; any of them beside a scoped Bearer is refused. */
+const QUERY_CREDENTIAL_KEY = /(token|auth|session|credential|api_?key|secret|password|bearer)/i;
+
+/**
+ * The scoped entrance check shared by POST /mcp and GET
+ * /mcp-interaction-instructions, so the two cannot drift.
+ *
+ * Answers `none` when no Authorization Bearer is a scoped credential (the
+ * caller continues on its ordinary path), `mixed` when a scoped Bearer is
+ * present together with any other credential source, and `{ token }` when the
+ * request carries exactly one `Authorization: Bearer <scoped>` header and
+ * nothing else that could name a credential, session or connection. Other
+ * sources are: a second Authorization value, any cookie, an `Mcp-Session-Id`
+ * or `X-Connection-Id` header (any value), and a credential-like query
+ * parameter. A failed credential lookup counts as scoped, so it fails closed.
+ */
+export async function classifyScopedEntrance(request: {
+  headers: Record<string, unknown>;
+  rawHeaders?: string[];
+  query?: Record<string, unknown>;
+  cookies?: Record<string, unknown>;
+}): Promise<"none" | "mixed" | { token: string }> {
+  // Node keeps only the first Authorization field in headers. Use the wire
+  // fields so a second credential cannot disappear before classification.
+  const wireHeaders = request.rawHeaders;
+  const headerValues = wireHeaders
+    ? wireHeaders.flatMap((name, index) =>
+        index % 2 === 0 && name.toLowerCase() === "authorization" ? [wireHeaders[index + 1]] : []
+      )
+    : [request.headers.authorization, request.headers.Authorization].flatMap((value) =>
+        typeof value === "string"
+          ? [value]
+          : Array.isArray(value)
+            ? value.filter((item): item is string => typeof item === "string")
+            : []
+      );
+  const tokens = headerValues.flatMap((header) =>
+    [...header.matchAll(/(?:^|[,\s])Bearer\s+([^\s,;]+)/gi)].map((match) => match[1])
+  );
+  let scoped = false;
+  for (const value of tokens) {
+    if (await bearerIsScopedCredential(value)) scoped = true;
+  }
+  if (!scoped) return "none";
+  const exact = headerValues.length === 1 ? /^Bearer\s+([^\s,;]+)$/i.exec(headerValues[0]) : null;
+  const hasOther =
+    !exact ||
+    request.headers.cookie !== undefined ||
+    Object.keys(request.cookies ?? {}).length > 0 ||
+    request.headers["mcp-session-id"] !== undefined ||
+    request.headers["x-connection-id"] !== undefined ||
+    Object.keys(request.query ?? {}).some((key) => QUERY_CREDENTIAL_KEY.test(key));
+  return hasOther ? "mixed" : { token: exact[1] };
+}
+
 /**
  * The scoped principal for a request whose only Authorization credential is a
  * single scoped Bearer, or null when the Authorization header carries no
@@ -219,6 +274,17 @@ export async function resolveScopedReadBearer(request: {
 export async function validateOwnerSessionToken(token: string): Promise<ValidatedUser> {
   const validated = await validateSessionToken(token);
   if (validated.scopedRead) throw new ScopedReadNotPermittedError();
+  return validated;
+}
+
+/**
+ * Scoped-principal authentication entrance, the counterpart of validateOwnerSessionToken: it
+ * accepts only a live scoped read credential and refuses every other principal, so a route that
+ * serves scoped callers cannot be reached with an owner session by mistake.
+ */
+export async function validateScopedSessionToken(token: string): Promise<ValidatedUser> {
+  const validated = await validateSessionToken(token);
+  if (!validated.scopedRead) throw new ScopedConnectionInvalidError();
   return validated;
 }
 

@@ -30,6 +30,8 @@ Instance data policy: an instance may declare what it is for and what it will ho
 
 Index and dual-host notes: `docs/developer/agent_instructions.md`.
 
+Scoped grant status uses the transport operation `neotoma request --operation mcpOAuthStatus`; the behavioral rule and identifier choice are in the scoped section of `docs/developer/mcp/instructions.md`.
+
 Peer sync (peers, `/sync/webhook`, env `NEOTOMA_PUBLIC_BASE_URL` / `NEOTOMA_LOCAL_PEER_ID`, `get_peer_status` remote_health): `docs/subsystems/peer_sync.md`. CLI `neotoma compat` uses the same semver rules as `remote_health.compatible`.
 
 Instance skills / scripts (CLI-only, no MCP tool — materialization writes to the invoking machine's local filesystem, which has no server-side equivalent): `neotoma skills sync --include-instance-skills` additionally fetches `enabled` `skill` entities from the connected instance and materializes them into harnesses alongside package skills (package skills always win on name collision). `--include-instance-scripts` (implies the above) additionally fetches each skill's `EMBEDS`'d script attachments and writes them under `<skill>/scripts/`, gated by a hash-pin consent manifest (`~/.neotoma/instance-skills/approvals.json`) — an unapproved or changed script hash is refused and reported, never silently written; `--approve-scripts` records the current hash as approved (`--approve` is a deprecated, hidden alias). See `docs/developer/cli_reference.md` (Skills section) for full flag semantics and `docs/skills/skill_strategy.md` for the design.

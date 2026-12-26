@@ -47,12 +47,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   extractFirstFencedCodeBlock,
+  extractScopedReadInstructions,
   readMcpInstructionsMarkdown,
   resolveNeotomaPackageRoot,
+  selectMcpInstructions,
 } from "../../src/mcp_instruction_doc.js";
 import {
   MCP_INTERACTION_INSTRUCTIONS_COMPACT_DUAL_HOST,
   MCP_INTERACTION_INSTRUCTIONS_FALLBACK,
+  NeotomaServer,
 } from "../../src/server.js";
 
 /**
@@ -139,6 +142,58 @@ function servedFullBlock(): string {
 }
 
 describe("MCP instruction payload token budgets (#2431)", () => {
+  const scopedPrincipal = {
+    userId: "synthetic-owner",
+    scopedRead: {
+      mode: "read_only_types" as const,
+      allowedEntityTypes: ["issue"],
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      graphOwner: "synthetic-owner",
+      grantId: "synthetic-grant",
+      revoked: false as const,
+    },
+  };
+
+  it("selects the canonical scoped payload without ordinary store-first instructions", () => {
+    const markdown = readMcpInstructionsMarkdown(resolveNeotomaPackageRoot());
+    expect(markdown).toBeTruthy();
+    const scoped = extractScopedReadInstructions(markdown!);
+    expect(scoped).toBeTruthy();
+    const served = selectMcpInstructions(markdown, scopedPrincipal, servedFullBlock());
+    expect(served).toBe(scoped);
+    expect(served).toContain("This login is read-only");
+    expect(served).toContain("grant_id");
+    expect(served).toContain("error.data.error_code");
+    expect(served).not.toContain("[TURN LIFECYCLE]");
+    expect(selectMcpInstructions(markdown, { userId: "synthetic-owner" }, servedFullBlock())).toBe(
+      servedFullBlock()
+    );
+    expect(() => selectMcpInstructions(markdown, null, servedFullBlock())).toThrow(
+      "Instruction principal unavailable"
+    );
+    expect(() => selectMcpInstructions(null, scopedPrincipal, "")).toThrow(
+      "Scoped read instructions unavailable"
+    );
+  });
+
+  it("serves identical scoped payloads on the server instruction builders", async () => {
+    const server = new NeotomaServer();
+    const http = await server.buildInstructionsForPrincipal(scopedPrincipal);
+    const discover = await server.buildDiscoverResult(scopedPrincipal);
+    const initialize = await (
+      server as unknown as {
+        buildAuthenticatedInitializeResponse: (
+          notice: null,
+          identity: typeof scopedPrincipal
+        ) => Promise<{ instructions: string }>;
+      }
+    ).buildAuthenticatedInitializeResponse(null, scopedPrincipal);
+    expect(http).toBe(discover.instructions);
+    expect(http).toBe(initialize.instructions);
+    expect(http).toContain("grant_id");
+    expect(http).not.toContain("[TURN LIFECYCLE]");
+  });
+
   it("the served full block stays within its character budget", () => {
     const body = servedFullBlock();
     expect(

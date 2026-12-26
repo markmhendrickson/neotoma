@@ -37,6 +37,20 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
 }
 
 async function assertRefused(response: Response, label: string): Promise<void> {
+  // With scoped reads enabled, unit 11 answers scoped MCP refusals as a
+  // JSON-RPC error with code -32600 and the stable reason in error.data.
+  if (label.startsWith("MCP ") && process.env.NEOTOMA_SCOPED_READS_ENABLED === "1") {
+    expect(response.status, label).toBe(200);
+    const text = await response.text();
+    const body = JSON.parse(text) as { error: { code: number; data: { error_code: string } } };
+    expect(body.error.code, label).toBe(-32600);
+    expect(body.error.data.error_code, label).toBe("AUTH_SCOPED_READ_NOT_PERMITTED");
+    for (const forbidden of [excludedId, excludedType, sourceId, "source-secret-bytes"]) {
+      expect(text, label).not.toContain(forbidden);
+    }
+    expect(text, label).not.toContain(token);
+    return;
+  }
   expect(response.status, label).toBe(403);
   const text = await response.text();
   const body = JSON.parse(text) as { error_code: string; message: string };

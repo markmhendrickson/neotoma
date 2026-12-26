@@ -13,15 +13,15 @@ Prevent **duplicate full copies** of Neotoma agent behavior in MCP payloads, CLI
 
 | Role | File | Notes |
 |------|------|--------|
-| **Behavioral contract** | `docs/developer/mcp/instructions.md` | First fenced code block is what MCP sends to clients (unless `NEOTOMA_MCP_COMPACT_INSTRUCTIONS` is set). |
+| **Behavioral contract** | `docs/developer/mcp/instructions.md` | First fenced code block serves ordinary clients (unless compact mode is set); the separately marked scoped read block serves scoped read clients. |
 | **Index / operator map** | `docs/developer/agent_instructions.md` | Where to read when MCP is on vs off; points to `neotoma instructions print`. |
 | **Harness transport (CLI symlink target)** | `docs/developer/cli_agent_instructions.md` | MCP vs CLI precedence, CLI cheat sheets, pointers only. **Do not** paste full `[TURN LIFECYCLE]` … `[ONBOARDING]` mirrors here. |
 
 ## Required workflow when changing behavior
 
-1. Edit **`docs/developer/mcp/instructions.md`** (inside the fenced block unless you are changing scope/preamble outside the block).
+1. Edit **`docs/developer/mcp/instructions.md`** in the appropriate canonical fenced block; keep the ordinary block first and the scoped read block between its explicit markers.
 2. If the change affects operator docs, update **`docs/developer/agent_instructions.md`** (matrix, links, or dual-host notes only — not a second full rulebook).
-3. Run tests that cover MCP instruction invariants (e.g. `tests/unit/mcp_instructions_fallback_invariants.test.ts`, agent MCP behavior tests if touched).
+3. Run tests that cover MCP instruction invariants, both canonical variants, and each server instruction entrance (e.g. `tests/unit/mcp_instructions_fallback_invariants.test.ts`, agent MCP behavior tests if touched).
 4. **Do not** re-expand `cli_agent_instructions.md` with duplicated bracket sections. CLI-only operational content (startup protocol, `--json=` warning, store/relationship/retrieval quick references) stays in that file.
 
 ## Forbidden
