@@ -178,7 +178,8 @@ export function mountSitePagesRoutes(
       return;
     }
     res.status(400).json({
-      error: result.error === "invalid_locale" ? "invalid_site_page_locale" : "invalid_site_page_slug",
+      error:
+        result.error === "invalid_locale" ? "invalid_site_page_locale" : "invalid_site_page_slug",
     });
   });
 }
