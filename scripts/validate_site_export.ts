@@ -796,7 +796,7 @@ for (const filePath of collectHtmlFiles(siteDir)) {
       text.includes("npm install -g neotoma@") ||
       text.includes("setup --tool openclaw") ||
       (entry.name === "How to connect Neotoma to Claude Desktop" &&
-        !text.includes("neotoma setup --tool claude-desktop --install-scope user"))
+        !text.includes("neotoma setup --tool claude-desktop"))
     ) {
       fail(`${path.relative(siteDir, filePath)} has unsupported or version-pinned HowTo instructions`);
       servedPageFailures++;

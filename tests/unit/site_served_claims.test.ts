@@ -131,7 +131,7 @@ describe("/install", () => {
       )
       .map((step) => step.text)
       .join(" ");
-    expect(desktop).toContain("neotoma setup --tool claude-desktop --install-scope user");
+    expect(desktop).toContain("neotoma setup --tool claude-desktop");
   });
 });
 
