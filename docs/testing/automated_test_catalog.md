@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **947**
-- Backend and repo Vitest files: **893**
+- Total automated test files: **957**
+- Backend and repo Vitest files: **903**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -70,10 +70,10 @@ flowchart TD
 | Suite | Files |
 |---|---:|
 | Vitest unit tests | 272 |
-| Vitest service tests | 72 |
-| Source-adjacent tests | 73 |
+| Vitest service tests | 80 |
+| Source-adjacent tests | 74 |
 | Vitest integration tests | 283 |
-| Vitest CLI tests | 100 |
+| Vitest CLI tests | 101 |
 | Vitest contract tests | 34 |
 | Vitest security tests | 39 |
 | Vitest subscription tests | 7 |
@@ -389,10 +389,16 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/services`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (72):**
+**Files (80):**
 - `tests/services/agent_grant_cross_owner_conflict.test.ts`
 - `tests/services/auto_enhancement_converter_detection.test.ts`
 - `tests/services/auto_enhancement_processor.test.ts`
+- `tests/services/auto_enhancement_queue_backoff_scan.test.ts`
+- `tests/services/auto_enhancement_queue_conditional_claim.test.ts`
+- `tests/services/auto_enhancement_queue_null_retry.test.ts`
+- `tests/services/auto_enhancement_queue_outcome_counting.test.ts`
+- `tests/services/auto_enhancement_queue_requeue_lookup.test.ts`
+- `tests/services/auto_enhancement_queue_requeue_status.test.ts`
 - `tests/services/by_id_write_ownership_conflict.test.ts`
 - `tests/services/capability_registry.test.ts`
 - `tests/services/company_resolution.test.ts`
@@ -433,6 +439,8 @@ flowchart TD
 - `tests/services/relationship_type_security.test.ts`
 - `tests/services/schema_definitions_agent_runtime.test.ts`
 - `tests/services/schema_definitions.test.ts`
+- `tests/services/schema_lag_repair_read_failures.test.ts`
+- `tests/services/schema_lag_repair_requeue.test.ts`
 - `tests/services/schema_planning_declarations.test.ts`
 - `tests/services/schema_recommendation.test.ts`
 - `tests/services/schema_reference_fields_resolve_target_validation.test.ts`
@@ -468,12 +476,13 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- src`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (73):**
+**Files (74):**
 - `src/cli/parse_cli_corrected_value.test.ts`
 - `src/crypto/crypto.test.ts`
 - `src/proxy/mcp_stdio_proxy.test.ts`
 - `src/record_types.test.ts`
 - `src/release_notes_enrichment.test.ts`
+- `src/repositories/sqlite/__tests__/local_db_adapter_update_count.test.ts`
 - `src/repositories/sqlite/__tests__/local_db_adapter.test.ts`
 - `src/repositories/sqlite/__tests__/reference_storage.test.ts`
 - `src/semver_compat.test.ts`
@@ -838,7 +847,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/cli`
 **Requirements:** Basic `.env`; some tests provision temp config homes automatically.
-**Files (100):**
+**Files (101):**
 - `tests/cli/api_client_offline_fallback.test.ts`
 - `tests/cli/backup_verify.test.ts`
 - `tests/cli/cli_aauth_bearer.test.ts`
@@ -901,6 +910,7 @@ flowchart TD
 - `tests/cli/cursor_hooks_global.test.ts`
 - `tests/cli/db_migrate_encryption.test.ts`
 - `tests/cli/db_migrate_env_split.test.ts`
+- `tests/cli/db_repair_schema_lag_audit_failure.test.ts`
 - `tests/cli/db_repair_schema_lag.test.ts`
 - `tests/cli/discover_to_parse_roundtrip.test.ts`
 - `tests/cli/discovery_codex_sessions.test.ts`

@@ -13,6 +13,10 @@ import {
   type SchemaRegistryEntry,
 } from "./schema_registry.js";
 import { logger } from "../utils/logger.js";
+import {
+  classifyQueueLookup,
+  classifyQueueStatusForRequeue,
+} from "./auto_enhancement_queue_status.js";
 
 export interface FieldRecommendation {
   field_name: string;
@@ -955,25 +959,56 @@ Return your recommendations in JSON format:
         query = query.is("user_id", null);
       }
 
-      const { data: existing, error: checkError } = await query.maybeSingle();
+      const lookup = await query.maybeSingle();
+      const { data: existing } = lookup;
 
-      if (checkError && checkError.code !== "PGRST116") {
-        // PGRST116 is "no rows" which is fine
-        throw checkError;
+      // Only "no error and no row" is an absent row. A read error, whatever its
+      // code, could hide a parked or exhausted row, so nothing is written.
+      if (classifyQueueLookup(lookup) === "read_error") {
+        logger.error(
+          `[AUTO_ENHANCE] Queue lookup for ${options.entity_type} failed (${String((lookup.error as any)?.code ?? "no code")}); outcome unknown, not queued`
+        );
+        return;
       }
 
       if (existing) {
-        // Update existing entry
-        const { error: updateError } = await db
+        const action = classifyQueueStatusForRequeue(existing.status);
+        // A status outside the known set is left exactly as it is.
+        if (action === "unknown") {
+          logger.error(
+            `[AUTO_ENHANCE] Queue item ${existing.id} has unrecognized status ${JSON.stringify(existing.status)}; left as is`
+          );
+          return;
+        }
+        // An exhausted item must not be re-armed by a later matching write.
+        if (existing.status === "dead") return;
+        // Update existing entry. A pending item stays pending, a failed item
+        // keeps its retry state and an item a worker holds stays processing;
+        // only finished items are re-armed, as fresh rows with retry_count 0.
+        // The write is conditional on the status read above so it cannot
+        // overwrite a transition a worker made in between.
+        const rearm = action === "rearm";
+        const { error: updateError, count } = await db
           .from("auto_enhancement_queue")
           .update({
-            status: "pending", // Reset to pending if it was skipped/failed
+            status: rearm ? "pending" : existing.status,
             frequency_count: options.frequency_count || existing.frequency_count,
+            ...(rearm ? { retry_count: 0, last_retry_at: null } : {}),
           })
-          .eq("id", existing.id);
+          .eq("id", existing.id)
+          .eq("status", existing.status);
 
         if (updateError) {
           throw updateError;
+        }
+        if (typeof count !== "number") {
+          logger.error(
+            `[AUTO_ENHANCE] Queue item ${existing.id} update reported no row count; outcome unknown`
+          );
+        } else if (count === 0) {
+          logger.error(
+            `[AUTO_ENHANCE] Queue item ${existing.id} changed status concurrently; not updated`
+          );
         }
       } else {
         // Insert new entry
@@ -983,6 +1018,7 @@ Return your recommendations in JSON format:
           user_id: userId,
           status: "pending",
           frequency_count: options.frequency_count,
+          retry_count: 0,
         });
 
         if (insertError) {
