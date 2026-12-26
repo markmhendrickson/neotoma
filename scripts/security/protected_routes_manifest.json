@@ -1759,6 +1759,31 @@
       ]
     },
     {
+      "path": "/site-pages/*",
+      "method": "GET",
+      "operation_id": null,
+      "requires_auth": false,
+      "runtime_only": true,
+      "reason": "Public site page: read-only JSON of a single docs/site/pages/<locale>/<slug>.md for the Inspector; slug and locale allowlists, no user data.",
+      "sandbox_allowed": "hosted_ok",
+      "expected_no_auth_status": [
+        200,
+        204,
+        400,
+        404,
+        405,
+        429
+      ],
+      "expected_invalid_auth_status": [
+        200,
+        204,
+        400,
+        404,
+        405,
+        429
+      ]
+    },
+    {
       "path": "/sandbox/session/new",
       "method": "POST",
       "operation_id": null,

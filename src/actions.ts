@@ -232,6 +232,7 @@ import {
   wantsMarkdown as acceptWantsMarkdown,
 } from "./services/root_landing/index.js";
 import { mountDocsRoutes } from "./services/docs/index.js";
+import { mountSitePagesRoutes } from "./services/site_pages/index.js";
 import {
   installInspectorLegacyRedirect,
   installInspectorRootStaticAssets,
@@ -1098,6 +1099,10 @@ app.get("/robots.txt", (req, res) => {
 // frontmatter inference + visibility filtering, and renders categorized HTML.
 // See src/services/docs/index.ts for the canonical implementation.
 mountDocsRoutes(app);
+
+// /site-pages/<route-slug> — public marketing-site page content as JSON for the
+// Inspector (e.g. `/faq`). No-auth, read-only. See src/services/site_pages/index.ts.
+mountSitePagesRoutes(app);
 
 // Smithery / MCP registry static metadata when automatic scan cannot finish (same host as /mcp)
 app.get("/.well-known/mcp/server-card.json", (_req, res) => {

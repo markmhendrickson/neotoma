@@ -55,6 +55,7 @@ const RUNTIME_UNAUTH_ROUTES = [
   { method: "GET", path: "/favicon.ico", reason: "Static asset." },
   { method: "GET", path: "/docs", reason: "Public docs index: read-only render of repo docs/**.md with visibility filtering." },
   { method: "GET", path: "/docs/*", reason: "Public docs page: read-only render of a single docs/**.md with visibility filtering and slug sanitization." },
+  { method: "GET", path: "/site-pages/*", reason: "Public site page: read-only JSON of a single docs/site/pages/<locale>/<slug>.md for the Inspector; slug and locale allowlists, no user data." },
   { method: "POST", path: "/sandbox/session/new", reason: "Public sandbox onboarding (rate-limited)." },
   { method: "POST", path: "/sandbox/session/redeem", reason: "Public sandbox onboarding (rate-limited)." },
   { method: "GET", path: "/sandbox/session", reason: "Sandbox session probe." },
