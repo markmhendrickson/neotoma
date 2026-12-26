@@ -296,6 +296,7 @@ export const UNDECLARED_ROUTE_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry>
   "GET /.well-known/mcp/server-card.json": EX(DISCOVERY),
   "GET /docs": EX("bundled documentation"),
   "GET /docs/*": EX("bundled documentation"),
+  "GET /site-pages/*": EX("public site page content for the Inspector"),
   "GET /favicon.ico": EX("static icon"),
   "GET /index.html": EX("Inspector page shell, no entity data"),
   "GET /robots.txt": EX("static crawler policy"),
