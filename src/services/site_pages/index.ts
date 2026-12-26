@@ -128,7 +128,13 @@ export function lookupSitePage(
   let source: string;
   try {
     if (!fs.statSync(abs).isFile()) return { ok: false, error: "not_found" };
-    source = fs.readFileSync(abs, "utf-8");
+    // The check above is lexical; a symlink inside the tree could still point
+    // outside it. Compare real paths so only files physically under the pages
+    // root are served.
+    const realRoot = fs.realpathSync(pagesRoot);
+    const realFile = fs.realpathSync(abs);
+    if (!realFile.startsWith(realRoot + path.sep)) return { ok: false, error: "not_found" };
+    source = fs.readFileSync(realFile, "utf-8");
   } catch {
     return { ok: false, error: "not_found" };
   }

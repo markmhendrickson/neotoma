@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 import { AddressInfo } from "node:net";
 import express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mountSitePagesRoutes } from "../../src/services/site_pages/index.js";
+import os from "node:os";
+import { lookupSitePage, mountSitePagesRoutes } from "../../src/services/site_pages/index.js";
 import { FAQ_SITE_PATH } from "../../inspector/src/lib/site_page.js";
 
 type Server = ReturnType<express.Application["listen"]>;
@@ -150,5 +151,27 @@ describe("GET /site-pages/<slug>", () => {
   it("serves nested slugs", async () => {
     const r = await fetchPath("/site-pages/primitives/entities?format=json&locale=en");
     expect(r.status).toBe(200);
+  });
+});
+
+describe("lookupSitePage symlink containment", () => {
+  it("serves a real file under the root but not a symlink that points outside it", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "site-pages-"));
+    try {
+      const root = path.join(tmp, "pages");
+      fs.mkdirSync(path.join(root, "en"), { recursive: true });
+      fs.writeFileSync(path.join(root, "en", "ok.md"), "---\npage_title: Ok\n---\n# Ok\n");
+      const outside = path.join(tmp, "outside.md");
+      fs.writeFileSync(outside, "---\npage_title: Secret\n---\nsecret\n");
+      fs.symlinkSync(outside, path.join(root, "en", "escape.md"));
+
+      const ok = lookupSitePage("ok", "en", { pagesRoot: root });
+      expect(ok.ok).toBe(true);
+
+      const escaped = lookupSitePage("escape", "en", { pagesRoot: root });
+      expect(escaped).toEqual({ ok: false, error: "not_found" });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
