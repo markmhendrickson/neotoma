@@ -24,6 +24,7 @@
 ### 3. Sign-in return address checking
 - Tests: `tests/integration/mcp_oauth_trusted_callback.test.ts`, `tests/contract/mcp_oauth_authorize_responses.test.ts`, `src/services/__tests__/mcp_oauth.test.ts`.
 - Assert: exact configured callback path accepted; other paths, path walks and unconfigured hosts refused; built-in hosts limited to known callback paths.
+- Added by #3060: `tests/unit/mcp_oauth_confirmation.test.ts` asserts the confirmation page answers a try-again page (503, no redirect, request still pending) when the pending request cannot be read on the first read and on the final read at approve and decline (the new tests failed with the change removed); `tests/unit/aauth_verify_middleware.test.ts` and `tests/unit/aauth_write_signing.test.ts` cover the signer and verifier handling.
 - Classification: **end-to-end** (authorize route).
 
 ### 4. Refused store leaves no record; in-batch collision refused; dry run reports it
@@ -59,6 +60,7 @@
 
 ### 10. Storage backend disclosure
 - Tests: `tests/integration/storage_disclosure_surfaces.test.ts`, `storage_disclosure_opens_file.test.ts`, `get_authenticated_user_environment.test.ts`, `tests/unit/storage_disclosure.test.ts`, `tests/unit/inspector_storage_detail.test.ts`, `tests/cli/cli_admin_commands.test.ts`.
+- Also covered: `tests/unit/secret_fields.test.ts` and `tests/integration/signing_secret_surfaces.test.ts` assert that read and export surfaces return selected stored fields only where the release allows it, on REST, MCP and CLI paths.
 - Assert: for sqlite, local libsql, remote and memory, `GET /me`, `POST /get_authenticated_user` and MCP `get_authenticated_user` report the driver; local callers get the path; non-local callers get no path and no URL.
 - Classification: **end-to-end** for API, MCP and CLI; **helper only** for the Inspector (string helper, no rendered test).
 

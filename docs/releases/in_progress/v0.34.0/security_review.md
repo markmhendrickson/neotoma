@@ -6,7 +6,7 @@ Prepared manually using the `scripts/security/ai_review.js` review sections. Pro
 
 - Compare base: `v0.33.0`. Head: the release candidate head of pull request #3055.
 - The first draft of this review was written on a shallow clone and was organized by change area without the commit list. The session has since run the gates on a full-history checkout and supplied the commit list; both are recorded below. This build is still a shallow clone, so the G1 result and the range below are the session's results, not reruns in this build.
-- Range: `git log v0.33.0..HEAD` lists 55 commits at head `66be2f906` (the merge of main into the candidate). Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
+- Range: `git log v0.33.0..HEAD` lists 60 commits at head `833c6f981` (the merge of main into the candidate). Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
 
 ### Commit to change area
 
@@ -14,6 +14,10 @@ Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return ad
 
 | Commit | Subject | Area |
 |--------|---------|------|
+| `833c6f981` | Harden how selected stored fields are returned by read surfaces | 3 |
+| `57776ca92` | Merge main into the v0.34.0 release candidate | release and docs (merge of main) |
+| `63c121984` | Sign-in routes, signer handling, redirect checks and documentation (#3060) | 1a, 1b, 1c |
+| `880864565` | Clean up docs previews of every closed PR and add a weekly sweep (#3062) | 5 |
 | `66be2f906` | Merge main into the v0.34.0 release candidate | release and docs (merge of main) |
 | `9f8d3269a` | Read-only sign-in unit 8 of 9: prove first-release refusals (replaces 3052) (#3056) | 1a |
 | `c77503c41` | Regenerate the test catalog for the dry-run collision test | release and docs |
@@ -74,14 +78,14 @@ Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return ad
 
 | Gate | Command | Result |
 |------|---------|--------|
-| G1 | `npm run security:classify-diff` (base `v0.33.0`, head `66be2f906`) | **sensitive: true.** 217 changed files; 8 concerns: openapi-security, protected-routes-manifest, security-gates, auth-middleware, inspector-mount, root-landing, local-auth, sync (same as the earlier run; the two added files are the unit 8 test and plan edit). Run on a full-history checkout. |
-| G2 | `npm run security:lint` | **0 errors, 142 warnings** across 499 files, run locally on head `66be2f906`; also passed in the `security_gates` CI job. Warning classes unchanged from the baseline. |
-| G3 | `npm run security:manifest:check` | **In sync** (133 routes), run locally on head `66be2f906` and in CI. Both scoped grant routes are in the manifest. |
-| G3 | `npm run test:security:auth-matrix` | **Passed** locally on head `66be2f906` (1 file, 19 tests, 1 skipped by design) and in CI. |
+| G1 | `npm run security:classify-diff` (base `v0.33.0`, head `833c6f981`) | **sensitive: true.** 217 changed files; 8 concerns: openapi-security, protected-routes-manifest, security-gates, auth-middleware, inspector-mount, root-landing, local-auth, sync (same as the earlier run; the two added files are the unit 8 test and plan edit). Run on a full-history checkout. |
+| G2 | `npm run security:lint` | **0 errors, 142 warnings** across 500 files, run locally on head `833c6f981`; also passed in the `security_gates` CI job. Warning classes unchanged from the baseline. |
+| G3 | `npm run security:manifest:check` | **In sync** (134 routes), run locally on head `833c6f981` and in CI. Both scoped grant routes and the new sign-in routes are in the manifest. |
+| G3 | `npm run test:security:auth-matrix` | **Passed** locally on head `833c6f981` (1 file, 19 tests, 1 skipped by design) and in CI. |
 | Baseline | CI `baseline` job | **Passed** on this head. |
-| G4 | `npm run security:ai-review` (provider `none`, base `v0.33.0`, head `66be2f906`) | **Run.** Wrote the scaffold (sensitive true, 217 files) to a scratch path; this file carries the findings. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
+| G4 | `npm run security:ai-review` (provider `none`, base `v0.33.0`, head `833c6f981`) | **Run.** Wrote the scaffold (sensitive true, 217 files) to a scratch path; this file carries the findings. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
 
-Exact head: every gate above ran on head `66be2f906`. Commits after it change only documents under `docs/releases/in_progress/v0.34.0/` (this review, the coverage review and the supplement), which the classifier does not treat as sensitive. Nothing in the gate table is still open; the lens reviews must pass on the final head, and the MCP plan gap in `test_coverage_review.md` surface 4 is stated in the release note rather than fixed in this release.
+Exact head: every gate above ran on head `833c6f981`. Commits after it change only documents under `docs/releases/in_progress/v0.34.0/` (this review, the coverage review and the supplement), which the classifier does not treat as sensitive. Nothing in the gate table is still open; the lens reviews must pass on the final head, and the MCP plan gap in `test_coverage_review.md` surface 4 is stated in the release note rather than fixed in this release.
 
 ## Findings by change area (risk order)
 
@@ -98,11 +102,13 @@ Exact head: every gate above ran on head `66be2f906`. Commits after it change on
 **1b. Signed request checking.**
 - Source: `src/crypto/auth.ts`, `src/services/signed_request_nonce_store.ts`, `src/actions.ts`.
 - The signed message binds method, path with query, timestamp, nonce and body. Tests (`tests/security/ed25519_signed_request_replay.test.ts`, `tests/unit/signed_request_nonce_store.test.ts`) assert acceptance of a fresh request and refusal of nonce reuse, out-of-window timestamps, changed method, path, query or body, edited timestamp or nonce, the older header format and a malformed nonce.
+- #3060 extends the signer and verifier handling: `src/middleware/aauth_verify.ts`, `src/cli/aauth_signer.ts`, `src/proxy/aauth_client_signer.ts`. Tests: `tests/unit/aauth_verify_middleware.test.ts` (signed POST refusal for expired tokens and verifier errors), `tests/unit/aauth_write_signing.test.ts`.
 - This is a header-format change for signed-request clients; it was documented as breaking in the v0.33.1 notes, which were not published as a separate release. See residual risks.
 
 **1c. Sign-in return address checking.**
 - Source: `src/services/mcp_oauth.ts` (`validateRedirectUri` and related helpers).
 - Tests: `tests/integration/mcp_oauth_trusted_callback.test.ts`, `src/services/__tests__/mcp_oauth.test.ts`, `tests/contract/mcp_oauth_authorize_responses.test.ts`. A configured callback authorizes only its exact path; other paths on the same host, path walks and unconfigured hosts are refused; built-in hosts accept only their known callback paths; refusal bodies do not echo the request query.
+- Added by #3060: the confirmation step for a connection request now answers a distinct try-again page (HTTP 503, not cacheable) when the pending request cannot be read, on the first read and on the final read at approve and decline, instead of the expired-request page; nothing is approved or declined in that case and the request stays pending. Source: `src/actions.ts`, `src/services/mcp_oauth.ts`, `src/services/mcp_oauth_errors.ts`. Tests: `tests/unit/mcp_oauth_confirmation.test.ts` (read failure on GET, approve and decline each assert 503, no redirect and the request still pending), `tests/integration/mcp_oauth_token_endpoint.test.ts`, `playwright/tests/oauth-flow.spec.ts`.
 
 ### 2. Store and schema
 
@@ -118,6 +124,7 @@ Exact head: every gate above ran on head `66be2f906`. Commits after it change on
 
 ### 3. Storage disclosure and Inspector
 
+- Read surfaces: a hardening change (`833c6f981`) narrows what read and export surfaces return for selected stored fields. It changes output only (fewer fields returned, never more); it adds no route and no new authentication path. Tests: `tests/unit/secret_fields.test.ts`, `tests/integration/signing_secret_surfaces.test.ts`.
 - `src/services/storage_disclosure.ts`. `tests/integration/storage_disclosure_surfaces.test.ts` asserts that a non-local caller (forwarded address or MCP HTTP session) receives the driver name but no database path or data directory, and that a remote database URL is never returned. Local detection relies on the existing local-request helper.
 - Inspector: `src/services/inspector_mount.ts` sets the robots meta tag and `X-Robots-Tag` on private instances (`tests/integration/inspector_bundled_mount.test.ts`). That test file did not appear in a CI lane by search; see residual risks.
 
