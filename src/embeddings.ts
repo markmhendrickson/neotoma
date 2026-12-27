@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { withholdSecretFields } from "./services/secret_fields.js";
 import { config } from "./config.js";
 
 /** Bound each embedding request so a slow provider cannot stall callers. */
@@ -79,6 +80,6 @@ export function getEntitySearchableText(
   canonicalName: string,
   snapshot: Record<string, unknown>
 ): string {
-  const snapshotText = JSON.stringify(snapshot);
+  const snapshotText = JSON.stringify(withholdSecretFields(snapshot, { entityData: true }));
   return `${entityType} ${canonicalName} ${snapshotText}`;
 }

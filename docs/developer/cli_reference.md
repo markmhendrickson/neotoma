@@ -725,7 +725,7 @@ Cross-instance peer sync. Backed by `src/services/sync/` and the HTTP `/peers` s
   - `--direction <push|pull|bidirectional>` (default `bidirectional`).
   - `--sync-scope <all|tagged>` (default `all`). With `tagged`, only entities whose snapshot lists this peer in `sync_peers` are eligible.
   - `--auth-method <shared_secret|aauth>` (default `shared_secret`).
-  - `--shared-secret <secret>`: HMAC peer secret when `auth-method=shared_secret`.
+  - `--shared-secret <secret>`: HMAC peer secret when `auth-method=shared_secret`. It is shown once in the output of `peers add` and is not returned by later reads; keep it. To set a new one: `neotoma corrections create <peer_config_entity_id> --entity-type peer_config --field-name shared_secret --corrected-value <secret>`, with the same value on the other instance.
   - `--peer-public-key-thumbprint <thumbprint>`: Expected AAuth thumbprint when `auth-method=aauth`.
   - `--conflict-strategy <last_write_wins|source_priority|manual>` (default `last_write_wins`).
   - `--target-user-id <id>`: Receiver `user_id` on the peer instance.

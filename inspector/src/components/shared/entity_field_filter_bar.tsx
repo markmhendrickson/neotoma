@@ -36,7 +36,10 @@ function availableFields(schema: EntitySchema | null | undefined): string[] {
       fields.add(k);
     }
   }
-  return Array.from(fields).sort();
+  // Signing secrets cannot be filtered on.
+  return Array.from(fields)
+    .filter((field) => field !== "webhook_secret" && field !== "shared_secret")
+    .sort();
 }
 
 function opsForType(type: string): { value: SnapshotFilter["op"]; label: string }[] {

@@ -1432,7 +1432,7 @@ export function buildToolDefinitions(
       name: "subscribe",
       description: desc(
         "subscribe",
-        "Create a substrate event subscription (webhook or SSE). Requires at least one of entity_types, entity_ids, or event_types. Webhook delivery requires webhook_url (HTTPS in production)."
+        "Create a substrate event subscription (webhook or SSE). Requires at least one of entity_types, entity_ids, or event_types. Webhook delivery requires webhook_url (HTTPS in production). The signing secret is returned only in this response. Give it to the user or store it in the receiver now; later reads do not return it, and it cannot be used to filter. To get a new one, unsubscribe and subscribe again."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("subscribe"),
     },
@@ -1464,7 +1464,7 @@ export function buildToolDefinitions(
       name: "add_peer",
       description: desc(
         "add_peer",
-        "Register a Neotoma peer for cross-instance sync (Phase 5). Stores a peer_config entity; returns shared_secret when auth_method is shared_secret and none was supplied. Governance entity types (e.g. issue, subscription) are refused from a peer until accept_governance_entity_types is set with correct on its peer_config; add_peer does not set it."
+        "Register a Neotoma peer for cross-instance sync (Phase 5). Stores a peer_config entity; returns shared_secret when auth_method is shared_secret and none was supplied. Governance entity types (e.g. issue, subscription) are refused from a peer until accept_governance_entity_types is set with correct on its peer_config; add_peer does not set it. The shared secret is returned only in this response; keep it now, later reads do not return it and it cannot be used to filter. To set a new one, use correct on field shared_secret of the peer_config entity and set the same value on the other instance (adding the same peer_id again is refused)."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("add_peer"),
     },

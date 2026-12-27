@@ -9,9 +9,14 @@
  * `src/repositories/sqlite/local_db_adapter.ts` for the write-time fill.
  */
 import { db } from "../db.js";
+import {
+  SECRET_FIELD_NAMES,
+  mentionsSecretName,
+  withholdSecretFields,
+} from "../services/secret_fields.js";
 import { normalizeSearchText } from "./search_normalization.js";
 
-export function stringifySnapshot(snapshot: unknown): string {
+function stringifyAll(snapshot: unknown): string {
   if (typeof snapshot === "string") {
     return snapshot;
   }
@@ -25,6 +30,20 @@ export function stringifySnapshot(snapshot: unknown): string {
   }
 }
 
+/** Snapshot text for matching and storing: secret fields are left out. */
+export function stringifySnapshot(snapshot: unknown): string {
+  const text = stringifyAll(snapshot);
+  if (!mentionsSecretName(text)) return text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  const cleaned = withholdSecretFields(parsed, { entityData: true });
+  return cleaned === parsed ? text : JSON.stringify(cleaned);
+}
+
 /** Canonical lexical haystack: canonical_name + snapshot + optional raw_fragments text. */
 export function buildEntityLexicalSearchText(
   canonicalName: string,
@@ -35,6 +54,32 @@ export function buildEntityLexicalSearchText(
     normalizeSearchText(canonicalName),
     normalizeSearchText(stringifySnapshot(snapshot)),
     rawFragmentText
+  );
+}
+
+/**
+ * The text rows written before secret fields were left out may hold. Only for
+ * validating a stored value; never for matching or writing.
+ */
+export function buildUnfilteredEntityLexicalSearchText(
+  canonicalName: string,
+  snapshot: unknown,
+  rows: Array<{ fragment_key: string; fragment_value: unknown }>
+): string {
+  const fragmentText = rows
+    .map((row) =>
+      `${row.fragment_key} ${
+        row.fragment_value != null && typeof row.fragment_value !== "object"
+          ? String(row.fragment_value)
+          : stringifyAll(row.fragment_value)
+      }`.trim()
+    )
+    .filter(Boolean)
+    .join(" ");
+  return buildEntityLexicalSearchTextFromNormalized(
+    normalizeSearchText(canonicalName),
+    normalizeSearchText(stringifyAll(snapshot)),
+    fragmentText
   );
 }
 
@@ -72,6 +117,7 @@ function rawFragmentValueText(value: unknown): string {
 
 /** One fragment's contribution to the haystack ("" when it adds nothing). */
 export function rawFragmentPieceText(fragmentKey: string, fragmentValue: unknown): string {
+  if (SECRET_FIELD_NAMES.has(fragmentKey)) return "";
   return `${fragmentKey} ${rawFragmentValueText(fragmentValue)}`.trim();
 }
 

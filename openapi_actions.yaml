@@ -269,14 +269,14 @@ components:
         select the most recent contributor, not a single winner of a merged field.
         source is that contributor's source or null, a legal source-less state.
         Any unresolved contributor or non-null source refuses the entire chain.
-      required: [field, entity_id, value, observation_ids, observations, sources, source_observation, source, observed_at]
+      required: [field, entity_id, observation_ids, observations, sources, source_observation, source, observed_at]
       properties:
         field:
           type: string
         entity_id:
           type: string
         value:
-          description: The current snapshot value; not recomputed from the representative alias.
+          description: The current snapshot value; not recomputed from the representative alias. Omitted for fields that are not returned by reads, such as signing secrets.
         observation_ids:
           type: array
           minItems: 1
@@ -1350,7 +1350,9 @@ paths:
                   total:
                     type: integer
         '400':
-          description: Invalid request
+          description: |
+            Invalid request. `INVALID_QUERY_FIELD` when `by` names a signing-secret
+            field, which cannot be matched on; `details` carries `field` and `hint`.
           content:
             application/json:
               schema:

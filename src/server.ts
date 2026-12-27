@@ -1,3 +1,9 @@
+import {
+  withholdSecretFields,
+  SecretFieldQueryError,
+  SECRET_FIELD_QUERY_HINT,
+  assertFilterablePreconditions,
+} from "./services/secret_fields.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -2389,7 +2395,8 @@ export class NeotomaServer {
           sync_peer_id: parsed.sync_peer_id,
         },
       });
-      return this.buildTextResponse(result);
+      // The one response that carries the new signing secret.
+      return this.buildTextResponse(result, { revealSecretOnce: true });
     } catch (err: unknown) {
       throw new McpError(
         ErrorCode.InvalidParams,
@@ -2541,7 +2548,7 @@ export class NeotomaServer {
     const { addPeerForUser } = await import("./services/sync/peer_ops.js");
     try {
       const out = await addPeerForUser({ userId, ...parsed });
-      return this.buildTextResponse(out);
+      return this.buildTextResponse(out, { revealSecretOnce: true });
     } catch (err: unknown) {
       throw new McpError(
         ErrorCode.InvalidParams,
@@ -3053,7 +3060,20 @@ export class NeotomaServer {
     // written while the tool runs; otherwise a plain call.
     return runWithRetrieveAuditOperation(
       { tool: name, operation: retrieveOperationIdForTool(name) },
-      () => this.executeToolUnlabeled(name, args)
+      async () => {
+        try {
+          return await this.executeToolUnlabeled(name, args);
+        } catch (error) {
+          if (error instanceof SecretFieldQueryError) {
+            throw new McpError(ErrorCode.InvalidParams, error.message, {
+              code: "INVALID_QUERY_FIELD",
+              field: error.field,
+              hint: SECRET_FIELD_QUERY_HINT,
+            });
+          }
+          throw error;
+        }
+      }
     );
   }
 
@@ -3477,7 +3497,13 @@ export class NeotomaServer {
             (result) => result
           );
           return {
-            contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data) }],
+            contents: [
+              {
+                uri,
+                mimeType: "application/json",
+                text: JSON.stringify(withholdSecretFields(data)),
+              },
+            ],
           };
         }
 
@@ -3525,7 +3551,7 @@ export class NeotomaServer {
             {
               uri,
               mimeType: "application/json",
-              text: JSON.stringify(data),
+              text: JSON.stringify(withholdSecretFields(data)),
             },
           ],
         };
@@ -3685,7 +3711,10 @@ export class NeotomaServer {
     };
   }
 
-  private buildTextResponse(data: unknown): {
+  private buildTextResponse(
+    data: unknown,
+    options: { revealSecretOnce?: boolean } = {}
+  ): {
     content: Array<{ type: string; text: string }>;
   } {
     // Use replacer to handle BigInt values (convert to number)
@@ -3697,7 +3726,15 @@ export class NeotomaServer {
     };
     // Use compact JSON (no indentation) to reduce response size and avoid Cursor file-writing threshold
     return {
-      content: [{ type: "text", text: JSON.stringify(data, replacer) }],
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            options.revealSecretOnce ? data : withholdSecretFields(data),
+            replacer
+          ),
+        },
+      ],
     };
   }
 
@@ -8932,6 +8969,7 @@ export class NeotomaServer {
       args as import("./services/correction_transaction.js").CorrectionTransactionOptions;
     const userId = this.getAuthenticatedUserId(body?.user_id);
     try {
+      assertFilterablePreconditions(body);
       return this.buildTextResponse(await applyCorrectionTransaction({ ...body, user_id: userId }));
     } catch (error) {
       if (error instanceof CorrectionTransactionError)

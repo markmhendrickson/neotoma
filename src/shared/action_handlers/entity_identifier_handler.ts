@@ -9,6 +9,7 @@ import {
 } from "../../services/entity_resolution.js";
 import { resolveIdentitySearchFields } from "../../services/schema_registry.js";
 import { logger } from "../../utils/logger.js";
+import { assertFilterableFields, isSecretFieldName } from "../../services/secret_fields.js";
 import { SKILL_ENTITY_TYPE } from "../../services/skills/seed_schema.js";
 
 type RetrievedEntity = {
@@ -322,6 +323,7 @@ async function retrieveEntityByIdentifierUnscoped(
         `Must match ${SAFE_SNAPSHOT_FIELD_PATTERN.source}.`
     );
   }
+  assertFilterableFields([by]);
   const explicitFields = by ? [by] : null;
   // Cache resolved field sets per entity_type for the duration of one call so
   // a cross-type snapshot scan does not re-load the same schema repeatedly.
@@ -345,8 +347,9 @@ async function retrieveEntityByIdentifierUnscoped(
           `${rowEntityType}; using generic snapshot field set for identifier resolution`
       );
     }
-    fieldsByEntityType.set(rowEntityType, fields);
-    return fields;
+    const searchable = fields.filter((field) => !isSecretFieldName(field));
+    fieldsByEntityType.set(rowEntityType, searchable);
+    return searchable;
   }
 
   let query = db

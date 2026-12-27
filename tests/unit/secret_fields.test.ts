@@ -1,0 +1,198 @@
+import { describe, expect, it } from "vitest";
+
+import { validateSearchText } from "../../src/maintenance/entity_lifecycle_migration.js";
+import {
+  renderEntityMarkdown,
+  renderProfileEntity,
+  renderRelationshipMarkdown,
+} from "../../src/services/canonical_markdown.js";
+import { getEntitySearchableText } from "../../src/embeddings.js";
+import {
+  isStructuredStoreSource,
+  structuredSourceHoldsSecrets,
+  withholdSecretFields,
+} from "../../src/services/secret_fields.js";
+import {
+  buildEntityLexicalSearchText,
+  buildUnfilteredEntityLexicalSearchText,
+  joinRawFragmentPieces,
+} from "../../src/shared/entity_search_text.js";
+import { normalizeSearchText } from "../../src/shared/search_normalization.js";
+
+const SENTINEL = "sentinel-signing-value-unit";
+
+describe("withholdSecretFields", () => {
+  it("removes the field at any depth, in JSON strings and in field rows", () => {
+    const input = {
+      snapshot: { webhook_secret: SENTINEL, keep: 1 },
+      observations: [{ fields: JSON.stringify({ webhook_secret: SENTINEL, keep: 2 }) }],
+      rows: [
+        { field: "webhook_secret", value: SENTINEL },
+        { field_name: "webhook_secret", new_value: SENTINEL, observed_value: SENTINEL },
+        { fragment_key: "webhook_secret", fragment_value: SENTINEL },
+      ],
+    };
+    const output = JSON.stringify(withholdSecretFields(input));
+    expect(output).not.toContain(SENTINEL);
+    expect(output).toContain('"keep":1');
+    expect(input.snapshot.webhook_secret).toBe(SENTINEL);
+  });
+
+  it("returns the same object when there is nothing to remove", () => {
+    const input = {
+      webhook_secret_rotated_at: "2026-01-01",
+      webhook_secrets_count: 2,
+      note: "mentions webhook_secret",
+      value: '{ "spaced":   "json", "about": "webhook_secret" }',
+      nested: [{ field: "title", value: "x" }, new Date(0)],
+    };
+    const before = JSON.stringify(input);
+    expect(withholdSecretFields(input)).toBe(input);
+    expect(JSON.stringify(withholdSecretFields(input))).toBe(before);
+  });
+
+  it("tells a structured-store source from an uploaded file", () => {
+    expect(isStructuredStoreSource({ upload_method: "api_store" })).toBe(true);
+    expect(isStructuredStoreSource({ upload_method: "mcp_store", source_priority: 100 })).toBe(
+      true
+    );
+    for (const provenance of [
+      { upload_method: "mcp_store" },
+      { upload_method: "api_store_unstructured" },
+      { upload_method: "cli_upload_local" },
+      {},
+      null,
+    ]) {
+      expect(isStructuredStoreSource(provenance)).toBe(false);
+    }
+  });
+
+  it("finds a secret in structured content, including content it cannot parse", () => {
+    const record = { entity_type: "subscription", webhook_secret: SENTINEL };
+    const holds = (text: string) => structuredSourceHoldsSecrets(Buffer.from(text, "utf-8"));
+    expect(holds(JSON.stringify([record]))).toBe(true);
+    expect(holds("\uFEFF" + JSON.stringify([record]))).toBe(true);
+    expect(holds(`{"title":"x"}\n${JSON.stringify(record)}\n`)).toBe(true);
+    expect(holds(JSON.stringify([record]).slice(0, -3))).toBe(true);
+    expect(holds(JSON.stringify([record]).replace("webhook_", "webhook\\u005f"))).toBe(true);
+    expect(holds(JSON.stringify([{ webhook_secret: SENTINEL }]))).toBe(true);
+    expect(holds(JSON.stringify([{ entity_type: "Peer Config", shared_secret: SENTINEL }]))).toBe(
+      true
+    );
+    // The declared type does not matter, whatever its spelling.
+    for (const entity_type of [
+      "note",
+      "subscriptions",
+      "Subscriptions",
+      "peer_configs",
+      "PeerConfig",
+      "peerConfig",
+      "webhook_subscription",
+      "peer",
+    ]) {
+      expect(holds(JSON.stringify([{ entity_type, shared_secret: SENTINEL }])), entity_type).toBe(
+        true
+      );
+    }
+    expect(holds(JSON.stringify([{ entity_type: "subscription", title: "x" }]))).toBe(false);
+    expect(holds("[ not json")).toBe(false);
+    // Readable content is judged by its field names, not by a mention.
+    const mention = JSON.stringify({ entity_type: "note", text: "about shared_secret" });
+    expect(holds("\uFEFF" + mention)).toBe(false);
+    expect(holds(`${mention}\n${mention}\n`)).toBe(false);
+  });
+
+  it("covers sample values, serialisable objects and search text", () => {
+    const sample = [{ field_name: "webhook_secret", sample_values: [SENTINEL] }];
+    expect(JSON.stringify(withholdSecretFields(sample))).not.toContain(SENTINEL);
+
+    const serialisable = { row: { toJSON: () => ({ webhook_secret: SENTINEL, keep: 1 }) } };
+    const out = JSON.stringify(withholdSecretFields(serialisable));
+    expect(out).toContain('"keep":1');
+    expect(out).not.toContain(SENTINEL);
+
+    const embedded = getEntitySearchableText("subscription", "sample", {
+      webhook_url: "https://example.com/hook",
+      webhook_secret: SENTINEL,
+    });
+    expect(embedded).toContain("example.com");
+    expect(embedded).not.toContain(SENTINEL);
+
+    const text = buildEntityLexicalSearchText(
+      "sample",
+      { webhook_secret: SENTINEL, title: "kept" },
+      joinRawFragmentPieces([
+        { fragment_key: "shared_secret", fragment_value: SENTINEL },
+        { fragment_key: "nested", fragment_value: { shared_secret: SENTINEL, a: "shown" } },
+      ])
+    );
+    expect(text).toContain("kept");
+    expect(text).toContain("shown");
+    // Search text is normalised, so compare against the normalised value.
+    expect(text).not.toContain(normalizeSearchText(SENTINEL));
+  });
+
+  it("applies in the relationship renderer", () => {
+    const markdown = renderRelationshipMarkdown({
+      relationship_key: "REFERS_TO:ent_a:ent_b",
+      relationship_type: "REFERS_TO",
+      source_entity_id: "ent_a",
+      target_entity_id: "ent_b",
+      snapshot: { webhook_secret: SENTINEL, note: "kept" },
+    });
+    expect(markdown).toContain("kept");
+    expect(markdown).not.toContain(SENTINEL);
+  });
+
+  it("accepts search text written before and after the field was left out", async () => {
+    const snapshot = { webhook_secret: SENTINEL, title: "kept" };
+    const rows = [{ fragment_key: "shared_secret", fragment_value: SENTINEL }];
+    const tx = {
+      prepare: (sql: string) => ({
+        get: async () => ({ canonical_name: "sample" }),
+        all: async () => (sql.includes("raw_fragments") ? rows : []),
+      }),
+    } as never;
+    const check = (search_text: string) =>
+      validateSearchText(tx, {
+        entity_id: "ent_x",
+        snapshot: JSON.stringify(snapshot),
+        search_text,
+      });
+
+    const current = buildEntityLexicalSearchText("sample", snapshot, joinRawFragmentPieces(rows));
+    const earlier = buildUnfilteredEntityLexicalSearchText("sample", snapshot, rows);
+    expect(current).not.toContain(normalizeSearchText(SENTINEL));
+    expect(earlier).toContain(normalizeSearchText(SENTINEL));
+    await expect(check(current)).resolves.toBeUndefined();
+    await expect(check(earlier)).resolves.toBeUndefined();
+    await expect(check("something else")).rejects.toThrow();
+  });
+
+  it("leaves field names in type definitions, but not inside entity data", () => {
+    const definitions = {
+      schema_definition: { fields: { webhook_secret: { type: "string" } } },
+      reducer_config: { merge_policies: { webhook_secret: { strategy: "last_write" } } },
+      field_summary: { webhook_secret: { type: "string" } },
+    };
+    expect(withholdSecretFields(definitions)).toBe(definitions);
+    const data = { snapshot: { schema_definition: { webhook_secret: SENTINEL } } };
+    expect(JSON.stringify(withholdSecretFields(data))).not.toContain(SENTINEL);
+  });
+
+  it("applies in the markdown renderers", () => {
+    const snapshot = { webhook_secret: SENTINEL, webhook_url: "https://example.com/hook" };
+    const entity = renderEntityMarkdown(
+      { entity_id: "ent_x", entity_type: "subscription", schema_version: "1.0", snapshot },
+      []
+    );
+    const profile = renderProfileEntity(
+      snapshot,
+      { entity_id: "ent_x", entity_type: "subscription", schema_version: "1.0" },
+      { render_mode: "frontmatter_content", frontmatter_fields: ["webhook_secret"] } as never
+    );
+    expect(entity).toContain("webhook_url");
+    expect(entity).not.toContain(SENTINEL);
+    expect(profile).not.toContain(SENTINEL);
+  });
+});

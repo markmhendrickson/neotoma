@@ -61,18 +61,18 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **950**
-- Backend and repo Vitest files: **896**
+- Total automated test files: **955**
+- Backend and repo Vitest files: **901**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 274 |
+| Vitest unit tests | 275 |
 | Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 283 |
+| Vitest integration tests | 287 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 35 |
 | Vitest security tests | 39 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (274):**
+**Files (275):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -332,6 +332,7 @@ flowchart TD
 - `tests/unit/schema_scoped_safe_validation.test.ts`
 - `tests/unit/scoped_entity_ids.test.ts`
 - `tests/unit/search_normalization.test.ts`
+- `tests/unit/secret_fields.test.ts`
 - `tests/unit/security_hardening.test.ts`
 - `tests/unit/seo_metadata.test.ts`
 - `tests/unit/services/bounded_identity_read.test.ts`
@@ -550,7 +551,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (283):**
+**Files (287):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -771,6 +772,10 @@ flowchart TD
 - `tests/integration/session_introspection.test.ts`
 - `tests/integration/shared_graph_identity.test.ts`
 - `tests/integration/shared_graph_write_attribution.test.ts`
+- `tests/integration/signing_secret_queries.test.ts`
+- `tests/integration/signing_secret_reads.test.ts`
+- `tests/integration/signing_secret_recovery.test.ts`
+- `tests/integration/signing_secret_surfaces.test.ts`
 - `tests/integration/skill_lookup_not_found_hint.test.ts`
 - `tests/integration/snapshot_ingestion_cutoff.test.ts`
 - `tests/integration/snapshot_seam_callers.test.ts`

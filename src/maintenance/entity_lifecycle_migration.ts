@@ -297,13 +297,19 @@ function allowedSchemaDelta(
  * write order (a later rename NULLs it), so it is validated rather than compared: a
  * stored value must equal the text built now from the row's own inputs.
  */
-async function validateSearchText(tx: DbConnection, row: Record<string, unknown>): Promise<void> {
+export async function validateSearchText(
+  tx: DbConnection,
+  row: Record<string, unknown>
+): Promise<void> {
   const stored = row.search_text;
   delete row.search_text;
   if (stored === null || stored === undefined) return;
   const { fromDbRow, getDataKey } = await import("../repositories/sqlite/local_db_adapter.js");
-  const { buildEntityLexicalSearchText, joinRawFragmentPieces } =
-    await import("../shared/entity_search_text.js");
+  const {
+    buildEntityLexicalSearchText,
+    buildUnfilteredEntityLexicalSearchText,
+    joinRawFragmentPieces,
+  } = await import("../shared/entity_search_text.js");
   const entity = (await tx
     .prepare("SELECT canonical_name FROM entities WHERE id=?")
     .get(row.entity_id)) as { canonical_name: string | null } | undefined;
@@ -314,18 +320,21 @@ async function validateSearchText(tx: DbConnection, row: Record<string, unknown>
       "SELECT fragment_key,fragment_value FROM raw_fragments WHERE entity_id=? ORDER BY rowid"
     )
     .all(row.entity_id)) as Array<{ fragment_key: string; fragment_value: unknown }>;
+  const snapshot = fromDbRow("entity_snapshots", { snapshot: row.snapshot }).snapshot;
+  const rows = fragments.map((fragment) => ({
+    fragment_key: fragment.fragment_key,
+    fragment_value: fromDbRow("raw_fragments", { fragment_value: fragment.fragment_value })
+      .fragment_value,
+  }));
   const fresh = buildEntityLexicalSearchText(
     entity!.canonical_name!,
-    fromDbRow("entity_snapshots", { snapshot: row.snapshot }).snapshot,
-    joinRawFragmentPieces(
-      fragments.map((fragment) => ({
-        fragment_key: fragment.fragment_key,
-        fragment_value: fromDbRow("raw_fragments", { fragment_value: fragment.fragment_value })
-          .fragment_value,
-      }))
-    )
+    snapshot,
+    joinRawFragmentPieces(rows)
   );
-  if (stored !== fresh) refuse("materialization_invalid");
+  // A row written before secret fields were left out is still a valid cache.
+  const earlier = () =>
+    buildUnfilteredEntityLexicalSearchText(entity!.canonical_name!, snapshot, rows);
+  if (stored !== fresh && stored !== earlier()) refuse("materialization_invalid");
 }
 /** Every materialized column is compared, except entity_snapshots.search_text (validated above); only source-defined wall-clock bookkeeping is validated as a timestamp. */
 export async function lifecycleMaterialization(tx: DbConnection): Promise<unknown> {

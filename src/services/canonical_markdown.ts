@@ -21,6 +21,7 @@
  * These invariants back the public KV-cache stability claim for Neotoma text
  * output to LLMs.
  */
+import { withholdSecretFields } from "./secret_fields.js";
 import { formatDataOriginCompact } from "./provenance_data_origin.js";
 import type { DataOrigin } from "../shared/action_schemas.js";
 import { getEntityDisplayName, type EntityDisplayInput } from "../shared/entity_display_name.js";
@@ -273,10 +274,11 @@ function frontmatter(pairs: Array<[string, string | number | null | undefined]>)
 // ============================================================================
 
 export function renderEntityMarkdown(
-  entity: RenderEntityInput,
+  inputEntity: RenderEntityInput,
   schemaFieldOrder: string[] | undefined,
   opts: RenderOpts = {}
 ): string {
+  const entity = withholdSecretFields(inputEntity);
   const snapshot = entity.snapshot ?? {};
   const displayName = getEntityDisplayName({
     entity_type: entity.entity_type,
@@ -335,10 +337,11 @@ export function renderEntityMarkdown(
  * remain stable.
  */
 export function renderEntityCompactText(
-  entity: RenderEntityInput,
+  inputEntity: RenderEntityInput,
   schemaFieldOrder: string[] | undefined,
   opts: RenderOpts = {}
 ): string {
+  const entity = withholdSecretFields(inputEntity);
   const snapshot = entity.snapshot ?? {};
   const displayName = getEntityDisplayName({
     entity_type: entity.entity_type,
@@ -396,9 +399,10 @@ export function renderEntityCompactText(
 // ============================================================================
 
 export function renderRelationshipMarkdown(
-  rel: RenderRelationshipInput,
+  inputRel: RenderRelationshipInput,
   opts: RenderOpts = {}
 ): string {
+  const rel = withholdSecretFields(inputRel);
   const snapshot = rel.snapshot ?? {};
   const sourceLabel = resolveEntityLabel(rel.source_entity_id, opts);
   const targetLabel = resolveEntityLabel(rel.target_entity_id, opts);
@@ -621,10 +625,11 @@ export interface ProfileRenderOpts {
  *   when the field is absent.
  */
 export function renderProfileEntity(
-  snapshot: Record<string, unknown>,
+  inputSnapshot: Record<string, unknown>,
   meta: ProfileRenderMeta,
   opts: ProfileRenderOpts
 ): string {
+  const snapshot = withholdSecretFields(inputSnapshot, { entityData: true });
   const contentField = opts.content_field ?? "body";
   const contentValue = snapshot[contentField];
   const hasContent = typeof contentValue === "string" && contentValue.trim().length > 0;

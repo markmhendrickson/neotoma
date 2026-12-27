@@ -6,6 +6,7 @@ import {
   readBoundedIdentityInView,
 } from "../../services/bounded_identity_read.js";
 import { predicateValue } from "../entity_read_contract.js";
+import { assertFilterableFields } from "../../services/secret_fields.js";
 import type { components } from "../openapi_types.js";
 
 type ExactIdentityRead = components["schemas"]["ExactIdentityRead"];
@@ -40,6 +41,7 @@ export async function readExactIdentity(
   const entries = Object.entries(raw.snapshot_filters);
   if (entries.length !== 1) return undefined;
   const [field, filter] = entries[0];
+  assertFilterableFields([field]);
   if (
     !/^[a-z][a-z0-9_]{0,63}$/.test(field) ||
     !object(filter) ||

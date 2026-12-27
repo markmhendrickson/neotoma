@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { withholdSecretFields } from "../services/secret_fields.js";
 import { Command, Option } from "commander";
 import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -18483,7 +18484,7 @@ async function getLocalIntroStats(
  * Load entity by id from local SQLite (same DB as Recent events). Used when API returns 404
  * so the user can still see entity details from local DB.
  */
-async function getEntityFromLocalDb(
+export async function getEntityFromLocalDb(
   repoRoot: string,
   preferredEnv: "dev" | "prod",
   userId: string,
@@ -18532,7 +18533,7 @@ async function getEntityFromLocalDb(
       id: entity.id,
       entity_type: entity.entity_type,
       canonical_name: entity.canonical_name,
-      ...(snapshot ? { snapshot } : {}),
+      ...(snapshot ? { snapshot: withholdSecretFields(snapshot, { entityData: true }) } : {}),
     };
   } finally {
     await db.close();

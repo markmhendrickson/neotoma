@@ -26,7 +26,7 @@ Use peer sync when:
 
 ## MCP tools
 
-- `add_peer({ peer_id, peer_name, peer_url, direction, entity_types, sync_scope?, auth_method, ... })` — registers a remote instance. Returns a generated `shared_secret` when `auth_method: "shared_secret"` and no secret is provided.
+- `add_peer({ peer_id, peer_name, peer_url, direction, entity_types, sync_scope?, auth_method, ... })` — registers a remote instance. Returns a generated `shared_secret` when `auth_method: "shared_secret"` and no secret is provided. The secret is shown once when the peer is created and is not returned by later reads. Save it then; to set a new one, correct `shared_secret` on the `peer_config` entity on both instances.
 - `list_peers()` — enumerates registered peers and their `last_sync_at`.
 - `get_peer_status({ peer_id })` — peer snapshot plus `remote_health` (a `/health` probe and a semver compatibility verdict, the same gate the `neotoma compat` CLI uses).
 - `remove_peer({ peer_id })` — deactivates a peer.

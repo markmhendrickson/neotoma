@@ -10,6 +10,7 @@ import {
 import { BOOKKEEPING_ENTITY_TYPES } from "../../services/memory_export.js";
 import { suggestSingular } from "../../services/entity_type_guard.js";
 import { logger } from "../../utils/logger.js";
+import { assertFilterableFields } from "../../services/secret_fields.js";
 import { enforceCurrentAgentRetrieveScope } from "../../services/agent_capabilities.js";
 import { semanticSearchEntities } from "../../services/entity_semantic_search.js";
 import {
@@ -1297,6 +1298,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
   read_contract: EntityReadContract;
 }> {
   const startedAt = new Date().toISOString();
+  assertFilterableFields([params.sortBy, ...Object.keys(params.snapshotFilters ?? {})]);
   const readTrace: EntityReadTrace = { reasons: new Set() };
   const {
     userId,

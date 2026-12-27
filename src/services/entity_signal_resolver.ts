@@ -47,6 +47,7 @@ import { retrieveEntityByIdentifierWithFallback } from "../shared/action_handler
 import { stringSimilarity } from "./duplicate_detection.js";
 import { loadConceptTypeSynonyms, normalizeEntityTypeForSchema } from "./schema_registry.js";
 import { logger } from "../utils/logger.js";
+import { assertFilterableFields } from "./secret_fields.js";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -211,6 +212,7 @@ export async function identifyEntityBySignals(
     userId,
   } = params;
 
+  assertFilterableFields(Object.keys(signals));
   const cappedMaxCandidates = Math.min(Math.max(max_candidates, 1), 20);
 
   // ------------------------------------------------------------------

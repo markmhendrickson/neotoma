@@ -2312,14 +2312,14 @@ components:
         select the most recent contributor, not a single winner of a merged field.
         source is that contributor's source or null, a legal source-less state.
         Any unresolved contributor or non-null source refuses the entire chain.
-      required: [field, entity_id, value, observation_ids, observations, sources, source_observation, source, observed_at]
+      required: [field, entity_id, observation_ids, observations, sources, source_observation, source, observed_at]
       properties:
         field:
           type: string
         entity_id:
           type: string
         value:
-          description: The current snapshot value; not recomputed from the representative alias.
+          description: The current snapshot value; not recomputed from the representative alias. Omitted for fields that are not returned by reads, such as signing secrets.
         observation_ids:
           type: array
           minItems: 1
@@ -5665,6 +5665,8 @@ paths:
           description: |
             Invalid request. Error codes:
 
+            - `INVALID_QUERY_FIELD` — a filter or sort named a signing-secret
+              field, which cannot be queried. `details` carries `field` and `hint`.
             - `INVALID_CURSOR` — the `cursor` is malformed, carries an
               unsupported version, or was minted under a different `sort_order`
               than this request (#1943). `details` carries `code`, `message`,
@@ -8242,7 +8244,9 @@ paths:
                       `get_authenticated_user` with the account that owns the graph the
                       instructions came from. Omitted for every other result.
         "400":
-          description: Invalid request
+          description: |
+            Invalid request. `INVALID_QUERY_FIELD` when `by` names a signing-secret
+            field, which cannot be matched on; `details` carries `field` and `hint`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -10163,7 +10167,9 @@ paths:
                         snapshot: { type: object, additionalProperties: true }
                         observation_count: { type: integer }
         "400":
-          description: Invalid transaction, undeclared fields or instance policy denial; nothing committed.
+          description: >-
+            Invalid transaction, undeclared fields or instance policy denial; nothing committed.
+            `INVALID_QUERY_FIELD` when `expected_snapshot` names a signing-secret field.
           content:
             application/json:
               schema:
@@ -11131,6 +11137,7 @@ paths:
                     type: string
                   webhook_secret:
                     type: string
+                    description: Returned only in this response; later reads omit it.
         "401":
           $ref: "#/components/responses/GuestTokenInvalid"
         "403":
@@ -11351,7 +11358,9 @@ paths:
                   description: Optional. Authenticated user_id on the peer instance for outbound POST /sync/webhook target_user_id.
       responses:
         "201":
-          description: Peer created
+          description: |
+            Peer created. A shared secret is returned only in this response; later reads
+            omit it. To set a new one, correct shared_secret on the peer_config entity.
           content:
             application/json:
               schema:
