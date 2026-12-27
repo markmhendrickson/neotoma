@@ -5047,6 +5047,11 @@ paths:
               schema: { type: string }
         "404":
           description: Local sign-in is unavailable on this backend
+        "503":
+          description: The request could not be checked just now and nothing was approved. Try again, or start again from the client
+          content:
+            text/html:
+              schema: { type: string }
     post:
       summary: Confirm or decline a pending local connection
       operationId: mcpOAuthLocalLoginConfirm
@@ -5085,6 +5090,11 @@ paths:
               schema: { type: string }
         "404":
           description: Local sign-in is unavailable on this backend
+        "503":
+          description: The request could not be checked just now and nothing was approved. Try again, or start again from the client
+          content:
+            text/html:
+              schema: { type: string }
 
   /mcp/oauth/register:
     post:

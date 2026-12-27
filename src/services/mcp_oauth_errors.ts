@@ -27,6 +27,7 @@ export const OAuthErrorCode = {
   CLIENT_REGISTRATION_FAILED: "OAUTH_CLIENT_REGISTRATION_FAILED",
   STATE_INVALID: "OAUTH_STATE_INVALID",
   STATE_EXPIRED: "OAUTH_STATE_EXPIRED",
+  STATE_UNAVAILABLE: "OAUTH_STATE_UNAVAILABLE",
   TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
   TOKEN_REFRESH_FAILED: "OAUTH_TOKEN_REFRESH_FAILED",
   CONNECTION_NOT_FOUND: "OAUTH_CONNECTION_NOT_FOUND",
@@ -58,6 +59,13 @@ export const createOAuthError = {
       ...details,
     });
   },
+
+  /**
+   * The confirmation state could not be read (a storage failure), as opposed to
+   * being missing or expired. Retryable; nothing is approved on this path.
+   */
+  stateUnavailable: (message: string = "Authorization request could not be checked") =>
+    new OAuthError(OAuthErrorCode.STATE_UNAVAILABLE, message, 503, true),
 
   stateExpired: (state: string) =>
     new OAuthError(

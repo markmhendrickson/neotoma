@@ -480,18 +480,21 @@ describe("Local sign-in confirmation", () => {
         { state: request.state, approve: "1" },
         session
       );
-      expect(page.statusCode).toBe(400);
+      expect(page.statusCode).toBe(503);
       expect(page.location).toBeUndefined();
       expect(page.body).not.toContain('method="post"');
+      expect(page.body).not.toContain("expired");
+      expect(page.body).toContain("Try again");
       const posted = await route(
         "post",
         "/mcp/oauth/local-login",
         { state: request.state, confirmation: nonce, decision: "approve" },
         session
       );
-      expect(posted.statusCode).toBeGreaterThanOrEqual(400);
+      expect(posted.statusCode).toBe(503);
       expect(posted.location).toBeUndefined();
-      expect(posted.body).toContain("Start again from your client");
+      expect(posted.body).not.toContain("expired");
+      expect(posted.body).toContain("Try again");
     } finally {
       failing.mockRestore();
     }
@@ -510,6 +513,8 @@ describe("Local sign-in confirmation", () => {
       expect(result.statusCode).toBe(400);
       expect(result.headers["content-type"]).toBe("html");
       expect(result.body).toContain("Start again from your client");
+      // An unknown state is not an unreadable one: the two answers must stay apart.
+      expect(result.body).not.toContain("Try again");
       expect(result.body).toContain("<!DOCTYPE html>");
       expect(result.body).not.toContain("Back to authentication");
     }

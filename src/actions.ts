@@ -4091,6 +4091,20 @@ function sendOauthRestartPage(res: express.Response, status = 400) {
     );
 }
 
+function sendOauthTryAgainPage(res: express.Response) {
+  res.setHeader("Cache-Control", "no-store");
+  return res
+    .status(503)
+    .type("html")
+    .send(
+      renderOauthPage({
+        title: "Connection request could not be checked",
+        subtitle: "Nothing was approved.",
+        contentHtml: "<p>Try again in a moment, or start again from your client.</p>",
+      })
+    );
+}
+
 function sendOauthOwnerSessionPage(res: express.Response, nextPath: string) {
   res.setHeader("Cache-Control", "no-store");
   const googleHref = `/mcp/oauth/google/start?next=${encodeURIComponent(normalizeOauthNextPath(nextPath))}`;
@@ -4194,7 +4208,8 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
         <p>After approval, return to your client. You can close this tab when the client has connected.</p>`,
       })
     );
-  } catch {
+  } catch (error: any) {
+    if (error?.code === "OAUTH_STATE_UNAVAILABLE") return sendOauthTryAgainPage(res);
     return sendOauthRestartPage(res);
   }
 });
@@ -4285,6 +4300,7 @@ app.post("/mcp/oauth/local-login", express.urlencoded({ extended: false }), asyn
     logger.warn("[MCP OAuth] Local confirmation could not be completed", {
       code: error?.code ?? "OAUTH_AUTHORIZATION_FAILED",
     });
+    if (error?.code === "OAUTH_STATE_UNAVAILABLE") return sendOauthTryAgainPage(res);
     const status = error?.code === "OAUTH_STATE_INVALID" || error?.statusCode === 400 ? 400 : 401;
     return sendOauthRestartPage(res, status);
   }

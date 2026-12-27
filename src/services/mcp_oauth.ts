@@ -218,7 +218,14 @@ export async function getLocalAuthorizationDetails(
   state: string
 ): Promise<LocalAuthorizationDetails> {
   validateState(state);
-  const row = await getLocalOAuthState(state);
+  let row: LocalOAuthStateRow | null;
+  try {
+    row = await getLocalOAuthState(state);
+  } catch {
+    // A failed read is not the same as a missing or expired request: say the
+    // outcome is unknown so the person can try again. Still fail-closed.
+    throw createOAuthError.stateUnavailable();
+  }
   const details = localAuthorizationDetails.get(state);
   if (
     !row ||

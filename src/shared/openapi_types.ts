@@ -6647,6 +6647,15 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request could not be checked just now and nothing was approved. Try again, or start again from the client */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
     };
   };
   mcpOAuthLocalLoginConfirm: {
@@ -6710,6 +6719,15 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description The request could not be checked just now and nothing was approved. Try again, or start again from the client */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
       };
     };
   };
