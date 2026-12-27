@@ -273,7 +273,7 @@ export async function consumeLocalAuthorizationConfirmation(
 
 export async function declineLocalAuthorization(state: string): Promise<void> {
   await getLocalAuthorizationDetails(state);
-  if (!(await consumeLocalOAuthState(state))) {
+  if (!(await consumeLocalOAuthStateOrUnavailable(state))) {
     throw createOAuthError.stateInvalid("Authorization request is invalid or expired");
   }
   localAuthorizationDetails.delete(state);
@@ -290,6 +290,21 @@ async function consumeLocalOAuthState(state: string): Promise<LocalOAuthStateRow
     const deleted = await tx.prepare("DELETE FROM mcp_oauth_state WHERE state = ?").run(state);
     return deleted.changes === 1 ? (row as LocalOAuthStateRow) : null;
   });
+}
+
+/**
+ * Read and delete the pending request. The two steps run in one transaction, so a
+ * failure leaves the request as it was: report an unknown outcome the person can
+ * retry, not a missing or expired request.
+ */
+async function consumeLocalOAuthStateOrUnavailable(
+  state: string
+): Promise<LocalOAuthStateRow | null> {
+  try {
+    return await consumeLocalOAuthState(state);
+  } catch {
+    throw createOAuthError.stateUnavailable();
+  }
 }
 
 async function cleanupExpiredLocalStates(): Promise<void> {
@@ -1725,7 +1740,7 @@ export async function completeLocalAuthorization(
   }
 
   validateState(state);
-  const stateData = await consumeLocalOAuthState(state);
+  const stateData = await consumeLocalOAuthStateOrUnavailable(state);
   if (!stateData) {
     throw createOAuthError.stateInvalid(
       "This authorization link has expired or was already used. If you have not used it before, more than one server instance may be running and state was stored on a different instance. Use a single instance or enable sticky sessions for /mcp/oauth so the same instance handles the full flow. Otherwise, click Connect again in Cursor to start a new authorization."

@@ -501,6 +501,35 @@ describe("Local sign-in confirmation", () => {
     expect(await oauth.getConnectionStatus(request.connectionId)).toBe("pending");
   });
 
+  it.each(["approve", "decline"] as const)(
+    "refuses_%s_when_the_final_state_read_fails",
+    async (decision) => {
+      const request = await pending();
+      const session = oauthKeySessions.create();
+      const nonce = await confirmation(request, session);
+      const db = await getDb();
+      // Only the final read-and-consume step fails; the first read succeeds.
+      const failing = vi.spyOn(db, "transaction").mockImplementation(() => {
+        throw new Error("state store unavailable");
+      });
+      try {
+        const posted = await route(
+          "post",
+          "/mcp/oauth/local-login",
+          { state: request.state, confirmation: nonce, decision },
+          session
+        );
+        expect(posted.statusCode).toBe(503);
+        expect(posted.location).toBeUndefined();
+        expect(posted.body).not.toContain("expired");
+        expect(posted.body).toContain("Try again");
+      } finally {
+        failing.mockRestore();
+      }
+      expect(await oauth.getConnectionStatus(request.connectionId)).toBe("pending");
+    }
+  );
+
   it("shows recovery instructions for unavailable and reused confirmations", async () => {
     const session = oauthKeySessions.create();
     const request = await pending();

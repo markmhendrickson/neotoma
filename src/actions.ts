@@ -4100,7 +4100,8 @@ function sendOauthTryAgainPage(res: express.Response) {
       renderOauthPage({
         title: "Connection request could not be checked",
         subtitle: "Nothing was approved.",
-        contentHtml: "<p>Try again in a moment, or start again from your client.</p>",
+        contentHtml:
+          "<p>Try again in a moment by reopening this connection request from your client. Nothing is created until you approve it.</p>",
       })
     );
 }
