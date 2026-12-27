@@ -8,7 +8,8 @@ import {
 } from "../../src/services/canonical_markdown.js";
 import { getEntitySearchableText } from "../../src/embeddings.js";
 import {
-  isStructuredStoreSource,
+  isFileUploadSource,
+  nameHoldsValue,
   structuredSourceHoldsSecrets,
   withholdSecretFields,
 } from "../../src/services/secret_fields.js";
@@ -51,20 +52,47 @@ describe("withholdSecretFields", () => {
     expect(JSON.stringify(withholdSecretFields(input))).toBe(before);
   });
 
-  it("tells a structured-store source from an uploaded file", () => {
-    expect(isStructuredStoreSource({ upload_method: "api_store" })).toBe(true);
-    expect(isStructuredStoreSource({ upload_method: "mcp_store", source_priority: 100 })).toBe(
-      true
-    );
+  it("recognizes only plain file uploads", () => {
     for (const provenance of [
       { upload_method: "mcp_store" },
+      { upload_method: "mcp_store_reference" },
       { upload_method: "api_store_unstructured" },
-      { upload_method: "cli_upload_local" },
+      { upload_method: "api_store_reference" },
+      '{"upload_method":"cli_upload_local"}',
+    ]) {
+      expect(isFileUploadSource(provenance)).toBe(true);
+    }
+    for (const provenance of [
+      { upload_method: "api_store" },
+      { upload_method: "mcp_store", source_priority: 100 },
+      { upload_method: "peer_sync" },
+      { upload_method: 1 },
+      "{not json",
+      "",
       {},
       null,
+      undefined,
     ]) {
-      expect(isStructuredStoreSource(provenance)).toBe(false);
+      expect(isFileUploadSource(provenance)).toBe(false);
     }
+  });
+
+  it("replaces names and drops aliases that contain a withheld value", () => {
+    const id = "ent_0123456789abcdef";
+    const input = {
+      entity_id: id,
+      entity_type: "note",
+      canonical_name: `Acme ${SENTINEL.toUpperCase()}`,
+      title: `Acme ${SENTINEL.toUpperCase()}`,
+      aliases: [`old ${SENTINEL.replace(/-/g, " ")}`, "plain"],
+      snapshot: { webhook_secret: SENTINEL },
+    };
+    const output = withholdSecretFields(input);
+    expect(output.canonical_name).toBe("note 89abcdef");
+    expect(output.title).toBe("note 89abcdef");
+    expect(output.aliases).toEqual(["plain"]);
+    expect(input.canonical_name).toContain("Acme");
+    expect(nameHoldsValue("abc", new Set(["a"]))).toBe(false);
   });
 
   it("finds a secret in structured content, including content it cannot parse", () => {

@@ -196,30 +196,190 @@ function walk(value: unknown, inData: boolean): unknown {
   return entries ? Object.fromEntries(entries) : value;
 }
 
-/**
- * Return `value` without any secret field, at any depth. The input is never
- * mutated; it is returned as-is when there is nothing to remove. Pass
- * `entityData` when `value` is itself a snapshot or other entity data.
- */
-export function withholdSecretFields<T>(value: T, options: { entityData?: boolean } = {}): T {
-  return walk(value, options.entityData === true) as T;
+// ---------------------------------------------------------------------------
+// Names and aliases
+//
+// A stored canonical name or alias may contain the value of one of the same
+// entity's withheld fields. Outputs carry a stand-in in its place.
+// ---------------------------------------------------------------------------
+
+/** Keys whose value is an entity name or a list of names. */
+const NAME_KEY = /canonical_?name(_[ab])?$|entity_name(_[ab])?$|display_name$|^aliases$/i;
+
+/** Values shorter than this must equal the whole name to count. */
+const MIN_CONTAINED_LENGTH = 6;
+
+/** Compare as names are stored: case, spacing and punctuation do not count. */
+function compact(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** True when `name` contains one of the `values`. */
+export function nameHoldsValue(name: unknown, values: ReadonlySet<string>): boolean {
+  if (typeof name !== "string" || values.size === 0) return false;
+  const haystack = compact(name);
+  for (const value of values) {
+    const needle = compact(value);
+    if (!needle) continue;
+    if (needle.length >= MIN_CONTAINED_LENGTH ? haystack.includes(needle) : haystack === needle) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function addStrings(value: unknown, into: Set<string>): void {
+  if (typeof value === "string") {
+    if (value.trim()) into.add(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) addStrings(item, into);
+  }
+}
+
+/** Gather the string values of every withheld field found in `value`. */
+export function collectWithheldValues(value: unknown, into = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) {
+    for (const item of value) collectWithheldValues(item, into);
+    return into;
+  }
+  if (!value || typeof value !== "object") return into;
+  if (value instanceof Date || Buffer.isBuffer(value)) return into;
+  const toJson = (value as { toJSON?: unknown }).toJSON;
+  if (typeof toJson === "function") return collectWithheldValues(toJson.call(value), into);
+  const record = value as Record<string, unknown>;
+  const row = isSecretRow(record);
+  for (const [key, child] of Object.entries(record)) {
+    if (SECRET_FIELD_NAMES.has(key) || (row && FIELD_VALUE_KEYS.has(key))) {
+      addStrings(child, into);
+    } else if (typeof child === "string" && JSON_STRING_KEYS.has(key)) {
+      if (mentionsSecretName(child)) collectWithheldValues(isJsonContainer(child), into);
+    } else {
+      collectWithheldValues(child, into);
+    }
+  }
+  return into;
+}
+
+/** True when `value` carries an entity name anywhere. */
+export function holdsNameFields(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsNameFields);
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value as Record<string, unknown>).some(
+    ([key, child]) => NAME_KEY.test(key) || holdsNameFields(child)
+  );
+}
+
+/** Neutral stand-in for a name, built from the entity type and a short id. */
+export function standInName(entityType: unknown, entityId: unknown): string {
+  const type = typeof entityType === "string" && entityType ? entityType : "record";
+  const id = typeof entityId === "string" ? entityId.slice(-8) : "";
+  return id ? `${type} ${id}` : type;
+}
+
+function standInFor(record: Record<string, unknown>, key: string): string {
+  const prefix = /^(source|target)_/.exec(key)?.[0] ?? "";
+  return standInName(
+    record[`${prefix}entity_type`],
+    record[`${prefix}entity_id`] ?? (prefix ? undefined : record.id)
+  );
+}
+
+function scrubAliases(value: unknown, values: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) {
+    const kept = value.filter((alias) => !nameHoldsValue(alias, values));
+    return kept.length === value.length ? value : kept;
+  }
+  if (typeof value !== "string") return value;
+  const parsed = isJsonContainer(value);
+  if (!Array.isArray(parsed)) return nameHoldsValue(value, values) ? "[]" : value;
+  const kept = scrubAliases(parsed, values);
+  return kept === parsed ? value : JSON.stringify(kept);
 }
 
 /**
- * True for a source the server serialized itself from a structured store, as
- * opposed to a file a caller uploaded.
+ * Replace every entity name, and drop every alias, that contains one of the
+ * `values`. Returns `value` itself when nothing had to change.
  */
-export function isStructuredStoreSource(provenance: unknown): boolean {
+export function withholdNamesHolding<T>(value: T, values: ReadonlySet<string>): T {
+  if (values.size === 0) return value;
+  const scrub = (node: unknown): unknown => {
+    if (Array.isArray(node)) {
+      const out = node.map(scrub);
+      return out.some((item, i) => item !== node[i]) ? out : node;
+    }
+    if (!node || typeof node !== "object") return node;
+    if (node instanceof Date || Buffer.isBuffer(node)) return node;
+    const toJson = (node as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") {
+      const json = toJson.call(node) as unknown;
+      const cleaned = scrub(json);
+      return cleaned === json ? node : cleaned;
+    }
+    const record = node as Record<string, unknown>;
+    let changed = false;
+    const replaced = new Set<string>();
+    const entries = Object.entries(record).map(([key, child]): [string, unknown] => {
+      let next: unknown;
+      if (key === "aliases") next = scrubAliases(child, values);
+      else if (NAME_KEY.test(key) && typeof child === "string") {
+        next = child;
+        if (nameHoldsValue(child, values)) {
+          replaced.add(child);
+          next = standInFor(record, key);
+        }
+      } else next = scrub(child);
+      if (next !== child) changed = true;
+      return [key, next];
+    });
+    if (!changed) return node;
+    // Titles and labels that repeat a replaced name follow it.
+    return Object.fromEntries(
+      entries.map(([key, child]) => [
+        key,
+        typeof child === "string" && replaced.has(child) ? standInFor(record, key) : child,
+      ])
+    );
+  };
+  return scrub(value) as T;
+}
+
+/**
+ * Return `value` without any secret field, at any depth, and without any entity
+ * name or alias that contains such a field's value. The input is never mutated;
+ * it is returned as-is when there is nothing to remove. Pass `entityData` when
+ * `value` is itself a snapshot or other entity data.
+ */
+export function withholdSecretFields<T>(value: T, options: { entityData?: boolean } = {}): T {
+  const cleaned = walk(value, options.entityData === true) as T;
+  if (cleaned === value) return cleaned;
+  return withholdNamesHolding(cleaned, collectWithheldValues(value));
+}
+
+/** Upload methods whose bytes are a file the caller supplied. */
+const FILE_UPLOAD_METHODS: ReadonlySet<string> = new Set([
+  "api_store_unstructured",
+  "api_store_reference",
+  "mcp_store_reference",
+  "cli_upload_local",
+]);
+
+/**
+ * True for a source recognized as a file a caller uploaded. Anything else,
+ * including missing or unreadable provenance, is not one.
+ */
+export function isFileUploadSource(provenance: unknown): boolean {
   const record = typeof provenance === "string" ? isJsonContainer(provenance) : provenance;
   if (!record || typeof record !== "object") return false;
   const { upload_method: method } = record as { upload_method?: unknown };
-  if (method === "api_store") return true;
-  // MCP file uploads share the method name but carry no source priority.
-  return method === "mcp_store" && "source_priority" in record;
+  if (typeof method !== "string") return false;
+  if (FILE_UPLOAD_METHODS.has(method)) return true;
+  // MCP file uploads share a method name with stored records, which carry a
+  // source priority.
+  return method === "mcp_store" && !("source_priority" in record);
 }
 
 /**
- * Whether the content of a structured-store source holds a signing secret.
+ * Whether the content of a source holds a signing secret.
  * Content that cannot be read as JSON or JSON Lines counts as holding one when
  * it mentions a secret field name.
  */

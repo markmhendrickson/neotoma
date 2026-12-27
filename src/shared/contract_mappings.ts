@@ -416,6 +416,13 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     cliCommand: "request --operation getSourceById",
   },
   {
+    operationId: "getSourceContent",
+    method: "get",
+    path: "/sources/{id}/content",
+    adapter: "cli",
+    cliCommand: "sources content",
+  },
+  {
     operationId: "getSourceRelationships",
     method: "get",
     path: "/sources/{id}/relationships",

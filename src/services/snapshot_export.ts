@@ -30,6 +30,7 @@
 import { db } from "../db.js";
 import { filterCurrentLifecycleRecords } from "./entity_queries.js";
 import { withholdSecretFields } from "./secret_fields.js";
+import { withholdStoredNames } from "./secret_names.js";
 import type { AttributionTier } from "../crypto/agent_identity.js";
 import type { ObservationSource } from "../shared/action_schemas.js";
 
@@ -226,7 +227,7 @@ export async function exportEntitySnapshots(
       } satisfies ExportedEntitySnapshot;
     });
 
-  return buildDocument(filter, withholdSecretFields(exported));
+  return buildDocument(filter, await withholdStoredNames(withholdSecretFields(exported)));
 }
 
 function buildDocument(

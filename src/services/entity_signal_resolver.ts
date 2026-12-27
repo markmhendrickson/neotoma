@@ -48,6 +48,7 @@ import { stringSimilarity } from "./duplicate_detection.js";
 import { loadConceptTypeSynonyms, normalizeEntityTypeForSchema } from "./schema_registry.js";
 import { logger } from "../utils/logger.js";
 import { assertFilterableFields } from "./secret_fields.js";
+import { searchableName } from "../shared/entity_search_text.js";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -449,7 +450,10 @@ async function resolveScopedTypes(
  */
 function computeSignalSimilarity(signalKey: string, signalValue: string, entity: unknown): number {
   const snap = (entity as { snapshot: Record<string, unknown> | null }).snapshot;
-  const canonicalName = (entity as { canonical_name?: string }).canonical_name ?? "";
+  const canonicalName = searchableName(
+    (entity as { canonical_name?: string }).canonical_name ?? "",
+    snap
+  );
   const sigNorm = normalize(signalValue);
 
   if (signalKey === "email") {

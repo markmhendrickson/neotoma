@@ -380,6 +380,11 @@ jobs:
       - name: Run guest share-link token precedence (#1948)
         run: npx vitest run --no-file-parallelism tests/integration/guest_token_precedence_over_type_policy.test.ts
 
+      # Read behavior of selected stored fields, over real HTTP and MCP. These
+      # live under tests/integration, which test:unit excludes.
+      - name: Run selected-field read behavior suites
+        run: npx vitest run --no-file-parallelism tests/integration/signing_secret_reads.test.ts tests/integration/signing_secret_queries.test.ts tests/integration/signing_secret_recovery.test.ts tests/integration/signing_secret_surfaces.test.ts tests/integration/signing_secret_names.test.ts
+
       # OFFLINE/local-transport parity gate. Curated behaviors that broke on the
       # offline/HTTP path (#1819 at_ingested, #1840 dedup, #1839 null-cleared,
       # #1842 issue-submit auth) are asserted through BOTH the MCP and offline

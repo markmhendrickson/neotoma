@@ -308,7 +308,9 @@ export async function validateSearchText(
   const {
     buildEntityLexicalSearchText,
     buildUnfilteredEntityLexicalSearchText,
+    buildEntityLexicalSearchTextFromNormalized,
     joinRawFragmentPieces,
+    stringifySnapshot,
   } = await import("../shared/entity_search_text.js");
   const entity = (await tx
     .prepare("SELECT canonical_name FROM entities WHERE id=?")
@@ -334,7 +336,17 @@ export async function validateSearchText(
   // A row written before secret fields were left out is still a valid cache.
   const earlier = () =>
     buildUnfilteredEntityLexicalSearchText(entity!.canonical_name!, snapshot, rows);
-  if (stored !== fresh && stored !== earlier()) refuse("materialization_invalid");
+  // As is one written before names were checked against those fields.
+  const named = async () => {
+    const { normalizeSearchText } = await import("../shared/search_normalization.js");
+    return buildEntityLexicalSearchTextFromNormalized(
+      normalizeSearchText(entity!.canonical_name!),
+      normalizeSearchText(stringifySnapshot(snapshot)),
+      joinRawFragmentPieces(rows)
+    );
+  };
+  if (stored !== fresh && stored !== earlier() && stored !== (await named()))
+    refuse("materialization_invalid");
 }
 /** Every materialized column is compared, except entity_snapshots.search_text (validated above); only source-defined wall-clock bookkeeping is validated as a timestamp. */
 export async function lifecycleMaterialization(tx: DbConnection): Promise<unknown> {

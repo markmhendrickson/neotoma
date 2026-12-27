@@ -45,6 +45,8 @@ import {
 } from "./mirror_manifest.js";
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
 import { getRecordDisplaySummary } from "../shared/record_display_summary.js";
+import { withholdSecretFields } from "./secret_fields.js";
+import { shownEntityName, withholdStoredNames } from "./secret_names.js";
 import {
   renderEntityMarkdown,
   renderRelationshipMarkdown,
@@ -682,11 +684,15 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
   const c = cfg ?? getMirrorConfig();
   if (!kindEnabled("entities", c)) return;
 
-  const canonicalName =
+  const canonicalName = await shownEntityName(
+    entity.entity_id,
+    entity.entity_type,
     entity.canonical_name ??
-    (typeof entity.snapshot?.canonical_name === "string"
-      ? (entity.snapshot.canonical_name as string)
-      : entity.entity_id);
+      (typeof entity.snapshot?.canonical_name === "string"
+        ? (entity.snapshot.canonical_name as string)
+        : entity.entity_id),
+    entity.snapshot
+  );
 
   const filePath = entityFilePath(entity.entity_type, entity.entity_id, canonicalName, c);
 
@@ -786,6 +792,12 @@ export async function removeMirrorEntity(
   const c = cfg ?? getMirrorConfig();
   if (!kindEnabled("entities", c)) return;
   await removeIfPresent(entityFilePath(entityType, entityId, canonicalName, c));
+  const shownName = canonicalName
+    ? await shownEntityName(entityId, entityType, canonicalName, entitySnapshot)
+    : canonicalName;
+  if (shownName !== canonicalName) {
+    await removeIfPresent(entityFilePath(entityType, entityId, shownName, c));
+  }
   await regenerateEntityTypeIndex(entityType, c);
   await regenerateEntitiesRootIndex(c);
   await regenerateTopIndex(c);
@@ -794,8 +806,9 @@ export async function removeMirrorEntity(
   if (c.profiles && c.profiles.length > 0 && entitySnapshot) {
     for (const profile of c.profiles) {
       if (!profileMatchesEntity(profile, entityType, entitySnapshot)) continue;
-      const profilePath = profileEntityFilePath(profile, entityId, canonicalName, entitySnapshot);
-      await removeIfPresent(profilePath);
+      for (const name of new Set([canonicalName, shownName])) {
+        await removeIfPresent(profileEntityFilePath(profile, entityId, name, entitySnapshot));
+      }
       if (profile.index_enabled !== false) {
         await regenerateProfileIndex(profile, c);
       }
@@ -814,11 +827,22 @@ async function regenerateEntityTypeIndex(entityType: string, cfg: MirrorConfig):
     .eq("entity_type", entityType);
   if (error) return;
 
-  const entries = (data ?? [])
-    .map((row: Record<string, unknown>) => {
+  const shownRows = await withholdStoredNames(
+    ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
       const snapshot = (row.snapshot as Record<string, unknown>) ?? {};
-      const canonicalName =
-        (snapshot.canonical_name as string | undefined) ?? (row.entity_id as string);
+      return {
+        entity_id: row.entity_id as string,
+        entity_type: entityType,
+        canonical_name:
+          (snapshot.canonical_name as string | undefined) ?? (row.entity_id as string),
+        snapshot,
+      };
+    })
+  );
+  const entries = shownRows
+    .map((row) => {
+      const snapshot = withholdSecretFields(row.snapshot, { entityData: true });
+      const canonicalName = row.canonical_name;
       const slug = entitySlug(row.entity_id as string, canonicalName);
       const label = getEntityDisplayName({
         entity_type: entityType,
@@ -877,13 +901,17 @@ async function regenerateProfileIndex(profile: MirrorProfile, _cfg: MirrorConfig
   for (const row of (data ?? []) as Array<Record<string, unknown>>) {
     const snapshot = (row.snapshot as Record<string, unknown>) ?? {};
     if (!profileMatchesEntity(profile, profile.entity_type, snapshot)) continue;
-    const canonicalName =
-      (snapshot.canonical_name as string | undefined) ?? (row.entity_id as string);
+    const canonicalName = await shownEntityName(
+      row.entity_id as string,
+      profile.entity_type,
+      (snapshot.canonical_name as string | undefined) ?? (row.entity_id as string),
+      snapshot
+    );
     const slug = entitySlug(row.entity_id as string, canonicalName);
     const label = getEntityDisplayName({
       entity_type: profile.entity_type,
       canonical_name: canonicalName,
-      snapshot,
+      snapshot: withholdSecretFields(snapshot, { entityData: true }),
     });
     const template = profile.filename_template ?? "{slug}.md";
     const href = template
@@ -986,7 +1014,7 @@ async function buildEntityDisplayResolver(
     .select("entity_id, entity_type, snapshot")
     .in("entity_id", ids);
   const map = new Map<string, { entity_type: string; snapshot: Record<string, unknown> }>();
-  for (const row of data ?? []) {
+  for (const row of await withholdStoredNames((data ?? []) as Array<Record<string, unknown>>)) {
     const r = row as { entity_id: string; entity_type: string; snapshot: Record<string, unknown> };
     map.set(r.entity_id, { entity_type: r.entity_type, snapshot: r.snapshot ?? {} });
   }
@@ -996,7 +1024,7 @@ async function buildEntityDisplayResolver(
     return {
       entity_type: hit.entity_type,
       canonical_name: (hit.snapshot?.canonical_name as string | undefined) ?? entityId,
-      snapshot: hit.snapshot,
+      snapshot: withholdSecretFields(hit.snapshot, { entityData: true }),
     };
   };
 }
@@ -1616,7 +1644,12 @@ async function rebuildProfile(
       );
     }
 
-    const targetPath = profileEntityFilePath(profile, entityId, canonicalName, snapshot);
+    const targetPath = profileEntityFilePath(
+      profile,
+      entityId,
+      await shownEntityName(entityId, profile.entity_type, canonicalName, snapshot),
+      withholdSecretFields(snapshot, { entityData: true })
+    );
     writtenPaths.add(targetPath);
     const result = await writeFileIfChanged(targetPath, rendered);
     profileReport[result === "written" ? "written" : "unchanged"]++;
@@ -1665,7 +1698,13 @@ async function rebuildEntities(
     const targetPath = entityFilePath(
       entity.entity_type,
       entity.entity_id,
-      entity.canonical_name,
+      entity.canonical_name &&
+        (await shownEntityName(
+          entity.entity_id,
+          entity.entity_type,
+          entity.canonical_name,
+          entity.snapshot
+        )),
       cfg
     );
     writtenPaths.add(targetPath);

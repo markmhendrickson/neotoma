@@ -1516,6 +1516,19 @@
       ]
     },
     {
+      "path": "/sources/{id}/content",
+      "method": "GET",
+      "operation_id": "getSourceContent",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
       "path": "/sources/{id}/relationships",
       "method": "GET",
       "operation_id": "getSourceRelationships",

@@ -1,5 +1,9 @@
 import OpenAI from "openai";
-import { withholdSecretFields } from "./services/secret_fields.js";
+import {
+  collectWithheldValues,
+  nameHoldsValue,
+  withholdSecretFields,
+} from "./services/secret_fields.js";
 import { config } from "./config.js";
 
 /** Bound each embedding request so a slow provider cannot stall callers. */
@@ -81,5 +85,6 @@ export function getEntitySearchableText(
   snapshot: Record<string, unknown>
 ): string {
   const snapshotText = JSON.stringify(withholdSecretFields(snapshot, { entityData: true }));
-  return `${entityType} ${canonicalName} ${snapshotText}`;
+  const name = nameHoldsValue(canonicalName, collectWithheldValues(snapshot)) ? "" : canonicalName;
+  return `${entityType} ${name} ${snapshotText}`;
 }

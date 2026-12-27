@@ -795,6 +795,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/sources/{id}/content": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Download stored source content */
+    get: operations["getSourceContent"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/sources/{id}/relationships": {
     parameters: {
       query?: never;
@@ -6950,7 +6967,11 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid query parameters */
+      /**
+       * @description Invalid query parameters. `INVALID_QUERY_FIELD` when a filter or sort
+       *     names a signing-secret field; `details` carries `field` and `hint`.
+       *     Query on other fields.
+       */
       400: {
         headers: {
           [name: string]: unknown;
@@ -7603,6 +7624,52 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Source"];
+        };
+      };
+    };
+  };
+  getSourceContent: {
+    parameters: {
+      query?: {
+        user_id?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The stored bytes, unaltered. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "*/*": string;
+        };
+      };
+      /**
+       * @description `SOURCE_CONTENT_WITHHELD` when the source holds a signing-secret field
+       *     and is not a recognized plain file upload. Read the records created
+       *     from the source instead.
+       */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Source or stored content not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -9432,7 +9499,10 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid request */
+      /**
+       * @description Invalid request. `INVALID_QUERY_FIELD` when `signals` names a
+       *     signing-secret field, which cannot be matched on. Query on other fields.
+       */
       400: {
         headers: {
           [name: string]: unknown;

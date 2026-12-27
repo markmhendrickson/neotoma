@@ -5380,7 +5380,10 @@ paths:
                       (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`). Totals and pagination describe
                       the narrowed result. Omitted otherwise.
         "400":
-          description: Invalid query parameters
+          description: |
+            Invalid query parameters. `INVALID_QUERY_FIELD` when a filter or sort
+            names a signing-secret field; `details` carries `field` and `hint`.
+            Query on other fields.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -6144,6 +6147,39 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Source" }
+
+  /sources/{id}/content:
+    get:
+      summary: Download stored source content
+      operationId: getSourceContent
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: user_id
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: The stored bytes, unaltered.
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "403":
+          description: |
+            `SOURCE_CONTENT_WITHHELD` when the source holds a signing-secret field
+            and is not a recognized plain file upload. Read the records created
+            from the source instead.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: Source or stored content not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /sources/{id}/relationships:
     get:
@@ -8384,7 +8420,9 @@ paths:
                       Entity types actually searched. May be wider than the
                       caller's input when synonym expansion fires.
         "400":
-          description: Invalid request
+          description: |
+            Invalid request. `INVALID_QUERY_FIELD` when `signals` names a
+            signing-secret field, which cannot be matched on. Query on other fields.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }

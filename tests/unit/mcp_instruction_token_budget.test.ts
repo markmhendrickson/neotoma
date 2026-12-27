@@ -103,7 +103,10 @@ import {
 // a repair only after retrieving the content (+217 chars). Raised 200 more chars.
 // Store-reply relationship outcomes: the existing rule now says to report a write done
 // only when `complete` is true (+203 chars after condensing). Both rules together: raised to 153,800.
-const FULL_BLOCK_MAX_CHARS = 153_800;
+// Read refusals: one short section telling agents what to do after
+// `SOURCE_CONTENT_WITHHELD` and `INVALID_QUERY_FIELD` (+216 chars). Raised 200 chars
+// to 154,000.
+const FULL_BLOCK_MAX_CHARS = 154_000;
 
 /**
  * Ceiling for the compact payload served when NEOTOMA_MCP_COMPACT_INSTRUCTIONS=1.

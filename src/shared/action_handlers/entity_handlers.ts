@@ -10,7 +10,12 @@ import {
 import { BOOKKEEPING_ENTITY_TYPES } from "../../services/memory_export.js";
 import { suggestSingular } from "../../services/entity_type_guard.js";
 import { logger } from "../../utils/logger.js";
-import { assertFilterableFields } from "../../services/secret_fields.js";
+import {
+  assertFilterableFields,
+  mentionsSecretName,
+  nameHoldsValue,
+} from "../../services/secret_fields.js";
+import { loadWithheldValues } from "../../services/secret_names.js";
 import { enforceCurrentAgentRetrieveScope } from "../../services/agent_capabilities.js";
 import { semanticSearchEntities } from "../../services/entity_semantic_search.js";
 import {
@@ -40,6 +45,7 @@ import {
   buildEntityLexicalSearchText,
   buildEntityLexicalSearchTextFromNormalized,
   loadRawFragmentTextByEntityId,
+  searchableName,
   stringifySnapshot,
 } from "../entity_search_text.js";
 
@@ -190,6 +196,8 @@ type LexicalMatch = {
 // `normalizeSearchText` from this module keep resolving (#1572).
 export { normalizeSearchText };
 export { buildEntityLexicalSearchText, buildEntityLexicalSearchTextFromNormalized };
+
+const NO_VALUES: ReadonlySet<string> = new Set();
 
 export function matchesSearchTokens(searchableText: string, searchTokens: string[]): boolean {
   return matchesNormalizedTokens(normalizeSearchText(searchableText), searchTokens);
@@ -631,6 +639,10 @@ export async function lexicalSearchEntityIds(params: LexicalSearchEntityIdsParam
       }
     }
     const fragmentTextByEntityId = await loadRawFragmentTextByEntityId(missing);
+    // Earlier stored values count too, for records that hold such a field.
+    const withheldValues = await loadWithheldValues(
+      missing.filter((id) => mentionsSecretName(JSON.stringify(snapshotMap.get(id) ?? "")))
+    );
     if (params.readTrace) {
       params.readTrace.lexical_rows_loaded =
         (params.readTrace.lexical_rows_loaded ?? 0) + missing.length;
@@ -647,7 +659,11 @@ export async function lexicalSearchEntityIds(params: LexicalSearchEntityIdsParam
       if (built % LEXICAL_SEARCH_YIELD_INTERVAL === 0) {
         await yieldToEventLoop();
       }
-      const normalizedCanonical = normalizeSearchText(entity.canonical_name);
+      const normalizedCanonical = normalizeSearchText(
+        nameHoldsValue(entity.canonical_name, withheldValues.get(entity.id) ?? NO_VALUES)
+          ? ""
+          : searchableName(entity.canonical_name, snapshotMap.get(entity.id))
+      );
       const normalizedSnapshot = normalizeSearchText(stringifySnapshot(snapshotMap.get(entity.id)));
       const candidate: Candidate = {
         id: entity.id,

@@ -11,7 +11,9 @@
 import { db } from "../db.js";
 import {
   SECRET_FIELD_NAMES,
+  collectWithheldValues,
   mentionsSecretName,
+  nameHoldsValue,
   withholdSecretFields,
 } from "../services/secret_fields.js";
 import { normalizeSearchText } from "./search_normalization.js";
@@ -44,6 +46,14 @@ export function stringifySnapshot(snapshot: unknown): string {
   return cleaned === parsed ? text : JSON.stringify(cleaned);
 }
 
+/**
+ * `canonicalName` for matching: empty when it contains the value of a withheld
+ * field found in `data`.
+ */
+export function searchableName(canonicalName: string, data: unknown): string {
+  return nameHoldsValue(canonicalName, collectWithheldValues(data)) ? "" : canonicalName;
+}
+
 /** Canonical lexical haystack: canonical_name + snapshot + optional raw_fragments text. */
 export function buildEntityLexicalSearchText(
   canonicalName: string,
@@ -51,7 +61,7 @@ export function buildEntityLexicalSearchText(
   rawFragmentText?: string
 ): string {
   return buildEntityLexicalSearchTextFromNormalized(
-    normalizeSearchText(canonicalName),
+    normalizeSearchText(searchableName(canonicalName, snapshot)),
     normalizeSearchText(stringifySnapshot(snapshot)),
     rawFragmentText
   );

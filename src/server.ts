@@ -4,6 +4,7 @@ import {
   SECRET_FIELD_QUERY_HINT,
   assertFilterablePreconditions,
 } from "./services/secret_fields.js";
+import { withholdStoredNames } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -398,6 +399,24 @@ export interface CompactRelatedEntity {
   id: string;
   entity_type: string;
   canonical_name: string | null;
+}
+
+/** Check the entity names in a tool result against stored values. */
+async function withholdStoredResultNames<T extends { content: Array<{ text: string }> }>(
+  result: T
+): Promise<T> {
+  for (const part of result.content) {
+    if (typeof part.text !== "string") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(part.text);
+    } catch {
+      continue;
+    }
+    const cleaned = await withholdStoredNames(parsed);
+    if (cleaned !== parsed) part.text = JSON.stringify(cleaned);
+  }
+  return result;
 }
 
 export class NeotomaServer {
@@ -3062,7 +3081,7 @@ export class NeotomaServer {
       { tool: name, operation: retrieveOperationIdForTool(name) },
       async () => {
         try {
-          return await this.executeToolUnlabeled(name, args);
+          return await withholdStoredResultNames(await this.executeToolUnlabeled(name, args));
         } catch (error) {
           if (error instanceof SecretFieldQueryError) {
             throw new McpError(ErrorCode.InvalidParams, error.message, {
@@ -3501,7 +3520,7 @@ export class NeotomaServer {
               {
                 uri,
                 mimeType: "application/json",
-                text: JSON.stringify(withholdSecretFields(data)),
+                text: JSON.stringify(withholdSecretFields(await withholdStoredNames(data))),
               },
             ],
           };
@@ -3551,7 +3570,7 @@ export class NeotomaServer {
             {
               uri,
               mimeType: "application/json",
-              text: JSON.stringify(withholdSecretFields(data)),
+              text: JSON.stringify(withholdSecretFields(await withholdStoredNames(data))),
             },
           ],
         };

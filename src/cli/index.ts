@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { withholdSecretFields } from "../services/secret_fields.js";
+import { withholdLocalNames } from "../services/secret_names.js";
 import { Command, Option } from "commander";
 import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -4240,7 +4241,7 @@ async function startSessionWatch(
         canonical_name: string;
         entity_type?: string;
       }[];
-      for (const r of rows) map.set(r.id, r.canonical_name);
+      for (const r of await withholdLocalNames(db, rows)) map.set(r.id, r.canonical_name);
     } catch {
       // ignore
     }
@@ -4341,7 +4342,8 @@ async function startSessionWatch(
         const stmt = db.prepare(
           `SELECT * FROM ${table} WHERE ${tsCol} IS NOT NULL AND ${tsCol} > ? AND ${userClause} ORDER BY ${tsCol} ASC LIMIT 100`
         );
-        const rows = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
+        const found = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
+        const rows = table === "entities" ? await withholdLocalNames(db, found) : found;
         const entityIds = collectEntityIds(table, rows);
         const entityNames = await fetchEntityNames(db, entityIds, userId);
         const entityTypes = await fetchEntityTypes(db, entityIds, userId);
@@ -9480,13 +9482,13 @@ program
             .map(() => "?")
             .join(",");
           const stmt = db.prepare(
-            `SELECT id, canonical_name FROM entities WHERE id IN (${placeholders}) AND user_id = ?`
+            `SELECT id, canonical_name, entity_type FROM entities WHERE id IN (${placeholders}) AND user_id = ?`
           );
           const rows = (await stmt.all(...entityIds, forUserId)) as {
             id: string;
             canonical_name: string;
           }[];
-          for (const r of rows) map.set(r.id, r.canonical_name);
+          for (const r of await withholdLocalNames(db, rows)) map.set(r.id, r.canonical_name);
         } catch {
           // entities table may not exist or may lack user_id
         }
@@ -9618,7 +9620,8 @@ program
             const stmt = db.prepare(
               `SELECT * FROM ${table} WHERE ${tsCol} IS NOT NULL AND ${tsCol} > ? AND ${userClause} ORDER BY ${tsCol} ASC LIMIT 100`
             );
-            const rows = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
+            const found = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
+            const rows = table === "entities" ? await withholdLocalNames(db, found) : found;
             const entityNames = await fetchEntityNames(collectEntityIds(table, rows), userId);
 
             for (const row of rows) {
@@ -18529,10 +18532,17 @@ export async function getEntityFromLocalDb(
     } catch {
       // entity_snapshots may not exist
     }
+    const [shown] = await withholdLocalNames(db, [
+      {
+        id: resolvedId,
+        entity_type: entity.entity_type,
+        canonical_name: entity.canonical_name,
+      },
+    ]);
     return {
       id: entity.id,
       entity_type: entity.entity_type,
-      canonical_name: entity.canonical_name,
+      canonical_name: shown!.canonical_name,
       ...(snapshot ? { snapshot: withholdSecretFields(snapshot, { entityData: true }) } : {}),
     };
   } finally {
@@ -18706,7 +18716,7 @@ async function getLastNWatchEntries(
         entity_type: string;
         canonical_name: string;
       }[];
-      for (const r of entityRows) {
+      for (const r of await withholdLocalNames(db, entityRows)) {
         entityMeta.set(r.id, { entity_type: r.entity_type, canonical_name: r.canonical_name });
       }
       try {
@@ -18759,6 +18769,9 @@ async function getLastNWatchEntries(
       const v = r[k];
       return v != null && typeof v === "string" ? v : undefined;
     };
+    for (const entry of topN) {
+      if (entry.table === "entities") [entry.row] = await withholdLocalNames(db, [entry.row]);
+    }
     return topN.map(({ table, ts, id, row }) => {
       const out: WatchEvent = {
         ts,

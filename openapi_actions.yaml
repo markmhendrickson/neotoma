@@ -937,6 +937,15 @@ paths:
                     type: integer
                   offset:
                     type: integer
+        '400':
+          description: |
+            Invalid request. `INVALID_QUERY_FIELD` when a filter or sort names a
+            signing-secret field; `details` carries `field` and `hint`. Query on
+            other fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /entities/{id}:
     get:
       summary: Get entity by ID

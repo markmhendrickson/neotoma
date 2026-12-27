@@ -136,15 +136,17 @@ import { redactMemberAttribution } from "./services/attribution_redaction.js";
 import {
   SECRET_FIELD_NAMES,
   withholdSecretFields,
+  holdsNameFields,
   SecretFieldQueryError,
   SECRET_FIELD_QUERY_HINT,
   assertFilterablePreconditions,
   isSecretRow,
   isSecretRowValueKey,
-  isStructuredStoreSource,
+  isFileUploadSource,
   mentionsSecretName,
   structuredSourceHoldsSecrets,
 } from "./services/secret_fields.js";
+import { withholdStoredNames } from "./services/secret_names.js";
 import {
   createAgentIdentity as buildAgentIdentity,
   type ExternalActor,
@@ -5994,10 +5996,22 @@ app.use((req, res, next) => {
 // encryptResponseMiddleware so it runs first on send.
 app.use((req, res, next) => {
   const sendJson = res.json.bind(res);
-  res.json = ((body?: unknown) =>
-    sendJson(
-      res.locals.revealSecretOnce === true ? body : withholdSecretFields(body)
-    )) as typeof res.json;
+  res.json = ((body?: unknown) => {
+    if (res.locals.revealSecretOnce === true) return sendJson(body);
+    const cleaned = withholdSecretFields(body);
+    if (!holdsNameFields(cleaned)) return sendJson(cleaned);
+    // Names are checked against stored values before the response is written.
+    withholdStoredNames(cleaned)
+      .then(sendJson)
+      .catch((error: unknown) => {
+        logger.error(
+          `Failed to prepare entity names: ${error instanceof Error ? error.message : String(error)}`
+        );
+        res.status(500);
+        sendJson(buildErrorEnvelope("DB_QUERY_FAILED", "Failed to prepare the response"));
+      });
+    return res;
+  }) as typeof res.json;
   next();
 });
 
@@ -8724,7 +8738,8 @@ app.get("/sources/:id/content", async (req, res) => {
     }
     const inline = /^(application\/pdf|text\/|image\/|audio\/)/i.test(mimeType);
     // Stored bytes are served unaltered or not at all.
-    if (isStructuredStoreSource(sourceToServe.provenance) && structuredSourceHoldsSecrets(buffer)) {
+    // Only a recognized plain file upload is served without a look at its content.
+    if (!isFileUploadSource(sourceToServe.provenance) && structuredSourceHoldsSecrets(buffer)) {
       return sendError(
         res,
         403,
