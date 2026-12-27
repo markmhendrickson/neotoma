@@ -10,6 +10,7 @@ import {
   holdsNameFields,
   nameHoldsValue,
   withholdNamesHolding,
+  withholdSecretFields,
 } from "./secret_fields.js";
 
 const CHUNK_SIZE = 500;
@@ -100,37 +101,100 @@ interface LocalReader {
   prepare: (sql: string) => { all: (...args: string[]) => Promise<unknown[]> };
 }
 
-/**
- * {@link withholdStoredNames} for rows the CLI reads straight from a local
- * database file. Rows name their entity in `id`.
- */
-export async function withholdLocalNames<T extends object>(
+/** Columns of a stored row that name an entity. */
+const ROW_ENTITY_COLUMNS = [
+  "id",
+  "entity_id",
+  "source_entity_id",
+  "target_entity_id",
+  "from_entity_id",
+  "to_entity_id",
+] as const;
+
+/** A column as data: JSON objects and arrays arrive as text from a local file. */
+function columnData(value: unknown): unknown {
+  if (typeof value !== "string" || !/^\s*[[{]/.test(value)) return value;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return value;
+  }
+}
+
+/** Stored values of the withheld fields for `ids`, from a local database. */
+async function loadLocalWithheldValues(
   local: LocalReader,
-  rows: T[]
-): Promise<T[]> {
-  const ids = rows.map((row) => String((row as { id?: unknown }).id ?? "")).filter(Boolean);
-  const values = new Set<string>();
+  ids: string[],
+  into: Set<string>
+): Promise<void> {
   const sources = [
-    ["entity_snapshots", "snapshot"],
-    ["observations", "fields"],
+    ["entity_snapshots", "snapshot AS data"],
+    ["observations", "fields AS data"],
+    ["raw_fragments", "fragment_key, fragment_value AS data"],
   ] as const;
   for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
     const chunk = ids.slice(i, i + CHUNK_SIZE);
     const placeholders = chunk.map(() => "?").join(",");
-    for (const [table, column] of sources) {
+    for (const [table, columns] of sources) {
       let found: unknown[];
       try {
         found = await local
-          .prepare(`SELECT ${column} AS data FROM ${table} WHERE entity_id IN (${placeholders})`)
+          .prepare(`SELECT ${columns} FROM ${table} WHERE entity_id IN (${placeholders})`)
           .all(...chunk);
       } catch {
         continue; // Table may not exist in this database.
       }
-      for (const row of found as Array<{ data?: unknown }>) {
-        // Columns may arrive as JSON text.
-        collectWithheldValues({ fields: row.data }, values);
+      for (const row of found as Array<{ data?: unknown; fragment_key?: unknown }>) {
+        const data = columnData(row.data);
+        collectWithheldValues(
+          row.fragment_key === undefined ? data : { field: row.fragment_key, value: data },
+          into
+        );
       }
     }
   }
-  return withholdNamesHolding(rows, values);
+}
+
+/**
+ * Rows the CLI reads straight from a local database file, ready to be shown:
+ * without the withheld fields, and with any name or alias that contains such a
+ * field's value replaced or dropped. Columns that change keep their text form.
+ */
+export async function withholdLocalRows<T extends object>(
+  local: LocalReader,
+  rows: T[]
+): Promise<T[]> {
+  if (rows.length === 0) return rows;
+  const parsed = rows.map(
+    (row) =>
+      Object.fromEntries(
+        Object.entries(row).map(([column, value]) => [column, columnData(value)])
+      ) as Record<string, unknown>
+  );
+  const ids = new Set<string>();
+  for (const row of parsed) {
+    for (const column of ROW_ENTITY_COLUMNS) {
+      const id = row[column];
+      if (typeof id === "string" && id) ids.add(id);
+    }
+  }
+  const values = collectWithheldValues(parsed);
+  await loadLocalWithheldValues(local, [...ids], values);
+  const shown = withholdNamesHolding(
+    parsed.map((row) => withholdSecretFields(row, { entityData: true })),
+    values
+  );
+  return rows.map((row, index) => {
+    const before = parsed[index]!;
+    const after = shown[index]!;
+    if (after === before) return row;
+    const original = row as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(after).map(([column, value]) => {
+        if (value === before[column]) return [column, original[column]];
+        const asText = typeof original[column] === "string" && typeof value !== "string";
+        return [column, asText ? JSON.stringify(value) : value];
+      })
+    ) as T;
+  });
 }

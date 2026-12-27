@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { withholdSecretFields } from "../services/secret_fields.js";
-import { withholdLocalNames } from "../services/secret_names.js";
+import { withholdLocalRows } from "../services/secret_names.js";
 import { Command, Option } from "commander";
 import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -4144,7 +4144,7 @@ function _formatWatchLiveLine(e: WatchEvent, ref: Date): string {
 }
 
 /** Start background watch for dev + prod DBs; call onEvent for each change. Returns stop(). */
-async function startSessionWatch(
+export async function startSessionWatch(
   repoRoot: string,
   onEvent: (event: WatchEvent) => void,
   preferredEnv: "dev" | "prod" = "dev"
@@ -4241,7 +4241,7 @@ async function startSessionWatch(
         canonical_name: string;
         entity_type?: string;
       }[];
-      for (const r of await withholdLocalNames(db, rows)) map.set(r.id, r.canonical_name);
+      for (const r of await withholdLocalRows(db, rows)) map.set(r.id, r.canonical_name);
     } catch {
       // ignore
     }
@@ -4343,7 +4343,7 @@ async function startSessionWatch(
           `SELECT * FROM ${table} WHERE ${tsCol} IS NOT NULL AND ${tsCol} > ? AND ${userClause} ORDER BY ${tsCol} ASC LIMIT 100`
         );
         const found = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
-        const rows = table === "entities" ? await withholdLocalNames(db, found) : found;
+        const rows = await withholdLocalRows(db, found);
         const entityIds = collectEntityIds(table, rows);
         const entityNames = await fetchEntityNames(db, entityIds, userId);
         const entityTypes = await fetchEntityTypes(db, entityIds, userId);
@@ -9488,7 +9488,7 @@ program
             id: string;
             canonical_name: string;
           }[];
-          for (const r of await withholdLocalNames(db, rows)) map.set(r.id, r.canonical_name);
+          for (const r of await withholdLocalRows(db, rows)) map.set(r.id, r.canonical_name);
         } catch {
           // entities table may not exist or may lack user_id
         }
@@ -9621,7 +9621,7 @@ program
               `SELECT * FROM ${table} WHERE ${tsCol} IS NOT NULL AND ${tsCol} > ? AND ${userClause} ORDER BY ${tsCol} ASC LIMIT 100`
             );
             const found = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
-            const rows = table === "entities" ? await withholdLocalNames(db, found) : found;
+            const rows = await withholdLocalRows(db, found);
             const entityNames = await fetchEntityNames(collectEntityIds(table, rows), userId);
 
             for (const row of rows) {
@@ -18532,7 +18532,7 @@ export async function getEntityFromLocalDb(
     } catch {
       // entity_snapshots may not exist
     }
-    const [shown] = await withholdLocalNames(db, [
+    const [shown] = await withholdLocalRows(db, [
       {
         id: resolvedId,
         entity_type: entity.entity_type,
@@ -18716,7 +18716,7 @@ async function getLastNWatchEntries(
         entity_type: string;
         canonical_name: string;
       }[];
-      for (const r of await withholdLocalNames(db, entityRows)) {
+      for (const r of await withholdLocalRows(db, entityRows)) {
         entityMeta.set(r.id, { entity_type: r.entity_type, canonical_name: r.canonical_name });
       }
       try {
@@ -18770,7 +18770,7 @@ async function getLastNWatchEntries(
       return v != null && typeof v === "string" ? v : undefined;
     };
     for (const entry of topN) {
-      if (entry.table === "entities") [entry.row] = await withholdLocalNames(db, [entry.row]);
+      [entry.row] = await withholdLocalRows(db, [entry.row]);
     }
     return topN.map(({ table, ts, id, row }) => {
       const out: WatchEvent = {

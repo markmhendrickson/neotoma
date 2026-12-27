@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **955**
-- Backend and repo Vitest files: **901**
+- Total automated test files: **956**
+- Backend and repo Vitest files: **902**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -72,7 +72,7 @@ flowchart TD
 | Vitest unit tests | 275 |
 | Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 287 |
+| Vitest integration tests | 288 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 35 |
 | Vitest security tests | 39 |
@@ -551,7 +551,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (287):**
+**Files (288):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -772,6 +772,7 @@ flowchart TD
 - `tests/integration/session_introspection.test.ts`
 - `tests/integration/shared_graph_identity.test.ts`
 - `tests/integration/shared_graph_write_attribution.test.ts`
+- `tests/integration/signing_secret_names.test.ts`
 - `tests/integration/signing_secret_queries.test.ts`
 - `tests/integration/signing_secret_reads.test.ts`
 - `tests/integration/signing_secret_recovery.test.ts`
