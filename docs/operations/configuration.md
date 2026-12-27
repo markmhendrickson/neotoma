@@ -286,6 +286,7 @@ Writes and operations that return no entity data are not reads. A `PUT`, `PATCH`
 | ------------------------------------------------ | ------- | ------------------------------------ |
 | `POST /mcp/oauth/initiate`                       | rest    | OAuth flow step                      |
 | `POST /mcp/oauth/token`                          | rest    | OAuth flow step                      |
+| `POST /mcp/oauth/local-login`                    | rest    | OAuth flow step                      |
 | `POST /mcp/oauth/key-auth`                       | rest    | OAuth flow step                      |
 | `POST /mcp/oauth/sign-out`                       | rest    | OAuth flow step                      |
 | `POST /mcp/oauth/register`                       | rest    | OAuth client registration            |
@@ -357,7 +358,7 @@ Example (synthetic values, shown indented; the written line is a single line):
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NEOTOMA_REQUIRE_KEY_FOR_OAUTH`       | Require a key for OAuth connections                                                                                                                                                                                     |
 | `NEOTOMA_OAUTH_CLIENT_ID`             | MCP OAuth client id (hosted mode)                                                                                                                                                                                       |
-| `NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS` | Comma-separated **exact** callback URLs additionally trusted to receive an authorization code when the authorize request arrives via a tunnel. Empty by default. See below.                                             |
+| `NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS` | Comma-separated **exact** callback URLs additionally trusted to receive an authorization code. The callback allow-list applies to every request, including loopback. Empty by default. See below. |
 | `NEOTOMA_SANDBOX_MODE`                | Opt into the public hosted-sandbox profile                                                                                                                                                                              |
 | `NEOTOMA_ALLOW_SEARCH_INDEXING`       | Explicitly allow search indexing for a private instance with `true`, `1`, `yes`, or `on` (case-insensitive). Default off; blank and unrecognized values stay off. The public sandbox keeps its existing crawler policy. |
 | `NEOTOMA_REFUSE_MODE`                 | `warn` or `enforce` when a no-auth, non-loopback topology is detected                                                                                                                                                   |
@@ -365,7 +366,7 @@ Example (synthetic values, shown indented; the written line is a single line):
 
 ### Trusted OAuth callback URLs
 
-When an authorize request reaches a local-backend instance over a tunnel, the `redirect_uri` must be on an allowlist, so an authorization code is never handed to a third-party site. Built in are the `cursor:`/`vscode:`/`app:` schemes, localhost and loopback, this instance's own origin, and the ChatGPT and Claude callbacks.
+Every authorize request to a local-backend instance, including loopback requests, checks `redirect_uri` against the callback allow-list. The initiate endpoint checks the supplied or default callback on every request as well. Built in are the `cursor:`/`vscode:`/`app:` schemes, localhost and loopback, this instance's configured HTTPS origin, and the ChatGPT and Claude HTTPS callbacks. URLs with user information are not accepted; built-in hosted callbacks require HTTPS without an explicit non-default port.
 
 To let a **self-hosted first-party app** complete sign-in against a hosted instance, set its callback URL:
 
@@ -392,13 +393,13 @@ A redirect is accepted when the request's callback and a configured entry agree 
 | Query and fragment | **Ignored on both sides**, so the usual `?code=...&state=...` callback matches.                                                                                                                                                                                           |
 | Userinfo           | Any URL carrying `user:password@` is rejected.                                                                                                                                                                                                                            |
 
-If a redirect is refused, the `400` response names the callback URL the server actually compared (scheme, host and path — query and fragment are stripped) and says how many entries are configured. That is usually enough to tell a near miss — a trailing slash, a port, a case difference — from a typo or an unset variable, without needing server logs.
+If a redirect is refused, the `400` response describes the callback allow-list and its matching rules. It includes neither the compared URL nor the number of configured entries. Check the callback against the built-in rules and the exact URLs in `NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS`.
 
 #### A malformed entry fails the whole list, loudly
 
 If **any** entry cannot be used as a trusted callback URL, the entire list is rejected and **the server fails to start** with an error naming the offending entry by position and value. Entries 1 and 3 do not quietly survive a bad entry 2.
 
-This is deliberate. The friendlier alternative — skip the bad entry, honour the rest — makes the allowlist enforce something other than what you wrote, with no signal that it did: the refusal a dropped entry produces looks exactly like an exact-match miss. A startup failure is noisy, but it happens immediately and before any sign-in is served, rather than surfacing weeks later as an unexplained OAuth failure.
+The server validates the complete list at startup before serving sign-in requests.
 
 Entries are rejected when they are unparseable, use a scheme other than `https:`/`http:`, are plaintext `http:` to a non-loopback host, or carry `user:password@` userinfo. To recover, either fix the entry the error names, or unset the variable entirely to fall back to the built-in allowlist.
 

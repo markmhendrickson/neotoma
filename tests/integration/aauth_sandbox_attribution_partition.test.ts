@@ -178,7 +178,8 @@ describe("sandbox attribution partitioning (Option α)", () => {
     const res = await fetch(`${baseUrl}/probe`, {
       headers: {
         signature: "sig=:abc:",
-        "signature-input": 'sig=("@method");created=1',
+        "signature-input": 'sig=("@method" "@path" "content-digest" "signature-key");created=1',
+        "content-digest": "sample-digest",
         "signature-key": "sk",
       },
     });
@@ -206,7 +207,8 @@ describe("sandbox attribution partitioning (Option α)", () => {
       const res = await fetch(`${baseUrl}/probe`, {
         headers: {
           signature: "sig=:abc:",
-          "signature-input": 'sig=("@method");created=1',
+          "signature-input": 'sig=("@method" "@path" "content-digest" "signature-key");created=1',
+          "content-digest": "sample-digest",
           "signature-key": "sk",
         },
       });
@@ -223,7 +225,8 @@ describe("sandbox attribution partitioning (Option α)", () => {
     const aliceRes = await fetch(`${baseUrl}/probe`, {
       headers: {
         signature: "sig=:alice:",
-        "signature-input": 'sig=("@method");created=1',
+        "signature-input": 'sig=("@method" "@path" "content-digest" "signature-key");created=1',
+        "content-digest": "sample-digest",
         "signature-key": "sk-alice",
       },
     });
@@ -235,7 +238,8 @@ describe("sandbox attribution partitioning (Option α)", () => {
     const bobRes = await fetch(`${baseUrl}/probe`, {
       headers: {
         signature: "sig=:bob:",
-        "signature-input": 'sig=("@method");created=1',
+        "signature-input": 'sig=("@method" "@path" "content-digest" "signature-key");created=1',
+        "content-digest": "sample-digest",
         "signature-key": "sk-bob",
       },
     });

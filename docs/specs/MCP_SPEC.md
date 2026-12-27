@@ -93,11 +93,11 @@ Implementation: `NEOTOMA_MCP_DECLARED_CAPABILITIES` in `src/server.ts` is spread
 **Setup:**
 
 1. **User navigates** to Neotoma web UI MCP Setup page
-2. **User creates** OAuth connection with unique `connection_id`
-3. **Backend initiates** OAuth flow via `POST /mcp/oauth/initiate`
+2. **User requests** an OAuth connection (the server assigns the connection id; a `connection_id` sent by the client is ignored)
+3. **Backend initiates** OAuth flow via `POST /mcp/oauth/initiate` and returns the assigned `connectionId`; use that returned value for every later step, including the status poll
 4. **Backend returns** authorization URL with PKCE challenge
 5. **User opens** authorization URL in browser
-6. **User signs in** via auth provider and approves connection
+6. **User signs in** via auth provider and approves connection; on a local instance the owner then confirms the pending connection with an explicit POST (opening the confirmation page alone approves nothing)
 7. **Auth provider redirects** to callback URL with authorization code
 8. **Backend exchanges** code for access token and refresh token
 9. **Backend stores** encrypted refresh token in database

@@ -164,13 +164,7 @@ describe("OAuth credential preflight gates dev-user completion", () => {
         }).toString()
     );
 
-    // With the preflight off, /authorize proceeds straight to the local-login
-    // redirect instead of key-auth — i.e. nothing between a tunnel request
-    // and dev-user authorization completion requires a credential. This test
-    // documents that config-dependent behavior; it is not asserting a code
-    // defect (see file docstring) — see security_finding
-    // neotoma-2229-oauth-key-gate-posture-hosted for the operational fix
-    // (keep the env var enabled on any such deployment).
+    // With preflight disabled, authorize opens the local confirmation route.
     expect(status).toBe(302);
     expect(location).not.toMatch(/^\/mcp\/oauth\/key-auth/);
     expect(location).toMatch(/^\/mcp\/oauth\/local-login\?/);
@@ -184,22 +178,13 @@ describe("OAuth credential preflight gates dev-user completion", () => {
     );
     const { app } = await loadApp(currentTempDir, false);
 
-    // No key session cookie, no Google-identity cookie, and a non-loopback
-    // client IP (via x-forwarded-for) — the exact shape of an outside
-    // request that would otherwise complete as the shared dev user with
-    // NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false. `approve=1` is what a real caller
-    // sends after clicking through the "Approve connection" page (itself not
-    // a security boundary — no credential is checked there), so this reaches
-    // the code path that would otherwise call ensureLocalDevUser(). It must
-    // still redirect to key-auth: the independent, config-blind check in
-    // /mcp/oauth/local-login is what should catch it now, not the (disabled)
-    // config gate.
+    // No owner-session cookie is supplied.
     const { status, location } = await get(
       app,
       `/mcp/oauth/local-login?${new URLSearchParams({ state: "unknown-state", approve: "1" }).toString()}`
     );
 
-    expect(status).toBe(302);
-    expect(location).toMatch(/^\/mcp\/oauth\/key-auth\?/);
+    expect(status).toBe(400);
+    expect(location).toBeNull();
   });
 });

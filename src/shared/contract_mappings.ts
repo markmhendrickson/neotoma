@@ -196,6 +196,14 @@ export const OPENAPI_OPERATION_MAPPINGS: OpenApiOperationMapping[] = [
     adapter: "cli",
     cliCommand: "auth login --dev-stub",
   },
+
+  {
+    operationId: "mcpOAuthLocalLoginConfirm",
+    method: "post",
+    path: "/mcp/oauth/local-login",
+    adapter: "cli",
+    cliCommand: "request --operation mcpOAuthLocalLoginConfirm",
+  },
   {
     operationId: "mcpOAuthRegister",
     method: "post",

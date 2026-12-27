@@ -114,7 +114,10 @@ export async function signedFetch(
     signingKey: opts.config.privateJwk as unknown as JsonWebKey,
     signatureKey: { type: "jwt", jwt },
     label: SIGNATURE_LABEL,
-    components: opts.body ? [...AAUTH_COMPONENTS_WITH_BODY] : [...AAUTH_COMPONENTS_WITHOUT_BODY],
+    components:
+      opts.body !== undefined
+        ? [...AAUTH_COMPONENTS_WITH_BODY]
+        : [...AAUTH_COMPONENTS_WITHOUT_BODY],
   })) as Response;
 
   if (!response || typeof response.status !== "number") {

@@ -348,7 +348,10 @@ export async function cliSignedFetch(
     signingKey: config.privateJwk as unknown as JsonWebKey,
     signatureKey: { type: "jwt", jwt },
     label: "aasig",
-    components: options.body ? [...AAUTH_COMPONENTS_WITH_BODY] : [...AAUTH_COMPONENTS_WITHOUT_BODY],
+    components:
+      options.body !== undefined
+        ? [...AAUTH_COMPONENTS_WITH_BODY]
+        : [...AAUTH_COMPONENTS_WITHOUT_BODY],
   })) as Response;
 
   if (!response || typeof (response as Response).status !== "number") {
