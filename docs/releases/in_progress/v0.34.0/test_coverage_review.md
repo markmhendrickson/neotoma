@@ -60,7 +60,7 @@
 
 ### 10. Storage backend disclosure
 - Tests: `tests/integration/storage_disclosure_surfaces.test.ts`, `storage_disclosure_opens_file.test.ts`, `get_authenticated_user_environment.test.ts`, `tests/unit/storage_disclosure.test.ts`, `tests/unit/inspector_storage_detail.test.ts`, `tests/cli/cli_admin_commands.test.ts`.
-- Also covered: `tests/unit/secret_fields.test.ts` and `tests/integration/signing_secret_surfaces.test.ts` assert that read and export surfaces return selected stored fields only where the release allows it, on REST, MCP and CLI paths.
+- Also covered: `tests/unit/secret_fields.test.ts` and the `tests/integration/signing_secret_*.test.ts` suites (they run in a pull request lane of `ci_test_lanes.yml`) assert that read and export surfaces return selected stored fields only where the release allows it, on REST, MCP and CLI paths.
 - Assert: for sqlite, local libsql, remote and memory, `GET /me`, `POST /get_authenticated_user` and MCP `get_authenticated_user` report the driver; local callers get the path; non-local callers get no path and no URL.
 - Classification: **end-to-end** for API, MCP and CLI; **helper only** for the Inspector (string helper, no rendered test).
 
