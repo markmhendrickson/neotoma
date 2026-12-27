@@ -216,6 +216,12 @@ jobs:
       - name: Run storage disclosure surface tests (#2071)
         run: npx vitest run --no-file-parallelism tests/integration/storage_disclosure_surfaces.test.ts tests/integration/storage_disclosure_opens_file.test.ts tests/integration/get_authenticated_user_environment.test.ts
 
+      # Sign-in route suites. These drive the real HTTP handlers (callback
+      # allow-list, owner confirmation, token exchange) and live under
+      # tests/integration, which test:unit excludes, so they gated no PR.
+      - name: Run sign-in route integration tests
+        run: npx vitest run --no-file-parallelism tests/integration/mcp_oauth_token_endpoint.test.ts tests/integration/mcp_oauth_trusted_callback.test.ts tests/integration/mcp_oauth_local_login_preflight_gate.test.ts
+
       # Concurrent-backend (PR #1944) effect-verified regressions. These two
       # tests existed but ran in NO PR lane (test:unit excludes tests/integration
       # and tests/scripts; only a hand-picked contract-parity subset ran here),

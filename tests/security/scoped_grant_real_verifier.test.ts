@@ -51,12 +51,15 @@ let ordinaryToken: string;
 const savedFlag = process.env.NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED;
 const savedOperators = process.env.NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS;
 
-function signed(outcome: string | undefined): Record<string, string> {
+function signed(outcome: string | undefined, hasBody = false): Record<string, string> {
   if (!outcome) return {};
   return {
     "x-test-outcome": outcome,
     signature: "sig=:abc:",
-    "signature-input": 'sig=("@method");created=1',
+    "signature-input": hasBody
+      ? 'sig=("@method" "@path" "content-digest" "signature-key");created=1'
+      : 'sig=("@method" "@path" "signature-key");created=1',
+    ...(hasBody ? { "content-digest": "sample-digest" } : {}),
     "signature-key": "sk",
   };
 }
@@ -67,7 +70,7 @@ function issue(outcome: string | undefined): Promise<Response> {
     headers: {
       Authorization: `Bearer ${ordinaryToken}`,
       "Content-Type": "application/json",
-      ...signed(outcome),
+      ...signed(outcome, true),
     },
     body: JSON.stringify({ allowed_entity_types: ["issue"] }),
   });

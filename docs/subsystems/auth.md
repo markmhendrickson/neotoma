@@ -161,7 +161,7 @@ AAuth gives every write a cryptographically verifiable _agent identity_ that is 
 
 Per-request identity is resolved from (in precedence order):
 
-1. **AAuth** — RFC 9421 HTTP Message Signatures plus an `aa-agent+jwt` agent token (`Signature`, `Signature-Input`, `Signature-Key` headers). Covers `@authority`, `@method`, `@target-uri`, `content-digest`, and `signature-key`.
+1. **AAuth** — RFC 9421 HTTP Message Signatures plus an `aa-agent+jwt` agent token (`Signature`, `Signature-Input`, `Signature-Key` headers). Signed writes cover `@method`, `@path` and `signature-key`, plus `content-digest` when a body is present. First-party signers also supply and cover a digest for an empty body. `@authority` is optional; reads retain their existing rules.
 2. **MCP `clientInfo`** — the self-reported `{ name, version }` from `initialize`. Generic names (`mcp`, `client`, `anonymous`, …) are dropped via `normaliseClientNameWithReason`.
 3. **HTTP fallback headers** — `X-Client-Name` / `X-Client-Version` for non-MCP callers (CLI, tools that cannot wield `clientInfo`). Same normalisation as MCP.
 4. **OAuth connection id** — last-resort correlate when none of the above fire.
@@ -368,9 +368,9 @@ MCP clients MUST authenticate using OAuth 2.0 Authorization Code flow with PKCE 
 
 **Authentication Flow:**
 
-1. MCP client initiates OAuth via `POST /mcp/oauth/initiate` with `connection_id`
+1. MCP client initiates OAuth via `POST /mcp/oauth/initiate`; the server assigns `connectionId` and returns it for polling and configuration
 2. Backend generates PKCE challenge and returns authorization URL
-3. User opens authorization URL in browser and signs in
+3. User opens the authorization URL, signs in, and reviews the connection confirmation form
 4. User approves connection
 5. Auth provider redirects to callback URL with authorization code
 6. Backend exchanges code for access token and refresh token
@@ -418,14 +418,14 @@ Local mode uses a built-in auth provider. OAuth endpoints remain the same, but t
 1. Client opens `GET /mcp/oauth/authorize` with PKCE parameters.
 2. If the browser session has not been key-authenticated, Neotoma redirects to `/mcp/oauth/key-auth`.
 3. User provides private key hex or mnemonic (plus optional passphrase); Neotoma validates against configured key source and caches a short-lived session.
-4. Neotoma continues to local-login and creates OAuth connection for the local dev user, then redirects with `code` and `state`.
+4. Neotoma shows the client, callback and access on GET `/mcp/oauth/local-login`. The signed-in owner submits POST with `state` and the session-bound `confirmation`, choosing Approve or Decline. Approval creates the connection under the signed-in identity and returns `code` and `state`; decline creates no connection.
 5. Client exchanges `code` at `POST /mcp/oauth/token` and uses the returned access token.
 
 **OAuth with local backend (encryption off):**
 
 - OAuth is allowed only after key-auth preflight (`/mcp/oauth/key-auth`) succeeds.
 - `dev_stub` bypass is disabled.
-- **When the server is reached via a tunnel (remote MCP):** The server requires explicit approval (an "Approve this connection" page) and only allows redirect URIs to localhost or known app schemes (e.g. `cursor://`).
+- **For every request, including loopback:** The server requires an owner session and explicit confirmation. Callbacks must match the configured HTTPS server origin, a supported client scheme, loopback, a built-in hosted callback or an exact configured callback URL. See [REST API callbacks](../api/rest_api.md#authorize-mcp-clients).
 - If key-auth is unavailable for a user/session, remote access should use `Authorization: Bearer <NEOTOMA_BEARER_TOKEN>` instead of OAuth. See [tunnels.md](../developer/tunnels.md#security).
 
 **Base URL when running locally:**
@@ -434,7 +434,7 @@ The redirect to the local login page uses `NEOTOMA_HOST_URL` (or the default `ht
 
 **Deployment with multiple instances (local backend):**
 
-OAuth state for the local login flow is stored in SQLite. If more than one API instance is running (e.g. multiple pods or processes behind a load balancer), the instance that serves `/mcp/oauth/authorize` may not be the one that serves `/mcp/oauth/local-login`. The second instance has no record of the state, so the user sees "authorization link expired or already used" even on first use. Fix: run a single API instance for the local backend, or configure sticky sessions so that all requests under `/mcp/oauth` are routed to the same instance for the duration of the flow.
+The local state row is stored in SQLite; pending client details, confirmation tokens and owner sessions are process-local. A restart loses those in-memory values, and another process cannot complete the request even when it shares SQLite. Start again from the client after a restart. Use a single process or route all `/mcp/oauth` requests to the same process for the ten-minute pending flow. The confirmation page explains when a request is no longer available.
 
 ### Key-Based Auth and Encryption (Local Backend)
 

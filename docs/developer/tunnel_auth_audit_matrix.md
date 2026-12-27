@@ -17,9 +17,9 @@ Generated as part of the tunnel/OAuth/bearer-token audit. Maps each critical flo
 | **OAuth initiate** (`POST /mcp/oauth/initiate`) | `src/actions.ts:628` | `rest_api.md:55` uses `/api/mcp/oauth/initiate` | Playwright `oauth-flow.spec.ts` mocks it | **Route mismatch**: code = `/mcp/oauth/initiate`, docs = `/api/mcp/oauth/initiate` |
 | **OAuth callback** (`GET /mcp/oauth/callback`) | `src/actions.ts:695` | `rest_api.md:90` uses `/api/mcp/oauth/callback` | Playwright mocks | **Route mismatch** |
 | **OAuth key-auth gate** (`/mcp/oauth/key-auth`) | `src/actions.ts:767-845` | `auth.md:75-76` | `oauth_key_gate.test.ts` (unit only) | Partial: no tunnel-context test |
-| **OAuth authorize** (`GET /mcp/oauth/authorize`) | `src/actions.ts:848` — tunnel requests require approval page + `isRedirectUriAllowedForTunnel` | `auth.md:84` | **None** | **Gap: redirect URI tunnel filtering untested** |
-| **`isRedirectUriAllowedForTunnel`** | `src/services/mcp_oauth.ts:290-302` | `tunnels.md:60` (brief), `auth.md:84` | **None** | **Gap: critical security function untested** |
-| **OAuth local-login** (`GET /mcp/oauth/local-login`) | `src/actions.ts:926` — tunnel approval page | Not in docs | **None** | Gap: undocumented |
+| **OAuth authorize** (`GET /mcp/oauth/authorize`) | `src/actions.ts` — local-backend requests, including loopback, check `isRedirectUriAllowedForTunnel` before continuing to owner-session confirmation | `mcp_oauth_implementation.md`, `auth.md` | `tests/unit/mcp_oauth_confirmation.test.ts` | Callback validation and explicit POST confirmation |
+| **`isRedirectUriAllowedForTunnel`** | `src/services/mcp_oauth.ts` — supported app schemes, loopback, configured HTTPS origin, built-in HTTPS callbacks and exact configured URLs | `configuration.md` (Trusted OAuth callback URLs), `rest_api.md` (Authorize) | `src/services/__tests__/tunnel_oauth.test.ts`, `tests/unit/config_trusted_callbacks.test.ts`, `tests/integration/mcp_oauth_trusted_callback.test.ts` | Callback allow-list applies to every local-backend authorize request and every initiate request; 400 responses include neither the compared URL nor the configured entry count |
+| **OAuth local-login** (`GET/POST /mcp/oauth/local-login`) | `src/actions.ts` — GET displays the pending client, callback and access; POST checks owner session, state and confirmation token, then approves or declines | `mcp_oauth_implementation.md`, `rest_api.md` (Confirm or decline) | `tests/unit/mcp_oauth_confirmation.test.ts`, `tests/integration/mcp_oauth_local_login_preflight_gate.test.ts` | GET leaves the request pending; POST approval creates a connection; decline creates no connection |
 | **OAuth status** (`GET /mcp/oauth/status`) | `src/actions.ts:1104` | `rest_api.md:111` | Playwright polls it | Route mismatch |
 | **OAuth connections list** | `src/actions.ts:1123` | `rest_api.md:141` | Playwright mocks | Route mismatch |
 | **OAuth token endpoint** (`POST /mcp/oauth/token`) | `src/actions.ts` (registered via SDK) | `auth.md:78` | **None** | Gap |
@@ -53,7 +53,7 @@ Code routes use `/mcp/oauth/*`. Documentation previously used `/api/mcp/oauth/*`
 ## 5. Test Coverage Gaps (Priority Order)
 
 1. **`isLocalRequest` host classification** — No test at all. Security-critical.
-2. **`isRedirectUriAllowedForTunnel`** — Security function with no test coverage.
+2. **Callback allow-list** — Covered by `src/services/__tests__/tunnel_oauth.test.ts`, `tests/unit/config_trusted_callbacks.test.ts` and `tests/integration/mcp_oauth_trusted_callback.test.ts`.
 3. **`/mcp` remote auth enforcement** — No integration test verifying tunnel requests without auth get 401.
 4. **`NEOTOMA_BEARER_TOKEN` validation** — No test for the bearer path on `/mcp` or REST endpoints.
 5. **Tunnel URL discovery** (`discoverTunnelUrl`) — No unit test.
