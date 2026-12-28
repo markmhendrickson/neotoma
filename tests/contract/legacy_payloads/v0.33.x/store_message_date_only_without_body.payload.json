@@ -1,0 +1,12 @@
+{
+  "user_id": "00000000-0000-0000-0000-000000000000",
+  "idempotency_key": "legacy-message-date-only-without-body",
+  "commit": true,
+  "entities": [
+    {
+      "entity_type": "message",
+      "sender": "Example Sender",
+      "sent_at": "2026-01-15"
+    }
+  ]
+}

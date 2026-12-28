@@ -49,6 +49,7 @@ export function deriveConditionalStoreIdentity(
     derivation = deriveCanonicalNameFromFieldsWithTrace(schema.entity_type, validated.validFields, {
       canonical_name_fields: rules,
       canonical_name_strict: true,
+      date_only_identity_digest: schema.schema_definition.date_only_identity_digest,
     });
   } catch {
     throw new StoreConditionError(

@@ -1,0 +1,8 @@
+endpoint: "POST /store"
+outcome: rejected
+error_code: ERR_STORE_RESOLUTION_FAILED
+issue_code: ERR_CANONICAL_NAME_UNRESOLVED
+hint_match: "/date-only.*non-empty body/i"
+notes: |
+  The v2 message identity needs body content when sent_at contains a date only.
+  A full timestamp or target_id for an update are supported alternatives.

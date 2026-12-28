@@ -84,8 +84,15 @@ export class CanonicalNameUnresolvedError extends Error {
   public readonly entityType: string;
   public readonly seenFields: string[];
   public readonly attemptedValue: string | null;
+  public readonly hint?: string;
 
-  constructor(params: { entityType: string; seenFields: string[]; attemptedValue: string | null }) {
+  constructor(params: {
+    entityType: string;
+    seenFields: string[];
+    attemptedValue: string | null;
+    hint?: string;
+    message?: string;
+  }) {
     const preview = params.attemptedValue
       ? ` (derivation landed on "${params.attemptedValue}", a rejected token)`
       : "";
@@ -93,16 +100,18 @@ export class CanonicalNameUnresolvedError extends Error {
       ? ` Seen fields: ${params.seenFields.join(", ")}.`
       : " No usable name/identifier fields were provided.";
     super(
-      `Cannot derive canonical_name for "${params.entityType}"${preview}. ` +
-        `Declare \`canonical_name_fields\` on the ${params.entityType} schema ` +
-        `to make this deterministic, or supply one of: canonical_name, name, ` +
-        `full_name, title, email, url. See ` +
-        `docs/foundation/schema_agnostic_design_rules.md.${seen}`
+      params.message ??
+        `Cannot derive canonical_name for "${params.entityType}"${preview}. ` +
+          `Declare \`canonical_name_fields\` on the ${params.entityType} schema ` +
+          `to make this deterministic, or supply one of: canonical_name, name, ` +
+          `full_name, title, email, url. See ` +
+          `docs/foundation/schema_agnostic_design_rules.md.${seen}`
     );
     this.name = "CanonicalNameUnresolvedError";
     this.entityType = params.entityType;
     this.seenFields = params.seenFields;
     this.attemptedValue = params.attemptedValue;
+    this.hint = params.hint;
   }
 }
 
@@ -432,7 +441,8 @@ function compositeFieldsForLabel(fields: string[]): string {
 function tryComposite(
   entityType: string,
   fields: Record<string, unknown>,
-  compositeFields: string[]
+  compositeFields: string[],
+  schema?: Pick<SchemaDefinition, "date_only_identity_digest"> | null
 ): string | null {
   const parts: string[] = [];
   for (const key of compositeFields) {
@@ -441,19 +451,44 @@ function tryComposite(
     parts.push(String(value).trim());
   }
   if (parts.length === 0) return null;
+  const lastField = compositeFields[compositeFields.length - 1];
+  const lastValue = fields[lastField];
+  // An opted-in date-only field identifies a day, not one item. The declared
+  // content field supplies the missing distinction without exposing body text.
+  if (
+    lastField === schema?.date_only_identity_digest?.date_field &&
+    typeof lastValue === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(lastValue.trim()) &&
+    schema.date_only_identity_digest
+  ) {
+    const content = fields[schema.date_only_identity_digest.content_field];
+    if (typeof content !== "string" || content.trim().length === 0) {
+      throw new CanonicalNameUnresolvedError({
+        entityType,
+        seenFields: Object.keys(fields),
+        attemptedValue: null,
+        message: `Cannot derive canonical_name for "${entityType}": date-only ${schema.date_only_identity_digest.date_field} has no non-empty ${schema.date_only_identity_digest.content_field}.`,
+        hint: `A date-only ${schema.date_only_identity_digest.date_field} requires a non-empty ${schema.date_only_identity_digest.content_field}. Supply that field or a full timestamp; for an update without it, use target_id.`,
+      });
+    }
+    parts.push(createHash("sha256").update(content, "utf8").digest("hex"));
+  }
   return formatCanonicalNameForStorage(entityType, `${entityType}:${parts.join("|")}`);
 }
 
 function deriveCanonicalNameFromSchemaRules(
   entityType: string,
   fields: Record<string, unknown>,
-  schema?: Pick<SchemaDefinition, "canonical_name_fields"> | null
+  schema?:
+    | (Pick<SchemaDefinition, "canonical_name_fields"> &
+        Partial<Pick<SchemaDefinition, "date_only_identity_digest">>)
+    | null
 ): CanonicalNameDerivation | null {
   const rules = schema?.canonical_name_fields;
   if (!rules || rules.length === 0) return null;
   if (isLegacyCompositeDeclaration(rules)) {
     // Legacy single-composite semantics: all fields required.
-    const canonical = tryComposite(entityType, fields, rules);
+    const canonical = tryComposite(entityType, fields, rules, schema);
     if (canonical !== null) {
       const ruleLabel = compositeFieldsForLabel(rules);
       return {
@@ -481,7 +516,7 @@ function deriveCanonicalNameFromSchemaRules(
         identityRule: rule,
       };
     }
-    const canonical = tryComposite(entityType, fields, rule.composite);
+    const canonical = tryComposite(entityType, fields, rule.composite, schema);
     if (canonical !== null) {
       const ruleLabel = compositeFieldsForLabel(rule.composite);
       return {
@@ -515,7 +550,10 @@ function deriveCanonicalNameFromSchemaRules(
 export function deriveCanonicalNameFromFieldsWithTrace(
   entityType: string,
   fields: Record<string, unknown>,
-  schema?: Pick<SchemaDefinition, "canonical_name_fields" | "canonical_name_strict"> | null
+  schema?:
+    | (Pick<SchemaDefinition, "canonical_name_fields" | "canonical_name_strict"> &
+        Partial<Pick<SchemaDefinition, "date_only_identity_digest">>)
+    | null
 ): CanonicalNameDerivation {
   const schemaDerivation = deriveCanonicalNameFromSchemaRules(entityType, fields, schema);
   if (schemaDerivation) return schemaDerivation;
@@ -1309,7 +1347,13 @@ export async function resolveEntityWithTrace(
     // for appending observations without allowing a row to acquire an identity
     // already owned by another deterministic entity.
     if (schema?.canonical_name_fields && schema.canonical_name_fields.length > 0) {
-      const derivation = deriveCanonicalNameFromSchemaRules(entityType, fields, schema);
+      let derivation: CanonicalNameDerivation | null;
+      try {
+        derivation = deriveCanonicalNameFromSchemaRules(entityType, fields, schema);
+      } catch (error) {
+        if (!(error instanceof CanonicalNameUnresolvedError)) throw error;
+        derivation = null;
+      }
       if (derivation) {
         const canonicalEntityId = generateEntityId(
           entityType,
