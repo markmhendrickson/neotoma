@@ -1271,6 +1271,37 @@ describe("stored names that contain a withheld value", () => {
     }
   });
 
+  it("leaves a signing field out of JSON text held under any key, over REST and MCP", async () => {
+    const { data, error } = await db
+      .from("entity_snapshots")
+      .select("snapshot")
+      .eq("entity_id", earlierId)
+      .single();
+    expect(error).toBeNull();
+    const original = (data as { snapshot: Record<string, unknown> }).snapshot;
+    const held = unique("zqxheld");
+    const repeated = {
+      ...original,
+      anything_else: JSON.stringify({ webhook_secret: held, note: "kept" }),
+    };
+    try {
+      const update = await db
+        .from("entity_snapshots")
+        .update({ snapshot: repeated })
+        .eq("entity_id", earlierId);
+      expect(update.error).toBeNull();
+      for (const [label, text] of [
+        ["REST read", await ok("GET", `/entities/${earlierId}`)],
+        ["REST markdown", await ok("GET", `/entities/${earlierId}/markdown`)],
+        ["MCP read", await tool("retrieve_entity_snapshot", { entity_id: earlierId })],
+      ] as const) {
+        expect(text.toLowerCase(), label).not.toContain(held);
+      }
+    } finally {
+      await db.from("entity_snapshots").update({ snapshot: original }).eq("entity_id", earlierId);
+    }
+  });
+
   it("refuses a local read when the stored values cannot be looked up", async () => {
     const rows = [{ entity_id: entityId, canonical_name: `${LABEL} ${CURRENT}` }];
     const reader = (message: string) => ({

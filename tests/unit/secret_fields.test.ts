@@ -14,6 +14,7 @@ import {
   withholdSecretFields,
 } from "../../src/services/secret_fields.js";
 import {
+  rawFragmentPieceText,
   buildEntityLexicalSearchText,
   buildUnfilteredEntityLexicalSearchText,
   joinRawFragmentPieces,
@@ -285,5 +286,37 @@ describe("withholdSecretFields", () => {
     expect(entity).toContain("webhook_url");
     expect(entity).not.toContain(SENTINEL);
     expect(profile).not.toContain(SENTINEL);
+  });
+});
+
+describe("JSON text held under any key of entity data", () => {
+  const encoded = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ webhook_secret: SENTINEL, note: "kept", ...extra });
+
+  it("is read as the structure it encodes, whatever the key", () => {
+    const input = {
+      entity_id: "ent_0123456789abcdef",
+      entity_type: "note",
+      snapshot: {
+        payload: encoded(),
+        blob: encoded(),
+        list: [encoded(), "plain"],
+        nested: { anything: encoded() },
+      },
+    };
+    const output = withholdSecretFields(input);
+    const text = JSON.stringify(output);
+    expect(text).not.toContain(SENTINEL);
+    expect(text).toContain("kept");
+    expect(JSON.parse(output.snapshot.blob as string)).toEqual({ note: "kept" });
+    expect(output.snapshot.list[1]).toBe("plain");
+  });
+
+  it("is left out of the text matched in a search", () => {
+    const fragment = rawFragmentPieceText("details", encoded());
+    expect(fragment).not.toContain(SENTINEL);
+    expect(fragment).toContain("kept");
+    const haystack = buildEntityLexicalSearchText("Hook", { payload: encoded() });
+    expect(haystack).not.toContain(SENTINEL);
   });
 });

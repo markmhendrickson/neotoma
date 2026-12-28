@@ -111,6 +111,9 @@ const JSON_STRING_KEYS: ReadonlySet<string> = new Set([
   "snapshot",
 ]);
 
+/** Text that reads as a JSON object or array: entity data may hold one under any key. */
+const JSON_TEXT = /^\s*[[{]/;
+
 /** True for a `{ field: <secret name>, value: ... }` style row. */
 export function isSecretRow(record: Record<string, unknown>): boolean {
   return FIELD_NAME_KEYS.some((nameKey) => {
@@ -162,7 +165,11 @@ function walk(value: unknown, inData: boolean): unknown {
   if (Array.isArray(value)) {
     let out: unknown[] | undefined;
     for (let i = 0; i < value.length; i++) {
-      const next = walk(value[i], inData);
+      const item = value[i];
+      const next =
+        inData && typeof item === "string" && JSON_TEXT.test(item)
+          ? walkJsonString(item, inData)
+          : walk(item, inData);
       if (next !== value[i]) out ??= value.slice();
       if (out) out[i] = next;
     }
@@ -195,7 +202,8 @@ function walk(value: unknown, inData: boolean): unknown {
     if (inData || !SCHEMA_DEFINITION_KEYS.has(key)) {
       const childInData = inData || holdsEntityData(key);
       next =
-        typeof child === "string" && JSON_STRING_KEYS.has(key)
+        typeof child === "string" &&
+        (JSON_STRING_KEYS.has(key) || (childInData && JSON_TEXT.test(child)))
           ? walkJsonString(child, childInData)
           : walk(child, childInData);
     }
@@ -295,7 +303,7 @@ export function collectWithheldValues(value: unknown, into = new Set<string>()):
   for (const [key, child] of Object.entries(record)) {
     if (SECRET_FIELD_NAMES.has(key) || (row && FIELD_VALUE_KEYS.has(key))) {
       addStrings(child, into);
-    } else if (typeof child === "string" && JSON_STRING_KEYS.has(key)) {
+    } else if (typeof child === "string" && (JSON_STRING_KEYS.has(key) || JSON_TEXT.test(child))) {
       if (mayMentionSecretName(child)) collectWithheldValues(isJsonContainer(child), into);
     } else {
       collectWithheldValues(child, into);

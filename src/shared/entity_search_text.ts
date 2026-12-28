@@ -107,6 +107,21 @@ export function buildEntityLexicalSearchTextFromNormalized(
   return `${normalizedCanonical} ${normalizedSnapshot} ${normalizedFragments}`.trim();
 }
 
+/** JSON text kept as a string: its secret fields are left out, as for an object. */
+function withholdJsonText(text: string): string {
+  const lead = text.trimStart()[0];
+  if (lead !== "{" && lead !== "[") return text;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (!parsed || typeof parsed !== "object") return text;
+  const cleaned = withholdSecretFields(parsed, { entityData: true });
+  return cleaned === parsed ? text : JSON.stringify(cleaned);
+}
+
 /**
  * Text form of a raw_fragments value for the lexical haystack. The db adapter
  * parses JSON columns, so object and array values arrive as objects; serialise
@@ -117,7 +132,7 @@ function rawFragmentValueText(value: unknown): string {
     return "";
   }
   if (typeof value === "string") {
-    return value;
+    return withholdJsonText(value);
   }
   if (typeof value === "object") {
     return stringifySnapshot(value);
