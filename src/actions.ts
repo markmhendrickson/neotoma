@@ -3315,7 +3315,7 @@ app.get("/health", (_req, res) => {
 // see the [[http_service.checks]] block in fly.toml.
 //
 // Unlike /health above, it exercises the real read path and returns 503 when
-// it is unavailable. See
+// the database is unreachable, erroring, or too slow. See
 // src/services/readiness.ts for exactly what a passing result does and does
 // not prove.
 //
@@ -3327,6 +3327,7 @@ const storageWriteProbe = createStorageWriteProbe({
   dir: path.dirname(config.sqlitePath),
   log: (message) => logger.warn(message),
 });
+
 app.get("/ready", async (_req, res) => {
   const [result, write] = await Promise.all([probeReadiness(db), storageWriteProbe.check()]);
   if (!result.ok) {

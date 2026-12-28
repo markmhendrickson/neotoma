@@ -110,8 +110,7 @@ export async function probeReadiness(
 
   try {
     await Promise.race([probe, deadline]);
-    const latency_ms = now() - startedAt;
-    return { ok: true, checks: { database: "ok" }, latency_ms };
+    return { ok: true, checks: { database: "ok" }, latency_ms: now() - startedAt };
   } catch (error) {
     return {
       ok: false,
@@ -139,8 +138,12 @@ export async function probeReadiness(
 // against a floor, then writes and fsyncs one small fixed-name file in the
 // same directory (overwritten each time, so nothing accumulates).
 //
-// What it does NOT prove: that the DATABASE accepts writes. This file probe
-// only proves that the volume accepts a synced write above the free-space floor.
+// What it does NOT prove: that the DATABASE accepts writes. Neotoma has no
+// table a probe can write without adding history, touching user data, or a
+// schema migration, so the probe writes a file on the same volume instead. A
+// passing result proves the volume has room above the floor and accepts a
+// synced write; it does not prove SQLite can take its write lock, that the
+// database file is writable, or that a store request will commit.
 //
 // Every request to these routes is unauthenticated, so results are cached for
 // a short interval and concurrent requests share one in-flight probe: request
@@ -360,16 +363,16 @@ function errorText(error: unknown): string {
 export interface ReadyResponse {
   status: 200 | 503;
   body: ReadinessResult & {
-    checks: ReadinessResult["checks"] & {
-      storage_write: StorageWriteStatus;
-    };
+    checks: ReadinessResult["checks"] & { storage_write: StorageWriteStatus };
     storage_write_reason?: StorageWriteReason;
   };
 }
 
 /**
- * Combines read and storage probes for GET /ready. Read failures return 503;
- * storage failures affect status only when required.
+ * Combines the read probe and the storage write probe into the GET /ready
+ * response. The status code follows the read probe only, unless
+ * `requireForReady` is set: on a single-machine instance a failing traffic
+ * check removes the machine, which would also stop the reads that still work.
  */
 export function buildReadyResponse(
   read: ReadinessResult,
@@ -383,10 +386,7 @@ export function buildReadyResponse(
     body: {
       ...read,
       ok,
-      checks: {
-        ...read.checks,
-        storage_write: write.status,
-      },
+      checks: { ...read.checks, storage_write: write.status },
       ...(read.error ? { error: "read_failed" } : {}),
       ...(write.reason ? { storage_write_reason: write.reason } : {}),
     },
