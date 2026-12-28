@@ -14,6 +14,7 @@ import {
   withholdSecretFields,
 } from "../../src/services/secret_fields.js";
 import {
+  stringifySnapshot,
   rawFragmentPieceText,
   buildEntityLexicalSearchText,
   buildUnfilteredEntityLexicalSearchText,
@@ -364,5 +365,80 @@ describe("JSON text that cannot be read", () => {
     });
     expect(output.snapshot.payload).toBe('"just a quoted note"');
     expect(output.snapshot.other).toBe('{"a":1}');
+  });
+});
+
+describe("names and search text beside unreadable JSON text", () => {
+  const broken = `{"webhook_secret": "${SENTINEL}", "note": `;
+  const deep = (() => {
+    let text = JSON.stringify({ webhook_secret: SENTINEL });
+    for (let i = 0; i < 8; i++) text = JSON.stringify(text);
+    return text;
+  })();
+
+  it.each([
+    ["unparseable text", broken],
+    ["over-deep text", deep],
+  ])("replaces a name that holds the value when the record has %s", (_label, text) => {
+    const output = withholdSecretFields({
+      entity_id: "ent_0123456789abcdef",
+      entity_type: "note",
+      canonical_name: `Hook ${SENTINEL}`,
+      aliases: [`alias ${SENTINEL}`],
+      snapshot: { payload: text },
+    });
+    const out = JSON.stringify(output);
+    expect(out).not.toContain(SENTINEL);
+  });
+
+  it("leaves names alone when the text is readable and does not hold them", () => {
+    const output = withholdSecretFields({
+      entity_id: "ent_0123456789abcdef",
+      entity_type: "note",
+      canonical_name: "Plain name",
+      snapshot: { payload: JSON.stringify({ webhook_secret: SENTINEL, note: "kept" }) },
+    });
+    expect((output as { canonical_name: string }).canonical_name).toBe("Plain name");
+  });
+
+  it("keeps unreadable snapshot text out of the search text", () => {
+    expect(stringifySnapshot(broken)).not.toContain(SENTINEL);
+    expect(buildEntityLexicalSearchText("Hook", broken)).not.toContain(SENTINEL);
+    let layered = JSON.stringify({ webhook_secret: SENTINEL, note: "kept" });
+    layered = JSON.stringify(JSON.stringify(layered));
+    expect(stringifySnapshot(layered)).not.toContain(SENTINEL);
+  });
+});
+
+describe("one traversal for fields, values and names", () => {
+  const layers = (value: unknown, n: number) => {
+    let text = JSON.stringify(value);
+    for (let i = 0; i < n; i++) text = JSON.stringify(text);
+    return text;
+  };
+
+  it.each([0, 1, 2, 3, 4, 5, 6])("agrees at %i layers of nesting", (n) => {
+    const nested = layers(
+      { canonical_name: `Hook ${SENTINEL}`, webhook_secret: SENTINEL, note: "kept" },
+      n
+    );
+    const output = withholdSecretFields({
+      entity_id: "ent_0123456789abcdef",
+      entity_type: "note",
+      snapshot: { payload: nested },
+    });
+    expect(JSON.stringify(output)).not.toContain(SENTINEL);
+    expect(rawFragmentPieceText("details", nested)).not.toContain(SENTINEL);
+    expect(stringifySnapshot(nested)).not.toContain(SENTINEL);
+  });
+
+  it("replaces a name found only inside nested text", () => {
+    const nested = layers({ canonical_name: `Hook ${SENTINEL}`, webhook_secret: SENTINEL }, 2);
+    const output = withholdSecretFields({
+      entity_id: "ent_0123456789abcdef",
+      entity_type: "note",
+      snapshot: { payload: nested },
+    });
+    expect(JSON.stringify(output)).not.toContain(SENTINEL);
   });
 });

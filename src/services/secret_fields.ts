@@ -143,21 +143,47 @@ export function mayMentionSecretName(value: string): boolean {
   return mentionsSecretName(value) || value.includes("\\u");
 }
 
-function isJsonContainer(text: string, layer = 0): unknown {
+/** Layers of JSON-in-JSON text that are read before the rest is withheld. */
+const MAX_TEXT_LAYERS = 4;
+
+/** What JSON text holds once its layers are read: a structure, plain text, or text that cannot be read. */
+type JsonTextRead = { container: object } | { plain: true } | { unreadable: true };
+
+/**
+ * The one reading of JSON text that field removal, value collection and name
+ * filtering all use. A JSON string that holds more JSON is read layer by layer
+ * up to MAX_TEXT_LAYERS. With `gate` set, a layer that cannot name a signing
+ * field is plain text; text that does not parse, or nests deeper than the
+ * limit, is unreadable.
+ */
+function readJsonText(text: string, gate: boolean, layer = 0): JsonTextRead {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(text) as unknown;
-    if (typeof parsed === "string" && layer < 4) return isJsonContainer(parsed, layer + 1);
-    return parsed && typeof parsed === "object" ? parsed : undefined;
+    parsed = JSON.parse(text) as unknown;
   } catch {
-    return undefined;
+    return { unreadable: true };
   }
+  if (typeof parsed === "string") {
+    if (gate && !mayMentionSecretName(parsed)) return { plain: true };
+    return layer >= MAX_TEXT_LAYERS ? { unreadable: true } : readJsonText(parsed, gate, layer + 1);
+  }
+  return parsed && typeof parsed === "object" ? { container: parsed } : { plain: true };
 }
+
+function isJsonContainer(text: string): unknown {
+  const read = readJsonText(text, false);
+  return "container" in read ? read.container : undefined;
+}
+
+/**
+ * Joins the collected values of a record whose text may name a signing field
+ * and cannot be read: no value can be taken from it, so every name that record
+ * is judged against is withheld.
+ */
+export const UNREADABLE_TEXT = "\u0000unreadable-text";
 
 /** Stands in for text that may name a signing field and cannot be inspected. */
 const WITHHELD_TEXT = "[withheld]";
-
-/** Layers of JSON-in-JSON text that are read before the rest is withheld. */
-const MAX_TEXT_LAYERS = 4;
 
 /**
  * JSON text with its signing fields left out. Text that is itself a JSON string
@@ -165,22 +191,13 @@ const MAX_TEXT_LAYERS = 4;
  * but cannot be read (it does not parse, or it nests deeper than the limit) is
  * withheld whole rather than passed through.
  */
-export function withholdJsonText(text: string, inData: boolean, layer = 0): string {
+export function withholdJsonText(text: string, inData: boolean): string {
   if (!mayMentionSecretName(text)) return text;
-  if (layer >= MAX_TEXT_LAYERS) return WITHHELD_TEXT;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text) as unknown;
-  } catch {
-    return WITHHELD_TEXT;
-  }
-  if (typeof parsed === "string") {
-    const inner = withholdJsonText(parsed, inData, layer + 1);
-    return inner === parsed ? text : JSON.stringify(inner);
-  }
-  if (!parsed || typeof parsed !== "object") return text;
-  const cleaned = walk(parsed, inData);
-  return cleaned === parsed ? text : JSON.stringify(cleaned);
+  const read = readJsonText(text, true);
+  if ("unreadable" in read) return WITHHELD_TEXT;
+  if ("plain" in read) return text;
+  const cleaned = walk(read.container, inData);
+  return cleaned === read.container ? text : JSON.stringify(cleaned);
 }
 
 function walkJsonString(text: string, inData: boolean): string {
@@ -295,6 +312,7 @@ function compact(text: string): string {
 /** True when `name` contains one of the `values`. */
 export function nameHoldsValue(name: unknown, values: ReadonlySet<string>): boolean {
   if (typeof name !== "string" || values.size === 0) return false;
+  if (values.has(UNREADABLE_TEXT)) return true;
   const haystack = compact(name);
   for (const value of values) {
     const needle = compact(value);
@@ -315,6 +333,13 @@ function addStrings(value: unknown, into: Set<string>): void {
   }
 }
 
+/** Values from JSON text; text that may name a signing field but cannot be read marks the set. */
+function collectFromText(text: string, into: Set<string>): void {
+  const read = readJsonText(text, true);
+  if ("unreadable" in read) into.add(UNREADABLE_TEXT);
+  else if ("container" in read) collectWithheldValues(read.container, into);
+}
+
 /** Gather the string values of every withheld field found in `value`. */
 export function collectWithheldValues(value: unknown, into = new Set<string>()): Set<string> {
   if (Array.isArray(value)) {
@@ -331,7 +356,7 @@ export function collectWithheldValues(value: unknown, into = new Set<string>()):
     if (SECRET_FIELD_NAMES.has(key) || (row && FIELD_VALUE_KEYS.has(key))) {
       addStrings(child, into);
     } else if (typeof child === "string" && (JSON_STRING_KEYS.has(key) || JSON_TEXT.test(child))) {
-      if (mayMentionSecretName(child)) collectWithheldValues(isJsonContainer(child), into);
+      if (mayMentionSecretName(child)) collectFromText(child, into);
     } else {
       collectWithheldValues(child, into);
     }
@@ -453,7 +478,7 @@ export function withholdNamesHolding<T>(
     // field walk reads it, so a name inside it is replaced too.
     if (typeof node === "string") {
       const lead = node.trimStart()[0];
-      if (lead !== "{" && lead !== "[") return node;
+      if (lead !== "{" && lead !== "[" && lead !== '"') return node;
       const parsed = isJsonContainer(node);
       if (parsed === undefined) return node;
       const cleaned = scrub(parsed, inherited);
@@ -502,6 +527,20 @@ export function withholdNamesHolding<T>(
     );
   };
   return scrub(value, values) as T;
+}
+
+/**
+ * Text that holds entity data as JSON, with its signing fields and the names
+ * that hold their values left out. Text that may name a signing field but cannot
+ * be read is replaced by `unreadable`.
+ */
+export function withholdSecretFieldsInText(text: string, unreadable = WITHHELD_TEXT): string {
+  if (!mayMentionSecretName(text)) return text;
+  const read = readJsonText(text, true);
+  if ("unreadable" in read) return unreadable;
+  if ("plain" in read) return text;
+  const cleaned = withholdSecretFields(read.container, { entityData: true });
+  return cleaned === read.container ? text : JSON.stringify(cleaned);
 }
 
 /**

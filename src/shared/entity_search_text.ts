@@ -12,10 +12,8 @@ import { db } from "../db.js";
 import {
   SECRET_FIELD_NAMES,
   collectWithheldValues,
-  mayMentionSecretName,
   nameHoldsValue,
-  withholdJsonText,
-  withholdSecretFields,
+  withholdSecretFieldsInText,
 } from "../services/secret_fields.js";
 import { normalizeSearchText } from "./search_normalization.js";
 
@@ -35,16 +33,7 @@ function stringifyAll(snapshot: unknown): string {
 
 /** Snapshot text for matching and storing: secret fields are left out. */
 export function stringifySnapshot(snapshot: unknown): string {
-  const text = stringifyAll(snapshot);
-  if (!mayMentionSecretName(text)) return text;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return text;
-  }
-  const cleaned = withholdSecretFields(parsed, { entityData: true });
-  return cleaned === parsed ? text : JSON.stringify(cleaned);
+  return withholdSecretFieldsInText(stringifyAll(snapshot), "");
 }
 
 /**
@@ -110,9 +99,7 @@ export function buildEntityLexicalSearchTextFromNormalized(
 
 /** JSON text kept as a string: its secret fields are left out, as for an object. */
 function withholdFragmentText(text: string): string {
-  const lead = text.trimStart()[0];
-  if (lead !== "{" && lead !== "[" && lead !== '"') return text;
-  return withholdJsonText(text, true);
+  return withholdSecretFieldsInText(text);
 }
 
 /**
