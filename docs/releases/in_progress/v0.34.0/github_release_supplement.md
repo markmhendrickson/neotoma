@@ -39,7 +39,7 @@ Setup, publishing and docs
 
 - **The account-check storage block names the real database driver.** `GET /me`, `POST /get_authenticated_user`, the MCP `get_authenticated_user` tool and `neotoma auth whoami` now return `storage.storage_backend` as `sqlite` or `libsql` (was always `local`), add a `storage.db_url_configured` boolean (true when a remote database URL is set; the URL is never returned), and rename the absolute path field `storage.sqlite_db` to `storage.db_path` with no alias. `db_path` is omitted when the database is remote. Clients that matched `storage_backend: "local"` or read `sqlite_db` must switch to the new fields. ([#2071](https://github.com/markmhendrickson/neotoma/issues/2071))
 
-- **Webhook secrets and peer shared secrets are now returned only in the response that creates them.** Later reads, exports and queries omit them, for existing records too, and downloads of stored sources that hold one are refused. Delivery signing is unchanged. If you did not keep a webhook secret, recreate the subscription to get a new one. If you did not keep a peer secret, set a new `shared_secret` on both instances.
+- **Webhook secrets and peer shared secrets are now returned only in the response that creates them.** Later reads, exports and queries omit them, for existing records too, and downloads of stored sources that hold one are refused. Delivery signing is unchanged. If you did not keep a webhook secret, recreate the subscription to get a new one. If you did not keep a peer secret, set a new `shared_secret` on both instances. A secret you supply yourself must be at least 6 characters; a shorter one is refused with a validation error, so omit it to have one generated.
 
 ## Security hardening
 

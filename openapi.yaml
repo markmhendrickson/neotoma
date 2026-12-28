@@ -11196,6 +11196,7 @@ paths:
                   type: string
                 webhook_secret:
                   type: string
+                  description: Optional; generated when omitted. When given, at least 6 characters.
                 max_failures:
                   type: integer
                   minimum: 1
@@ -11432,7 +11433,7 @@ paths:
                   enum: [last_write_wins, source_priority, manual]
                 shared_secret:
                   type: string
-                  description: Optional; generated when auth_method is shared_secret and omitted.
+                  description: Optional; generated when auth_method is shared_secret and omitted. When given, at least 6 characters.
                 peer_public_key_thumbprint:
                   type: string
                   description: Optional AAuth public-key thumbprint expected from this peer when auth_method is aauth.

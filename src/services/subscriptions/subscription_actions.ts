@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { logger } from "../../utils/logger.js";
+import { suppliedSecretError } from "../secret_fields.js";
 import { SUBSCRIPTION_ENTITY_TYPE } from "./seed_schema.js";
 import {
   countActiveSubscriptionsForUser,
@@ -67,6 +68,9 @@ export async function subscribeUser(params: {
       `Maximum active subscriptions per user (${MAX_SUBSCRIPTIONS_PER_USER}) reached`
     );
   }
+
+  const secretProblem = suppliedSecretError(input.webhook_secret);
+  if (secretProblem) throw new Error(`webhook_secret ${secretProblem}`);
 
   const subscription_id = randomUUID();
   const webhook_secret =

@@ -8,8 +8,10 @@ import {
 } from "../../src/services/canonical_markdown.js";
 import { getEntitySearchableText } from "../../src/embeddings.js";
 import {
+  MIN_SECRET_LENGTH,
   isFileUploadSource,
   nameHoldsValue,
+  suppliedSecretError,
   structuredSourceHoldsSecrets,
   withholdSecretFields,
 } from "../../src/services/secret_fields.js";
@@ -440,5 +442,19 @@ describe("one traversal for fields, values and names", () => {
       snapshot: { payload: nested },
     });
     expect(JSON.stringify(output)).not.toContain(SENTINEL);
+  });
+});
+
+describe("supplied secrets and name matching share one length rule", () => {
+  it("refuses a supplied secret shorter than the matching rule protects", () => {
+    expect(suppliedSecretError("x".repeat(MIN_SECRET_LENGTH - 1))).toMatch(/at least/);
+    expect(suppliedSecretError("x".repeat(MIN_SECRET_LENGTH))).toBeUndefined();
+    expect(suppliedSecretError(undefined)).toBeUndefined();
+    expect(suppliedSecretError("   ")).toBeUndefined();
+  });
+
+  it("protects every secret length it accepts when it sits inside a longer name", () => {
+    const value = "q".repeat(MIN_SECRET_LENGTH).replace(/q/g, (_c, i) => "abcdefghij"[i % 10]!);
+    expect(nameHoldsValue(`Team${value}north`, new Set([value]))).toBe(true);
   });
 });

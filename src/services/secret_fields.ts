@@ -276,6 +276,20 @@ const LABEL_KEY = /^(title|name)$/i;
  */
 const MIN_CONTAINED_LENGTH = 6;
 
+/**
+ * Shortest signing secret a caller may supply. Name matching cannot protect a
+ * shorter value from sitting inside a longer name, so one is refused when it is
+ * given. One source for the rule and the refusal, so they cannot drift.
+ */
+export const MIN_SECRET_LENGTH = MIN_CONTAINED_LENGTH;
+
+/** Message for a supplied secret that is too short, or undefined when it is fine or not given. */
+export function suppliedSecretError(value: string | undefined): string | undefined {
+  const text = value?.trim();
+  if (!text || text.length >= MIN_SECRET_LENGTH) return undefined;
+  return `must be at least ${MIN_SECRET_LENGTH} characters; omit it to have one generated`;
+}
+
 /** Values shorter than this are only judged against the whole name. */
 const MIN_WORD_LENGTH = 3;
 

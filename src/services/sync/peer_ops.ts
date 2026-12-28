@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { db } from "../../db.js";
 import { createCorrection } from "../correction.js";
 import { PEER_CONFIG_ENTITY_TYPE } from "./seed_peer_schema.js";
+import { suppliedSecretError } from "../secret_fields.js";
 import {
   mergeProbeIntoRemoteHealth,
   probePeerRemoteHealth,
@@ -182,6 +183,8 @@ export async function addPeerForUser(params: {
   peer_public_key_thumbprint?: string;
   sync_target_user_id?: string;
 }): Promise<{ entity_id: string; shared_secret?: string }> {
+  const secretProblem = suppliedSecretError(params.shared_secret);
+  if (secretProblem) throw new Error(`shared_secret ${secretProblem}`);
   const n = await countPeersForUser(params.userId);
   if (n >= MAX_PEERS) {
     throw new Error(`Maximum peers (${MAX_PEERS}) reached for this user`);

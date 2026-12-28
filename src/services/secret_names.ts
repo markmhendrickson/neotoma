@@ -44,24 +44,53 @@ export async function loadWithheldValues(
   const ids = [...new Set(entityIds)];
   for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
     const chunk = ids.slice(i, i + CHUNK_SIZE);
-    const snapshots = db
-      .from("entity_snapshots")
-      .select("entity_id, snapshot")
-      .in("entity_id", chunk);
-    for (const row of await run(narrowed(snapshots, "snapshot"))) {
-      add(row.entity_id, row.snapshot);
+    // Stored rows are read under their owner's user id, so one tenant's rows
+    // never stand in for another's.
+    const owned = new Map<string, string[]>();
+    for (const row of await run(db.from("entities").select("id, user_id").in("id", chunk))) {
+      if (typeof row.id !== "string") continue;
+      // A row with no owner is read unscoped, as before, rather than skipped.
+      const owner = typeof row.user_id === "string" && row.user_id ? row.user_id : "";
+      owned.set(owner, [...(owned.get(owner) ?? []), row.id]);
     }
-    const observations = db.from("observations").select("entity_id, fields").in("entity_id", chunk);
-    for (const row of await run(narrowed(observations, "fields"))) {
-      add(row.entity_id, row.fields);
-    }
-    const fragments = db
-      .from("raw_fragments")
-      .select("entity_id, fragment_key, fragment_value")
-      .in("entity_id", chunk)
-      .in("fragment_key", [...SECRET_FIELD_NAMES]);
-    for (const row of await run(fragments)) {
-      add(row.entity_id, { field: row.fragment_key, value: row.fragment_value });
+    for (const [owner, group] of owned) {
+      // An entity with no recorded owner is read unscoped, as before.
+      const scoped = <T extends { eq: (column: string, value: string) => T }>(query: T): T =>
+        owner ? query.eq("user_id", owner) : query;
+      const snapshots = scoped(
+        db.from("entity_snapshots").select("entity_id, snapshot").in("entity_id", group)
+      );
+      for (const row of await run(narrowed(snapshots, "snapshot"))) {
+        add(row.entity_id, row.snapshot);
+      }
+      const observations = scoped(
+        db.from("observations").select("entity_id, fields").in("entity_id", group)
+      );
+      for (const row of await run(narrowed(observations, "fields"))) {
+        add(row.entity_id, row.fields);
+      }
+      // Fragments are read the way the redactor reads them: a signing-secret key
+      // holds a value, and any other key may hold JSON text that names one.
+      const named = scoped(
+        db
+          .from("raw_fragments")
+          .select("entity_id, fragment_key, fragment_value")
+          .in("entity_id", group)
+      ).in("fragment_key", [...SECRET_FIELD_NAMES]);
+      for (const row of await run(named)) {
+        add(row.entity_id, { field: row.fragment_key, value: row.fragment_value });
+      }
+      const others = scoped(
+        db
+          .from("raw_fragments")
+          .select("entity_id, fragment_key, fragment_value")
+          .in("entity_id", group)
+      );
+      for (const row of await run(narrowed(others, "fragment_value"))) {
+        if (typeof row.fragment_key === "string" && SECRET_FIELD_NAMES.has(row.fragment_key))
+          continue;
+        add(row.entity_id, { [String(row.fragment_key)]: row.fragment_value });
+      }
     }
   }
   return found;

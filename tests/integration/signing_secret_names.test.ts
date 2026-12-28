@@ -1302,6 +1302,57 @@ describe("stored names that contain a withheld value", () => {
     }
   });
 
+  describe("stored fragments", () => {
+    const fragmentIds: string[] = [];
+    afterAll(async () => {
+      for (const id of fragmentIds) await db.from("raw_fragments").delete().eq("id", id);
+    });
+
+    async function addFragment(entity: string, key: string, value: string, owner: string) {
+      const id = `frag_${randomBytes(8).toString("hex")}`;
+      fragmentIds.push(id);
+      const { error } = await db.from("raw_fragments").insert({
+        id,
+        entity_id: entity,
+        entity_type: TYPE,
+        fragment_key: key,
+        fragment_value: value,
+        user_id: owner,
+        created_at: new Date().toISOString(),
+      });
+      expect(error).toBeNull();
+    }
+
+    it("reads a value held as JSON text under any fragment key", async () => {
+      const held = unique("zqxfragheld");
+      const id = await storeRecord(unique("frag"), unique("zqxfragplain"));
+      await addFragment(id, "details", JSON.stringify({ webhook_secret: held }), USER_ID);
+      await addFragment(
+        id,
+        "wrapped",
+        JSON.stringify(JSON.stringify({ webhook_secret: held + "b" })),
+        USER_ID
+      );
+      const values = (await loadWithheldValues([id])).get(id) ?? new Set<string>();
+      expect(values.has(held)).toBe(true);
+      expect(values.has(held + "b")).toBe(true);
+    });
+
+    it("reads only the owner's rows for an entity", async () => {
+      const other = unique("zqxotherowner");
+      const id = await storeRecord(unique("tenant"), unique("zqxtenantplain"));
+      await addFragment(id, "webhook_secret", other, `other-tenant-${RUN}`);
+      await addFragment(
+        id,
+        "details",
+        JSON.stringify({ webhook_secret: other }),
+        `other-tenant-${RUN}`
+      );
+      const values = (await loadWithheldValues([id])).get(id) ?? new Set<string>();
+      expect(values.has(other)).toBe(false);
+    });
+  });
+
   it("refuses a local read when the stored values cannot be looked up", async () => {
     const rows = [{ entity_id: entityId, canonical_name: `${LABEL} ${CURRENT}` }];
     const reader = (message: string) => ({
