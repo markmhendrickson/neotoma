@@ -263,6 +263,69 @@ export function collectWithheldValues(value: unknown, into = new Set<string>()):
   return into;
 }
 
+/** An entity id as a record carries it. */
+const ENTITY_REF = /^ent_[0-9a-f]{8,}$/;
+
+/** Withheld values per entity, for names that belong to one record. */
+export type ValuesByEntity = ReadonlyMap<string, ReadonlySet<string>>;
+
+const NO_VALUES: ReadonlySet<string> = new Set<string>();
+
+function entityRef(value: unknown): string | undefined {
+  return typeof value === "string" && ENTITY_REF.test(value) ? value : undefined;
+}
+
+/** The entity a record describes, from its own id fields. */
+function ownEntityId(record: Record<string, unknown>): string | undefined {
+  return entityRef(record.entity_id) ?? entityRef(record.id);
+}
+
+/** The entity a `source_` or `target_` key refers to, when the record names one. */
+function referredEntityId(record: Record<string, unknown>, key: string): string | undefined {
+  const prefix = /^(source|target)_/.exec(key)?.[0];
+  return prefix ? entityRef(record[`${prefix}entity_id`]) : undefined;
+}
+
+/**
+ * Gather the withheld values of `value` for each entity it describes. Values of
+ * a field that sits outside any entity record are returned as `loose`.
+ */
+export function collectWithheldValuesByEntity(value: unknown): {
+  byEntity: Map<string, Set<string>>;
+  loose: Set<string>;
+} {
+  const byEntity = new Map<string, Set<string>>();
+  const loose = new Set<string>();
+  const visit = (node: unknown, underEntity: boolean): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, underEntity);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    if (node instanceof Date || Buffer.isBuffer(node)) return;
+    const toJson = (node as { toJSON?: unknown }).toJSON;
+    if (typeof toJson === "function") {
+      visit(toJson.call(node), underEntity);
+      return;
+    }
+    const record = node as Record<string, unknown>;
+    const id = ownEntityId(record);
+    if (id) {
+      const set = byEntity.get(id) ?? new Set<string>();
+      collectWithheldValues(record, set);
+      if (set.size > 0) byEntity.set(id, set);
+    } else if (!underEntity) {
+      const own = Object.fromEntries(
+        Object.entries(record).filter(([, child]) => child === null || typeof child !== "object")
+      );
+      collectWithheldValues(own, loose);
+    }
+    for (const child of Object.values(record)) visit(child, underEntity || Boolean(id));
+  };
+  visit(value, false);
+  return { byEntity, loose };
+}
+
 /** True when `value` carries an entity name anywhere. */
 export function holdsNameFields(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(holdsNameFields);
@@ -303,11 +366,15 @@ function scrubAliases(value: unknown, values: ReadonlySet<string>): unknown {
  * Replace every entity name, and drop every alias, that contains one of the
  * `values`. Returns `value` itself when nothing had to change.
  */
-export function withholdNamesHolding<T>(value: T, values: ReadonlySet<string>): T {
-  if (values.size === 0) return value;
-  const scrub = (node: unknown): unknown => {
+export function withholdNamesHolding<T>(
+  value: T,
+  values: ReadonlySet<string>,
+  byEntity?: ValuesByEntity
+): T {
+  if (values.size === 0 && !(byEntity && byEntity.size > 0)) return value;
+  const scrub = (node: unknown, inherited: ReadonlySet<string>): unknown => {
     if (Array.isArray(node)) {
-      const out = node.map(scrub);
+      const out = node.map((item) => scrub(item, inherited));
       return out.some((item, i) => item !== node[i]) ? out : node;
     }
     if (!node || typeof node !== "object") return node;
@@ -315,22 +382,27 @@ export function withholdNamesHolding<T>(value: T, values: ReadonlySet<string>): 
     const toJson = (node as { toJSON?: unknown }).toJSON;
     if (typeof toJson === "function") {
       const json = toJson.call(node) as unknown;
-      const cleaned = scrub(json);
+      const cleaned = scrub(json, inherited);
       return cleaned === json ? node : cleaned;
     }
     const record = node as Record<string, unknown>;
     let changed = false;
     const replaced = new Set<string>();
+    // A record's own values apply to its own names, not to its neighbours'.
+    const ownId = byEntity ? ownEntityId(record) : undefined;
+    const here = ownId ? (byEntity!.get(ownId) ?? NO_VALUES) : inherited;
     const entries = Object.entries(record).map(([key, child]): [string, unknown] => {
       let next: unknown;
-      if (key === "aliases") next = scrubAliases(child, values);
+      const referred = byEntity ? referredEntityId(record, key) : undefined;
+      const use = referred ? (byEntity!.get(referred) ?? NO_VALUES) : here;
+      if (key === "aliases") next = scrubAliases(child, use);
       else if ((NAME_KEY.test(key) || LABEL_KEY.test(key)) && typeof child === "string") {
         next = child;
-        if (nameHoldsValue(child, values)) {
+        if (nameHoldsValue(child, use)) {
           replaced.add(child);
           next = standInFor(record, key);
         }
-      } else next = scrub(child);
+      } else next = scrub(child, here);
       if (next !== child) changed = true;
       return [key, next];
     });
@@ -343,7 +415,7 @@ export function withholdNamesHolding<T>(value: T, values: ReadonlySet<string>): 
       ])
     );
   };
-  return scrub(value) as T;
+  return scrub(value, values) as T;
 }
 
 /**
@@ -355,7 +427,8 @@ export function withholdNamesHolding<T>(value: T, values: ReadonlySet<string>): 
 export function withholdSecretFields<T>(value: T, options: { entityData?: boolean } = {}): T {
   const cleaned = walk(value, options.entityData === true) as T;
   if (cleaned === value) return cleaned;
-  return withholdNamesHolding(cleaned, collectWithheldValues(value));
+  const { byEntity, loose } = collectWithheldValuesByEntity(value);
+  return withholdNamesHolding(cleaned, loose, byEntity);
 }
 
 /** Upload methods whose bytes are a file the caller supplied. */

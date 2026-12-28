@@ -10,11 +10,7 @@ import {
 import { BOOKKEEPING_ENTITY_TYPES } from "../../services/memory_export.js";
 import { suggestSingular } from "../../services/entity_type_guard.js";
 import { logger } from "../../utils/logger.js";
-import {
-  assertFilterableFields,
-  mentionsSecretName,
-  nameHoldsValue,
-} from "../../services/secret_fields.js";
+import { assertFilterableFields, nameHoldsValue } from "../../services/secret_fields.js";
 import { loadWithheldValues } from "../../services/secret_names.js";
 import { enforceCurrentAgentRetrieveScope } from "../../services/agent_capabilities.js";
 import { semanticSearchEntities } from "../../services/entity_semantic_search.js";
@@ -639,10 +635,9 @@ export async function lexicalSearchEntityIds(params: LexicalSearchEntityIdsParam
       }
     }
     const fragmentTextByEntityId = await loadRawFragmentTextByEntityId(missing);
-    // Earlier stored values count too, for records that hold such a field.
-    const withheldValues = await loadWithheldValues(
-      missing.filter((id) => mentionsSecretName(JSON.stringify(snapshotMap.get(id) ?? "")))
-    );
+    // Earlier stored values count too, even when the current snapshot no longer
+    // holds the field: a name can still carry a value kept in an observation.
+    const withheldValues = await loadWithheldValues(missing);
     if (params.readTrace) {
       params.readTrace.lexical_rows_loaded =
         (params.readTrace.lexical_rows_loaded ?? 0) + missing.length;

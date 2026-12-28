@@ -561,7 +561,7 @@ describe("signing secrets on other surfaces", () => {
       this: AsyncSqliteDatabase,
       sql: string
     ) {
-      if (sql.startsWith("SELECT snapshot AS data FROM entity_snapshots")) {
+      if (sql.startsWith("SELECT entity_id, snapshot AS data FROM entity_snapshots")) {
         return {
           all: async () => {
             throw new Error("database is locked");

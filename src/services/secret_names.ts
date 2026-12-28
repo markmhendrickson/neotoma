@@ -73,11 +73,20 @@ export async function withholdStoredNames<T>(body: T): Promise<T> {
     typeof value === "bigint" ? Number(value) : value
   ).match(ENTITY_ID);
   if (!ids) return body;
-  const values = new Set<string>();
-  for (const set of (await loadWithheldValues(ids)).values()) {
-    for (const value of set) values.add(value);
-  }
-  return withholdNamesHolding(body, values);
+  // Each record's stored values apply to that record's names only, so a name
+  // never depends on which other records share its response.
+  const byEntity = await loadWithheldValues(ids);
+  return withholdNamesHolding(body, new Set<string>(), byEntity);
+}
+
+/** Every value a record's withheld fields hold now or held before. */
+export async function storedWithheldValues(
+  entityId: string,
+  snapshot?: unknown
+): Promise<Set<string>> {
+  const values = new Set<string>((await loadWithheldValues([entityId])).get(entityId) ?? []);
+  collectWithheldValues(snapshot, values);
+  return values;
 }
 
 /** One entity's name as it may be shown or written to a file name. */
@@ -145,12 +154,12 @@ function isMissingTable(error: unknown): boolean {
 async function loadLocalWithheldValues(
   local: LocalReader,
   ids: string[],
-  into: Set<string>
+  into: Map<string, Set<string>>
 ): Promise<void> {
   const sources = [
-    ["entity_snapshots", "snapshot AS data"],
-    ["observations", "fields AS data"],
-    ["raw_fragments", "fragment_key, fragment_value AS data"],
+    ["entity_snapshots", "entity_id, snapshot AS data"],
+    ["observations", "entity_id, fields AS data"],
+    ["raw_fragments", "entity_id, fragment_key, fragment_value AS data"],
   ] as const;
   for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
     const chunk = ids.slice(i, i + CHUNK_SIZE);
@@ -167,12 +176,19 @@ async function loadLocalWithheldValues(
         if (isMissingTable(error)) continue;
         throw error;
       }
-      for (const row of found as Array<{ data?: unknown; fragment_key?: unknown }>) {
+      for (const row of found as Array<{
+        entity_id?: unknown;
+        data?: unknown;
+        fragment_key?: unknown;
+      }>) {
+        if (typeof row.entity_id !== "string") continue;
         const data = columnData(row.data);
+        const set = into.get(row.entity_id) ?? new Set<string>();
         collectWithheldValues(
           row.fragment_key === undefined ? data : { field: row.fragment_key, value: data },
-          into
+          set
         );
+        if (set.size > 0) into.set(row.entity_id, set);
       }
     }
   }
@@ -185,7 +201,9 @@ export async function withholdLocalSnapshot(
   snapshot: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   const values = collectWithheldValues(snapshot);
-  await loadLocalWithheldValues(local, [entityId], values);
+  const stored = new Map<string, Set<string>>();
+  await loadLocalWithheldValues(local, [entityId], stored);
+  for (const value of stored.get(entityId) ?? []) values.add(value);
   return withholdNamesHolding(withholdSecretFields(snapshot, { entityData: true }), values);
 }
 
@@ -212,12 +230,18 @@ export async function withholdLocalRows<T extends object>(
       if (typeof id === "string" && id) ids.add(id);
     }
   }
-  const values = collectWithheldValues(parsed);
-  await loadLocalWithheldValues(local, [...ids], values);
-  const shown = withholdNamesHolding(
-    parsed.map((row) => withholdSecretFields(row, { entityData: true })),
-    values
-  );
+  const stored = new Map<string, Set<string>>();
+  await loadLocalWithheldValues(local, [...ids], stored);
+  // Each row is judged by its own values and those of the entities it names.
+  const shown = parsed.map((row) => {
+    const values = collectWithheldValues(row);
+    for (const column of ROW_ENTITY_COLUMNS) {
+      const id = row[column];
+      if (typeof id !== "string") continue;
+      for (const value of stored.get(id) ?? []) values.add(value);
+    }
+    return withholdNamesHolding(withholdSecretFields(row, { entityData: true }), values);
+  });
   return rows.map((row, index) => {
     const before = parsed[index]!;
     const after = shown[index]!;

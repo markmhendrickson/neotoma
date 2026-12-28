@@ -46,7 +46,12 @@ import {
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
 import { getRecordDisplaySummary } from "../shared/record_display_summary.js";
 import { withholdSecretFields } from "./secret_fields.js";
-import { shownEntityName, withholdStoredNames, withholdStoredSnapshot } from "./secret_names.js";
+import {
+  shownEntityName,
+  storedWithheldValues,
+  withholdStoredNames,
+  withholdStoredSnapshot,
+} from "./secret_names.js";
 import {
   renderEntityMarkdown,
   renderRelationshipMarkdown,
@@ -483,8 +488,8 @@ async function ensureDir(dir: string): Promise<void> {
  */
 const manifestSessionStore = new AsyncLocalStorage<MirrorManifestSession>();
 
-function deepestConfiguredRoot(filePath: string): string | null {
-  const cfg = getMirrorConfig();
+function deepestConfiguredRoot(filePath: string, config?: MirrorConfig): string | null {
+  const cfg = config ?? getMirrorConfig();
   let best: string | null = null;
   let bestDepth = Infinity;
   for (const root of [cfg.path, ...(cfg.profiles ?? []).map((p) => p.output_path)]) {
@@ -502,11 +507,12 @@ function deepestConfiguredRoot(filePath: string): string | null {
 
 async function withManifestFor<T>(
   filePath: string,
-  fn: (session: MirrorManifestSession | null) => Promise<T>
+  fn: (session: MirrorManifestSession | null) => Promise<T>,
+  config?: MirrorConfig
 ): Promise<T> {
   const active = manifestSessionStore.getStore();
   if (active) return fn(active);
-  const root = deepestConfiguredRoot(filePath);
+  const root = deepestConfiguredRoot(filePath, config);
   if (!root) return fn(null);
   const session = new MirrorManifestSession();
   await session.addRoot(root);
@@ -702,6 +708,53 @@ async function removeEarlierEntityFiles(keepPath: string, entityId: string): Pro
   }
 }
 
+/**
+ * Remove every file the mirror generated under the folder that holds `anchorPath`
+ * whose path or content carries one of the entity's withheld `values`, other than
+ * `keepPath`. The ownership manifest names the generated files, so a file made
+ * from an earlier name or an earlier field value is found without recomputing
+ * the path it was written to.
+ */
+async function removeOwnedFilesHoldingValues(
+  anchorPath: string,
+  keepPath: string,
+  values: ReadonlySet<string>,
+  config?: MirrorConfig
+): Promise<void> {
+  if (values.size === 0) return;
+  const needles = [...values].map((value) => value.toLowerCase()).filter(Boolean);
+  if (needles.length === 0) return;
+  await withManifestFor(
+    anchorPath,
+    async (session) => {
+      const root = session?.rootFor(anchorPath);
+      if (!root) return;
+      for (const rel of [...root.files.keys()]) {
+        const candidate = path.join(root.root, rel);
+        if (candidate === keepPath) continue;
+        let holds = needles.some((needle) => rel.toLowerCase().includes(needle));
+        if (!holds) {
+          let text: string;
+          try {
+            text = (await fs.readFile(candidate, "utf8")).toLowerCase();
+          } catch {
+            continue;
+          }
+          holds = needles.some((needle) => text.includes(needle));
+        }
+        if (!holds) continue;
+        try {
+          await fs.unlink(candidate);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        }
+        root.forget(candidate);
+      }
+    },
+    config
+  );
+}
+
 export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig): Promise<void> {
   const c = cfg ?? getMirrorConfig();
   if (!kindEnabled("entities", c)) return;
@@ -718,6 +771,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
 
   // One view of the snapshot, withheld against every stored version, for all output.
   const shownSnapshot = await withholdStoredSnapshot(entity.entity_id, entity.snapshot ?? {});
+  const heldValues = await storedWithheldValues(entity.entity_id, entity.snapshot);
 
   const filePath = entityFilePath(entity.entity_type, entity.entity_id, canonicalName, c);
 
@@ -751,6 +805,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
   });
   await writeFileIfChanged(filePath, rendered);
   await removeEarlierEntityFiles(filePath, entity.entity_id);
+  await removeOwnedFilesHoldingValues(filePath, filePath, heldValues, c);
 
   await regenerateEntityTypeIndex(entity.entity_type, c);
   await regenerateEntitiesRootIndex(c);
@@ -814,6 +869,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
         entity.snapshot ?? {}
       );
       if (earlierPath !== profilePath) await removeIfPresent(earlierPath);
+      await removeOwnedFilesHoldingValues(profilePath, profilePath, heldValues, c);
       if (profile.index_enabled !== false) {
         await regenerateProfileIndex(profile, c);
       }
@@ -1699,6 +1755,12 @@ async function rebuildProfile(
     writtenPaths.add(targetPath);
     const result = await writeFileIfChanged(targetPath, rendered);
     profileReport[result === "written" ? "written" : "unchanged"]++;
+    await removeOwnedFilesHoldingValues(
+      targetPath,
+      targetPath,
+      await storedWithheldValues(entityId, snapshot),
+      cfg
+    );
   }
 
   if (opts.clean) {

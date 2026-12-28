@@ -24,6 +24,7 @@ import {
   removeMirrorEntity,
 } from "../../src/services/canonical_mirror.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
+import { MirrorManifestSession } from "../../src/services/mirror_manifest.js";
 import { exportMemory } from "../../src/services/memory_export.js";
 import { withholdLocalRows } from "../../src/services/secret_names.js";
 import { exportEntitySnapshots } from "../../src/services/snapshot_export.js";
@@ -35,6 +36,8 @@ const TYPE = `test_named_record_${RUN}`;
 /** Current value of the field, and an earlier one kept only in an observation. */
 const CURRENT = unique("zqxcurrent");
 const EARLIER = unique("zqxearlier");
+/** A value whose field is no longer in the current snapshot at all. */
+const THIRD = unique("zqxthird");
 const LABEL = unique("plainlabel");
 
 describe("stored names that contain a withheld value", () => {
@@ -43,6 +46,7 @@ describe("stored names that contain a withheld value", () => {
   let server: NeotomaServer;
   let entityId: string;
   let earlierId: string;
+  let thirdId: string;
   const priorRealStorage = process.env.NEOTOMA_TEST_REAL_STORAGE;
 
   async function request(method: string, route: string, body?: unknown) {
@@ -66,7 +70,7 @@ describe("stored names that contain a withheld value", () => {
   }
 
   function expectWithheld(label: string, text: string): void {
-    for (const value of [CURRENT, EARLIER]) {
+    for (const value of [CURRENT, EARLIER, THIRD]) {
       expect(text.toLowerCase().includes(value), `${label} returned a withheld value`).toBe(false);
     }
   }
@@ -108,6 +112,27 @@ describe("stored names that contain a withheld value", () => {
     earlierId = await storeRecord(second, EARLIER);
     expect(await storeRecord(second, unique("zqxreplaced"))).toBe(earlierId);
     await rename(earlierId, EARLIER);
+    // A record whose current snapshot no longer holds the field, with its name
+    // and an observation still carrying the value.
+    thirdId = await storeRecord(unique("third"), THIRD);
+    await rename(thirdId, THIRD);
+    const { data: row } = await db
+      .from("entity_snapshots")
+      .select("snapshot")
+      .eq("entity_id", thirdId)
+      .single();
+    const snapshot = (
+      typeof row?.snapshot === "string" ? JSON.parse(row.snapshot) : { ...row?.snapshot }
+    ) as Record<string, unknown>;
+    for (const key of Object.keys(snapshot)) {
+      if (key.toLowerCase().includes("secret")) delete snapshot[key];
+    }
+    snapshot.note = `${LABEL} unrelatednote`;
+    const { error: dropError } = await db
+      .from("entity_snapshots")
+      .update({ snapshot })
+      .eq("entity_id", thirdId);
+    expect(dropError).toBeNull();
   });
 
   afterAll(async () => {
@@ -148,6 +173,7 @@ describe("stored names that contain a withheld value", () => {
     for (const [id, value] of [
       [entityId, CURRENT],
       [earlierId, EARLIER],
+      [thirdId, THIRD],
     ] as const) {
       for (const body of [
         { identifier: value },
@@ -160,6 +186,14 @@ describe("stored names that contain a withheld value", () => {
       const searched = await ok("POST", "/entities/query", { entity_type: TYPE, search: value });
       expect(searched).not.toContain(id);
     }
+    // A search that does not name the value still finds the record whose current
+    // snapshot no longer holds the field.
+    const unrelated = await ok("POST", "/entities/query", {
+      entity_type: TYPE,
+      search: `${LABEL} unrelatednote`,
+    });
+    expect(unrelated).toContain(thirdId);
+    expectWithheld("unrelated search", unrelated);
   });
 
   it("still matches by a name or alias that does not contain it", async () => {
@@ -255,6 +289,105 @@ describe("stored names that contain a withheld value", () => {
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("removes a generated profile file made from an earlier name or value, found through the ownership manifest", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "owned-profile-"));
+    try {
+      const outputPath = path.join(root, "profile");
+      await fs.mkdir(outputPath, { recursive: true });
+      const profile = {
+        id: "owned-profile",
+        entity_type: TYPE,
+        filter: {},
+        output_path: outputPath,
+        filename_template: "{slug}.md",
+      };
+      const config = {
+        ...getMirrorConfig(),
+        enabled: true,
+        path: path.join(root, "mirror"),
+        kinds: ["entities" as const],
+        profiles: [profile],
+      };
+      // Files an earlier mirror run generated and recorded: one named from an
+      // earlier value, one whose content repeats it. Neither path is one that
+      // the current name or snapshot would produce.
+      const byName = path.join(outputPath, `old-notes-${EARLIER}.md`);
+      const byContent = path.join(outputPath, "old-notes-plain.md");
+      const unrelated = path.join(outputPath, "unrelated.md");
+      const session = new MirrorManifestSession();
+      const manifest = await session.addRoot(outputPath);
+      await manifest.write(byName, "generated earlier\n");
+      await manifest.write(byContent, `generated earlier ${EARLIER}\n`);
+      await manifest.write(unrelated, "keep this one\n");
+      await session.saveAll();
+
+      await mirrorEntity(
+        {
+          entity_id: earlierId,
+          entity_type: TYPE,
+          schema_version: "1.0",
+          snapshot: { webhook_secret: unique("zqxreplaced") },
+          canonical_name: `${LABEL} ${EARLIER}`,
+          user_id: USER_ID,
+        },
+        config
+      );
+      await expect(fs.access(byName)).rejects.toThrow();
+      await expect(fs.access(byContent)).rejects.toThrow();
+      await expect(fs.access(unrelated)).resolves.toBeUndefined();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("applies each record's own stored values to that record's names, whatever else is in the response", async () => {
+    // A plain record whose name merely repeats another record's value keeps it.
+    const plainId = await storeRecord(unique("plainholder"), unique("zqxunrelated"));
+    const { error } = await db
+      .from("entities")
+      .update({ canonical_name: `${LABEL} ${CURRENT} plainholder` })
+      .eq("id", plainId);
+    expect(error).toBeNull();
+    const nameOf = (text: string, id: string): string | undefined => {
+      const found = JSON.parse(text) as { entities?: Array<Record<string, unknown>> };
+      const row = found.entities?.find((entity) => (entity.entity_id ?? entity.id) === id);
+      return typeof row?.canonical_name === "string" ? row.canonical_name : undefined;
+    };
+
+    const together = await ok("POST", "/entities/query", { entity_type: TYPE, limit: 200 });
+    const alone = await ok("POST", "/entities/query", { entity_type: TYPE, search: "plainholder" });
+    expect(nameOf(together, entityId)?.toLowerCase().includes(CURRENT)).toBe(false);
+    expect(nameOf(together, plainId)?.toLowerCase().includes(CURRENT)).toBe(true);
+    expect(nameOf(alone, plainId)).toBe(nameOf(together, plainId));
+
+    const viaMcp = await tool("retrieve_entities", {
+      entity_type: TYPE,
+      include_snapshots: false,
+      limit: 200,
+      user_id: USER_ID,
+    });
+    expect(viaMcp.toLowerCase().includes(`${LABEL} ${CURRENT} plainholder`)).toBe(true);
+    expect(viaMcp.toLowerCase().includes(CURRENT) && !viaMcp.includes(plainId)).toBe(false);
+
+    // The local database read judges each row by the values of the entities it names.
+    const rows = await withholdLocalRows(
+      {
+        prepare: (sql: string) => ({
+          all: async () =>
+            sql.includes("FROM entity_snapshots")
+              ? [{ entity_id: entityId, data: JSON.stringify({ webhook_secret: CURRENT }) }]
+              : [],
+        }),
+      },
+      [
+        { entity_id: entityId, canonical_name: `${LABEL} ${CURRENT}` },
+        { entity_id: plainId, canonical_name: `${LABEL} ${CURRENT} plainholder` },
+      ]
+    );
+    expect(rows[0]!.canonical_name.toLowerCase().includes(CURRENT)).toBe(false);
+    expect(rows[1]!.canonical_name).toBe(`${LABEL} ${CURRENT} plainholder`);
   });
 
   it("keeps an earlier value out of a snapshot title, in the local read and the mirror", async () => {
@@ -446,7 +579,7 @@ describe("stored names that contain a withheld value", () => {
       prepare: (sql: string) => ({
         all: async () => {
           if (sql.includes("entity_snapshots")) {
-            return [{ data: JSON.stringify({ webhook_secret: CURRENT }) }];
+            return [{ entity_id: entityId, data: JSON.stringify({ webhook_secret: CURRENT }) }];
           }
           throw new Error("no such table: raw_fragments");
         },
