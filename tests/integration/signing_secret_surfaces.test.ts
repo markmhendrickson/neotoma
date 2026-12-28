@@ -554,6 +554,31 @@ describe("signing secrets on other surfaces", () => {
     }
   });
 
+  it("refuses the local database read when the stored values cannot be looked up", async () => {
+    // Make the supporting lookup itself fail, not the read of the record.
+    const prepare = AsyncSqliteDatabase.prototype.prepare;
+    const spy = vi.spyOn(AsyncSqliteDatabase.prototype, "prepare").mockImplementation(function (
+      this: AsyncSqliteDatabase,
+      sql: string
+    ) {
+      if (sql.startsWith("SELECT snapshot AS data FROM entity_snapshots")) {
+        return {
+          all: async () => {
+            throw new Error("database is locked");
+          },
+        } as never;
+      }
+      return prepare.call(this, sql);
+    });
+    try {
+      await expect(
+        getEntityFromLocalDb(path.resolve("."), "dev", USER_ID, entityId)
+      ).rejects.toThrow("database is locked");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("applies the rule to resources that are not entity records", async () => {
     const value = unique("zqxresource");
     const handlers = server as unknown as Record<string, () => Promise<unknown>>;
