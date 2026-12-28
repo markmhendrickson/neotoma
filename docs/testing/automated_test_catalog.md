@@ -61,15 +61,15 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **959**
-- Backend and repo Vitest files: **905**
+- Total automated test files: **960**
+- Backend and repo Vitest files: **906**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 276 |
+| Vitest unit tests | 277 |
 | Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
 | Vitest integration tests | 290 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (276):**
+**Files (277):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -208,6 +208,7 @@ flowchart TD
 - `tests/unit/entities_user_type_index.test.ts`
 - `tests/unit/entity_id_tenant_scope.test.ts`
 - `tests/unit/entity_queries_status_projection.test.ts`
+- `tests/unit/entity_snapshot_embedding_withheld_names.test.ts`
 - `tests/unit/env_contamination_audit.test.ts`
 - `tests/unit/eval_backup_cli_contract.test.ts`
 - `tests/unit/eval_harness_assertion_primitives.test.ts`
