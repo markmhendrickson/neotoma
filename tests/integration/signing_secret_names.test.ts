@@ -16,9 +16,14 @@ import { getEntityFromLocalDb } from "../../src/cli/index.js";
 import { db } from "../../src/db.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import { NeotomaServer } from "../../src/server.js";
-import { getMirrorConfig, mirrorEntity } from "../../src/services/canonical_mirror.js";
+import {
+  getMirrorConfig,
+  mirrorEntity,
+  removeMirrorEntity,
+} from "../../src/services/canonical_mirror.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { exportMemory } from "../../src/services/memory_export.js";
+import { withholdLocalRows } from "../../src/services/secret_names.js";
 import { exportEntitySnapshots } from "../../src/services/snapshot_export.js";
 
 const USER_ID = LOCAL_DEV_USER_ID;
@@ -201,6 +206,81 @@ describe("stored names that contain a withheld value", () => {
       const local = await getEntityFromLocalDb(path.resolve("."), "dev", USER_ID, id);
       expect(local?.canonical_name).toBe(`${TYPE} ${id.slice(-8)}`);
     }
+  });
+
+  it("names a profile file without the value and removes a file an earlier version named with it", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "named-profile-"));
+    try {
+      const outputPath = path.join(root, "profile");
+      await fs.mkdir(outputPath, { recursive: true });
+      const profile = {
+        id: "named-profile",
+        entity_type: TYPE,
+        filter: {},
+        output_path: outputPath,
+        filename_template: "{webhook_secret}.md",
+      };
+      const config = {
+        ...getMirrorConfig(),
+        enabled: true,
+        path: path.join(root, "mirror"),
+        kinds: ["entities" as const],
+        profiles: [profile],
+      };
+      const entity = {
+        entity_id: entityId,
+        entity_type: TYPE,
+        schema_version: "1.0",
+        snapshot: { webhook_secret: CURRENT },
+        canonical_name: `${LABEL} plain`,
+        user_id: USER_ID,
+      };
+      // A file an earlier version wrote, named from the raw field value.
+      const earlierFile = path.join(outputPath, `${CURRENT}.md`);
+      await fs.writeFile(earlierFile, "generated earlier\n");
+
+      await mirrorEntity(entity, config);
+      const written = await fs.readdir(outputPath);
+      expectWithheld("profile file names", written.join("\n"));
+      expect(written.some((file) => file !== "index.md" && file.endsWith(".md"))).toBe(true);
+      await expect(fs.access(earlierFile)).rejects.toThrow();
+
+      // Removing the entity also leaves no file named with the value.
+      await fs.writeFile(earlierFile, "generated earlier\n");
+      await removeMirrorEntity(TYPE, entityId, entity.canonical_name, config, entity.snapshot);
+      await expect(fs.access(earlierFile)).rejects.toThrow();
+      expectWithheld("profile file names after removal", (await fs.readdir(outputPath)).join("\n"));
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a local read when the stored values cannot be looked up", async () => {
+    const rows = [{ entity_id: entityId, canonical_name: `${LABEL} ${CURRENT}` }];
+    const reader = (message: string) => ({
+      prepare: () => ({
+        all: async () => {
+          throw new Error(message);
+        },
+      }),
+    });
+    await expect(withholdLocalRows(reader("database is locked"), rows)).rejects.toThrow(
+      "database is locked"
+    );
+    // A table this database does not have holds nothing to withhold; the stored
+    // value found in the table that does exist still withholds the name.
+    const partial = {
+      prepare: (sql: string) => ({
+        all: async () => {
+          if (sql.includes("entity_snapshots")) {
+            return [{ data: JSON.stringify({ webhook_secret: CURRENT }) }];
+          }
+          throw new Error("no such table: raw_fragments");
+        },
+      }),
+    };
+    const shown = await withholdLocalRows(partial, rows);
+    expect(JSON.stringify(shown).toLowerCase().includes(CURRENT)).toBe(false);
   });
 
   it("leaves the stored name unchanged", async () => {

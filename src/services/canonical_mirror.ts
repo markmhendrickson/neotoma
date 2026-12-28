@@ -768,13 +768,24 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
           content_field: profile.content_field,
         });
       }
+      // Filename tokens come from the snapshot, so build the path from the same
+      // withheld view the rendered file uses, never the raw snapshot.
       const profilePath = profileEntityFilePath(
+        profile,
+        entity.entity_id,
+        canonicalName,
+        withholdSecretFields(entity.snapshot ?? {}, { entityData: true })
+      );
+      await writeFileIfChanged(profilePath, profileRendered);
+      // An earlier version named this file from the raw snapshot. Remove that
+      // generated file when its path differs, so no old name outlives the change.
+      const earlierPath = profileEntityFilePath(
         profile,
         entity.entity_id,
         canonicalName,
         entity.snapshot ?? {}
       );
-      await writeFileIfChanged(profilePath, profileRendered);
+      if (earlierPath !== profilePath) await removeIfPresent(earlierPath);
       if (profile.index_enabled !== false) {
         await regenerateProfileIndex(profile, c);
       }
@@ -806,7 +817,11 @@ export async function removeMirrorEntity(
   if (c.profiles && c.profiles.length > 0 && entitySnapshot) {
     for (const profile of c.profiles) {
       if (!profileMatchesEntity(profile, entityType, entitySnapshot)) continue;
+      const shownSnapshot = withholdSecretFields(entitySnapshot, { entityData: true });
       for (const name of new Set([canonicalName, shownName])) {
+        // Remove the file under the withheld view and under the raw snapshot an
+        // earlier version used for its name.
+        await removeIfPresent(profileEntityFilePath(profile, entityId, name, shownSnapshot));
         await removeIfPresent(profileEntityFilePath(profile, entityId, name, entitySnapshot));
       }
       if (profile.index_enabled !== false) {

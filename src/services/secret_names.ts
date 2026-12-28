@@ -121,6 +121,12 @@ function columnData(value: unknown): unknown {
   }
 }
 
+/** True when a failed query only says the table does not exist in this database. */
+function isMissingTable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such table|does not exist/i.test(message);
+}
+
 /** Stored values of the withheld fields for `ids`, from a local database. */
 async function loadLocalWithheldValues(
   local: LocalReader,
@@ -141,8 +147,11 @@ async function loadLocalWithheldValues(
         found = await local
           .prepare(`SELECT ${columns} FROM ${table} WHERE entity_id IN (${placeholders})`)
           .all(...chunk);
-      } catch {
-        continue; // Table may not exist in this database.
+      } catch (error) {
+        // A table this database does not have holds nothing to withhold. Any
+        // other failure leaves the withheld values unknown, so the read refuses.
+        if (isMissingTable(error)) continue;
+        throw error;
       }
       for (const row of found as Array<{ data?: unknown; fragment_key?: unknown }>) {
         const data = columnData(row.data);
