@@ -320,3 +320,49 @@ describe("JSON text held under any key of entity data", () => {
     expect(haystack).not.toContain(SENTINEL);
   });
 });
+
+describe("JSON text that cannot be read", () => {
+  const layered = (n: number) => {
+    let text = JSON.stringify({ webhook_secret: SENTINEL, note: "kept" });
+    for (let i = 0; i < n; i++) text = JSON.stringify(text);
+    return text;
+  };
+
+  it("is read through layers of JSON held as a string", () => {
+    const output = withholdSecretFields({
+      entity_id: "ent_0123456789abcdef",
+      snapshot: { payload: layered(1), deeper: layered(2) },
+    });
+    const text = JSON.stringify(output);
+    expect(text).not.toContain(SENTINEL);
+    expect(text).toContain("kept");
+  });
+
+  it("is withheld whole when it names a signing field and does not parse", () => {
+    const broken = `{"webhook_secret": "${SENTINEL}", "note": `;
+    const output = withholdSecretFields({
+      entity_id: "ent_0123456789abcdef",
+      snapshot: { payload: broken, value: broken },
+    });
+    expect(JSON.stringify(output)).not.toContain(SENTINEL);
+    expect(rawFragmentPieceText("details", broken)).not.toContain(SENTINEL);
+    expect(rawFragmentPieceText("details", layered(2))).not.toContain(SENTINEL);
+  });
+
+  it("is withheld whole when it nests deeper than the limit", () => {
+    const output = withholdSecretFields({
+      entity_id: "ent_0123456789abcdef",
+      snapshot: { payload: layered(8) },
+    });
+    expect(JSON.stringify(output)).not.toContain(SENTINEL);
+  });
+
+  it("leaves ordinary text and unrelated JSON alone", () => {
+    const output = withholdSecretFields({
+      entity_id: "ent_0123456789abcdef",
+      snapshot: { payload: '"just a quoted note"', other: '{"a":1}', plain: "hello" },
+    });
+    expect(output.snapshot.payload).toBe('"just a quoted note"');
+    expect(output.snapshot.other).toBe('{"a":1}');
+  });
+});

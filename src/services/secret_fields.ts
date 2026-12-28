@@ -112,7 +112,7 @@ const JSON_STRING_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /** Text that reads as a JSON object or array: entity data may hold one under any key. */
-const JSON_TEXT = /^\s*[[{]/;
+const JSON_TEXT = /^\s*[[{"]/;
 
 /** True for a `{ field: <secret name>, value: ... }` style row. */
 export function isSecretRow(record: Record<string, unknown>): boolean {
@@ -143,21 +143,48 @@ export function mayMentionSecretName(value: string): boolean {
   return mentionsSecretName(value) || value.includes("\\u");
 }
 
-function isJsonContainer(text: string): unknown {
+function isJsonContainer(text: string, layer = 0): unknown {
   try {
     const parsed = JSON.parse(text) as unknown;
+    if (typeof parsed === "string" && layer < 4) return isJsonContainer(parsed, layer + 1);
     return parsed && typeof parsed === "object" ? parsed : undefined;
   } catch {
     return undefined;
   }
 }
 
-function walkJsonString(text: string, inData: boolean): string {
+/** Stands in for text that may name a signing field and cannot be inspected. */
+const WITHHELD_TEXT = "[withheld]";
+
+/** Layers of JSON-in-JSON text that are read before the rest is withheld. */
+const MAX_TEXT_LAYERS = 4;
+
+/**
+ * JSON text with its signing fields left out. Text that is itself a JSON string
+ * holding more JSON is read layer by layer. Text that may name a signing field
+ * but cannot be read (it does not parse, or it nests deeper than the limit) is
+ * withheld whole rather than passed through.
+ */
+export function withholdJsonText(text: string, inData: boolean, layer = 0): string {
   if (!mayMentionSecretName(text)) return text;
-  const parsed = isJsonContainer(text);
-  if (parsed === undefined) return text;
+  if (layer >= MAX_TEXT_LAYERS) return WITHHELD_TEXT;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    return WITHHELD_TEXT;
+  }
+  if (typeof parsed === "string") {
+    const inner = withholdJsonText(parsed, inData, layer + 1);
+    return inner === parsed ? text : JSON.stringify(inner);
+  }
+  if (!parsed || typeof parsed !== "object") return text;
   const cleaned = walk(parsed, inData);
   return cleaned === parsed ? text : JSON.stringify(cleaned);
+}
+
+function walkJsonString(text: string, inData: boolean): string {
+  return withholdJsonText(text, inData);
 }
 
 /** Returns `value` itself when nothing had to be removed. */
