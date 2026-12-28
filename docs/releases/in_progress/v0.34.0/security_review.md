@@ -6,7 +6,7 @@ Prepared manually using the `scripts/security/ai_review.js` review sections. Pro
 
 - Compare base: `v0.33.0`. Head: the release candidate head of pull request #3055.
 - The first draft of this review was written on a shallow clone and was organized by change area without the commit list. The session has since run the gates on a full-history checkout and supplied the commit list; both are recorded below. This build is still a shallow clone, so the G1 result and the range below are the session's results, not reruns in this build.
-- Range: `git log v0.33.0..HEAD` lists 74 commits at head `9c90bd770` (the last code commit; later commits change only documents). Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
+- Range: `git log v0.33.0..HEAD` lists 76 commits at head `fc71fbd0e` (the last code commit; later commits change only documents). Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
 
 ### Commit to change area
 
@@ -14,6 +14,7 @@ Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return ad
 
 | Commit | Subject | Area |
 |--------|---------|------|
+| `fc71fbd0e` | Search and mirror: apply stored values per record, load them for every searched name, and clean files generated from earlier names | 3 |
 | `9c90bd770` | CLI: remove an import the local read no longer uses | 3 (cleanup only) |
 | `354a8cdcb` | Release documents: record the gates on the new code head and refresh the test catalog | release and docs |
 | `3b5e4d246` | Mirror and local read: build every output from one filtered view of the record | 3 |
@@ -92,14 +93,14 @@ Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return ad
 
 | Gate | Command | Result |
 |------|---------|--------|
-| G1 | `npm run security:classify-diff` (base `v0.33.0`, head `9c90bd770`) | **sensitive: true.** 331 changed files; 9 concerns: openapi-security, protected-routes-manifest, security-gates, auth-middleware, middleware, inspector-mount, root-landing, local-auth, sync. The count is higher than the earlier run because main's merged work since then (sign-in routes, docs previews, readiness response) is part of the diff. Run on a full-history checkout. |
-| G2 | `npm run security:lint` | **0 errors, 142 warnings** across 501 files, run locally on head `9c90bd770`; also passed in the `security_gates` CI job. Warning classes unchanged from the baseline. |
-| G3 | `npm run security:manifest:check` | **In sync** (135 routes), run locally on head `9c90bd770` and in CI. Both scoped grant routes and the new sign-in routes are in the manifest. |
-| G3 | `npm run test:security:auth-matrix` | **Passed** locally on head `9c90bd770` (1 file, 19 tests: 18 passed, 1 skipped by design) and in CI. |
+| G1 | `npm run security:classify-diff` (base `v0.33.0`, head `fc71fbd0e`) | **sensitive: true.** 332 changed files; 9 concerns: openapi-security, protected-routes-manifest, security-gates, auth-middleware, middleware, inspector-mount, root-landing, local-auth, sync. The count is higher than the earlier run because main's merged work since then (sign-in routes, docs previews, readiness response) is part of the diff. Run on a full-history checkout. |
+| G2 | `npm run security:lint` | **0 errors, 142 warnings** across 501 files, run locally on head `fc71fbd0e`; also passed in the `security_gates` CI job. Warning classes unchanged from the baseline. |
+| G3 | `npm run security:manifest:check` | **In sync** (135 routes), run locally on head `fc71fbd0e` and in CI. Both scoped grant routes and the new sign-in routes are in the manifest. |
+| G3 | `npm run test:security:auth-matrix` | **Passed** locally on head `fc71fbd0e` (1 file, 19 tests: 18 passed, 1 skipped by design) and in CI. |
 | Baseline | CI `baseline` job | **Passed** on this head. |
-| G4 | `npm run security:ai-review` (provider `none`, base `v0.33.0`, head `9c90bd770`) | **Run.** Wrote the scaffold (sensitive true, 331 files) to a scratch path; this file carries the findings. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
+| G4 | `npm run security:ai-review` (provider `none`, base `v0.33.0`, head `fc71fbd0e`) | **Run.** Wrote the scaffold (sensitive true, 332 files) to a scratch path; this file carries the findings. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
 
-Exact head: every gate above ran on head `9c90bd770`. Commits after it change only documents under `docs/releases/in_progress/v0.34.0/` (this review, the coverage review and the supplement), which the classifier does not treat as sensitive. Nothing in the gate table is still open; the lens reviews must pass on the final head, and the MCP plan gap in `test_coverage_review.md` surface 4 is stated in the release note rather than fixed in this release.
+Exact head: every gate above ran on head `fc71fbd0e`. Commits after it change only documents under `docs/releases/in_progress/v0.34.0/` (this review, the coverage review and the supplement), which the classifier does not treat as sensitive. Nothing in the gate table is still open; the lens reviews must pass on the final head, and the MCP plan gap in `test_coverage_review.md` surface 4 is stated in the release note rather than fixed in this release.
 
 ## Findings by change area (risk order)
 
@@ -138,7 +139,7 @@ Exact head: every gate above ran on head `9c90bd770`. Commits after it change on
 
 ### 3. Storage disclosure and Inspector
 
-- Read surfaces: a hardening change (`833c6f981`, with follow-ups `d876117b9`, `2493a936d`, `899f6b918`, `e0e7ec64d`, `3b5e4d246` and `9c90bd770`) narrows what read and export surfaces return for selected stored fields. It changes output only (fewer fields returned, never more); the generated file names in the file mirror are now built from the same filtered view, a file generated earlier under a different name is removed, and titles and names, values kept only in earlier stored versions, and profile field filters are handled the same way on the incremental, rebuild and local read paths; a local database read refuses when a supporting lookup cannot be completed; it adds no route and no new authentication path. The source content route is declared in `openapi.yaml` with its refusal response and is in the protected routes manifest; the refusal and the query-field refusal are described in the MCP instructions. Tests: `tests/unit/secret_fields.test.ts` and the `tests/integration/signing_secret_*.test.ts` suites, which now run in a pull request lane of `ci_test_lanes.yml`.
+- Read surfaces: a hardening change (`833c6f981`, with follow-ups `d876117b9`, `2493a936d`, `899f6b918`, `e0e7ec64d`, `3b5e4d246`, `9c90bd770` and `fc71fbd0e`) narrows what read and export surfaces return for selected stored fields. It changes output only (fewer fields returned, never more); the generated file names in the file mirror are now built from the same filtered view, a file generated earlier under a different name is removed, and titles and names, values kept only in earlier stored versions, and profile field filters are handled the same way on the incremental, rebuild and local read paths; a local database read refuses when a supporting lookup cannot be completed; it adds no route and no new authentication path. The source content route is declared in `openapi.yaml` with its refusal response and is in the protected routes manifest; the refusal and the query-field refusal are described in the MCP instructions. Tests: `tests/unit/secret_fields.test.ts` and the `tests/integration/signing_secret_*.test.ts` suites, which now run in a pull request lane of `ci_test_lanes.yml`.
 - `src/services/storage_disclosure.ts`. `tests/integration/storage_disclosure_surfaces.test.ts` asserts that a non-local caller (forwarded address or MCP HTTP session) receives the driver name but no database path or data directory, and that a remote database URL is never returned. Local detection relies on the existing local-request helper.
 - Inspector: `src/services/inspector_mount.ts` sets the robots meta tag and `X-Robots-Tag` on private instances (`tests/integration/inspector_bundled_mount.test.ts`). That test file did not appear in a CI lane by search; see residual risks.
 
