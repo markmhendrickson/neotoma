@@ -46,11 +46,12 @@ import {
 } from "./mirror_manifest.js";
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
 import { getRecordDisplaySummary } from "../shared/record_display_summary.js";
-import { withholdSecretFields } from "./secret_fields.js";
+import { foldForCompare, withholdSecretFields } from "./secret_fields.js";
 import {
   shownEntityName,
   storedWithheldValues,
   withholdStoredNames,
+  withholdSnapshotHolding,
   withholdStoredSnapshot,
 } from "./secret_names.js";
 import {
@@ -579,6 +580,10 @@ async function removeIfUnchanged(
           session?.rootFor(filePath)?.forget(filePath);
           return "absent" as const;
         }
+        process.stderr.write(
+          "[mirror] an earlier generated file could not be read and was left in place; " +
+            "check the mirror folder.\n"
+        );
         return "kept" as const;
       }
       const root = session?.rootFor(filePath);
@@ -773,20 +778,18 @@ async function removeEarlierOwnedFiles(
   config?: MirrorConfig,
   earlierPaths: readonly string[] = [],
   /** The profile this file belongs to; two profiles may share one folder. */
-  slot?: string
-): Promise<void> {
+  slot?: string,
+  /** Manifest entries to consider, when a rebuild has already indexed them by record. */
+  candidates?: readonly string[]
+): Promise<number> {
   // Compared as names are stored and as file names are made: case, spacing and
   // punctuation do not count, so a slugged or re-cased form still matches.
-  const squash = (text: string): string =>
-    text
-      .normalize("NFKC")
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]/gu, "");
-  const raw = [...values].map((value) => value.normalize("NFKC").toLowerCase()).filter(Boolean);
+  const squash = (text: string): string => foldForCompare(text).replace(/[^\p{L}\p{N}]/gu, "");
+  const raw = [...values].map((value) => foldForCompare(value)).filter(Boolean);
   const squashed = [...values].map(squash).filter(Boolean);
   const idSuffix = shortHash(entityId);
   const holdsValue = (text: string, whole: boolean): boolean => {
-    const folded = text.normalize("NFKC").toLowerCase();
+    const folded = foldForCompare(text);
     if (raw.some((needle) => folded.includes(needle))) return true;
     const flat = squash(text);
     return squashed.some((needle) =>
@@ -795,24 +798,30 @@ async function removeEarlierOwnedFiles(
   };
   const real = async (file: string): Promise<string> => fs.realpath(file).catch(() => file);
   const earlierReal = new Set(await Promise.all(earlierPaths.map(real)));
-  if (values.size === 0 && earlierReal.size === 0) return;
-  await withManifestFor(
+  if (values.size === 0 && earlierReal.size === 0) return 0;
+  return await withManifestFor(
     anchorPath,
     async (session) => {
       const root = session?.rootFor(anchorPath);
-      if (!root) return;
+      if (!root) return 0;
       if (root.loadState === "invalid" || root.loadState === "unreadable") {
         // Without the ownership record nothing can be proved: report it, remove nothing.
         process.stderr.write(
           "[mirror] earlier generated files for this record could not be checked because the " +
             "ownership record could not be read; any earlier file may remain.\n"
         );
-        return;
+        return 1;
       }
       // Earlier files that may still carry a withheld value and were left in place.
       let incomplete = 0;
       const removedReal = new Set<string>();
-      for (const [rel, recordedHash] of [...root.files.entries()]) {
+      const entries: Array<[string, string]> = candidates
+        ? candidates.flatMap((rel) => {
+            const hash = root.files.get(rel);
+            return hash === undefined ? [] : [[rel, hash] as [string, string]];
+          })
+        : [...root.files.entries()];
+      for (const [rel, recordedHash] of entries) {
         const candidate = path.join(root.root, rel);
         if (candidate === keepPath) continue;
         // The mirror recorded which record it wrote the file for: another
@@ -822,6 +831,10 @@ async function removeEarlierOwnedFiles(
         if (ownedBy.id !== undefined && ownedBy.id !== entityId) continue;
         // Another profile's file for this record, in a folder both share.
         if (slot !== undefined && ownedBy.slot !== undefined && ownedBy.slot !== slot) continue;
+        // The record's own canonical file and a profile's file are separate outputs:
+        // cleanup for one never removes the other.
+        if (slot !== undefined && owner !== undefined && ownedBy.slot === undefined) continue;
+        if (slot === undefined && ownedBy.slot !== undefined) continue;
         const base = path.basename(rel);
         const exact = earlierReal.has(await real(candidate));
         const suffixed =
@@ -835,7 +848,8 @@ async function removeEarlierOwnedFiles(
         try {
           text = await fs.readFile(candidate, "utf8");
         } catch {
-          if (exact || named) incomplete++;
+          // Unreadable: nothing says it is clear of a withheld value, whatever its name.
+          if (exact || named || ownedBy.id === entityId) incomplete++;
           continue;
         }
         // A file that declares another record's id belongs to that record.
@@ -843,12 +857,12 @@ async function removeEarlierOwnedFiles(
         if (declared !== undefined && declared !== entityId) continue;
         const proven = ownedBy.id === entityId || suffixed || declared === entityId;
         if (!proven) {
-          if (named || exact) incomplete++;
+          if (named || exact || holdsValue(text, false)) incomplete++;
           continue;
         }
         // Only a file the mirror wrote and the user has not changed.
         if (sha256(text) !== recordedHash) {
-          if (named || exact) incomplete++;
+          if (named || exact || holdsValue(text, false)) incomplete++;
           continue;
         }
         // Owned is not the same as stale: it goes when its name or content
@@ -886,9 +900,27 @@ async function removeEarlierOwnedFiles(
             `mirror folder.\n`
         );
       }
+      return incomplete;
     },
     config
   );
+}
+
+/**
+ * Thrown by `mirrorEntity` after it has written everything it could, when an
+ * earlier generated file for the record may still be on disk because it could
+ * not be checked or was left in place. The message names no path and no value.
+ */
+export class MirrorCleanupIncompleteError extends Error {
+  readonly leftInPlace: number;
+  constructor(leftInPlace: number) {
+    super(
+      `Mirror cleanup incomplete: ${leftInPlace} earlier generated file(s) for this record could not be ` +
+        `checked or were left in place.`
+    );
+    this.name = "MirrorCleanupIncompleteError";
+    this.leftInPlace = leftInPlace;
+  }
 }
 
 export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig): Promise<void> {
@@ -940,7 +972,13 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
     includeProvenance: true,
   });
   await writeFileIfChanged(filePath, rendered, entity.entity_id);
-  await removeEarlierOwnedFiles(filePath, filePath, entity.entity_id, heldValues, c);
+  let leftInPlace = await removeEarlierOwnedFiles(
+    filePath,
+    filePath,
+    entity.entity_id,
+    heldValues,
+    c
+  );
 
   await regenerateEntityTypeIndex(entity.entity_type, c);
   await regenerateEntitiesRootIndex(c);
@@ -1003,7 +1041,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
         canonicalName,
         entity.snapshot ?? {}
       );
-      await removeEarlierOwnedFiles(
+      leftInPlace += await removeEarlierOwnedFiles(
         profilePath,
         profilePath,
         entity.entity_id,
@@ -1017,6 +1055,9 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
       }
     }
   }
+  // Everything that could be written has been; the caller still learns that an
+  // earlier file may remain, instead of seeing a clean return.
+  if (leftInPlace > 0) throw new MirrorCleanupIncompleteError(leftInPlace);
 }
 
 export async function removeMirrorEntity(
@@ -1925,6 +1966,51 @@ async function rebuildProfile(
   }
 }
 
+/**
+ * Manifest entries by the record they were written for, plus entries with no
+ * recorded owner (which any record's cleanup must still weigh). Built once for
+ * a rebuild so each record looks at its own entries, not every entry.
+ */
+function indexManifestByRecord(root: { files: Map<string, string>; owners: Map<string, string> }): {
+  byRecord: Map<string, string[]>;
+  ownerless: Array<{ rel: string; folded: string }>;
+} {
+  const byRecord = new Map<string, string[]>();
+  const ownerless: Array<{ rel: string; folded: string }> = [];
+  for (const rel of root.files.keys()) {
+    const id = splitOwner(root.owners.get(rel)).id;
+    if (id === undefined) {
+      ownerless.push({ rel, folded: foldForCompare(rel) });
+      continue;
+    }
+    const list = byRecord.get(id);
+    if (list) list.push(rel);
+    else byRecord.set(id, [rel]);
+  }
+  return { byRecord, ownerless };
+}
+
+/**
+ * The entries one record's cleanup needs to weigh in a rebuild: those written
+ * for it, and entries with no recorded owner only when their name carries this
+ * record's id suffix or one of its withheld values. Other entries cannot be
+ * this record's, and reading each of them per record would cost a read per
+ * pair of records.
+ */
+function candidatesFor(
+  entityId: string,
+  values: ReadonlySet<string>,
+  index: ReturnType<typeof indexManifestByRecord>
+): string[] {
+  const suffix = shortHash(entityId);
+  const folded = [...values].map((value) => foldForCompare(value)).filter(Boolean);
+  const out = [...(index.byRecord.get(entityId) ?? [])];
+  for (const { rel, folded: name } of index.ownerless) {
+    if (rel.includes(suffix) || folded.some((needle) => name.includes(needle))) out.push(rel);
+  }
+  return out;
+}
+
 async function rebuildEntities(
   cfg: MirrorConfig,
   opts: RebuildOptions,
@@ -1939,6 +2025,8 @@ async function rebuildEntities(
   if (error) return;
 
   const writtenPaths = new Set<string>();
+  const rebuildRoot = manifestSessionStore.getStore()?.rootFor(path.join(cfg.path, "x"));
+  const manifestIndex = rebuildRoot ? indexManifestByRecord(rebuildRoot) : undefined;
   for (const row of (data ?? []) as Array<Record<string, unknown>>) {
     const entity: MirrorEntityRow = {
       entity_id: row.entity_id as string,
@@ -1968,6 +2056,9 @@ async function rebuildEntities(
       cfg
     );
     writtenPaths.add(targetPath);
+    // The same view of the record as an incremental write: withheld against every stored version.
+    const heldValues = await storedWithheldValues(entity.entity_id, entity.snapshot);
+    const { shown: shownSnapshot } = withholdSnapshotHolding(entity.snapshot, heldValues);
     // Use direct render path (avoid per-call index regeneration).
     let schemaFieldOrder: string[] = [];
     try {
@@ -1986,7 +2077,7 @@ async function rebuildEntities(
         entity_id: entity.entity_id,
         entity_type: entity.entity_type,
         schema_version: entity.schema_version,
-        snapshot: entity.snapshot,
+        snapshot: shownSnapshot,
         computed_at: entity.computed_at,
         observation_count: entity.observation_count,
         last_observation_at: entity.last_observation_at,
@@ -1995,8 +2086,18 @@ async function rebuildEntities(
       schemaFieldOrder,
       { includeProvenance: true }
     );
-    const result = await writeFileIfChanged(targetPath, rendered);
+    const result = await writeFileIfChanged(targetPath, rendered, entity.entity_id);
     report.counts.entities[result === "written" ? "written" : "unchanged"]++;
+    await removeEarlierOwnedFiles(
+      targetPath,
+      targetPath,
+      entity.entity_id,
+      heldValues,
+      cfg,
+      [],
+      undefined,
+      manifestIndex ? candidatesFor(entity.entity_id, heldValues, manifestIndex) : undefined
+    );
   }
 
   if (opts.clean) {

@@ -134,6 +134,9 @@ describe("withholdSecretFields", () => {
     // Canonically equivalent spellings count as the same value.
     expect(nameHoldsValue("Acme cafe\u0301 tokenx", new Set(["caf\u00e9 tokenx"]))).toBe(true);
     expect(nameHoldsValue("Acme \uff54\uff4f\uff4b42 account", new Set(["tok42"]))).toBe(true);
+    // Full case folding: a spelling that only differs by a case mapping still matches.
+    expect(nameHoldsValue("Acme STRASSE-tok99 account", new Set(["stra\u00dfe-tok99"]))).toBe(true);
+    expect(nameHoldsValue("Acme stra\u00dfe-tok99 account", new Set(["STRASSE-TOK99"]))).toBe(true);
   });
 
   it("finds a secret in structured content, including content it cannot parse", () => {

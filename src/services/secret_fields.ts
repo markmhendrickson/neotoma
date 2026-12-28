@@ -228,9 +228,7 @@ const MIN_CONTAINED_LENGTH = 6;
 const MIN_WORD_LENGTH = 3;
 
 function words(text: string): string[] {
-  return text
-    .normalize("NFKC")
-    .toLowerCase()
+  return foldForCompare(text)
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 }
@@ -246,12 +244,17 @@ function standsAsWords(name: string, value: string): boolean {
   return false;
 }
 
+/**
+ * Fold text for comparison: Unicode compatibility forms, then full case
+ * folding (upper then lower, so "ß" and "SS" meet), then compatibility again.
+ */
+export function foldForCompare(text: string): string {
+  return text.normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKC");
+}
+
 /** Compare as names are stored: case, spacing and punctuation do not count. */
 function compact(text: string): string {
-  return text
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, "");
+  return foldForCompare(text).replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 /** True when `name` contains one of the `values`. */

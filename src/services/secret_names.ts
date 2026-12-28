@@ -30,7 +30,11 @@ export async function loadWithheldValues(
   const narrowed = <T extends { or: (conditions: string) => T }>(query: T, column: string): T =>
     getDataKey()
       ? query
-      : query.or([...SECRET_FIELD_NAMES].map((name) => `${column}.ilike.%${name}%`).join(","));
+      : // A name written with JSON escapes (\u00xx) never appears as plain text, so
+        // rows holding any such escape are read too.
+        query.or(
+          [...SECRET_FIELD_NAMES, "u00"].map((name) => `${column}.ilike.%${name}%`).join(",")
+        );
   const run = async (query: PromiseLike<{ data: unknown; error: unknown }>) => {
     const { data, error } = await query;
     if (error) throw new Error("Failed to read stored fields for entity names");
@@ -110,6 +114,22 @@ export async function shownEntityName(
  * without any name, title or alias that contains a value those fields held in
  * this snapshot or in any earlier stored version of the entity.
  */
+/**
+ * The same view `withholdStoredSnapshot` returns, from values already loaded
+ * (one batched lookup for many records, for a rebuild).
+ */
+export function withholdSnapshotHolding(
+  snapshot: Record<string, unknown>,
+  stored: ReadonlySet<string> | undefined
+): { shown: Record<string, unknown>; values: Set<string> } {
+  const values = new Set<string>(stored ?? []);
+  collectWithheldValues(snapshot, values);
+  return {
+    shown: withholdNamesHolding(withholdSecretFields(snapshot, { entityData: true }), values),
+    values,
+  };
+}
+
 export async function withholdStoredSnapshot(
   entityId: string,
   snapshot: Record<string, unknown>
