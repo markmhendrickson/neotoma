@@ -414,6 +414,16 @@ export function withholdNamesHolding<T>(
 ): T {
   if (values.size === 0 && !(byEntity && byEntity.size > 0)) return value;
   const scrub = (node: unknown, inherited: ReadonlySet<string>): unknown => {
+    // Entity data held as JSON text is read as the structure it encodes, the same way the
+    // field walk reads it, so a name inside it is replaced too.
+    if (typeof node === "string") {
+      const lead = node.trimStart()[0];
+      if (lead !== "{" && lead !== "[") return node;
+      const parsed = isJsonContainer(node);
+      if (parsed === undefined) return node;
+      const cleaned = scrub(parsed, inherited);
+      return cleaned === parsed ? node : JSON.stringify(cleaned);
+    }
     if (Array.isArray(node)) {
       const out = node.map((item) => scrub(item, inherited));
       return out.some((item, i) => item !== node[i]) ? out : node;
@@ -515,7 +525,8 @@ export function structuredSourceHoldsSecrets(buffer: Buffer): boolean {
         .filter((line) => line.trim())
         .map((line) => JSON.parse(line) as unknown);
     } catch {
-      return mentionsSecretName(text);
+      // Unreadable and it may name a secret field (plainly or with escapes): treated as holding one.
+      return true;
     }
   }
   // By name on every type, as reads are: the declared type may be spelled

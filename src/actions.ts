@@ -146,7 +146,7 @@ import {
   mayMentionSecretName,
   structuredSourceHoldsSecrets,
 } from "./services/secret_fields.js";
-import { withholdStoredNames } from "./services/secret_names.js";
+import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import {
   createAgentIdentity as buildAgentIdentity,
   type ExternalActor,
@@ -6705,7 +6705,11 @@ app.get("/entities/:id/markdown", async (req, res) => {
         entity_id: current.entity_id ?? entityId,
         entity_type: current.entity_type,
         schema_version: current.schema_version ?? "1.0",
-        snapshot: (current.snapshot as Record<string, unknown>) ?? {},
+        // Names and fields are checked against every stored version, as in the JSON reads.
+        snapshot: await withholdStoredSnapshot(
+          current.entity_id ?? entityId,
+          (current.snapshot as Record<string, unknown>) ?? {}
+        ),
         computed_at: current.computed_at ?? null,
         observation_count: current.observation_count ?? 0,
         last_observation_at: current.last_observation_at ?? null,

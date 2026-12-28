@@ -4,7 +4,7 @@ import {
   SECRET_FIELD_QUERY_HINT,
   assertFilterablePreconditions,
 } from "./services/secret_fields.js";
-import { withholdStoredNames } from "./services/secret_names.js";
+import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -4156,7 +4156,8 @@ export class NeotomaServer {
           entity_id: payload.entity_id,
           entity_type: payload.entity_type,
           schema_version: payload.schema_version,
-          snapshot: payload.snapshot,
+          // Names and fields are checked against every stored version, as in the JSON form.
+          snapshot: await withholdStoredSnapshot(payload.entity_id, payload.snapshot),
           computed_at: payload.computed_at ?? null,
           observation_count: payload.observation_count,
           last_observation_at: payload.last_observation_at ?? null,

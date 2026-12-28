@@ -147,6 +147,10 @@ describe("withholdSecretFields", () => {
     expect(holds(`{"title":"x"}\n${JSON.stringify(record)}\n`)).toBe(true);
     expect(holds(JSON.stringify([record]).slice(0, -3))).toBe(true);
     expect(holds(JSON.stringify([record]).replace("webhook_", "webhook\\u005f"))).toBe(true);
+    // Cut short so it no longer parses, with the name written using escapes.
+    expect(holds(JSON.stringify([record]).replace("webhook_", "webhook\\u005f").slice(0, -3))).toBe(
+      true
+    );
     expect(holds(JSON.stringify([{ webhook_secret: SENTINEL }]))).toBe(true);
     expect(holds(JSON.stringify([{ entity_type: "Peer Config", shared_secret: SENTINEL }]))).toBe(
       true

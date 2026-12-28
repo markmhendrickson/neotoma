@@ -691,7 +691,7 @@ describe("stored names that contain a withheld value", () => {
   it("reports an owned earlier file with an ordinary name that was edited to hold the value", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "ordinary-name-"));
     try {
-      const { rawPath, notices, outcome } = await mirrorRawNamed(
+      const { notices, outcome } = await mirrorRawNamed(
         root,
         async (file, manifest) => {
           // An ordinary name with a recorded owner, in the folder the write uses.
@@ -709,7 +709,6 @@ describe("stored names that contain a withheld value", () => {
       expect(outcome).toBeInstanceOf(MirrorCleanupIncompleteError);
       expect(notices.toLowerCase().includes("zqxlegacy")).toBe(false);
       expect(notices.toLowerCase().includes("ordinary-notes")).toBe(false);
-      expect(typeof rawPath).toBe("string");
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
@@ -1147,6 +1146,59 @@ describe("stored names that contain a withheld value", () => {
       expect(files.some((file) => !file.startsWith("profile-"))).toBe(true);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an earlier value out of a title in the markdown reads, over REST and MCP", async () => {
+    // The earlier value is now only in an observation; the snapshot title repeats it.
+    const { data, error } = await db
+      .from("entity_snapshots")
+      .select("snapshot")
+      .eq("entity_id", earlierId)
+      .single();
+    expect(error).toBeNull();
+    const original = (data as { snapshot: Record<string, unknown> }).snapshot;
+    const repeated = { ...original, title: `${LABEL} ${EARLIER}` };
+    try {
+      const update = await db
+        .from("entity_snapshots")
+        .update({ snapshot: repeated })
+        .eq("entity_id", earlierId);
+      expect(update.error).toBeNull();
+      expectWithheld("REST markdown", await ok("GET", `/entities/${earlierId}/markdown`));
+      expectWithheld(
+        "MCP markdown",
+        await tool("retrieve_entity_snapshot", { entity_id: earlierId })
+      );
+    } finally {
+      await db.from("entity_snapshots").update({ snapshot: original }).eq("entity_id", earlierId);
+    }
+  });
+
+  it("replaces a name inside entity data held as JSON text, over REST and MCP", async () => {
+    // The earlier value is only in an observation; the snapshot carries a JSON string with a name.
+    const { data, error } = await db
+      .from("entity_snapshots")
+      .select("snapshot")
+      .eq("entity_id", earlierId)
+      .single();
+    expect(error).toBeNull();
+    const original = (data as { snapshot: Record<string, unknown> }).snapshot;
+    const repeated = {
+      ...original,
+      payload: JSON.stringify({ canonical_name: `${LABEL} ${EARLIER}`, note: "kept" }),
+    };
+    try {
+      const update = await db
+        .from("entity_snapshots")
+        .update({ snapshot: repeated })
+        .eq("entity_id", earlierId);
+      expect(update.error).toBeNull();
+      expectWithheld("REST read", await ok("GET", `/entities/${earlierId}`));
+      expectWithheld("REST markdown", await ok("GET", `/entities/${earlierId}/markdown`));
+      expectWithheld("MCP read", await tool("retrieve_entity_snapshot", { entity_id: earlierId }));
+    } finally {
+      await db.from("entity_snapshots").update({ snapshot: original }).eq("entity_id", earlierId);
     }
   });
 
