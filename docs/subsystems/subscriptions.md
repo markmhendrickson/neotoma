@@ -46,7 +46,7 @@ All deliveries are bounded: subscriptions enforce per-user limits, webhook endpo
 - `subscription_id` (string, required, canonical) — UUID assigned at create.
 - `watch_entity_types`, `watch_entity_ids`, `watch_event_types` — array filters; at least one must be non-empty.
 - `delivery_method` (string, required) — `webhook` or `sse`.
-- `webhook_url`, `webhook_secret` — required when `delivery_method = "webhook"`. A `webhook_secret` you supply must be at least 6 characters; omit it to have one generated.
+- `webhook_url`, `webhook_secret` — required when `delivery_method = "webhook"`.
 - `active` (boolean, required) — toggled to `false` by the circuit breaker after `max_failures` consecutive errors.
 - `created_at` (date), `last_delivered_at` (date) — provenance.
 - `consecutive_failures` (number), `max_failures` (number, default 10).

@@ -151,7 +151,7 @@ When a peer has `sync_scope: "tagged"`, only entities whose current snapshot has
 
 Peer sync supports two configured auth modes:
 
-- `shared_secret`: HMAC-SHA256 over stable JSON with `X-Neotoma-Sync-Signature-256`. A `shared_secret` you supply must be at least 6 characters; omit it to have one generated.
+- `shared_secret`: HMAC-SHA256 over stable JSON with `X-Neotoma-Sync-Signature-256`.
 - `aauth`: AAuth-signed HTTP requests; optionally pin `peer_public_key_thumbprint` on the peer config.
 
 ## CLI

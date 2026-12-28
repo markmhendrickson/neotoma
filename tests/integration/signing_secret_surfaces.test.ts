@@ -468,33 +468,6 @@ describe("signing secrets on other surfaces", () => {
     ).rejects.toMatchObject({ code: ErrorCode.InvalidParams });
   });
 
-  it("refuses a supplied secret too short for name matching to protect, over REST and MCP", async () => {
-    const short = "a1b2c";
-    const subscribe = {
-      entity_types: [unique("watched_")],
-      delivery_method: "webhook",
-      webhook_url: "http://127.0.0.1:9/hook",
-      webhook_secret: short,
-    };
-    const rest = await request("POST", "/subscribe", subscribe);
-    expect(rest.status).toBe(400);
-    expect(rest.text).not.toContain(short);
-    await expect(tool("subscribe", subscribe)).rejects.toThrow();
-    const peer = await request("POST", "/peers", {
-      peer_id: unique("peer_"),
-      peer_name: "Short secret",
-      peer_url: "http://127.0.0.1:9",
-      direction: "push",
-      entity_types: ["note"],
-      sync_scope: "all",
-      auth_method: "shared_secret",
-      conflict_strategy: "last_write_wins",
-      shared_secret: short,
-    });
-    expect(peer.status).toBe(400);
-    expect(peer.text).not.toContain(short);
-  });
-
   it("refuses the field in a direct entity query", async () => {
     await expect(
       queryEntities({

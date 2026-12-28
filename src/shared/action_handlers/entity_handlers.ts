@@ -637,7 +637,7 @@ export async function lexicalSearchEntityIds(params: LexicalSearchEntityIdsParam
     const fragmentTextByEntityId = await loadRawFragmentTextByEntityId(missing);
     // Earlier stored values count too, even when the current snapshot no longer
     // holds the field: a name can still carry a value kept in an observation.
-    const withheldValues = await loadWithheldValues(missing);
+    const withheldValues = await loadWithheldValues(missing, userId);
     if (params.readTrace) {
       params.readTrace.lexical_rows_loaded =
         (params.readTrace.lexical_rows_loaded ?? 0) + missing.length;

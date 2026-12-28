@@ -145,8 +145,6 @@ import {
   isFileUploadSource,
   mayMentionSecretName,
   structuredSourceHoldsSecrets,
-  MIN_SECRET_LENGTH,
-  suppliedSecretError,
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import {
@@ -11527,12 +11525,7 @@ app.post("/peers", express.json(), async (req, res) => {
     sync_scope: z.enum(["all", "tagged"]),
     auth_method: z.enum(["aauth", "shared_secret"]),
     conflict_strategy: z.enum(["last_write_wins", "source_priority", "manual"]),
-    shared_secret: z
-      .string()
-      .refine((value) => !suppliedSecretError(value), {
-        message: `must be at least ${MIN_SECRET_LENGTH} characters; omit it to have one generated`,
-      })
-      .optional(),
+    shared_secret: z.string().optional(),
     peer_public_key_thumbprint: z.string().optional(),
     sync_target_user_id: z.string().uuid().optional(),
   });
@@ -14688,12 +14681,7 @@ app.post("/subscribe", guestWriteRateLimit, async (req, res) => {
     event_types: z.array(z.string()).optional(),
     delivery_method: z.enum(["webhook", "sse"]),
     webhook_url: z.string().optional(),
-    webhook_secret: z
-      .string()
-      .refine((value) => !suppliedSecretError(value), {
-        message: `must be at least ${MIN_SECRET_LENGTH} characters; omit it to have one generated`,
-      })
-      .optional(),
+    webhook_secret: z.string().optional(),
     max_failures: z.number().int().min(1).max(100).optional(),
     sync_peer_id: z.string().min(1).optional(),
   });

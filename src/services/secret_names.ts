@@ -16,9 +16,18 @@ import {
 const CHUNK_SIZE = 500;
 const ENTITY_ID = /\bent_[0-9a-f]{8,}\b/g;
 
-/** Stored values of the withheld fields, per entity that has any. */
+/**
+ * Stored values of the withheld fields, per entity that has any.
+ *
+ * `authenticatedUserId` is the caller's own user id, passed by reads that act for
+ * one authenticated user: only that user's entities are looked at. A response
+ * body that happens to name other records (a shared or guest read) passes none,
+ * and each record's rows are then read under its own owner, so a name is still
+ * checked against its record's own values and never against another tenant's.
+ */
 export async function loadWithheldValues(
-  entityIds: readonly string[]
+  entityIds: readonly string[],
+  authenticatedUserId?: string
 ): Promise<Map<string, Set<string>>> {
   const found = new Map<string, Set<string>>();
   const add = (entityId: unknown, data: unknown): void => {
@@ -47,7 +56,10 @@ export async function loadWithheldValues(
     // Stored rows are read under their owner's user id, so one tenant's rows
     // never stand in for another's.
     const owned = new Map<string, string[]>();
-    for (const row of await run(db.from("entities").select("id, user_id").in("id", chunk))) {
+    const ownerQuery = db.from("entities").select("id, user_id").in("id", chunk);
+    for (const row of await run(
+      authenticatedUserId ? ownerQuery.eq("user_id", authenticatedUserId) : ownerQuery
+    )) {
       if (typeof row.id !== "string") continue;
       // A row with no owner is read unscoped, as before, rather than skipped.
       const owner = typeof row.user_id === "string" && row.user_id ? row.user_id : "";

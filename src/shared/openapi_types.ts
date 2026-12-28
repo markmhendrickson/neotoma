@@ -11577,7 +11577,6 @@ export interface operations {
           /** @enum {string} */
           delivery_method: "webhook" | "sse";
           webhook_url?: string;
-          /** @description Optional; generated when omitted. When given, at least 6 characters. */
           webhook_secret?: string;
           max_failures?: number;
           /**
@@ -11801,7 +11800,7 @@ export interface operations {
           auth_method: "aauth" | "shared_secret";
           /** @enum {string} */
           conflict_strategy: "last_write_wins" | "source_priority" | "manual";
-          /** @description Optional; generated when auth_method is shared_secret and omitted. When given, at least 6 characters. */
+          /** @description Optional; generated when auth_method is shared_secret and omitted. */
           shared_secret?: string;
           /** @description Optional AAuth public-key thumbprint expected from this peer when auth_method is aauth. */
           peer_public_key_thumbprint?: string;

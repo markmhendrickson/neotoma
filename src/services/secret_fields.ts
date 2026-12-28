@@ -271,46 +271,6 @@ const NAME_KEY = /canonical_?name(_[ab])?$|entity_name(_[ab])?$|display_name$|^a
 const LABEL_KEY = /^(title|name)$/i;
 
 /**
- * Values shorter than this must equal the whole name, or stand in it as whole
- * words, to count. A shorter one is too common to look for inside a word.
- */
-const MIN_CONTAINED_LENGTH = 6;
-
-/**
- * Shortest signing secret a caller may supply. Name matching cannot protect a
- * shorter value from sitting inside a longer name, so one is refused when it is
- * given. One source for the rule and the refusal, so they cannot drift.
- */
-export const MIN_SECRET_LENGTH = MIN_CONTAINED_LENGTH;
-
-/** Message for a supplied secret that is too short, or undefined when it is fine or not given. */
-export function suppliedSecretError(value: string | undefined): string | undefined {
-  const text = value?.trim();
-  if (!text || text.length >= MIN_SECRET_LENGTH) return undefined;
-  return `must be at least ${MIN_SECRET_LENGTH} characters; omit it to have one generated`;
-}
-
-/** Values shorter than this are only judged against the whole name. */
-const MIN_WORD_LENGTH = 3;
-
-function words(text: string): string[] {
-  return foldForCompare(text)
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-}
-
-/** True when the words of `value` appear in `name` as a run of whole words. */
-function standsAsWords(name: string, value: string): boolean {
-  const have = words(name);
-  const want = words(value);
-  if (want.length === 0 || want.length > have.length) return false;
-  for (let i = 0; i + want.length <= have.length; i++) {
-    if (want.every((word, k) => have[i + k] === word)) return true;
-  }
-  return false;
-}
-
-/**
  * Fold text for comparison: Unicode compatibility forms, then full case
  * folding (upper then lower, so "ß" and "SS" meet), then compatibility again.
  */
@@ -323,18 +283,26 @@ function compact(text: string): string {
   return foldForCompare(text).replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-/** True when `name` contains one of the `values`. */
+/**
+ * True when `name` contains one of the `values`, whatever their length: a value
+ * a write path accepted must not stay in a name because it is short. The values
+ * are the withheld fields of that record only, so the names it can hide are that
+ * record's own.
+ */
 export function nameHoldsValue(name: unknown, values: ReadonlySet<string>): boolean {
   if (typeof name !== "string" || values.size === 0) return false;
   if (values.has(UNREADABLE_TEXT)) return true;
   const haystack = compact(name);
+  const folded = foldForCompare(name);
   for (const value of values) {
     const needle = compact(value);
-    if (!needle) continue;
-    if (needle.length >= MIN_CONTAINED_LENGTH ? haystack.includes(needle) : haystack === needle) {
-      return true;
+    if (needle) {
+      if (haystack.includes(needle)) return true;
+      continue;
     }
-    if (needle.length >= MIN_WORD_LENGTH && standsAsWords(name, value)) return true;
+    // A value made only of punctuation or spacing is compared as written.
+    const plain = foldForCompare(value).trim();
+    if (plain && folded.includes(plain)) return true;
   }
   return false;
 }

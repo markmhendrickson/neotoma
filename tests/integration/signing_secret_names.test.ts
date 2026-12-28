@@ -224,6 +224,27 @@ describe("stored names that contain a withheld value", () => {
     }
   });
 
+  it.each([
+    ["a value inside a longer word", (v: string) => `Team${v}north`],
+    ["a one-character value", (_v: string) => "Teamqnorth"],
+  ])("replaces a name that holds %s, whatever its length", async (label, makeName) => {
+    const value = label.includes("one-character") ? "q" : `${randomBytes(2).toString("hex")}z`;
+    const id = await storeRecord(unique("anylength"), value);
+    const { error } = await db
+      .from("entities")
+      .update({ canonical_name: makeName(value), aliases: [makeName(value)] })
+      .eq("id", id);
+    expect(error).toBeNull();
+    const shown = [
+      await ok("GET", `/entities/${id}`),
+      await tool("retrieve_entity_snapshot", { entity_id: id }),
+    ];
+    for (const text of shown) {
+      expect(text).toContain(id);
+      expect(text, `${label}: the name was not replaced`).not.toMatch(/Team\w*north/);
+    }
+  });
+
   it("returns a stand-in name over MCP", async () => {
     for (const [name, args] of [
       ["retrieve_entity_snapshot", { entity_id: entityId }],
@@ -1336,6 +1357,13 @@ describe("stored names that contain a withheld value", () => {
       const values = (await loadWithheldValues([id])).get(id) ?? new Set<string>();
       expect(values.has(held)).toBe(true);
       expect(values.has(held + "b")).toBe(true);
+    });
+
+    it("looks only at the authenticated user's entities when given one", async () => {
+      const held = unique("zqxscoped");
+      const id = await storeRecord(unique("scoped"), held);
+      expect((await loadWithheldValues([id], USER_ID)).get(id)?.has(held)).toBe(true);
+      expect((await loadWithheldValues([id], `other-user-${RUN}`)).get(id)).toBeUndefined();
     });
 
     it("reads only the owner's rows for an entity", async () => {

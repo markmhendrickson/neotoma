@@ -391,7 +391,8 @@ async function retrieveEntityByIdentifierUnscoped(
 
   // A name or alias that contains a withheld value does not count as a match.
   const withheld = await loadWithheldValues(
-    directEntities.map((entity: { id: string }) => entity.id)
+    directEntities.map((entity: { id: string }) => entity.id),
+    userId
   );
   directEntities = directEntities.filter(
     (entity: { id: string; canonical_name?: unknown; aliases?: unknown }) => {

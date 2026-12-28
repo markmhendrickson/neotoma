@@ -8,10 +8,8 @@ import {
 } from "../../src/services/canonical_markdown.js";
 import { getEntitySearchableText } from "../../src/embeddings.js";
 import {
-  MIN_SECRET_LENGTH,
   isFileUploadSource,
   nameHoldsValue,
-  suppliedSecretError,
   structuredSourceHoldsSecrets,
   withholdSecretFields,
 } from "../../src/services/secret_fields.js";
@@ -144,12 +142,15 @@ describe("withholdSecretFields", () => {
     const payload = JSON.parse(held.snapshot.payload as string) as Record<string, string>;
     expect(payload.canonical_name.toLowerCase()).not.toContain(SENTINEL);
     expect(payload.note).toBe("kept");
-    expect(nameHoldsValue("abc", new Set(["a"]))).toBe(false);
-    // A short value shows up in a name as a whole word, not inside another word.
+    // A value of any length is found inside a name, as a word or within one.
+    expect(nameHoldsValue("abc", new Set(["a"]))).toBe(true);
     expect(nameHoldsValue("Acme tok42 account", new Set(["tok42"]))).toBe(true);
     expect(nameHoldsValue("Acme Tok-42 account", new Set(["tok 42"]))).toBe(true);
-    expect(nameHoldsValue("Acme tok421 account", new Set(["tok42"]))).toBe(false);
-    expect(nameHoldsValue("Acme a account", new Set(["a"]))).toBe(false);
+    expect(nameHoldsValue("Acme tok421 account", new Set(["tok42"]))).toBe(true);
+    expect(nameHoldsValue("Acme a account", new Set(["a"]))).toBe(true);
+    expect(nameHoldsValue("Acme account", new Set(["zz9"]))).toBe(false);
+    expect(nameHoldsValue("Acme --- account", new Set(["---"]))).toBe(true);
+    expect(nameHoldsValue("Acme account", new Set(["---"]))).toBe(false);
     // Canonically equivalent spellings count as the same value.
     expect(nameHoldsValue("Acme cafe\u0301 tokenx", new Set(["caf\u00e9 tokenx"]))).toBe(true);
     expect(nameHoldsValue("Acme \uff54\uff4f\uff4b42 account", new Set(["tok42"]))).toBe(true);
@@ -442,19 +443,5 @@ describe("one traversal for fields, values and names", () => {
       snapshot: { payload: nested },
     });
     expect(JSON.stringify(output)).not.toContain(SENTINEL);
-  });
-});
-
-describe("supplied secrets and name matching share one length rule", () => {
-  it("refuses a supplied secret shorter than the matching rule protects", () => {
-    expect(suppliedSecretError("x".repeat(MIN_SECRET_LENGTH - 1))).toMatch(/at least/);
-    expect(suppliedSecretError("x".repeat(MIN_SECRET_LENGTH))).toBeUndefined();
-    expect(suppliedSecretError(undefined)).toBeUndefined();
-    expect(suppliedSecretError("   ")).toBeUndefined();
-  });
-
-  it("protects every secret length it accepts when it sits inside a longer name", () => {
-    const value = "q".repeat(MIN_SECRET_LENGTH).replace(/q/g, (_c, i) => "abcdefghij"[i % 10]!);
-    expect(nameHoldsValue(`Team${value}north`, new Set([value]))).toBe(true);
   });
 });
