@@ -126,6 +126,11 @@ describe("withholdSecretFields", () => {
     expect(output.aliases).toEqual(["plain"]);
     expect(input.canonical_name).toContain("Acme");
     expect(nameHoldsValue("abc", new Set(["a"]))).toBe(false);
+    // A short value shows up in a name as a whole word, not inside another word.
+    expect(nameHoldsValue("Acme tok42 account", new Set(["tok42"]))).toBe(true);
+    expect(nameHoldsValue("Acme Tok-42 account", new Set(["tok 42"]))).toBe(true);
+    expect(nameHoldsValue("Acme tok421 account", new Set(["tok42"]))).toBe(false);
+    expect(nameHoldsValue("Acme a account", new Set(["a"]))).toBe(false);
   });
 
   it("finds a secret in structured content, including content it cannot parse", () => {

@@ -21,6 +21,7 @@ import {
   getMirrorConfig,
   entitySlug,
   mirrorEntity,
+  profileEntityFilePath,
   removeMirrorEntity,
 } from "../../src/services/canonical_mirror.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
@@ -162,6 +163,32 @@ describe("stored names that contain a withheld value", () => {
     }
   });
 
+  it("replaces a name that contains a short stored value as a word, over REST and MCP", async () => {
+    const short = `${randomBytes(2).toString("hex")}z`;
+    const id = await storeRecord(unique("shortvalue"), short);
+    const { error } = await db
+      .from("entities")
+      .update({ canonical_name: `${LABEL} ${short} account`, aliases: [`old ${short} label`] })
+      .eq("id", id);
+    expect(error).toBeNull();
+    const shown = [
+      await ok("GET", `/entities/${id}`),
+      await ok("POST", "/entities/query", { entity_type: TYPE, include_snapshots: false }),
+      await tool("retrieve_entity_snapshot", { entity_id: id }),
+      await tool("retrieve_entities", {
+        entity_type: TYPE,
+        include_snapshots: false,
+        user_id: USER_ID,
+      }),
+    ];
+    for (const text of shown) {
+      expect(text).toContain(id);
+      expect(text.toLowerCase().includes(short), "a name returned a short withheld value").toBe(
+        false
+      );
+    }
+  });
+
   it("returns a stand-in name over MCP", async () => {
     for (const [name, args] of [
       ["retrieve_entity_snapshot", { entity_id: entityId }],
@@ -277,7 +304,10 @@ describe("stored names that contain a withheld value", () => {
       };
       // A file an earlier version wrote, named from the raw field value.
       const earlierFile = path.join(outputPath, `${CURRENT}.md`);
-      await fs.writeFile(earlierFile, "generated earlier\n");
+      const session = new MirrorManifestSession();
+      const manifest = await session.addRoot(outputPath);
+      await manifest.write(earlierFile, "generated earlier\n");
+      await session.saveAll();
 
       await mirrorEntity(entity, config);
       const written = await fs.readdir(outputPath);
@@ -285,8 +315,24 @@ describe("stored names that contain a withheld value", () => {
       expect(written.some((file) => file !== "index.md" && file.endsWith(".md"))).toBe(true);
       await expect(fs.access(earlierFile)).rejects.toThrow();
 
-      // Removing the entity also leaves no file named with the value.
-      await fs.writeFile(earlierFile, "generated earlier\n");
+      // A file at that path that the mirror did not write, or one the user has
+      // changed, is not removed with the entity.
+      await fs.writeFile(earlierFile, "written by the user\n");
+      await removeMirrorEntity(TYPE, entityId, entity.canonical_name, config, entity.snapshot);
+      await expect(fs.access(earlierFile)).resolves.toBeUndefined();
+      const again = new MirrorManifestSession();
+      const rootAgain = await again.addRoot(outputPath);
+      await rootAgain.write(earlierFile, "generated earlier\n");
+      await again.saveAll();
+      await fs.writeFile(earlierFile, "edited by the user\n");
+      await removeMirrorEntity(TYPE, entityId, entity.canonical_name, config, entity.snapshot);
+      await expect(fs.access(earlierFile)).resolves.toBeUndefined();
+
+      // One the mirror wrote and the user has not changed goes with the entity.
+      const third = new MirrorManifestSession();
+      const rootThird = await third.addRoot(outputPath);
+      await rootThird.write(earlierFile, "generated earlier\n");
+      await third.saveAll();
       await removeMirrorEntity(TYPE, entityId, entity.canonical_name, config, entity.snapshot);
       await expect(fs.access(earlierFile)).rejects.toThrow();
       expectWithheld("profile file names after removal", (await fs.readdir(outputPath)).join("\n"));
@@ -325,10 +371,25 @@ describe("stored names that contain a withheld value", () => {
       const otherRecord = path.join(outputPath, "other-record.md");
       const session = new MirrorManifestSession();
       const manifest = await session.addRoot(outputPath);
-      await manifest.write(byName, "generated earlier\n");
-      await manifest.write(byContent, `generated earlier ${EARLIER} ${earlierId}\n`);
+      await manifest.write(byName, `---\nentity_id: ${earlierId}\n---\ngenerated earlier\n`);
+      await manifest.write(
+        byContent,
+        `---\nentity_id: ${earlierId}\n---\ngenerated earlier ${EARLIER}\n`
+      );
+      // Another record's file that mentions this record's id in its body.
+      const mentionsOnly = path.join(outputPath, "mentions-this-record.md");
+      // A relationship file names this record's id in its path and in its body.
+      const relationshipFile = path.join(outputPath, "relationships", `rel-${earlierId}.md`);
+      await manifest.write(
+        relationshipFile,
+        `---\nrelationship_key: REFERS_TO:${earlierId}:ent_0123456789abcdef01234567\nsource_entity_id: ${earlierId}\n---\n${EARLIER}\n`
+      );
+      await manifest.write(
+        mentionsOnly,
+        `---\nentity_id: ent_0123456789abcdef01234567\n---\nsee ${earlierId} and ${EARLIER}\n`
+      );
       await manifest.write(unrelated, "keep this one\n");
-      await manifest.write(edited, "generated earlier\n");
+      await manifest.write(edited, `---\nentity_id: ${earlierId}\n---\ngenerated earlier\n`);
       await manifest.write(
         otherRecord,
         `generated for another record ${EARLIER} ent_0123456789abcdef01234567\n`
@@ -355,13 +416,71 @@ describe("stored names that contain a withheld value", () => {
       await expect(fs.access(edited)).resolves.toBeUndefined();
       await expect(fs.access(untracked)).resolves.toBeUndefined();
       await expect(fs.access(otherRecord)).resolves.toBeUndefined();
+      await expect(fs.access(mentionsOnly)).resolves.toBeUndefined();
+      await expect(fs.access(relationshipFile)).resolves.toBeUndefined();
       await expect(fs.access(unrelated)).resolves.toBeUndefined();
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
   });
 
-  it("removes an earlier generated profile file named with a slugged form of a value, whose body repeats nothing", async () => {
+  it("removes the file an earlier raw snapshot named only when the mirror wrote it and it is unedited", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "raw-path-"));
+    try {
+      const outputPath = path.join(root, "profile");
+      await fs.mkdir(outputPath, { recursive: true });
+      const profile = {
+        id: "raw-path",
+        entity_type: TYPE,
+        filter: {},
+        output_path: outputPath,
+        filename_template: "{webhook_secret}.md",
+      };
+      const config = {
+        ...getMirrorConfig(),
+        enabled: true,
+        path: path.join(root, "mirror"),
+        kinds: ["entities" as const],
+        profiles: [profile],
+      };
+      const rawFor = (secret: string) => ({ webhook_secret: secret });
+      const rawPath = (secret: string) =>
+        profileEntityFilePath(profile, earlierId, `${LABEL} plain`, rawFor(secret));
+      const run = async (secret: string) =>
+        mirrorEntity(
+          {
+            entity_id: earlierId,
+            entity_type: TYPE,
+            schema_version: "1.0",
+            snapshot: rawFor(secret),
+            canonical_name: `${LABEL} plain`,
+            user_id: USER_ID,
+          },
+          config
+        );
+      const session = new MirrorManifestSession();
+      const manifest = await session.addRoot(outputPath);
+      const generated = rawPath(`zqxrawgenerated${EARLIER}`);
+      const editedPath = rawPath(`zqxrawedited${EARLIER}`);
+      const untrackedPath = rawPath(`zqxrawuntracked${EARLIER}`);
+      await manifest.write(generated, "generated earlier\n");
+      await manifest.write(editedPath, "generated earlier\n");
+      await session.saveAll();
+      await fs.writeFile(editedPath, "edited by the user\n");
+      await fs.writeFile(untrackedPath, "written by the user\n");
+
+      await run(`zqxrawgenerated${EARLIER}`);
+      await expect(fs.access(generated)).rejects.toThrow();
+      await run(`zqxrawedited${EARLIER}`);
+      await expect(fs.access(editedPath)).resolves.toBeUndefined();
+      await run(`zqxrawuntracked${EARLIER}`);
+      await expect(fs.access(untrackedPath)).resolves.toBeUndefined();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes an earlier generated profile file by its record id suffix, and leaves one that only has a value in its name", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "slugged-profile-"));
     try {
       const outputPath = path.join(root, "profile");
@@ -404,7 +523,8 @@ describe("stored names that contain a withheld value", () => {
         },
         config
       );
-      await expect(fs.access(byName)).rejects.toThrow();
+      // Nothing shows the mirror wrote it for this record: it stays.
+      await expect(fs.access(byName)).resolves.toBeUndefined();
       await expect(fs.access(sameRecord)).rejects.toThrow();
       await expect(fs.access(otherRecord)).resolves.toBeUndefined();
     } finally {

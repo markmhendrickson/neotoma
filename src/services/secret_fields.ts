@@ -218,8 +218,32 @@ const NAME_KEY = /canonical_?name(_[ab])?$|entity_name(_[ab])?$|display_name$|^a
 /** Keys that act as a display label for the record they sit in. */
 const LABEL_KEY = /^(title|name)$/i;
 
-/** Values shorter than this must equal the whole name to count. */
+/**
+ * Values shorter than this must equal the whole name, or stand in it as whole
+ * words, to count. A shorter one is too common to look for inside a word.
+ */
 const MIN_CONTAINED_LENGTH = 6;
+
+/** Values shorter than this are only judged against the whole name. */
+const MIN_WORD_LENGTH = 3;
+
+function words(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+/** True when the words of `value` appear in `name` as a run of whole words. */
+function standsAsWords(name: string, value: string): boolean {
+  const have = words(name);
+  const want = words(value);
+  if (want.length === 0 || want.length > have.length) return false;
+  for (let i = 0; i + want.length <= have.length; i++) {
+    if (want.every((word, k) => have[i + k] === word)) return true;
+  }
+  return false;
+}
 
 /** Compare as names are stored: case, spacing and punctuation do not count. */
 function compact(text: string): string {
@@ -236,6 +260,7 @@ export function nameHoldsValue(name: unknown, values: ReadonlySet<string>): bool
     if (needle.length >= MIN_CONTAINED_LENGTH ? haystack.includes(needle) : haystack === needle) {
       return true;
     }
+    if (needle.length >= MIN_WORD_LENGTH && standsAsWords(name, value)) return true;
   }
   return false;
 }
