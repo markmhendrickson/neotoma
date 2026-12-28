@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { AsyncSqliteDatabase } from "../../src/repositories/sqlite/sqlite_driver.js";
 
 import {
   DEFAULT_READY_DB_TIMEOUT_MS,
+  buildReadyResponse,
+  createDatabaseWriteProbe,
   probeReadiness,
   resolveReadyTimeoutMs,
   type ReadinessDbClient,
@@ -123,6 +126,99 @@ describe("probeReadiness", () => {
     const failed = await probeReadiness(failing, { now: () => 42 });
     expect(failed.latency_ms).toBe(0);
     expect(failed.ok).toBe(false);
+  });
+
+  it("reports a slow answering read without failing readiness", async () => {
+    let clock = 0;
+    const { client } = dbReturning(async () => {
+      clock = 12;
+      return { error: null };
+    });
+    const result = await probeReadiness(client, { now: () => clock, slowMs: 10 });
+    expect(result.checks.database).toBe("slow");
+    expect(buildReadyResponse(result, { status: "ok" }, false).status).toBe(200);
+  });
+});
+
+describe("database write readiness", () => {
+  it("reports an unavailable writer after its own timeout", async () => {
+    const database = { transaction: () => new Promise<never>(() => {}) };
+    const probe = createDatabaseWriteProbe(database, { timeoutMs: 10, cacheMs: 10 });
+    const result = await probe.check();
+    expect(result.status).toBe("failed");
+    expect(result.reason).toBe("write_timeout");
+    expect(
+      buildReadyResponse(
+        { ok: true, checks: { database: "ok" }, latency_ms: 1 },
+        { status: "ok" },
+        false,
+        result
+      ).status
+    ).toBe(503);
+  });
+
+  it("reports a slow answering writer with HTTP 200", async () => {
+    let clock = 0;
+    const database = {
+      transaction: async (
+        fn: (tx: { prepare: (sql: string) => { run: () => Promise<{ changes: number }> } }) => Promise<unknown>
+      ) => {
+        await fn({
+          prepare: () => ({
+            run: async () => {
+              clock = 12;
+              return { changes: 1 };
+            },
+          }),
+        });
+      },
+    };
+    const result = await createDatabaseWriteProbe(database as never, {
+      now: () => clock,
+      slowMs: 10,
+    }).check();
+    expect(result.status).toBe("slow");
+    expect(
+      buildReadyResponse(
+        { ok: true, checks: { database: "ok" }, latency_ms: 1 },
+        { status: "ok" },
+        false,
+        result
+      ).status
+    ).toBe(200);
+  });
+
+  it("executes a real update inside a rolled-back transaction", async () => {
+    const database = new AsyncSqliteDatabase(":memory:");
+    try {
+      await database.exec("CREATE TABLE sources (id TEXT PRIMARY KEY)");
+      await database.exec("CREATE TABLE audit (id TEXT)");
+      await database.exec("INSERT INTO sources (id) VALUES ('one')");
+      await database.exec(
+        "CREATE TRIGGER mark_update AFTER UPDATE ON sources BEGIN INSERT INTO audit (id) VALUES (NEW.id); END"
+      );
+      const result = await createDatabaseWriteProbe(database).check();
+      expect(result.status).toBe("ok");
+      expect(await database.prepare("SELECT id FROM audit").all()).toEqual([]);
+      expect(await database.prepare("SELECT id FROM sources").all()).toEqual([{ id: "one" }]);
+    } finally {
+      await database.close();
+    }
+  });
+
+  it("returns only fixed reason codes, statuses and latencies in the public body", () => {
+    const response = buildReadyResponse(
+      { ok: false, checks: { database: "failed" }, latency_ms: 2, error: "private/path/value" },
+      { status: "ok" },
+      false,
+      { status: "failed", reason: "write_failed", latency_ms: 3 }
+    );
+    expect(response.body.error).toBe("read_failed");
+    expect(JSON.stringify(response.body)).not.toContain("private/path/value");
+    expect(response.body).toMatchObject({
+      database_write_reason: "write_failed",
+      database_write_latency_ms: 3,
+    });
   });
 });
 

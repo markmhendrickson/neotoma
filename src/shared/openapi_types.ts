@@ -53,7 +53,7 @@ export interface paths {
     };
     /**
      * Readiness check
-     * @description Runs a bounded real read against the database. Returns 503 when that read errors or exceeds NEOTOMA_READY_DB_TIMEOUT_MS (default 20s). This is the endpoint Fly health checks target. A 200 means the process is up and the database completed a trivial indexed read within the bound; it does not prove that heavier queries or writes succeed.
+     * @description Runs a bounded real read and a cached rolled-back database write transaction. Returns 503 when either is unavailable. A slow response within the deadlines stays 200. This does not prove that a full store operation commits or that heavier queries succeed.
      */
     get: operations["readinessCheck"];
     put?: never;
@@ -2928,13 +2928,18 @@ export interface components {
         [key: string]: unknown;
       };
     };
-    /** @description Result of the /ready database probe. */
+    /** @description Result of the /ready read and database write probes. */
     ReadinessResult: {
-      /** @description True only when the database completed the probe read. */
+      /** @description True when the read and database write probes complete within their deadlines. */
       ok?: boolean;
       checks?: {
         /** @enum {string} */
-        database?: "ok" | "failed";
+        database?: "ok" | "slow" | "failed";
+        /**
+         * @description Cached rolled-back database transaction result.
+         * @enum {string}
+         */
+        database_write?: "ok" | "slow" | "failed";
         /**
          * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file). Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
          * @enum {string}
@@ -2942,9 +2947,12 @@ export interface components {
         storage_write?: "ok" | "failed" | "skipped";
       };
       storage_write_reason?: components["schemas"]["StorageWriteReason"];
+      /** @enum {string} */
+      database_write_reason?: "write_timeout" | "write_failed";
+      database_write_latency_ms?: number;
       /** @description Probe duration, reported on success and failure alike. Degradation is progressive, so the trend matters as much as the verdict. */
       latency_ms?: number;
-      /** @description Failure reason. Present only when ok is false. */
+      /** @description Fixed read failure reason code. Present only when the read fails. */
       error?: string;
     };
     /**
@@ -5658,7 +5666,7 @@ export interface operations {
           "application/json": components["schemas"]["ReadinessResult"];
         };
       };
-      /** @description Database read failed or timed out */
+      /** @description Database read or write failed or timed out */
       503: {
         headers: {
           [name: string]: unknown;

@@ -553,17 +553,21 @@ components:
                 version: { type: string }
     ReadinessResult:
       type: object
-      description: Result of the /ready database probe.
+      description: Result of the /ready read and database write probes.
       properties:
         ok:
           type: boolean
-          description: True only when the database completed the probe read.
+          description: True when the read and database write probes complete within their deadlines.
         checks:
           type: object
           properties:
             database:
               type: string
-              enum: [ok, failed]
+              enum: [ok, slow, failed]
+            database_write:
+              type: string
+              enum: [ok, slow, failed]
+              description: Cached rolled-back database transaction result.
             storage_write:
               type: string
               enum: [ok, failed, skipped]
@@ -573,6 +577,11 @@ components:
                 change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
         storage_write_reason:
           $ref: "#/components/schemas/StorageWriteReason"
+        database_write_reason:
+          type: string
+          enum: [write_timeout, write_failed]
+        database_write_latency_ms:
+          type: integer
         latency_ms:
           type: integer
           description: >-
@@ -580,7 +589,7 @@ components:
             is progressive, so the trend matters as much as the verdict.
         error:
           type: string
-          description: Failure reason. Present only when ok is false.
+          description: Fixed read failure reason code. Present only when the read fails.
     StorageWriteReason:
       type: string
       description: >-
@@ -4164,11 +4173,10 @@ paths:
     get:
       summary: Readiness check
       description: >-
-        Runs a bounded real read against the database. Returns 503 when that
-        read errors or exceeds NEOTOMA_READY_DB_TIMEOUT_MS (default 20s). This
-        is the endpoint Fly health checks target. A 200 means the process is up
-        and the database completed a trivial indexed read within the bound; it
-        does not prove that heavier queries or writes succeed.
+        Runs a bounded real read and a cached rolled-back database write
+        transaction. Returns 503 when either is unavailable. A slow response
+        within the deadlines stays 200. This does not prove that a full store
+        operation commits or that heavier queries succeed.
       operationId: readinessCheck
       security: []
       responses:
@@ -4179,7 +4187,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ReadinessResult"
         "503":
-          description: Database read failed or timed out
+          description: Database read or write failed or timed out
           content:
             application/json:
               schema:

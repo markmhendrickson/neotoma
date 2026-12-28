@@ -1,4 +1,5 @@
 import { runtimeEnv } from "../config_embedded.js";
+import type { DbDatabase } from "../repositories/db/driver.js";
 /**
  * Readiness probe backing `GET /ready`.
  *
@@ -33,7 +34,7 @@ export interface ReadinessDbClient {
   };
 }
 
-export type ReadinessStatus = "ok" | "failed";
+export type ReadinessStatus = "ok" | "slow" | "failed";
 
 export interface ReadinessResult {
   ok: boolean;
@@ -53,6 +54,7 @@ export interface ReadinessResult {
  * is indistinguishable from a network fault or a dead host.
  */
 export const DEFAULT_READY_DB_TIMEOUT_MS = 20_000;
+export const DEFAULT_READY_DB_SLOW_MS = 5_000;
 
 export function resolveReadyTimeoutMs(env: NodeJS.ProcessEnv = runtimeEnv()): number {
   const parsed = Number.parseInt(env.NEOTOMA_READY_DB_TIMEOUT_MS || "", 10);
@@ -60,6 +62,10 @@ export function resolveReadyTimeoutMs(env: NodeJS.ProcessEnv = runtimeEnv()): nu
   // Floor at 1s: a sub-second bound would fail against a healthy instance
   // under normal load and train the operator to ignore the check.
   return Math.max(1_000, parsed);
+}
+
+export function resolveReadySlowMs(env: NodeJS.ProcessEnv = runtimeEnv()): number {
+  return Math.max(1, parsePositiveInt(env.NEOTOMA_READY_DB_SLOW_MS) ?? DEFAULT_READY_DB_SLOW_MS);
 }
 
 /**
@@ -90,9 +96,10 @@ export function resolveReadyTimeoutMs(env: NodeJS.ProcessEnv = runtimeEnv()): nu
  */
 export async function probeReadiness(
   db: ReadinessDbClient,
-  options: { timeoutMs?: number; now?: () => number } = {}
+  options: { timeoutMs?: number; slowMs?: number; now?: () => number } = {}
 ): Promise<ReadinessResult> {
   const timeoutMs = options.timeoutMs ?? resolveReadyTimeoutMs();
+  const slowMs = options.slowMs ?? resolveReadySlowMs();
   const now = options.now ?? (() => Date.now());
   const startedAt = now();
 
@@ -110,7 +117,8 @@ export async function probeReadiness(
 
   try {
     await Promise.race([probe, deadline]);
-    return { ok: true, checks: { database: "ok" }, latency_ms: now() - startedAt };
+    const latency_ms = now() - startedAt;
+    return { ok: true, checks: { database: latency_ms > slowMs ? "slow" : "ok" }, latency_ms };
   } catch (error) {
     return {
       ok: false,
@@ -138,12 +146,9 @@ export async function probeReadiness(
 // against a floor, then writes and fsyncs one small fixed-name file in the
 // same directory (overwritten each time, so nothing accumulates).
 //
-// What it does NOT prove: that the DATABASE accepts writes. Neotoma has no
-// table a probe can write without adding history, touching user data, or a
-// schema migration, so the probe writes a file on the same volume instead. A
-// passing result proves the volume has room above the floor and accepts a
-// synced write; it does not prove SQLite can take its write lock, that the
-// database file is writable, or that a store request will commit.
+// What it does NOT prove: that the DATABASE accepts writes. The separate
+// database transaction probe below tests that path. This file probe only
+// proves that the volume accepts a synced write above the free-space floor.
 //
 // Every request to these routes is unauthenticated, so results are cached for
 // a short interval and concurrent requests share one in-flight probe: request
@@ -360,34 +365,145 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export type DatabaseWriteResult = {
+  status: ReadinessStatus;
+  latency_ms: number;
+  reason?: "write_timeout" | "write_failed";
+};
+
+export const DEFAULT_READY_DB_WRITE_TIMEOUT_MS = 5_000;
+export const DEFAULT_READY_DB_WRITE_SLOW_MS = 1_000;
+
+export interface DatabaseWriteProbeOptions {
+  cacheMs?: number;
+  timeoutMs?: number;
+  slowMs?: number;
+  now?: () => number;
+}
+
+/** Uses the same transactional writer gate as ordinary database writes. */
+export function createDatabaseWriteProbe(
+  database: Pick<DbDatabase, "transaction">,
+  options: DatabaseWriteProbeOptions = {}
+): { check(): Promise<DatabaseWriteResult> } {
+  const env = runtimeEnv();
+  const cacheMs =
+    options.cacheMs ??
+    Math.max(1_000, parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_CACHE_MS) ?? DEFAULT_READY_WRITE_CACHE_MS);
+  const timeoutMs =
+    options.timeoutMs ??
+    Math.max(500, parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_TIMEOUT_MS) ?? DEFAULT_READY_DB_WRITE_TIMEOUT_MS);
+  const slowMs =
+    options.slowMs ??
+    Math.max(1, parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_SLOW_MS) ?? DEFAULT_READY_DB_WRITE_SLOW_MS);
+  const now = options.now ?? (() => Date.now());
+  const rollback = new Error("readiness rollback");
+  let cached: { result: DatabaseWriteResult; at: number } | null = null;
+  let inFlight: Promise<DatabaseWriteResult> | null = null;
+  let pending: Promise<void> | null = null;
+
+  async function runOnce(): Promise<DatabaseWriteResult> {
+    const started = now();
+    if (pending) return { status: "failed", reason: "write_timeout", latency_ms: timeoutMs };
+    let cancelled = false;
+    const operation = (async () => {
+      try {
+        await database.transaction(async (tx) => {
+          if (cancelled) throw rollback;
+          await tx
+            .prepare("UPDATE sources SET id = id WHERE id = (SELECT id FROM sources LIMIT 1)")
+            .run();
+          throw rollback;
+        });
+        throw new Error("readiness transaction committed");
+      } catch (error) {
+        if (error !== rollback) throw error;
+      }
+    })();
+    pending = operation;
+    void operation
+      .catch(() => undefined)
+      .finally(() => {
+        if (pending === operation) pending = null;
+      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => {
+        cancelled = true;
+        resolve("timeout");
+      }, timeoutMs);
+    });
+    try {
+      const outcome = await Promise.race([operation.then(() => "ok" as const), deadline]);
+      const latency_ms = now() - started;
+      return outcome === "timeout"
+        ? { status: "failed", reason: "write_timeout", latency_ms }
+        : { status: latency_ms > slowMs ? "slow" : "ok", latency_ms };
+    } catch {
+      return { status: "failed", reason: "write_failed", latency_ms: now() - started };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  return {
+    check() {
+      if (cached && now() - cached.at < cacheMs) return Promise.resolve(cached.result);
+      if (inFlight) return inFlight;
+      inFlight = runOnce()
+        .then((result) => {
+          cached = { result, at: now() };
+          return result;
+        })
+        .finally(() => {
+          inFlight = null;
+        });
+      return inFlight;
+    },
+  };
+}
+
 export interface ReadyResponse {
   status: 200 | 503;
   body: ReadinessResult & {
-    checks: ReadinessResult["checks"] & { storage_write: StorageWriteStatus };
+    checks: ReadinessResult["checks"] & {
+      storage_write: StorageWriteStatus;
+      database_write?: ReadinessStatus;
+    };
     storage_write_reason?: StorageWriteReason;
+    database_write_reason?: DatabaseWriteResult["reason"];
+    database_write_latency_ms?: number;
   };
 }
 
 /**
- * Combines the read probe and the storage write probe into the GET /ready
- * response. The status code follows the read probe only, unless
- * `requireForReady` is set: on a single-machine instance a failing traffic
- * check removes the machine, which would also stop the reads that still work.
+ * Combines read, database write, and storage probes for GET /ready. Database
+ * failures return 503; storage failures affect status only when required.
  */
 export function buildReadyResponse(
   read: ReadinessResult,
   write: StorageWriteResult,
-  requireForReady: boolean
+  requireForReady: boolean,
+  databaseWrite?: DatabaseWriteResult
 ): ReadyResponse {
   const writeFailed = write.status === "failed";
-  const ok = read.ok && !(requireForReady && writeFailed);
+  const ok = read.ok && databaseWrite?.status !== "failed" && !(requireForReady && writeFailed);
   return {
     status: ok ? 200 : 503,
     body: {
       ...read,
       ok,
-      checks: { ...read.checks, storage_write: write.status },
+      checks: {
+        ...read.checks,
+        storage_write: write.status,
+        ...(databaseWrite ? { database_write: databaseWrite.status } : {}),
+      },
+      ...(read.error
+        ? { error: read.error.includes("exceeded") ? "read_timeout" : "read_failed" }
+        : {}),
       ...(write.reason ? { storage_write_reason: write.reason } : {}),
+      ...(databaseWrite?.reason ? { database_write_reason: databaseWrite.reason } : {}),
+      ...(databaseWrite ? { database_write_latency_ms: databaseWrite.latency_ms } : {}),
     },
   };
 }

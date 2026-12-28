@@ -70,6 +70,7 @@ import { evaluateStoreWarningRule } from "./services/store_warning_rule.js";
 import {
   buildReadyResponse,
   buildStorageReadyResponse,
+  createDatabaseWriteProbe,
   createStorageWriteProbe,
   probeReadiness,
 } from "./services/readiness.js";
@@ -3314,8 +3315,8 @@ app.get("/health", (_req, res) => {
 // Public readiness endpoint (no auth). This is what Fly's health check hits —
 // see the [[http_service.checks]] block in fly.toml.
 //
-// Unlike /health above, it exercises the real read path and returns 503 when
-// the database is unreachable, erroring, or too slow. See
+// Unlike /health above, it exercises the real read and database write paths
+// and returns 503 when either is unavailable. See
 // src/services/readiness.ts for exactly what a passing result does and does
 // not prove.
 //
@@ -3327,13 +3328,25 @@ const storageWriteProbe = createStorageWriteProbe({
   dir: path.dirname(config.sqlitePath),
   log: (message) => logger.warn(message),
 });
+const databaseWriteProbe = createDatabaseWriteProbe({
+  transaction: async (fn) => (await getDb()).transaction(fn),
+});
 
 app.get("/ready", async (_req, res) => {
-  const [result, write] = await Promise.all([probeReadiness(db), storageWriteProbe.check()]);
+  const [result, write, databaseWrite] = await Promise.all([
+    probeReadiness(db),
+    storageWriteProbe.check(),
+    databaseWriteProbe.check(),
+  ]);
   if (!result.ok) {
     logger.warn(`[Ready] database probe failed after ${result.latency_ms}ms: ${result.error}`);
   }
-  const response = buildReadyResponse(result, write, storageWriteProbe.config.requireForReady);
+  const response = buildReadyResponse(
+    result,
+    write,
+    storageWriteProbe.config.requireForReady,
+    databaseWrite
+  );
   return res.status(response.status).json(response.body);
 });
 
