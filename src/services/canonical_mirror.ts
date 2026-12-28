@@ -46,7 +46,7 @@ import {
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
 import { getRecordDisplaySummary } from "../shared/record_display_summary.js";
 import { withholdSecretFields } from "./secret_fields.js";
-import { shownEntityName, withholdStoredNames } from "./secret_names.js";
+import { shownEntityName, withholdStoredNames, withholdStoredSnapshot } from "./secret_names.js";
 import {
   renderEntityMarkdown,
   renderRelationshipMarkdown,
@@ -680,6 +680,28 @@ export interface MirrorEntityRow {
   user_id?: string | null;
 }
 
+/**
+ * Remove every other file in the entity's folder that carries the same id
+ * suffix: an earlier version may have named it after a name that is now
+ * withheld, or after a name the record no longer has.
+ */
+async function removeEarlierEntityFiles(keepPath: string, entityId: string): Promise<void> {
+  const dir = path.dirname(keepPath);
+  const suffix = shortHash(entityId);
+  let names: string[];
+  try {
+    names = await fs.readdir(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+  for (const name of names) {
+    if (name !== `${suffix}.md` && !name.endsWith(`-${suffix}.md`)) continue;
+    const candidate = path.join(dir, name);
+    if (candidate !== keepPath) await removeIfPresent(candidate);
+  }
+}
+
 export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig): Promise<void> {
   const c = cfg ?? getMirrorConfig();
   if (!kindEnabled("entities", c)) return;
@@ -693,6 +715,9 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
         : entity.entity_id),
     entity.snapshot
   );
+
+  // One view of the snapshot, withheld against every stored version, for all output.
+  const shownSnapshot = await withholdStoredSnapshot(entity.entity_id, entity.snapshot ?? {});
 
   const filePath = entityFilePath(entity.entity_type, entity.entity_id, canonicalName, c);
 
@@ -714,7 +739,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
     entity_id: entity.entity_id,
     entity_type: entity.entity_type,
     schema_version: entity.schema_version,
-    snapshot: entity.snapshot ?? {},
+    snapshot: shownSnapshot,
     computed_at: entity.computed_at ?? null,
     observation_count: entity.observation_count ?? null,
     last_observation_at: entity.last_observation_at ?? null,
@@ -725,6 +750,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
     includeProvenance: true,
   });
   await writeFileIfChanged(filePath, rendered);
+  await removeEarlierEntityFiles(filePath, entity.entity_id);
 
   await regenerateEntityTypeIndex(entity.entity_type, c);
   await regenerateEntitiesRootIndex(c);
@@ -738,7 +764,9 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
       if (warn) {
         process.stderr.write(`[mirror profile warning] ${warn}\n`);
       }
-      const filteredSnapshot = applyProfileFieldFilter(profile, entity.snapshot ?? {});
+      // Withhold against the complete record first: a profile that drops the
+      // field itself must not leave a name or title that repeats its value.
+      const filteredSnapshot = applyProfileFieldFilter(profile, shownSnapshot);
       const renderMode = profile.render_mode ?? "entity";
       let profileRendered: string;
       if (renderMode === "frontmatter_content" || renderMode === "content_only") {
@@ -774,7 +802,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
         profile,
         entity.entity_id,
         canonicalName,
-        withholdSecretFields(entity.snapshot ?? {}, { entityData: true })
+        shownSnapshot
       );
       await writeFileIfChanged(profilePath, profileRendered);
       // An earlier version named this file from the raw snapshot. Remove that
@@ -854,9 +882,9 @@ async function regenerateEntityTypeIndex(entityType: string, cfg: MirrorConfig):
       };
     })
   );
-  const entries = shownRows
-    .map((row) => {
-      const snapshot = withholdSecretFields(row.snapshot, { entityData: true });
+  const built = await Promise.all(
+    shownRows.map(async (row) => {
+      const snapshot = await withholdStoredSnapshot(row.entity_id as string, row.snapshot);
       const canonicalName = row.canonical_name;
       const slug = entitySlug(row.entity_id as string, canonicalName);
       const label = getEntityDisplayName({
@@ -870,9 +898,10 @@ async function regenerateEntityTypeIndex(entityType: string, cfg: MirrorConfig):
       });
       return { label, href: `${slug}.md`, summary };
     })
-    .sort((a: { label: string }, b: { label: string }) =>
-      a.label < b.label ? -1 : a.label > b.label ? 1 : 0
-    );
+  );
+  const entries = built.sort((a: { label: string }, b: { label: string }) =>
+    a.label < b.label ? -1 : a.label > b.label ? 1 : 0
+  );
 
   const rendered = renderIndexMarkdown(`Entities — ${entityType}`, entries);
   await writeFileIfChanged(indexPath, rendered);
@@ -926,7 +955,7 @@ async function regenerateProfileIndex(profile: MirrorProfile, _cfg: MirrorConfig
     const label = getEntityDisplayName({
       entity_type: profile.entity_type,
       canonical_name: canonicalName,
-      snapshot: withholdSecretFields(snapshot, { entityData: true }),
+      snapshot: await withholdStoredSnapshot(row.entity_id as string, snapshot),
     });
     const template = profile.filename_template ?? "{slug}.md";
     const href = template
@@ -1622,7 +1651,9 @@ async function rebuildProfile(
       }
     }
 
-    const filteredSnapshot = applyProfileFieldFilter(profile, snapshot);
+    // Withhold against the complete record before the profile drops fields.
+    const shownSnapshot = await withholdStoredSnapshot(entityId, snapshot);
+    const filteredSnapshot = applyProfileFieldFilter(profile, shownSnapshot);
     const renderMode = profile.render_mode ?? "entity";
     let rendered: string;
     if (renderMode === "frontmatter_content" || renderMode === "content_only") {
@@ -1663,7 +1694,7 @@ async function rebuildProfile(
       profile,
       entityId,
       await shownEntityName(entityId, profile.entity_type, canonicalName, snapshot),
-      withholdSecretFields(snapshot, { entityData: true })
+      shownSnapshot
     );
     writtenPaths.add(targetPath);
     const result = await writeFileIfChanged(targetPath, rendered);

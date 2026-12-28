@@ -39,6 +39,24 @@ describe("withholdSecretFields", () => {
     expect(input.snapshot.webhook_secret).toBe(SENTINEL);
   });
 
+  it("replaces a title or name that repeats the value and keeps unrelated ones", () => {
+    const input = {
+      entity_type: "subscription",
+      id: "ent_0123456789abcdef",
+      snapshot: {
+        title: `Hook ${SENTINEL}`,
+        name: `name ${SENTINEL}`,
+        webhook_secret: SENTINEL,
+      },
+      other: { title: "An unrelated title", name: "An unrelated name" },
+    };
+    const output = withholdSecretFields(input, { entityData: true });
+    expect(JSON.stringify(output)).not.toContain(SENTINEL);
+    expect(JSON.stringify(output)).toContain("An unrelated title");
+    expect(JSON.stringify(output)).toContain("An unrelated name");
+    expect(JSON.stringify(input)).toContain(SENTINEL);
+  });
+
   it("returns the same object when there is nothing to remove", () => {
     const input = {
       webhook_secret_rotated_at: "2026-01-01",

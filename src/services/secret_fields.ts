@@ -206,6 +206,9 @@ function walk(value: unknown, inData: boolean): unknown {
 /** Keys whose value is an entity name or a list of names. */
 const NAME_KEY = /canonical_?name(_[ab])?$|entity_name(_[ab])?$|display_name$|^aliases$/i;
 
+/** Keys that act as a display label for the record they sit in. */
+const LABEL_KEY = /^(title|name)$/i;
+
 /** Values shorter than this must equal the whole name to count. */
 const MIN_CONTAINED_LENGTH = 6;
 
@@ -321,7 +324,7 @@ export function withholdNamesHolding<T>(value: T, values: ReadonlySet<string>): 
     const entries = Object.entries(record).map(([key, child]): [string, unknown] => {
       let next: unknown;
       if (key === "aliases") next = scrubAliases(child, values);
-      else if (NAME_KEY.test(key) && typeof child === "string") {
+      else if ((NAME_KEY.test(key) || LABEL_KEY.test(key)) && typeof child === "string") {
         next = child;
         if (nameHoldsValue(child, values)) {
           replaced.add(child);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { withholdSecretFields } from "../services/secret_fields.js";
-import { withholdLocalRows } from "../services/secret_names.js";
+import { withholdLocalRows, withholdLocalSnapshot } from "../services/secret_names.js";
 import { Command, Option } from "commander";
 import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -18543,7 +18543,7 @@ export async function getEntityFromLocalDb(
       id: entity.id,
       entity_type: entity.entity_type,
       canonical_name: shown!.canonical_name,
-      ...(snapshot ? { snapshot: withholdSecretFields(snapshot, { entityData: true }) } : {}),
+      ...(snapshot ? { snapshot: await withholdLocalSnapshot(db, resolvedId, snapshot) } : {}),
     };
   } finally {
     await db.close();

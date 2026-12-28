@@ -96,6 +96,20 @@ export async function shownEntityName(
   ).canonical_name;
 }
 
+/**
+ * A snapshot ready to be shown or written: without the withheld fields, and
+ * without any name, title or alias that contains a value those fields held in
+ * this snapshot or in any earlier stored version of the entity.
+ */
+export async function withholdStoredSnapshot(
+  entityId: string,
+  snapshot: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const values = new Set<string>((await loadWithheldValues([entityId])).get(entityId) ?? []);
+  collectWithheldValues(snapshot, values);
+  return withholdNamesHolding(withholdSecretFields(snapshot, { entityData: true }), values);
+}
+
 /** A local database handle, as the CLI opens it. */
 interface LocalReader {
   prepare: (sql: string) => { all: (...args: string[]) => Promise<unknown[]> };
@@ -162,6 +176,17 @@ async function loadLocalWithheldValues(
       }
     }
   }
+}
+
+/** Same as `withholdStoredSnapshot`, for a snapshot read from a local database file. */
+export async function withholdLocalSnapshot(
+  local: LocalReader,
+  entityId: string,
+  snapshot: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const values = collectWithheldValues(snapshot);
+  await loadLocalWithheldValues(local, [entityId], values);
+  return withholdNamesHolding(withholdSecretFields(snapshot, { entityData: true }), values);
 }
 
 /**

@@ -10,14 +10,16 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/actions.js";
 import { getEntityFromLocalDb } from "../../src/cli/index.js";
 import { db } from "../../src/db.js";
 import { getDb } from "../../src/repositories/db/connection.js";
+import { AsyncSqliteDatabase } from "../../src/repositories/sqlite/sqlite_driver.js";
 import { NeotomaServer } from "../../src/server.js";
 import {
   getMirrorConfig,
+  entitySlug,
   mirrorEntity,
   removeMirrorEntity,
 } from "../../src/services/canonical_mirror.js";
@@ -250,6 +252,177 @@ describe("stored names that contain a withheld value", () => {
       await removeMirrorEntity(TYPE, entityId, entity.canonical_name, config, entity.snapshot);
       await expect(fs.access(earlierFile)).rejects.toThrow();
       expectWithheld("profile file names after removal", (await fs.readdir(outputPath)).join("\n"));
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an earlier value out of a snapshot title, in the local read and the mirror", async () => {
+    // The earlier value is now only in an observation; the snapshot title repeats it.
+    const { data, error } = await db
+      .from("entity_snapshots")
+      .select("snapshot")
+      .eq("entity_id", earlierId)
+      .single();
+    expect(error).toBeNull();
+    const original = (data as { snapshot: Record<string, unknown> }).snapshot;
+    const repeated = { ...original, title: `${LABEL} ${EARLIER}` };
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "earlier-title-"));
+    try {
+      const update = await db
+        .from("entity_snapshots")
+        .update({ snapshot: repeated })
+        .eq("entity_id", earlierId);
+      expect(update.error).toBeNull();
+
+      // The column reads back as JSON text from a local file; hand the reader a
+      // parsed object so that the rule on that path is exercised.
+      const prepare = AsyncSqliteDatabase.prototype.prepare;
+      const spy = vi.spyOn(AsyncSqliteDatabase.prototype, "prepare").mockImplementation(function (
+        this: AsyncSqliteDatabase,
+        sql: string
+      ) {
+        const statement = prepare.call(this, sql);
+        if (!sql.startsWith("SELECT snapshot FROM entity_snapshots")) return statement;
+        return {
+          get: async (...args: unknown[]) => {
+            const row = (await statement.get(...args)) as { snapshot: string };
+            return { snapshot: JSON.parse(row.snapshot) as unknown };
+          },
+        } as never;
+      });
+      try {
+        const local = await getEntityFromLocalDb(path.resolve("."), "dev", USER_ID, earlierId);
+        expect(local?.snapshot).toBeDefined();
+        expectWithheld("local read", JSON.stringify(local));
+      } finally {
+        spy.mockRestore();
+      }
+
+      const outputPath = path.join(root, "profile");
+      await fs.mkdir(outputPath, { recursive: true });
+      const config = {
+        ...getMirrorConfig(),
+        enabled: true,
+        path: path.join(root, "mirror"),
+        kinds: ["entities" as const],
+        profiles: [
+          {
+            id: "earlier-title-profile",
+            entity_type: TYPE,
+            filter: {},
+            output_path: outputPath,
+            filename_template: "{title}.md",
+          },
+        ],
+      };
+      await mirrorEntity(
+        {
+          entity_id: earlierId,
+          entity_type: TYPE,
+          schema_version: "1.0",
+          snapshot: repeated,
+          canonical_name: LABEL,
+          user_id: USER_ID,
+        },
+        config
+      );
+      const all = (await fs.readdir(root, { recursive: true })) as string[];
+      expectWithheld("mirror file names", all.join("\n"));
+      const bodies = await Promise.all(
+        all
+          .filter((file) => file.endsWith(".md"))
+          .map((file) => fs.readFile(path.join(root, file), "utf8"))
+      );
+      expect(bodies.length).toBeGreaterThan(0);
+      expectWithheld("mirror file contents", bodies.join("\n"));
+    } finally {
+      await db.from("entity_snapshots").update({ snapshot: original }).eq("entity_id", earlierId);
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a title that repeats the value out of a profile file that drops the field", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "dropped-field-profile-"));
+    try {
+      const outputPath = path.join(root, "profile");
+      await fs.mkdir(outputPath, { recursive: true });
+      const profile = {
+        id: "dropped-field-profile",
+        entity_type: TYPE,
+        filter: {},
+        output_path: outputPath,
+        exclude_fields: ["webhook_secret"],
+      };
+      const config = {
+        ...getMirrorConfig(),
+        enabled: true,
+        path: path.join(root, "mirror"),
+        kinds: ["entities" as const],
+        profiles: [profile],
+      };
+      await mirrorEntity(
+        {
+          entity_id: entityId,
+          entity_type: TYPE,
+          schema_version: "1.0",
+          snapshot: { webhook_secret: CURRENT, title: `${LABEL} ${CURRENT}`, note: "kept" },
+          canonical_name: LABEL,
+          user_id: USER_ID,
+        },
+        config
+      );
+      const files = (await fs.readdir(outputPath)).filter((file) => file !== "index.md");
+      expect(files.length).toBeGreaterThan(0);
+      const bodies = await Promise.all(
+        files.map((file) => fs.readFile(path.join(outputPath, file), "utf8"))
+      );
+      expectWithheld("profile file contents", bodies.join("\n"));
+      expect(bodies.join("\n")).toContain("kept");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes an entity file an earlier version named with the value on the next mirror write", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "named-entity-"));
+    try {
+      const config = {
+        ...getMirrorConfig(),
+        enabled: true,
+        path: path.join(root, "mirror"),
+        kinds: ["entities" as const],
+        profiles: [],
+      };
+      const entity = {
+        entity_id: entityId,
+        entity_type: TYPE,
+        schema_version: "1.0",
+        snapshot: { webhook_secret: CURRENT, title: `${LABEL} ${CURRENT}` },
+        canonical_name: `${LABEL} ${CURRENT}`,
+        user_id: USER_ID,
+      };
+      await mirrorEntity(entity, config);
+      const listing = async () => (await fs.readdir(config.path, { recursive: true })) as string[];
+      const written = (await listing()).filter(
+        (file) => file.startsWith("entities") && file.endsWith(".md") && !file.endsWith("index.md")
+      );
+      expect(written.length).toBe(1);
+      const dir = path.join(config.path, path.dirname(written[0]));
+      // A file an earlier version wrote, named from the raw canonical name.
+      const earlierFile = path.join(dir, `${entitySlug(entityId, entity.canonical_name)}.md`);
+      await fs.writeFile(earlierFile, "generated earlier\n");
+
+      await mirrorEntity(entity, config);
+      await expect(fs.access(earlierFile)).rejects.toThrow();
+      const after = await listing();
+      expectWithheld("mirror file names", after.join("\n"));
+      const body = await Promise.all(
+        after
+          .filter((file) => file.endsWith(".md"))
+          .map((file) => fs.readFile(path.join(config.path, file), "utf8"))
+      );
+      expectWithheld("mirror file contents", body.join("\n"));
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
