@@ -6,8 +6,8 @@ Neotoma exposes three public health routes. None needs sign-in. Each one proves 
 
 | Route                | Status code decided by                                   | Proves                                                                                                                           | Does not prove                                                                                       |
 | -------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `GET /health`        | Nothing (always 200 while the process answers)           | The process is up and serving HTTP.                                                                                              | Anything about the database or the disk. It answers 200 through a total read outage.                 |
-| `GET /ready`         | The database read and rolled-back database write probes. | The ordinary read path completes a one-row query and the ordinary transactional writer accepts an update within their deadlines. | That heavier reads complete, that a full store commits, or that the database file on disk is intact. |
+| `GET /health`        | Nothing (always 200 while the process answers)           | Liveness: the process is up and serving HTTP.                                                                                    | Anything about the database or the disk. It answers 200 through a total read outage.                 |
+| `GET /ready`         | The bounded database read probe.                         | The ordinary read path completes a real one-row query within `NEOTOMA_READY_DB_TIMEOUT_MS`.                                      | That writes or heavier reads complete, or that the database file on disk is intact.                   |
 | `GET /ready/storage` | The storage write probe.                                 | The volume holding the database file has free space above the floor and accepts a small synced file write.                       | That the database itself accepts writes. See below.                                                  |
 
 ## Storage write probe
@@ -19,9 +19,7 @@ The probe runs in two steps:
 
 This separate probe writes a file, not a database row. A passing storage probe does not prove the database accepts writes. It does catch a full or read-only data volume.
 
-`GET /ready` also runs a database transaction through the ordinary writer connection. It updates at most one existing `sources` row to its current ID, then deliberately rolls the transaction back. A passing result means the writer lock and update path answered; no record remains. The write result is cached and concurrent requests share one probe. A timed-out operation is not repeated while it remains pending. A passing result cannot guarantee that a later full store operation commits.
-
-`checks.database` and `checks.database_write` report `ok`, `slow`, or `failed`. Slow means the check answered after its warning threshold but before its deadline; it returns HTTP 200. Failure or timeout on either database path returns HTTP 503. `database_write_latency_ms` and `latency_ms` report probe durations; `database_write_reason` and `error` use fixed reason codes only. No data values, IDs, paths, or configuration values are returned.
+`GET /ready` runs a bounded real database read. `checks.database` is `ok` when it answers within `NEOTOMA_READY_DB_TIMEOUT_MS`, and `failed` when it errors or times out. Failure returns HTTP 503. `latency_ms` reports the read duration on success and failure; `error` is the fixed `read_failed` code on failure. A passing `/ready` proves the bounded read completed. It does not prove that database writes succeed. No data values, IDs, paths, or configuration values are returned.
 
 `GET /ready` reports the probe result in its body as `checks.storage_write` (`ok`, `failed` or `skipped`), with a short `storage_write_reason` when the result is not `ok`. By default this does not change the status code. On a single-machine instance a failing traffic check removes the machine, which would also stop the reads that still work. Set `NEOTOMA_READY_REQUIRE_WRITE=1` to make a failed write also return 503 from `GET /ready`.
 
@@ -38,10 +36,6 @@ These routes are public, so the probe result is cached for `NEOTOMA_READY_WRITE_
 | Variable                            | Default | Effect                                                                                                                     |
 | ----------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `NEOTOMA_READY_DB_TIMEOUT_MS`       | `20000` | Bound for the database read probe (floor 1000).                                                                            |
-| `NEOTOMA_READY_DB_SLOW_MS`          | `5000`  | Warning threshold for an answering read (floor 1).                                                                         |
-| `NEOTOMA_READY_DB_WRITE_TIMEOUT_MS` | `5000`  | Bound for the database transaction probe (floor 500).                                                                      |
-| `NEOTOMA_READY_DB_WRITE_SLOW_MS`    | `1000`  | Warning threshold for an answering database write (floor 1).                                                               |
-| `NEOTOMA_READY_DB_WRITE_CACHE_MS`   | `30000` | Cached database write result duration (floor 1000).                                                                        |
 | `NEOTOMA_READY_MIN_FREE_MB`         | `64`    | Free-space floor for the storage probe. `0` disables the floor.                                                            |
 | `NEOTOMA_READY_WRITE_TIMEOUT_MS`    | `5000`  | Bound for the storage probe (floor 500).                                                                                   |
 | `NEOTOMA_READY_WRITE_CACHE_MS`      | `30000` | How long a storage probe result is reused (floor 1000).                                                                    |

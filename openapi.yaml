@@ -553,21 +553,21 @@ components:
                 version: { type: string }
     ReadinessResult:
       type: object
-      description: Result of the /ready read and database write probes.
+      additionalProperties: false
+      required: [ok, checks, latency_ms]
+      description: Result of the bounded /ready database read and storage write probes.
       properties:
         ok:
           type: boolean
-          description: True when the read and database write probes complete within their deadlines.
+          description: True when the read completes within its deadline and any required storage probe succeeds.
         checks:
           type: object
+          additionalProperties: false
+          required: [database, storage_write]
           properties:
             database:
               type: string
-              enum: [ok, slow, failed]
-            database_write:
-              type: string
-              enum: [ok, slow, failed]
-              description: Cached rolled-back database transaction result.
+              enum: [ok, failed]
             storage_write:
               type: string
               enum: [ok, failed, skipped]
@@ -577,11 +577,6 @@ components:
                 change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
         storage_write_reason:
           $ref: "#/components/schemas/StorageWriteReason"
-        database_write_reason:
-          type: string
-          enum: [write_timeout, write_failed]
-        database_write_latency_ms:
-          type: integer
         latency_ms:
           type: integer
           description: >-
@@ -589,6 +584,7 @@ components:
             is progressive, so the trend matters as much as the verdict.
         error:
           type: string
+          enum: [read_failed]
           description: Fixed read failure reason code. Present only when the read fails.
     StorageWriteReason:
       type: string
@@ -598,6 +594,8 @@ components:
       enum: [below_free_space_floor, free_space_check_failed, write_failed, write_timeout, disabled]
     StorageReadinessResult:
       type: object
+      additionalProperties: false
+      required: [ok, checks]
       description: Result of the /ready/storage check.
       properties:
         ok:
@@ -605,6 +603,8 @@ components:
           description: False only when the storage write probe failed.
         checks:
           type: object
+          additionalProperties: false
+          required: [storage_write]
           properties:
             storage_write:
               type: string
@@ -4209,10 +4209,10 @@ paths:
     get:
       summary: Readiness check
       description: >-
-        Runs a bounded real read and a cached rolled-back database write
-        transaction. Returns 503 when either is unavailable. A slow response
-        within the deadlines stays 200. This does not prove that a full store
-        operation commits or that heavier queries succeed.
+        Runs a bounded real database read and reports the separate storage write
+        probe. Returns 503 when the read fails or times out. A storage write
+        failure also returns 503 when NEOTOMA_READY_REQUIRE_WRITE=1. A passing
+        read does not prove writes or that heavier queries succeed.
       operationId: readinessCheck
       security: []
       responses:
@@ -4223,7 +4223,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ReadinessResult"
         "503":
-          description: Database read or write failed or timed out
+          description: Database read failed or timed out, or required storage write failed
           content:
             application/json:
               schema:

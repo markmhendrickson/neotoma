@@ -53,7 +53,7 @@ export interface paths {
     };
     /**
      * Readiness check
-     * @description Runs a bounded real read and a cached rolled-back database write transaction. Returns 503 when either is unavailable. A slow response within the deadlines stays 200. This does not prove that a full store operation commits or that heavier queries succeed.
+     * @description Runs a bounded real database read and reports the separate storage write probe. Returns 503 when the read fails or times out. A storage write failure also returns 503 when NEOTOMA_READY_REQUIRE_WRITE=1. A passing read does not prove writes or that heavier queries succeed.
      */
     get: operations["readinessCheck"];
     put?: never;
@@ -2928,32 +2928,27 @@ export interface components {
         [key: string]: unknown;
       };
     };
-    /** @description Result of the /ready read and database write probes. */
+    /** @description Result of the bounded /ready database read and storage write probes. */
     ReadinessResult: {
-      /** @description True when the read and database write probes complete within their deadlines. */
-      ok?: boolean;
-      checks?: {
+      /** @description True when the read completes within its deadline and any required storage probe succeeds. */
+      ok: boolean;
+      checks: {
         /** @enum {string} */
-        database?: "ok" | "slow" | "failed";
-        /**
-         * @description Cached rolled-back database transaction result.
-         * @enum {string}
-         */
-        database_write?: "ok" | "slow" | "failed";
+        database: "ok" | "failed";
         /**
          * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file). Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
          * @enum {string}
          */
-        storage_write?: "ok" | "failed" | "skipped";
+        storage_write: "ok" | "failed" | "skipped";
       };
       storage_write_reason?: components["schemas"]["StorageWriteReason"];
-      /** @enum {string} */
-      database_write_reason?: "write_timeout" | "write_failed";
-      database_write_latency_ms?: number;
       /** @description Probe duration, reported on success and failure alike. Degradation is progressive, so the trend matters as much as the verdict. */
-      latency_ms?: number;
-      /** @description Fixed read failure reason code. Present only when the read fails. */
-      error?: string;
+      latency_ms: number;
+      /**
+       * @description Fixed read failure reason code. Present only when the read fails.
+       * @enum {string}
+       */
+      error?: "read_failed";
     };
     /**
      * @description Short fixed reason for a storage write result other than ok. Paths, sizes and raw error text are logged, never returned.
@@ -2968,10 +2963,10 @@ export interface components {
     /** @description Result of the /ready/storage check. */
     StorageReadinessResult: {
       /** @description False only when the storage write probe failed. */
-      ok?: boolean;
-      checks?: {
+      ok: boolean;
+      checks: {
         /** @enum {string} */
-        storage_write?: "ok" | "failed" | "skipped";
+        storage_write: "ok" | "failed" | "skipped";
       };
       reason?: components["schemas"]["StorageWriteReason"];
     };
