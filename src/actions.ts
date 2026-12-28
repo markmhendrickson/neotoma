@@ -68,7 +68,7 @@ import { aauthAdmission, getAAuthAdmissionFromRequest } from "./middleware/aauth
 import { buildSessionInfo, normalizeSessionOrigin } from "./services/session_info.js";
 import { evaluateStoreWarningRule } from "./services/store_warning_rule.js";
 import {
-  buildReadyResponse,
+  composeReadyResponse,
   buildStorageReadyResponse,
   createStorageWriteProbe,
   probeReadiness,
@@ -3358,11 +3358,14 @@ const storageWriteProbe = createStorageWriteProbe({
 });
 
 app.get("/ready", async (_req, res) => {
-  const [result, write] = await Promise.all([probeReadiness(db), storageWriteProbe.check()]);
-  if (!result.ok) {
-    logger.warn(`[Ready] database probe failed after ${result.latency_ms}ms: ${result.error}`);
+  const response = await composeReadyResponse(
+    probeReadiness(db),
+    storageWriteProbe.check(),
+    storageWriteProbe.config.requireForReady
+  );
+  if (response.body.checks.database === "failed") {
+    logger.warn(`[Ready] database probe failed after ${response.body.latency_ms}ms: read_failed`);
   }
-  const response = buildReadyResponse(result, write, storageWriteProbe.config.requireForReady);
   return res.status(response.status).json(response.body);
 });
 

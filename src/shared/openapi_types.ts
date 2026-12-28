@@ -53,7 +53,7 @@ export interface paths {
     };
     /**
      * Readiness check
-     * @description Runs a bounded real read against the database. Returns 503 when that read errors or exceeds NEOTOMA_READY_DB_TIMEOUT_MS (default 20s). This is the endpoint Fly health checks target. A 200 means the process is up and the database completed a trivial indexed read within the bound; it does not prove that heavier queries or writes succeed.
+     * @description Runs a bounded real database read and reports the separate storage write probe. If the read fails before the storage probe settles, returns 503 immediately with storage_write skipped and no storage_write_reason. A storage write failure also returns 503 when NEOTOMA_READY_REQUIRE_WRITE=1. A passing read does not prove writes or that heavier queries succeed.
      */
     get: operations["readinessCheck"];
     put?: never;
@@ -2945,24 +2945,27 @@ export interface components {
         [key: string]: unknown;
       };
     };
-    /** @description Result of the /ready database probe. */
+    /** @description Result of the bounded /ready database read and storage write probes. */
     ReadinessResult: {
-      /** @description True only when the database completed the probe read. */
-      ok?: boolean;
-      checks?: {
+      /** @description True when the read completes within its deadline and any required storage probe succeeds. */
+      ok: boolean;
+      checks: {
         /** @enum {string} */
-        database?: "ok" | "failed";
+        database: "ok" | "failed";
         /**
-         * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file). Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
+         * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file), or skipped when the database read fails before the storage result is known. Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
          * @enum {string}
          */
-        storage_write?: "ok" | "failed" | "skipped";
+        storage_write: "ok" | "failed" | "skipped";
       };
       storage_write_reason?: components["schemas"]["StorageWriteReason"];
       /** @description Probe duration, reported on success and failure alike. Degradation is progressive, so the trend matters as much as the verdict. */
-      latency_ms?: number;
-      /** @description Failure reason. Present only when ok is false. */
-      error?: string;
+      latency_ms: number;
+      /**
+       * @description Fixed read failure reason code. Present only when the read fails.
+       * @enum {string}
+       */
+      error?: "read_failed";
     };
     /**
      * @description Short fixed reason for a storage write result other than ok. Paths, sizes and raw error text are logged, never returned.
@@ -2977,10 +2980,10 @@ export interface components {
     /** @description Result of the /ready/storage check. */
     StorageReadinessResult: {
       /** @description False only when the storage write probe failed. */
-      ok?: boolean;
-      checks?: {
+      ok: boolean;
+      checks: {
         /** @enum {string} */
-        storage_write?: "ok" | "failed" | "skipped";
+        storage_write: "ok" | "failed" | "skipped";
       };
       reason?: components["schemas"]["StorageWriteReason"];
     };
@@ -5675,7 +5678,7 @@ export interface operations {
           "application/json": components["schemas"]["ReadinessResult"];
         };
       };
-      /** @description Database read failed or timed out */
+      /** @description Database read failed or timed out, or required storage write failed */
       503: {
         headers: {
           [name: string]: unknown;

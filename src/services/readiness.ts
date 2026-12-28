@@ -368,6 +368,32 @@ export interface ReadyResponse {
   };
 }
 
+export async function composeReadyResponse(
+  readPromise: Promise<ReadinessResult>,
+  storagePromise: Promise<StorageWriteResult>,
+  requireForReady: boolean
+): Promise<ReadyResponse> {
+  let settledStorage: StorageWriteResult | undefined;
+  const storage = storagePromise.then(
+    (result) => {
+      settledStorage = result;
+      return result;
+    },
+    (): StorageWriteResult => {
+      // The production probe resolves failures, but an unexpected rejection
+      // must not become an unhandled rejection after a failed read returns.
+      const failed: StorageWriteResult = { status: "failed", reason: "write_failed" };
+      settledStorage = failed;
+      return failed;
+    }
+  );
+  const read = await readPromise;
+  if (!read.ok) {
+    return buildReadyResponse(read, settledStorage ?? { status: "skipped" }, requireForReady);
+  }
+  return buildReadyResponse(read, await storage, requireForReady);
+}
+
 /**
  * Combines the read probe and the storage write probe into the GET /ready
  * response. The status code follows the read probe only, unless
@@ -384,9 +410,10 @@ export function buildReadyResponse(
   return {
     status: ok ? 200 : 503,
     body: {
-      ...read,
       ok,
+      latency_ms: read.latency_ms,
       checks: { ...read.checks, storage_write: write.status },
+      ...(!read.ok ? { error: "read_failed" } : {}),
       ...(write.reason ? { storage_write_reason: write.reason } : {}),
     },
   };

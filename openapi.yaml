@@ -553,13 +553,17 @@ components:
                 version: { type: string }
     ReadinessResult:
       type: object
-      description: Result of the /ready database probe.
+      additionalProperties: false
+      required: [ok, checks, latency_ms]
+      description: Result of the bounded /ready database read and storage write probes.
       properties:
         ok:
           type: boolean
-          description: True only when the database completed the probe read.
+          description: True when the read completes within its deadline and any required storage probe succeeds.
         checks:
           type: object
+          additionalProperties: false
+          required: [database, storage_write]
           properties:
             database:
               type: string
@@ -569,8 +573,9 @@ components:
               enum: [ok, failed, skipped]
               description: >-
                 Cached result of the storage write probe (free-space floor
-                plus a synced probe file next to the database file). Does not
-                change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
+                plus a synced probe file next to the database file), or skipped
+                when the database read fails before the storage result is known.
+                Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
         storage_write_reason:
           $ref: "#/components/schemas/StorageWriteReason"
         latency_ms:
@@ -580,16 +585,18 @@ components:
             is progressive, so the trend matters as much as the verdict.
         error:
           type: string
-          description: Failure reason. Present only when ok is false.
+          enum: [read_failed]
+          description: Fixed read failure reason code. Present only when the read fails.
     StorageWriteReason:
       type: string
       description: >-
         Short fixed reason for a storage write result other than ok. Paths,
         sizes and raw error text are logged, never returned.
-      enum:
-        [below_free_space_floor, free_space_check_failed, write_failed, write_timeout, disabled]
+      enum: [below_free_space_floor, free_space_check_failed, write_failed, write_timeout, disabled]
     StorageReadinessResult:
       type: object
+      additionalProperties: false
+      required: [ok, checks]
       description: Result of the /ready/storage check.
       properties:
         ok:
@@ -597,6 +604,8 @@ components:
           description: False only when the storage write probe failed.
         checks:
           type: object
+          additionalProperties: false
+          required: [storage_write]
           properties:
             storage_write:
               type: string
@@ -2232,7 +2241,22 @@ components:
         the complete immutable row. Other fields, internal operation receipts and
         unrecognised provenance keys are withheld. Metadata is recorded evidence,
         not a credibility score. Nullable metadata remains unknown for legacy rows.
-      required: [id, entity_id, entity_type, schema_version, source_id, interpretation_id, observed_at, created_at, specificity_score, source_priority, observation_source, idempotency_key, fields]
+      required:
+        [
+          id,
+          entity_id,
+          entity_type,
+          schema_version,
+          source_id,
+          interpretation_id,
+          observed_at,
+          created_at,
+          specificity_score,
+          source_priority,
+          observation_source,
+          idempotency_key,
+          fields,
+        ]
       properties:
         id:
           type: string
@@ -2263,7 +2287,18 @@ components:
         observation_source:
           type: string
           nullable: true
-          enum: [sensor, llm_summary, workflow_state, human, import, sync, unspecified, correction, null]
+          enum:
+            [
+              sensor,
+              llm_summary,
+              workflow_state,
+              human,
+              import,
+              sync,
+              unspecified,
+              correction,
+              null,
+            ]
         idempotency_key:
           type: string
           nullable: true
@@ -2312,7 +2347,17 @@ components:
         select the most recent contributor, not a single winner of a merged field.
         source is that contributor's source or null, a legal source-less state.
         Any unresolved contributor or non-null source refuses the entire chain.
-      required: [field, entity_id, observation_ids, observations, sources, source_observation, source, observed_at]
+      required:
+        [
+          field,
+          entity_id,
+          observation_ids,
+          observations,
+          sources,
+          source_observation,
+          source,
+          observed_at,
+        ]
       properties:
         field:
           type: string
@@ -4164,11 +4209,12 @@ paths:
     get:
       summary: Readiness check
       description: >-
-        Runs a bounded real read against the database. Returns 503 when that
-        read errors or exceeds NEOTOMA_READY_DB_TIMEOUT_MS (default 20s). This
-        is the endpoint Fly health checks target. A 200 means the process is up
-        and the database completed a trivial indexed read within the bound; it
-        does not prove that heavier queries or writes succeed.
+        Runs a bounded real database read and reports the separate storage write
+        probe. If the read fails before the storage probe settles, returns 503
+        immediately with storage_write skipped and no storage_write_reason.
+        A storage write failure also returns 503 when
+        NEOTOMA_READY_REQUIRE_WRITE=1. A passing read does not prove writes or
+        that heavier queries succeed.
       operationId: readinessCheck
       security: []
       responses:
@@ -4179,7 +4225,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ReadinessResult"
         "503":
-          description: Database read failed or timed out
+          description: Database read failed or timed out, or required storage write failed
           content:
             application/json:
               schema:

@@ -211,6 +211,13 @@ jobs:
       - name: Run instance-skill initialize effect regression (#2046)
         run: npx vitest run --no-file-parallelism tests/integration/instance_skills_initialize_effect.test.ts
 
+      # #2281 readiness route effect regression. tests/integration is excluded
+      # from test:unit, so without this step the HTTP-level checks (a hung
+      # database read answers /ready with 503 inside its bound while /health
+      # stays 200) would gate no PR.
+      - name: Run readiness route effect regression (#2281)
+        run: npx vitest run --no-file-parallelism tests/integration/readiness_route.test.ts
+
       # #2071 storage disclosure: the HTTP and MCP surfaces and the active-
       # environment test report the real database driver; they ran in no PR lane.
       - name: Run storage disclosure surface tests (#2071)
