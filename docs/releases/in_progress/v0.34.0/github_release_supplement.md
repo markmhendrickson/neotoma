@@ -39,6 +39,8 @@ Setup, publishing and docs
 
 - **The account-check storage block names the real database driver.** `GET /me`, `POST /get_authenticated_user`, the MCP `get_authenticated_user` tool and `neotoma auth whoami` now return `storage.storage_backend` as `sqlite` or `libsql` (was always `local`), add a `storage.db_url_configured` boolean (true when a remote database URL is set; the URL is never returned), and rename the absolute path field `storage.sqlite_db` to `storage.db_path` with no alias. `db_path` is omitted when the database is remote. Clients that matched `storage_backend: "local"` or read `sqlite_db` must switch to the new fields. ([#2071](https://github.com/markmhendrickson/neotoma/issues/2071))
 
+- **Webhook secrets and peer shared secrets are now returned only in the response that creates them.** Later reads, exports and queries omit them, for existing records too, and downloads of stored sources that hold one are refused. Delivery signing is unchanged. If you did not keep a webhook secret, recreate the subscription to get a new one. If you did not keep a peer secret, set a new `shared_secret` on both instances.
+
 ## Security hardening
 
 - Signed requests (Ed25519, REST): the signature now covers method, path with query, a timestamp, a nonce and the body, and a reused nonce or a timestamp outside the window is refused. Guards against a captured signed request being replayed or reused for a different request. Covered by tests/security/ed25519_signed_request_replay.test.ts and tests/unit/signed_request_nonce_store.test.ts. Operator action: clients that send signed requests must move to the new header (see Breaking changes). The nonce record is held per process.
