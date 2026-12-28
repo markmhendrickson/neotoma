@@ -389,13 +389,22 @@ export function createDatabaseWriteProbe(
   const env = runtimeEnv();
   const cacheMs =
     options.cacheMs ??
-    Math.max(1_000, parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_CACHE_MS) ?? DEFAULT_READY_WRITE_CACHE_MS);
+    Math.max(
+      1_000,
+      parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_CACHE_MS) ?? DEFAULT_READY_WRITE_CACHE_MS
+    );
   const timeoutMs =
     options.timeoutMs ??
-    Math.max(500, parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_TIMEOUT_MS) ?? DEFAULT_READY_DB_WRITE_TIMEOUT_MS);
+    Math.max(
+      500,
+      parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_TIMEOUT_MS) ?? DEFAULT_READY_DB_WRITE_TIMEOUT_MS
+    );
   const slowMs =
     options.slowMs ??
-    Math.max(1, parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_SLOW_MS) ?? DEFAULT_READY_DB_WRITE_SLOW_MS);
+    Math.max(
+      1,
+      parsePositiveInt(env.NEOTOMA_READY_DB_WRITE_SLOW_MS) ?? DEFAULT_READY_DB_WRITE_SLOW_MS
+    );
   const now = options.now ?? (() => Date.now());
   const rollback = new Error("readiness rollback");
   let cached: { result: DatabaseWriteResult; at: number } | null = null;

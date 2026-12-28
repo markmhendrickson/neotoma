@@ -4,11 +4,11 @@ Neotoma exposes three public health routes. None needs sign-in. Each one proves 
 
 ## What each check proves
 
-| Route                | Status code decided by                              | Proves                                                                                                       | Does not prove                                                                                                     |
-| -------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /health`        | Nothing (always 200 while the process answers)      | The process is up and serving HTTP.                                                                          | Anything about the database or the disk. It answers 200 through a total read outage.                               |
+| Route                | Status code decided by                                   | Proves                                                                                                                           | Does not prove                                                                                       |
+| -------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `GET /health`        | Nothing (always 200 while the process answers)           | The process is up and serving HTTP.                                                                                              | Anything about the database or the disk. It answers 200 through a total read outage.                 |
 | `GET /ready`         | The database read and rolled-back database write probes. | The ordinary read path completes a one-row query and the ordinary transactional writer accepts an update within their deadlines. | That heavier reads complete, that a full store commits, or that the database file on disk is intact. |
-| `GET /ready/storage` | The storage write probe.                            | The volume holding the database file has free space above the floor and accepts a small synced file write.   | That the database itself accepts writes. See below.                                                                |
+| `GET /ready/storage` | The storage write probe.                                 | The volume holding the database file has free space above the floor and accepts a small synced file write.                       | That the database itself accepts writes. See below.                                                  |
 
 ## Storage write probe
 
@@ -35,18 +35,18 @@ These routes are public, so the probe result is cached for `NEOTOMA_READY_WRITE_
 
 ## Configuration
 
-| Variable                         | Default | Effect                                                                                                                     |
-| -------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `NEOTOMA_READY_DB_TIMEOUT_MS`    | `20000` | Bound for the database read probe (floor 1000).                                                                            |
-| `NEOTOMA_READY_DB_SLOW_MS`       | `5000`  | Warning threshold for an answering read (floor 1).                                                                         |
-| `NEOTOMA_READY_DB_WRITE_TIMEOUT_MS` | `5000` | Bound for the database transaction probe (floor 500). |
-| `NEOTOMA_READY_DB_WRITE_SLOW_MS` | `1000` | Warning threshold for an answering database write (floor 1). |
-| `NEOTOMA_READY_DB_WRITE_CACHE_MS` | `30000` | Cached database write result duration (floor 1000). |
-| `NEOTOMA_READY_MIN_FREE_MB`      | `64`    | Free-space floor for the storage probe. `0` disables the floor.                                                            |
-| `NEOTOMA_READY_WRITE_TIMEOUT_MS` | `5000`  | Bound for the storage probe (floor 500).                                                                                   |
-| `NEOTOMA_READY_WRITE_CACHE_MS`   | `30000` | How long a storage probe result is reused (floor 1000).                                                                    |
-| `NEOTOMA_READY_REQUIRE_WRITE`    | off     | When `1`, a failed storage probe also fails `GET /ready`.                                                                  |
-| `NEOTOMA_READY_WRITE_PROBE`      | on      | When `0`, the probe writes nothing and reports `skipped`. Use it for deployments that must not write to their data volume. |
+| Variable                            | Default | Effect                                                                                                                     |
+| ----------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `NEOTOMA_READY_DB_TIMEOUT_MS`       | `20000` | Bound for the database read probe (floor 1000).                                                                            |
+| `NEOTOMA_READY_DB_SLOW_MS`          | `5000`  | Warning threshold for an answering read (floor 1).                                                                         |
+| `NEOTOMA_READY_DB_WRITE_TIMEOUT_MS` | `5000`  | Bound for the database transaction probe (floor 500).                                                                      |
+| `NEOTOMA_READY_DB_WRITE_SLOW_MS`    | `1000`  | Warning threshold for an answering database write (floor 1).                                                               |
+| `NEOTOMA_READY_DB_WRITE_CACHE_MS`   | `30000` | Cached database write result duration (floor 1000).                                                                        |
+| `NEOTOMA_READY_MIN_FREE_MB`         | `64`    | Free-space floor for the storage probe. `0` disables the floor.                                                            |
+| `NEOTOMA_READY_WRITE_TIMEOUT_MS`    | `5000`  | Bound for the storage probe (floor 500).                                                                                   |
+| `NEOTOMA_READY_WRITE_CACHE_MS`      | `30000` | How long a storage probe result is reused (floor 1000).                                                                    |
+| `NEOTOMA_READY_REQUIRE_WRITE`       | off     | When `1`, a failed storage probe also fails `GET /ready`.                                                                  |
+| `NEOTOMA_READY_WRITE_PROBE`         | on      | When `0`, the probe writes nothing and reports `skipped`. Use it for deployments that must not write to their data volume. |
 
 Neotoma has no built-in read-only mode today, so the probe runs in every mode, the hosted sandbox included, unless `NEOTOMA_READY_WRITE_PROBE=0` is set.
 

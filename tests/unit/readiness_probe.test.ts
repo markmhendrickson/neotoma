@@ -161,7 +161,9 @@ describe("database write readiness", () => {
     let clock = 0;
     const database = {
       transaction: async (
-        fn: (tx: { prepare: (sql: string) => { run: () => Promise<{ changes: number }> } }) => Promise<unknown>
+        fn: (tx: {
+          prepare: (sql: string) => { run: () => Promise<{ changes: number }> };
+        }) => Promise<unknown>
       ) => {
         await fn({
           prepare: () => ({
