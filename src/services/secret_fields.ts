@@ -229,6 +229,7 @@ const MIN_WORD_LENGTH = 3;
 
 function words(text: string): string[] {
   return text
+    .normalize("NFKC")
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
@@ -247,7 +248,10 @@ function standsAsWords(name: string, value: string): boolean {
 
 /** Compare as names are stored: case, spacing and punctuation do not count. */
 function compact(text: string): string {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 /** True when `name` contains one of the `values`. */

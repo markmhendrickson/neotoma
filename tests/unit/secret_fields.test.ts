@@ -131,6 +131,9 @@ describe("withholdSecretFields", () => {
     expect(nameHoldsValue("Acme Tok-42 account", new Set(["tok 42"]))).toBe(true);
     expect(nameHoldsValue("Acme tok421 account", new Set(["tok42"]))).toBe(false);
     expect(nameHoldsValue("Acme a account", new Set(["a"]))).toBe(false);
+    // Canonically equivalent spellings count as the same value.
+    expect(nameHoldsValue("Acme cafe\u0301 tokenx", new Set(["caf\u00e9 tokenx"]))).toBe(true);
+    expect(nameHoldsValue("Acme \uff54\uff4f\uff4b42 account", new Set(["tok42"]))).toBe(true);
   });
 
   it("finds a secret in structured content, including content it cannot parse", () => {

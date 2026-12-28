@@ -25,7 +25,7 @@ import {
   removeMirrorEntity,
 } from "../../src/services/canonical_mirror.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
-import { MirrorManifestSession } from "../../src/services/mirror_manifest.js";
+import { MirrorManifestSession, type RootManifest } from "../../src/services/mirror_manifest.js";
 import { exportMemory } from "../../src/services/memory_export.js";
 import { withholdLocalRows } from "../../src/services/secret_names.js";
 import { exportEntitySnapshots } from "../../src/services/snapshot_export.js";
@@ -306,7 +306,8 @@ describe("stored names that contain a withheld value", () => {
       const earlierFile = path.join(outputPath, `${CURRENT}.md`);
       const session = new MirrorManifestSession();
       const manifest = await session.addRoot(outputPath);
-      await manifest.write(earlierFile, "generated earlier\n");
+      const own = `---\nentity_id: ${entityId}\n---\ngenerated earlier\n`;
+      await manifest.write(earlierFile, own);
       await session.saveAll();
 
       await mirrorEntity(entity, config);
@@ -322,7 +323,7 @@ describe("stored names that contain a withheld value", () => {
       await expect(fs.access(earlierFile)).resolves.toBeUndefined();
       const again = new MirrorManifestSession();
       const rootAgain = await again.addRoot(outputPath);
-      await rootAgain.write(earlierFile, "generated earlier\n");
+      await rootAgain.write(earlierFile, own);
       await again.saveAll();
       await fs.writeFile(earlierFile, "edited by the user\n");
       await removeMirrorEntity(TYPE, entityId, entity.canonical_name, config, entity.snapshot);
@@ -331,8 +332,15 @@ describe("stored names that contain a withheld value", () => {
       // One the mirror wrote and the user has not changed goes with the entity.
       const third = new MirrorManifestSession();
       const rootThird = await third.addRoot(outputPath);
-      await rootThird.write(earlierFile, "generated earlier\n");
+      // A legacy file with no recorded owner and no header is left, and reported.
+      await rootThird.write(earlierFile, "generated earlier, no header\n");
       await third.saveAll();
+      await removeMirrorEntity(TYPE, entityId, entity.canonical_name, config, entity.snapshot);
+      await expect(fs.access(earlierFile)).resolves.toBeUndefined();
+      const fourth = new MirrorManifestSession();
+      const rootFourth = await fourth.addRoot(outputPath);
+      await rootFourth.write(earlierFile, own);
+      await fourth.saveAll();
       await removeMirrorEntity(TYPE, entityId, entity.canonical_name, config, entity.snapshot);
       await expect(fs.access(earlierFile)).rejects.toThrow();
       expectWithheld("profile file names after removal", (await fs.readdir(outputPath)).join("\n"));
@@ -463,8 +471,9 @@ describe("stored names that contain a withheld value", () => {
       const generated = rawPath(`zqxrawgenerated${EARLIER}`);
       const editedPath = rawPath(`zqxrawedited${EARLIER}`);
       const untrackedPath = rawPath(`zqxrawuntracked${EARLIER}`);
-      await manifest.write(generated, "generated earlier\n");
-      await manifest.write(editedPath, "generated earlier\n");
+      const header = `---\nentity_id: ${earlierId}\n---\ngenerated earlier\n`;
+      await manifest.write(generated, header);
+      await manifest.write(editedPath, header);
       await session.saveAll();
       await fs.writeFile(editedPath, "edited by the user\n");
       await fs.writeFile(untrackedPath, "written by the user\n");
@@ -475,6 +484,159 @@ describe("stored names that contain a withheld value", () => {
       await expect(fs.access(editedPath)).resolves.toBeUndefined();
       await run(`zqxrawuntracked${EARLIER}`);
       await expect(fs.access(untrackedPath)).resolves.toBeUndefined();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the file another profile wrote for the same record in a shared folder", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "shared-folder-"));
+    try {
+      const outputPath = path.join(root, "profile");
+      await fs.mkdir(outputPath, { recursive: true });
+      const profile = {
+        id: "shared-a",
+        entity_type: TYPE,
+        filter: {},
+        output_path: outputPath,
+        filename_template: "a-{slug}.md",
+      };
+      const config = {
+        ...getMirrorConfig(),
+        enabled: true,
+        path: path.join(root, "mirror"),
+        kinds: ["entities" as const],
+        profiles: [profile],
+      };
+      const header = `---\nentity_id: ${earlierId}\n---\nearlier output\n`;
+      const suffix = entitySlug(earlierId, null);
+      const otherProfile = path.join(outputPath, `b-old-${suffix}.md`);
+      const sameProfile = path.join(outputPath, `a-old-${suffix}.md`);
+      const session = new MirrorManifestSession();
+      const manifest = await session.addRoot(outputPath);
+      await manifest.write(otherProfile, header, `${earlierId}#shared-b`);
+      await manifest.write(sameProfile, header, `${earlierId}#shared-a`);
+      await session.saveAll();
+
+      await mirrorEntity(
+        {
+          entity_id: earlierId,
+          entity_type: TYPE,
+          schema_version: "1.0",
+          snapshot: { webhook_secret: EARLIER },
+          canonical_name: `${LABEL} plain`,
+          user_id: USER_ID,
+        },
+        config
+      );
+      // Another profile's file for the same record stays; this profile's goes.
+      await expect(fs.access(otherProfile)).resolves.toBeUndefined();
+      await expect(fs.access(sameProfile)).rejects.toThrow();
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  /** Mirror a record under a profile whose raw-snapshot path is `{webhook_secret}.md`. */
+  async function mirrorRawNamed(
+    root: string,
+    earlier: (rawPath: string, manifest: RootManifest) => Promise<void>,
+    prepare?: (outputPath: string, rawPath: string) => Promise<void>
+  ): Promise<{ rawPath: string; notices: string }> {
+    const outputPath = path.join(root, "profile");
+    await fs.mkdir(outputPath, { recursive: true });
+    const profile = {
+      id: "raw-legacy",
+      entity_type: TYPE,
+      filter: {},
+      output_path: outputPath,
+      filename_template: "{webhook_secret}.md",
+    };
+    const config = {
+      ...getMirrorConfig(),
+      enabled: true,
+      path: path.join(root, "mirror"),
+      kinds: ["entities" as const],
+      profiles: [profile],
+    };
+    const raw = { webhook_secret: `zqxlegacy${EARLIER}` };
+    const rawPath = profileEntityFilePath(profile, earlierId, `${LABEL} plain`, raw);
+    const session = new MirrorManifestSession();
+    const manifest = await session.addRoot(outputPath);
+    await earlier(rawPath, manifest);
+    await session.saveAll();
+    if (prepare) await prepare(outputPath, rawPath);
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+      written.push(String(chunk));
+      return true;
+    });
+    try {
+      await mirrorEntity(
+        {
+          entity_id: earlierId,
+          entity_type: TYPE,
+          schema_version: "1.0",
+          snapshot: raw,
+          canonical_name: `${LABEL} plain`,
+          user_id: USER_ID,
+        },
+        config
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    return { rawPath, notices: written.join("") };
+  }
+
+  it("leaves a legacy file with no recorded owner and no header, and says so", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "legacy-file-"));
+    try {
+      const { rawPath, notices } = await mirrorRawNamed(root, async (file, manifest) => {
+        await manifest.write(file, "body written by an earlier version, no header\n");
+      });
+      await expect(fs.access(rawPath)).resolves.toBeUndefined();
+      expect(notices).toContain("left in place");
+      expect(notices.toLowerCase().includes("zqxlegacy")).toBe(false);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports an edited earlier file and keeps it", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "edited-file-"));
+    try {
+      const { rawPath, notices } = await mirrorRawNamed(
+        root,
+        async (file, manifest) => {
+          await manifest.write(file, "generated\n", `${earlierId}#raw-legacy`);
+        },
+        async (_outputPath, file) => {
+          await fs.writeFile(file, "edited by the user\n");
+        }
+      );
+      await expect(fs.access(rawPath)).resolves.toBeUndefined();
+      expect(notices).toContain("left in place");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports that earlier files could not be checked when the ownership record is unreadable", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "bad-manifest-"));
+    try {
+      const { rawPath, notices } = await mirrorRawNamed(
+        root,
+        async (file, manifest) => {
+          await manifest.write(file, "generated\n", `${earlierId}#raw-legacy`);
+        },
+        async (outputPath) => {
+          await fs.writeFile(path.join(outputPath, ".neotoma-mirror-manifest.json"), "{ not json");
+        }
+      );
+      await expect(fs.access(rawPath)).resolves.toBeUndefined();
+      expect(notices).toContain("could not be checked");
+      expect(notices.toLowerCase().includes("zqxlegacy")).toBe(false);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

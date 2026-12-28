@@ -556,10 +556,10 @@ async function writeFileIfChanged(
 }
 
 /**
- * Remove a file an earlier version may have named for this record. It goes only
- * when the ownership manifest lists it, it was written for this record (or for
- * no record in particular) and it still has the content the mirror wrote. A file
- * the mirror did not record, or one the user changed, stays, with a notice that
+ * Remove a file the mirror generated for this record. It goes only when the
+ * ownership manifest lists it, it was written for this record (the manifest
+ * says so, or the file's own header names it) and it still has the content the
+ * mirror wrote. A legacy file with neither, or one the user changed, stays, with a notice that
  * names no path (a path can carry a withheld value).
  */
 async function removeIfUnchanged(
@@ -587,10 +587,12 @@ async function removeIfUnchanged(
       const owner = root && rel ? root.owners.get(rel) : undefined;
       const declared = declaredEntityId(text);
       const unchanged = recorded !== undefined && sha256(text) === recorded;
+      const mine = splitOwner(owner).id === entityId || declared === entityId;
       if (
         !root ||
         !unchanged ||
-        (owner !== undefined && owner !== entityId) ||
+        !mine ||
+        (owner !== undefined && splitOwner(owner).id !== entityId) ||
         (declared !== undefined && declared !== entityId)
       ) {
         process.stderr.write(
@@ -743,6 +745,13 @@ export interface MirrorEntityRow {
 /** Shorter values must equal a whole file name to count. */
 const MIN_SQUASHED_MATCH = 6;
 
+/** The record and (for a profile file) the profile a manifest owner entry names. */
+function splitOwner(owner: string | undefined): { id?: string; slot?: string } {
+  if (!owner) return {};
+  const at = owner.indexOf("#");
+  return at < 0 ? { id: owner } : { id: owner.slice(0, at), slot: owner.slice(at + 1) };
+}
+
 /** The record id a generated file declares in its header, when it has one. */
 function declaredEntityId(text: string): string | undefined {
   return /^entity_id: (ent_[0-9a-f]{8,})\s*$/m.exec(text.slice(0, 4000))?.[1];
@@ -762,16 +771,23 @@ async function removeEarlierOwnedFiles(
   entityId: string,
   values: ReadonlySet<string>,
   config?: MirrorConfig,
-  earlierPaths: readonly string[] = []
+  earlierPaths: readonly string[] = [],
+  /** The profile this file belongs to; two profiles may share one folder. */
+  slot?: string
 ): Promise<void> {
   // Compared as names are stored and as file names are made: case, spacing and
   // punctuation do not count, so a slugged or re-cased form still matches.
-  const squash = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-  const raw = [...values].map((value) => value.toLowerCase()).filter(Boolean);
+  const squash = (text: string): string =>
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, "");
+  const raw = [...values].map((value) => value.normalize("NFKC").toLowerCase()).filter(Boolean);
   const squashed = [...values].map(squash).filter(Boolean);
   const idSuffix = shortHash(entityId);
   const holdsValue = (text: string, whole: boolean): boolean => {
-    if (raw.some((needle) => text.toLowerCase().includes(needle))) return true;
+    const folded = text.normalize("NFKC").toLowerCase();
+    if (raw.some((needle) => folded.includes(needle))) return true;
     const flat = squash(text);
     return squashed.some((needle) =>
       needle.length >= MIN_SQUASHED_MATCH ? flat.includes(needle) : whole && flat === needle
@@ -785,14 +801,27 @@ async function removeEarlierOwnedFiles(
     async (session) => {
       const root = session?.rootFor(anchorPath);
       if (!root) return;
-      let unproven = 0;
+      if (root.loadState === "invalid" || root.loadState === "unreadable") {
+        // Without the ownership record nothing can be proved: report it, remove nothing.
+        process.stderr.write(
+          "[mirror] earlier generated files for this record could not be checked because the " +
+            "ownership record could not be read; any earlier file may remain.\n"
+        );
+        return;
+      }
+      // Earlier files that may still carry a withheld value and were left in place.
+      let incomplete = 0;
+      const removedReal = new Set<string>();
       for (const [rel, recordedHash] of [...root.files.entries()]) {
         const candidate = path.join(root.root, rel);
         if (candidate === keepPath) continue;
         // The mirror recorded which record it wrote the file for: another
         // record's file is never ours.
         const owner = root.owners.get(rel);
-        if (owner !== undefined && owner !== entityId) continue;
+        const ownedBy = splitOwner(owner);
+        if (ownedBy.id !== undefined && ownedBy.id !== entityId) continue;
+        // Another profile's file for this record, in a folder both share.
+        if (slot !== undefined && ownedBy.slot !== undefined && ownedBy.slot !== slot) continue;
         const base = path.basename(rel);
         const exact = earlierReal.has(await real(candidate));
         const suffixed =
@@ -806,22 +835,28 @@ async function removeEarlierOwnedFiles(
         try {
           text = await fs.readFile(candidate, "utf8");
         } catch {
+          if (exact || named) incomplete++;
           continue;
         }
         // A file that declares another record's id belongs to that record.
         const declared = declaredEntityId(text);
         if (declared !== undefined && declared !== entityId) continue;
-        const proven = exact || owner === entityId || suffixed || declared === entityId;
+        const proven = ownedBy.id === entityId || suffixed || declared === entityId;
         if (!proven) {
-          if (named) unproven++;
+          if (named || exact) incomplete++;
           continue;
         }
         // Only a file the mirror wrote and the user has not changed.
-        if (sha256(text) !== recordedHash) continue;
+        if (sha256(text) !== recordedHash) {
+          if (named || exact) incomplete++;
+          continue;
+        }
         // Owned is not the same as stale: it goes when its name or content
         // holds a withheld value, when an earlier version built its path, or when
         // it sits beside the file this write keeps (a rename leftover).
-        const beside = path.dirname(candidate) === path.dirname(keepPath);
+        const beside =
+          path.dirname(candidate) === path.dirname(keepPath) &&
+          (slot === undefined || owner === undefined || ownedBy.slot === slot);
         if (!exact && !named && !beside && !holdsValue(text, false)) continue;
         try {
           await fs.unlink(candidate);
@@ -829,11 +864,26 @@ async function removeEarlierOwnedFiles(
           if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
         }
         root.forget(candidate);
+        removedReal.add(await real(candidate));
       }
-      if (unproven > 0) {
+      // An earlier path the manifest does not list at all: a file the mirror did not write.
+      for (const earlier of earlierReal) {
+        if (removedReal.has(earlier)) continue;
+        const listed = [...root.files.keys()].some((rel) => path.join(root.root, rel) === earlier);
+        if (listed) continue;
+        if (
+          await fs.lstat(earlier).then(
+            () => true,
+            () => false
+          )
+        )
+          incomplete++;
+      }
+      if (incomplete > 0) {
         process.stderr.write(
-          `[mirror] ${unproven} earlier generated file(s) may be named with a withheld value; ` +
-            `left in place because the mirror did not record them for this record.\n`
+          `[mirror] ${incomplete} earlier generated file(s) may still carry a withheld value and ` +
+            `were left in place (unreadable, edited, or not recorded for this record); check the ` +
+            `mirror folder.\n`
         );
       }
     },
@@ -944,7 +994,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
         canonicalName,
         shownSnapshot
       );
-      await writeFileIfChanged(profilePath, profileRendered, entity.entity_id);
+      await writeFileIfChanged(profilePath, profileRendered, `${entity.entity_id}#${profile.id}`);
       // An earlier version named this file from the raw snapshot. That file is
       // removed only when the ownership manifest lists it and it is unedited.
       const earlierPath = profileEntityFilePath(
@@ -959,7 +1009,8 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
         entity.entity_id,
         heldValues,
         c,
-        earlierPath === profilePath ? [] : [earlierPath]
+        earlierPath === profilePath ? [] : [earlierPath],
+        profile.id
       );
       if (profile.index_enabled !== false) {
         await regenerateProfileIndex(profile, c);
@@ -980,12 +1031,13 @@ export async function removeMirrorEntity(
   const shownName = canonicalName
     ? await shownEntityName(entityId, entityType, canonicalName, entitySnapshot)
     : canonicalName;
-  // The file the current version writes goes as it always has. A path built from
-  // the stored name, when that differs, is an earlier version's: checked first.
+  // Every path goes only when the mirror recorded it for this record and it is
+  // unchanged. A path built from the stored name, when that differs, is an
+  // earlier version's.
   if (shownName !== canonicalName) {
     await removeIfUnchanged(entityFilePath(entityType, entityId, canonicalName, c), entityId, c);
   }
-  await removeIfPresent(entityFilePath(entityType, entityId, shownName, c));
+  await removeIfUnchanged(entityFilePath(entityType, entityId, shownName, c), entityId, c);
   await regenerateEntityTypeIndex(entityType, c);
   await regenerateEntitiesRootIndex(c);
   await regenerateTopIndex(c);
@@ -996,7 +1048,7 @@ export async function removeMirrorEntity(
       if (!profileMatchesEntity(profile, entityType, entitySnapshot)) continue;
       const shownSnapshot = withholdSecretFields(entitySnapshot, { entityData: true });
       const current = profileEntityFilePath(profile, entityId, shownName, shownSnapshot);
-      await removeIfPresent(current);
+      await removeIfUnchanged(current, entityId, c);
       // Paths an earlier version built from the stored name or the raw snapshot
       // go only when the mirror wrote them for this record and they are unchanged.
       for (const name of new Set([canonicalName, shownName])) {
@@ -1850,14 +1902,16 @@ async function rebuildProfile(
       shownSnapshot
     );
     writtenPaths.add(targetPath);
-    const result = await writeFileIfChanged(targetPath, rendered);
+    const result = await writeFileIfChanged(targetPath, rendered, `${entityId}#${profile.id}`);
     profileReport[result === "written" ? "written" : "unchanged"]++;
     await removeEarlierOwnedFiles(
       targetPath,
       targetPath,
       entityId,
       await storedWithheldValues(entityId, snapshot),
-      cfg
+      cfg,
+      [],
+      profile.id
     );
   }
 

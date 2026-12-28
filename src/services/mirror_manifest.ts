@@ -297,7 +297,11 @@ export class RootManifest {
       const owners = new Map<string, string>();
       if (parsed.owners && typeof parsed.owners === "object" && !Array.isArray(parsed.owners)) {
         for (const [rel, id] of Object.entries(parsed.owners as Record<string, unknown>)) {
-          if (files.has(rel) && typeof id === "string" && /^ent_[0-9a-f]{8,}$/.test(id)) {
+          if (
+            files.has(rel) &&
+            typeof id === "string" &&
+            /^ent_[0-9a-f]{8,}(#[^\s]{1,200})?$/.test(id)
+          ) {
             owners.set(rel, id);
           }
         }
