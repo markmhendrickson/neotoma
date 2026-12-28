@@ -6,7 +6,7 @@ Prepared manually using the `scripts/security/ai_review.js` review sections. Pro
 
 - Compare base: `v0.33.0`. Head: the release candidate head of pull request #3055.
 - The first draft of this review was written on a shallow clone and was organized by change area without the commit list. The session has since run the gates on a full-history checkout and supplied the commit list; both are recorded below. This build is still a shallow clone, so the G1 result and the range below are the session's results, not reruns in this build.
-- Range: `git log v0.33.0..HEAD` lists 98 commits at head `fb52e668f` (the last code commit; later commits change only documents). Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
+- Range: `git log v0.33.0..HEAD` lists 100 commits at head `6f777f19a` (the last code commit; later commits change only documents). Every commit maps to a change area in "Findings by change area", or to "release and docs" when it touches only documentation, design notes or the release files. No commit falls outside the areas below, so no area was added.
 
 ### Commit to change area
 
@@ -14,7 +14,7 @@ Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return ad
 
 | Commit | Subject | Area |
 |--------|---------|------|
-| `fb52e668f` | Supplied signing secrets (peer shared secret, webhook secret) must be at least 6 characters, the length name matching can protect; a shorter one is refused with a validation error over REST, MCP and the service calls, and omitting it still generates one. Stored-value reads for name withholding are scoped by the entity's owner and read fragments under any key the way the redactor reads them | 3 |
+| `6f777f19a` | Name matching withholds a stored signing value of any length (no minimum), so a short value cannot stay inside a longer name, whichever path wrote it. Stored-value reads can be scoped to the authenticated user (passed by the entity search and identifier lookups), each record's rows are otherwise read under its own owner, and fragments are read under any key the way the redactor reads them | 3 |
 | `26e208393` | Read and search: one reading of JSON text (layers up to four, unreadable text withheld) is used for field removal, value collection, name filtering and the lexical search text; names that are judged beside text that may name a signing field but cannot be read are withheld, and unreadable snapshot text is left out of the search text | 3 |
 | `5df10233f` | Read and search: JSON text held as a string is read through nested layers (up to four), and text that may name a signing field but cannot be parsed, or nests deeper, is withheld whole rather than passed through; the same rule applies to raw fragment text in the lexical search haystack | 3 |
 | `87510f5f0` | Read and search: entity data held as JSON text is read as the structure it encodes under any key (not a fixed set), including list items and the stored-value collection, and raw fragment text in the lexical search haystack is filtered the same way | 3 |
@@ -104,14 +104,14 @@ Area keys: 1a read-only scoped sign-in; 1b signed requests; 1c sign-in return ad
 
 | Gate | Command | Result |
 |------|---------|--------|
-| G1 | `npm run security:classify-diff` (base `v0.33.0`, head `fb52e668f`) | **sensitive: true.** 342 changed files; 10 concerns: openapi-security, protected-routes-manifest, security-gates, auth-middleware, middleware, inspector-mount, root-landing, local-auth, subscriptions, sync. The count is higher than the earlier run because main's merged work since then (sign-in routes, docs previews, readiness response) is part of the diff. Run on a full-history checkout. |
-| G2 | `npm run security:lint` | **0 errors, 142 warnings** across 501 files, run locally on head `fb52e668f`; also passed in the `security_gates` CI job. Warning classes unchanged from the baseline. |
-| G3 | `npm run security:manifest:check` | **In sync** (135 routes), run locally on head `fb52e668f` and in CI. Both scoped grant routes and the new sign-in routes are in the manifest. |
-| G3 | `npm run test:security:auth-matrix` | **Passed** locally on head `fb52e668f` (1 file, 19 tests: 18 passed, 1 skipped by design) and in CI. |
+| G1 | `npm run security:classify-diff` (base `v0.33.0`, head `6f777f19a`) | **sensitive: true.** 340 changed files; 9 concerns: openapi-security, protected-routes-manifest, security-gates, auth-middleware, middleware, inspector-mount, root-landing, local-auth, sync. The count is higher than the earlier run because main's merged work since then (sign-in routes, docs previews, readiness response) is part of the diff. Run on a full-history checkout. |
+| G2 | `npm run security:lint` | **0 errors, 142 warnings** across 501 files, run locally on head `6f777f19a`; also passed in the `security_gates` CI job. Warning classes unchanged from the baseline. |
+| G3 | `npm run security:manifest:check` | **In sync** (135 routes), run locally on head `6f777f19a` and in CI. Both scoped grant routes and the new sign-in routes are in the manifest. |
+| G3 | `npm run test:security:auth-matrix` | **Passed** locally on head `6f777f19a` (1 file, 19 tests: 18 passed, 1 skipped by design) and in CI. |
 | Baseline | CI `baseline` job | **Passed** on this head. |
-| G4 | `npm run security:ai-review` (provider `none`, base `v0.33.0`, head `fb52e668f`) | **Run.** Wrote the scaffold (sensitive true, 342 files) to a scratch path; this file carries the findings. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
+| G4 | `npm run security:ai-review` (provider `none`, base `v0.33.0`, head `6f777f19a`) | **Run.** Wrote the scaffold (sensitive true, 340 files) to a scratch path; this file carries the findings. The five-lens review of pull request #3055 (security, architecture, product, QA, UX) is the independent review for this release. |
 
-Exact head: every gate above ran on head `fb52e668f`. Commits after it change only documents under `docs/releases/in_progress/v0.34.0/` (this review, the coverage review and the supplement), which the classifier does not treat as sensitive. Nothing in the gate table is still open; the lens reviews must pass on the final head, and the MCP plan gap in `test_coverage_review.md` surface 4 is stated in the release note rather than fixed in this release.
+Exact head: every gate above ran on head `6f777f19a`. Commits after it change only documents under `docs/releases/in_progress/v0.34.0/` (this review, the coverage review and the supplement), which the classifier does not treat as sensitive. Nothing in the gate table is still open; the lens reviews must pass on the final head, and the MCP plan gap in `test_coverage_review.md` surface 4 is stated in the release note rather than fixed in this release.
 
 ## Findings by change area (risk order)
 
