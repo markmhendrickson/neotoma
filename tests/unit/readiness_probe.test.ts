@@ -156,11 +156,12 @@ type ResponseSchema = {
   >;
 };
 
-function assertClosedResponse(body: Record<string, unknown>, schema: ResponseSchema): void {
+function assertClosedResponse(body: object, schema: ResponseSchema): void {
+  const response = body as Record<string, unknown>;
   expect(schema.additionalProperties).toBe(false);
-  expect(Object.keys(body).every((key) => key in schema.properties)).toBe(true);
-  for (const key of schema.required) expect(body).toHaveProperty(key);
-  const checks = body.checks as Record<string, string>;
+  expect(Object.keys(response).every((key) => key in schema.properties)).toBe(true);
+  for (const key of schema.required) expect(response).toHaveProperty(key);
+  const checks = response.checks as Record<string, string>;
   const checksSchema = schema.properties.checks;
   expect(checksSchema.additionalProperties).toBe(false);
   expect(Object.keys(checks).every((key) => key in (checksSchema.properties ?? {}))).toBe(true);
