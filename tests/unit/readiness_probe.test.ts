@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { load } from "js-yaml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_READY_DB_TIMEOUT_MS,
   buildReadyResponse,
+  composeReadyResponse,
   buildStorageReadyResponse,
   probeReadiness,
   resolveReadyTimeoutMs,
@@ -172,6 +173,33 @@ function assertClosedResponse(body: object, schema: ResponseSchema): void {
 }
 
 describe("readiness OpenAPI response contract", () => {
+  it("uses the fixed failure code for empty, non-Error, and path-bearing failures", async () => {
+    const document = load(readFileSync("openapi.yaml", "utf8")) as {
+      components: { schemas: Record<string, ResponseSchema> };
+    };
+    for (const [failure, privateText] of [
+      [new Error(""), ""],
+      ["", ""],
+      [new Error("private/path/value"), "private/path/value"],
+    ] as const) {
+      const { client } = dbReturning(async () => {
+        throw failure;
+      });
+      const read = await probeReadiness(client);
+      const response = buildReadyResponse(read, { status: "ok" }, false);
+      expect(response.status).toBe(503);
+      expect(response.body.error).toBe("read_failed");
+      if (privateText) expect(JSON.stringify(response.body)).not.toContain(privateText);
+      assertClosedResponse(response.body, document.components.schemas.ReadinessResult);
+    }
+
+    const { client } = dbReturning(async () => ({ error: null }));
+    const healthy = buildReadyResponse(await probeReadiness(client), { status: "ok" }, false);
+    expect(healthy.status).toBe(200);
+    expect(healthy.body).not.toHaveProperty("error");
+    assertClosedResponse(healthy.body, document.components.schemas.ReadinessResult);
+  });
+
   it("declares every emitted field and requires the fields present in every response", () => {
     const document = load(readFileSync("openapi.yaml", "utf8")) as {
       components: { schemas: Record<string, ResponseSchema> };
@@ -208,6 +236,63 @@ describe("readiness OpenAPI response contract", () => {
       ],
     });
     expect(readyBodies[1].error).toBe("read_failed");
+  });
+});
+
+describe("composeReadyResponse", () => {
+  it("keeps a storage result that settled before a failed read", async () => {
+    const response = await composeReadyResponse(
+      Promise.resolve({ ok: false, checks: { database: "failed" as const }, latency_ms: 2 }),
+      Promise.resolve({ status: "failed" as const, reason: "write_failed" as const }),
+      true
+    );
+    expect(response.status).toBe(503);
+    expect(response.body.checks.storage_write).toBe("failed");
+    expect(response.body.storage_write_reason).toBe("write_failed");
+  });
+
+  it("returns at the read deadline while storage remains pending", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client } = dbReturning(() => new Promise(() => undefined));
+      const read = probeReadiness(client, { timeoutMs: 1_000, now: () => Date.now() });
+      let storageSettled = false;
+      const storage = new Promise<{ status: "ok" }>(() => undefined).then((result) => {
+        storageSettled = true;
+        return result;
+      });
+      const response = composeReadyResponse(read, storage, true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await response).toMatchObject({
+        status: 503,
+        body: { error: "read_failed", checks: { database: "failed", storage_write: "skipped" } },
+      });
+      expect((await response).body).not.toHaveProperty("storage_write_reason");
+      expect(storageSettled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for storage when the read succeeds", async () => {
+    vi.useFakeTimers();
+    try {
+      const read = Promise.resolve({ ok: true, checks: { database: "ok" as const }, latency_ms: 1 });
+      const storage = new Promise<{ status: "ok" }>((resolve) => {
+        setTimeout(() => resolve({ status: "ok" }), 5_000);
+      });
+      let settled = false;
+      const response = composeReadyResponse(read, storage, true).then((value) => {
+        settled = true;
+        return value;
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect((await response).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

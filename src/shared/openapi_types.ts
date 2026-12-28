@@ -53,7 +53,7 @@ export interface paths {
     };
     /**
      * Readiness check
-     * @description Runs a bounded real database read and reports the separate storage write probe. Returns 503 when the read fails or times out. A storage write failure also returns 503 when NEOTOMA_READY_REQUIRE_WRITE=1. A passing read does not prove writes or that heavier queries succeed.
+     * @description Runs a bounded real database read and reports the separate storage write probe. If the read fails before the storage probe settles, returns 503 immediately with storage_write skipped and no storage_write_reason. A storage write failure also returns 503 when NEOTOMA_READY_REQUIRE_WRITE=1. A passing read does not prove writes or that heavier queries succeed.
      */
     get: operations["readinessCheck"];
     put?: never;
@@ -2936,7 +2936,7 @@ export interface components {
         /** @enum {string} */
         database: "ok" | "failed";
         /**
-         * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file). Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
+         * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file), or skipped when the database read fails before the storage result is known. Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
          * @enum {string}
          */
         storage_write: "ok" | "failed" | "skipped";
