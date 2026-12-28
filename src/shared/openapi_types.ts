@@ -5661,7 +5661,7 @@ export interface operations {
           "application/json": components["schemas"]["ReadinessResult"];
         };
       };
-      /** @description Database read or write failed or timed out */
+      /** @description Database read failed or timed out, or required storage write failed */
       503: {
         headers: {
           [name: string]: unknown;
