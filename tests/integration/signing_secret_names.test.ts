@@ -29,6 +29,7 @@ import {
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { MirrorManifestSession, type RootManifest } from "../../src/services/mirror_manifest.js";
 import { exportMemory } from "../../src/services/memory_export.js";
+import { resolveLocalSourceFilePath } from "../../src/services/raw_storage.js";
 import { loadWithheldValues, withholdLocalRows } from "../../src/services/secret_names.js";
 import { exportEntitySnapshots } from "../../src/services/snapshot_export.js";
 
@@ -1170,6 +1171,14 @@ describe("stored names that contain a withheld value", () => {
         "MCP markdown",
         await tool("retrieve_entity_snapshot", { entity_id: earlierId })
       );
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "named-export-"));
+      try {
+        const memoryPath = path.join(dir, "MEMORY.md");
+        await exportMemory({ path: memoryPath, user_id: USER_ID, include_types: [TYPE] });
+        expectWithheld("memory export", await fs.readFile(memoryPath, "utf-8"));
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
     } finally {
       await db.from("entity_snapshots").update({ snapshot: original }).eq("entity_id", earlierId);
     }
@@ -1245,6 +1254,27 @@ describe("stored names that contain a withheld value", () => {
       ) as { source_id: string };
       return stored.source_id;
     }
+
+    it.each([
+      ["plainly", '{"shared_secret": "'],
+      ["with JSON escapes", '{"shared\\u005fsecret": "'],
+    ])(
+      "refuses stored content that cannot be read when it names a field %s",
+      async (_label, head) => {
+        const id = await storedSource(unique("zqxcut"));
+        const connection = await getDb();
+        await connection.prepare("UPDATE sources SET provenance = ? WHERE id = ?").run(null, id);
+        const row = (await connection
+          .prepare("SELECT storage_url FROM sources WHERE id = ?")
+          .get(id)) as { storage_url: string };
+        const file = resolveLocalSourceFilePath(row.storage_url);
+        expect(file).not.toBeNull();
+        await fs.writeFile(file!, `${head}${unique("zqxcutvalue")}", "cut": [`);
+        const res = await request("GET", `/sources/${id}/content`);
+        expect(res.status, res.text.slice(0, 300)).toBe(403);
+        expect(res.text).toContain("SOURCE_CONTENT_WITHHELD");
+      }
+    );
 
     it.each([
       ["missing", null],

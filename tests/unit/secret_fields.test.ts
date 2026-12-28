@@ -125,6 +125,21 @@ describe("withholdSecretFields", () => {
     expect(output.title).toBe("note 89abcdef");
     expect(output.aliases).toEqual(["plain"]);
     expect(input.canonical_name).toContain("Acme");
+    // Entity data held as JSON text is read as the structure it encodes.
+    const held = withholdSecretFields(
+      {
+        entity_id: id,
+        entity_type: "note",
+        snapshot: {
+          webhook_secret: SENTINEL,
+          payload: JSON.stringify({ canonical_name: `Acme ${SENTINEL}`, note: "kept" }),
+        },
+      },
+      { entityData: false }
+    );
+    const payload = JSON.parse(held.snapshot.payload as string) as Record<string, string>;
+    expect(payload.canonical_name.toLowerCase()).not.toContain(SENTINEL);
+    expect(payload.note).toBe("kept");
     expect(nameHoldsValue("abc", new Set(["a"]))).toBe(false);
     // A short value shows up in a name as a whole word, not inside another word.
     expect(nameHoldsValue("Acme tok42 account", new Set(["tok42"]))).toBe(true);
