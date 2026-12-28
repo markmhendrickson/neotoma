@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { withholdSecretFields } from "../services/secret_fields.js";
 import { withholdLocalRows, withholdLocalSnapshot } from "../services/secret_names.js";
 import { Command, Option } from "commander";
 import { isUtf8 } from "node:buffer";
