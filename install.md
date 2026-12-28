@@ -80,9 +80,8 @@ For **harnesses without a command allowlist** (`claude-desktop`, `openclaw`,
 is the MCP server entry:
 
 - OpenClaw: install the native plugin (Step 2.2).
-- Claude Desktop: `neotoma setup --tool claude-desktop --install-scope user --yes`
-  in Step 2.4 adds the entry to an existing `claude_desktop_config.json`. In the
-  default project scope, setup writes `.cursor/mcp.json` instead.
+- Claude Desktop: `neotoma setup --tool claude-desktop --yes` creates or updates
+  the app's user-level `claude_desktop_config.json` in any install scope.
 - Windsurf, Continue, VS Code, and IronClaw: `neotoma setup` does not create their
   MCP config, and they are not documented `--tool` values. Add the entry by hand
   (see the per-host guides under `docs/developer/`), or run
@@ -127,9 +126,10 @@ Run `neotoma setup --tool <current_tool> --yes`, where `<current_tool>` is one o
 `claude-code`, `cursor`, `codex`, `openclaw`, or `claude-desktop`. This composes:
 
 - `neotoma init --yes --idempotent` (safe to re-run; no-op when already initialized)
-- MCP configuration: a project `.mcp.json` for Claude Code, `~/.codex/config.toml`
-  for Codex, and `.cursor/mcp.json` otherwise, plus Neotoma entries in any MCP
-  config files that already exist in the chosen `--install-scope`
+- MCP configuration: a project `.mcp.json` for Claude Code, project
+  `.codex/config.toml` or user `~/.codex/config.toml` for Codex according to
+  `--install-scope`, the app's user config for Claude Desktop, and
+  `.cursor/mcp.json` for Cursor
 - CLI instructions installation for the current tool
 - permission-file patches (merge-preserving; adds `neotoma *` wildcard and
   `npm install -g neotoma` allow entries)

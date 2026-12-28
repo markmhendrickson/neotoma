@@ -969,7 +969,7 @@ const ROUTE_METADATA: Record<string, SeoRouteMetadata> = {
       },
       {
         name: "Configure Claude Desktop",
-        text: "Run 'neotoma setup --tool claude-desktop --install-scope user' for the local stdio entry, then inspect claude_desktop_config.json.",
+        text: "Run 'neotoma setup --tool claude-desktop' for the local stdio entry, then inspect claude_desktop_config.json.",
       },
       {
         name: "Restart Claude Desktop",

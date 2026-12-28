@@ -1,10 +1,10 @@
 # Connect Claude Desktop to Neotoma
 
-Claude Desktop loads local MCP servers from its user configuration. Neotoma setup needs explicit user scope to write the Desktop destination.
+Claude Desktop loads local MCP servers from its user configuration. Neotoma setup writes the Desktop destination when `--tool claude-desktop` is selected, regardless of install scope.
 
 Release reference: v0.26.0 (`b6ae615`, October 27th, 2026). The path was checked against source `4779784` and vendor documentation on October 24th, 2026; that source is included in this release. Installed-host compatibility and Windows behavior were not smoke tested.
 
-**Path:** CLI setup with user scope for local stdio MCP.
+**Path:** CLI setup for local stdio MCP by default.
 
 ## Before connecting
 
@@ -15,14 +15,14 @@ Follow the [human connection index](https://neotoma.io/install/) to install and 
 ## Configure
 
 ```bash
-neotoma setup --tool claude-desktop --install-scope user
+neotoma setup --tool claude-desktop
 ```
 
-The explicit user scope matters: the default project setup path can target `.cursor/mcp.json` rather than the Desktop config. Inspect Claude Desktop's actual MCP config and restart the app. A remote Claude connector is a separate host workflow requiring a reachable authenticated endpoint; it is not configured by this local stdio command.
+The command writes Claude Desktop's user configuration. If you select a signed HTTP transport preset (`a`, `d`, or `e`), setup creates a local signing keypair when one is missing. Inspect Claude Desktop's actual MCP config and restart the app. A remote Claude connector is a separate host workflow requiring a reachable authenticated endpoint; it is not configured by this local stdio command.
 
 ## Verify and recover
 
-Inspect `claude_desktop_config.json`, restart Desktop, and call `retrieve_entities` for a known entity. If the file was not written, confirm `--install-scope user` and inspect the CLI output. An empty retrieval is not evidence that a data profile is empty; test a known positive.
+Inspect `claude_desktop_config.json`, restart Desktop, and call `retrieve_entities` for a known entity. If the file was not written, inspect the CLI output and the target path. An empty retrieval is not evidence that a data profile is empty; test a known positive.
 
 ## Sources
 
