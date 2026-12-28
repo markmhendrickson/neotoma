@@ -12,7 +12,11 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isAuthError, rebuildMirror } from "../../src/services/canonical_mirror.ts";
+import {
+  isAuthError,
+  MirrorReadFailedError,
+  rebuildMirror,
+} from "../../src/services/canonical_mirror.ts";
 
 describe("isAuthError", () => {
   it("detects the canonical error envelope code", () => {
@@ -99,15 +103,18 @@ describe("rebuildMirror profile auth failure (issue #401)", () => {
     expect((apiClient as { POST: ReturnType<typeof vi.fn> }).POST).toHaveBeenCalled();
   });
 
-  it("does not throw for a non-auth API error (logs and continues)", async () => {
+  it("fails with a read error for a non-auth API error, so earlier output is not reported as refreshed", async () => {
     const apiClient = {
       POST: vi.fn(async () => ({ error: { error: { code: "DB_QUERY_FAILED" } } })),
     } as unknown as Parameters<typeof rebuildMirror>[0] extends { apiClient?: infer A } ? A : never;
-
-    // A non-auth error returns silently (existing behavior): the rebuild
-    // resolves with a report rather than throwing.
-    await expect(
-      rebuildMirror({ profileId: "neotoma-plans", apiClient, kind: "entities" })
-    ).resolves.toBeDefined();
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      await expect(
+        rebuildMirror({ profileId: "neotoma-plans", apiClient, kind: "entities" })
+      ).rejects.toBeInstanceOf(MirrorReadFailedError);
+      expect(stderr).toHaveBeenCalled();
+    } finally {
+      stderr.mockRestore();
+    }
   });
 });

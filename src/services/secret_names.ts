@@ -164,10 +164,13 @@ function columnData(value: unknown): unknown {
   }
 }
 
-/** True when a failed query only says the table does not exist in this database. */
-function isMissingTable(error: unknown): boolean {
+/** True when a failed query says this very table does not exist in this database. */
+function isMissingTable(error: unknown, table: string): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /no such table|does not exist/i.test(message);
+  return (
+    new RegExp(`no such table:\\s*(?:main\\.)?"?${table}"?\\s*$`, "i").test(message) ||
+    new RegExp(`relation "?${table}"? does not exist`, "i").test(message)
+  );
 }
 
 /** Stored values of the withheld fields for `ids`, from a local database. */
@@ -193,7 +196,7 @@ async function loadLocalWithheldValues(
       } catch (error) {
         // A table this database does not have holds nothing to withhold. Any
         // other failure leaves the withheld values unknown, so the read refuses.
-        if (isMissingTable(error)) continue;
+        if (isMissingTable(error, table)) continue;
         throw error;
       }
       for (const row of found as Array<{

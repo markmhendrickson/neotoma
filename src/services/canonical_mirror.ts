@@ -911,6 +911,18 @@ async function removeEarlierOwnedFiles(
  * earlier generated file for the record may still be on disk because it could
  * not be checked or was left in place. The message names no path and no value.
  */
+/**
+ * Raised when the stored records a mirror pass needs cannot be read. Output written earlier
+ * (an index or an entity file) may still stand, so the pass is reported as failed instead of
+ * returning as though it finished. The message names no record, path or value.
+ */
+export class MirrorReadFailedError extends Error {
+  constructor(what: string) {
+    super(`[mirror] the stored ${what} could not be read; earlier output may still be in place.`);
+    this.name = "MirrorReadFailedError";
+  }
+}
+
 export class MirrorCleanupIncompleteError extends Error {
   readonly leftInPlace: number;
   constructor(leftInPlace: number) {
@@ -1114,7 +1126,7 @@ async function regenerateEntityTypeIndex(entityType: string, cfg: MirrorConfig):
     .from("entity_snapshots")
     .select("*")
     .eq("entity_type", entityType);
-  if (error) return;
+  if (error) throw new MirrorReadFailedError("records for an index");
 
   const shownRows = await withholdStoredNames(
     ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
@@ -1185,7 +1197,7 @@ async function regenerateProfileIndex(profile: MirrorProfile, _cfg: MirrorConfig
 
   const query = db.from("entity_snapshots").select("*").eq("entity_type", profile.entity_type);
   const { data, error } = await query;
-  if (error) return;
+  if (error) throw new MirrorReadFailedError("records for a profile index");
 
   const entries: Array<{ label: string; href: string; summary: string }> = [];
   for (const row of (data ?? []) as Array<Record<string, unknown>>) {
@@ -1833,18 +1845,19 @@ async function rebuildProfile(
       process.stderr.write(
         `[mirror profile] API fetch failed for profile ${profile.id}: ${JSON.stringify(apiError)}\n`
       );
-      return;
+      throw new MirrorReadFailedError("records for a profile");
     }
     rows = (apiData?.entities ?? []) as EntityRow[];
   } else {
     let query = db.from("entity_snapshots").select("*").eq("entity_type", profile.entity_type);
     if (opts.entityId) query = query.eq("entity_id", opts.entityId);
     const { data, error } = await query;
-    if (error) return;
+    if (error) throw new MirrorReadFailedError("records for a profile");
     rows = (data ?? []) as EntityRow[];
   }
 
   const writtenPaths = new Set<string>();
+  let leftInPlace = 0;
 
   for (const row of rows) {
     const snapshot = (row.snapshot as Record<string, unknown>) ?? {};
@@ -1945,7 +1958,7 @@ async function rebuildProfile(
     writtenPaths.add(targetPath);
     const result = await writeFileIfChanged(targetPath, rendered, `${entityId}#${profile.id}`);
     profileReport[result === "written" ? "written" : "unchanged"]++;
-    await removeEarlierOwnedFiles(
+    leftInPlace += await removeEarlierOwnedFiles(
       targetPath,
       targetPath,
       entityId,
@@ -1964,6 +1977,8 @@ async function rebuildProfile(
   if (profile.index_enabled !== false) {
     await regenerateProfileIndex(profile, cfg);
   }
+  // Everything else is written; the caller still hears that earlier output was left in place.
+  if (leftInPlace > 0) throw new MirrorCleanupIncompleteError(leftInPlace);
 }
 
 /**
@@ -2022,9 +2037,10 @@ async function rebuildEntities(
   if (opts.entityType) query = query.eq("entity_type", opts.entityType);
   if (opts.entityId) query = query.eq("entity_id", opts.entityId);
   const { data, error } = await query;
-  if (error) return;
+  if (error) throw new MirrorReadFailedError("records");
 
   const writtenPaths = new Set<string>();
+  let leftInPlace = 0;
   const rebuildRoot = manifestSessionStore.getStore()?.rootFor(path.join(cfg.path, "x"));
   const manifestIndex = rebuildRoot ? indexManifestByRecord(rebuildRoot) : undefined;
   for (const row of (data ?? []) as Array<Record<string, unknown>>) {
@@ -2088,7 +2104,7 @@ async function rebuildEntities(
     );
     const result = await writeFileIfChanged(targetPath, rendered, entity.entity_id);
     report.counts.entities[result === "written" ? "written" : "unchanged"]++;
-    await removeEarlierOwnedFiles(
+    leftInPlace += await removeEarlierOwnedFiles(
       targetPath,
       targetPath,
       entity.entity_id,
@@ -2116,6 +2132,7 @@ async function rebuildEntities(
   }
   for (const t of touchedTypes) await regenerateEntityTypeIndex(t, cfg);
   await regenerateEntitiesRootIndex(cfg);
+  if (leftInPlace > 0) throw new MirrorCleanupIncompleteError(leftInPlace);
 }
 
 async function rebuildRelationships(

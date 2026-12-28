@@ -1101,6 +1101,66 @@ describe("stored names that contain a withheld value", () => {
     }
   });
 
+  it("reports a rebuild that leaves an earlier owned file in place", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "rebuild-left-"));
+    const saved = {
+      enabled: process.env.NEOTOMA_MIRROR_ENABLED,
+      path: process.env.NEOTOMA_MIRROR_PATH,
+      kinds: process.env.NEOTOMA_MIRROR_KINDS,
+    };
+    try {
+      process.env.NEOTOMA_MIRROR_ENABLED = "true";
+      process.env.NEOTOMA_MIRROR_PATH = path.join(root, "mirror");
+      process.env.NEOTOMA_MIRROR_KINDS = "entities";
+      const config = getMirrorConfig();
+      await fs.mkdir(config.path, { recursive: true });
+      await mirrorEntity(
+        {
+          entity_id: earlierId,
+          entity_type: TYPE,
+          schema_version: "1.0",
+          snapshot: { webhook_secret: unique("zqxreplaced"), note: "kept" },
+          canonical_name: `${LABEL} plain`,
+          user_id: USER_ID,
+        },
+        config
+      );
+      const written = ((await fs.readdir(config.path, { recursive: true })) as string[]).filter(
+        (file) => file.startsWith("entities") && file.endsWith(".md") && !file.endsWith("index.md")
+      );
+      const dir = path.join(config.path, path.dirname(written[0]));
+      const earlierFile = path.join(dir, `${entitySlug(earlierId, `${LABEL} ${EARLIER}`)}.md`);
+      const session = new MirrorManifestSession();
+      const manifest = await session.addRoot(config.path);
+      await manifest.write(earlierFile, `---\nentity_id: ${earlierId}\n---\nearlier\n`, earlierId);
+      await session.saveAll();
+      // The user edited it afterwards, and it holds the earlier value.
+      await fs.writeFile(earlierFile, `edited by hand ${EARLIER}\n`);
+
+      const failure = await rebuildMirror({
+        kind: "entities",
+        entityId: earlierId,
+        clean: false,
+      }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(failure).toBeInstanceOf(MirrorCleanupIncompleteError);
+      expect(String((failure as Error).message)).not.toContain(EARLIER);
+      await expect(fs.access(earlierFile)).resolves.toBeUndefined();
+    } finally {
+      for (const [key, value] of Object.entries({
+        NEOTOMA_MIRROR_ENABLED: saved.enabled,
+        NEOTOMA_MIRROR_PATH: saved.path,
+        NEOTOMA_MIRROR_KINDS: saved.kinds,
+      })) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the record's own mirror file when a profile writes into the same folder", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "shared-canonical-"));
     try {
@@ -1223,6 +1283,13 @@ describe("stored names that contain a withheld value", () => {
     await expect(withholdLocalRows(reader("database is locked"), rows)).rejects.toThrow(
       "database is locked"
     );
+    // Another failure that merely says something does not exist is not a missing table.
+    await expect(
+      withholdLocalRows(reader("column fragment_key does not exist"), rows)
+    ).rejects.toThrow("does not exist");
+    await expect(
+      withholdLocalRows(reader("no such table: unrelated_lookup"), rows)
+    ).rejects.toThrow("unrelated_lookup");
     // A table this database does not have holds nothing to withhold; the stored
     // value found in the table that does exist still withholds the name.
     const partial = {
@@ -1231,7 +1298,7 @@ describe("stored names that contain a withheld value", () => {
           if (sql.includes("entity_snapshots")) {
             return [{ entity_id: entityId, data: JSON.stringify({ webhook_secret: CURRENT }) }];
           }
-          throw new Error("no such table: raw_fragments");
+          throw new Error(`no such table: ${/FROM (\w+)/.exec(sql)![1]}`);
         },
       }),
     };
