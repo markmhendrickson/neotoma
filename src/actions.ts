@@ -143,7 +143,7 @@ import {
   isSecretRow,
   isSecretRowValueKey,
   isFileUploadSource,
-  mentionsSecretName,
+  mayMentionSecretName,
   structuredSourceHoldsSecrets,
 } from "./services/secret_fields.js";
 import { withholdStoredNames } from "./services/secret_names.js";
@@ -3085,7 +3085,7 @@ function redactHeaders(headers: Record<string, unknown>): Record<string, unknown
 }
 
 function redactSensitiveFields(obj: unknown): unknown {
-  if (typeof obj === "string" && mentionsSecretName(obj)) {
+  if (typeof obj === "string" && mayMentionSecretName(obj)) {
     // A JSON-encoded parameter carries the same names one level down.
     try {
       const parsed = JSON.parse(obj) as unknown;

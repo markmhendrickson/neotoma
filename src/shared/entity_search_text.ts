@@ -12,7 +12,7 @@ import { db } from "../db.js";
 import {
   SECRET_FIELD_NAMES,
   collectWithheldValues,
-  mentionsSecretName,
+  mayMentionSecretName,
   nameHoldsValue,
   withholdSecretFields,
 } from "../services/secret_fields.js";
@@ -35,7 +35,7 @@ function stringifyAll(snapshot: unknown): string {
 /** Snapshot text for matching and storing: secret fields are left out. */
 export function stringifySnapshot(snapshot: unknown): string {
   const text = stringifyAll(snapshot);
-  if (!mentionsSecretName(text)) return text;
+  if (!mayMentionSecretName(text)) return text;
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

@@ -39,6 +39,21 @@ describe("withholdSecretFields", () => {
     expect(input.snapshot.webhook_secret).toBe(SENTINEL);
   });
 
+  it("finds a field name written with JSON escapes inside a JSON string", () => {
+    const escaped = `{"\\u0077ebhook_secret":"${SENTINEL}","note":"kept"}`;
+    const row = { fields: escaped, title: `${SENTINEL} heading` };
+    const cleaned = JSON.stringify(withholdSecretFields(row, { entityData: true }));
+    expect(cleaned).not.toContain(SENTINEL);
+    expect(cleaned).toContain("kept");
+    // The same string in the text used for search and for embeddings.
+    const snapshot = { fields: escaped };
+    expect(buildEntityLexicalSearchText("plain name", snapshot)).not.toContain(SENTINEL);
+    expect(getEntitySearchableText("test_record", "plain name", snapshot)).not.toContain(SENTINEL);
+    expect(structuredSourceHoldsSecrets(Buffer.from(JSON.stringify({ fields: escaped })))).toBe(
+      true
+    );
+  });
+
   it("replaces a title or name that repeats the value and keeps unrelated ones", () => {
     const input = {
       entity_type: "subscription",

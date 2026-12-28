@@ -10,8 +10,9 @@ import * as path from "node:path";
 import { Command } from "commander";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/actions.js";
-import { runCli, startSessionWatch } from "../../src/cli/index.js";
+import { runCli, startSessionWatch, watchLabelSnapshot } from "../../src/cli/index.js";
 import { db } from "../../src/db.js";
+import { getEntityDisplayName } from "../../src/shared/entity_display_name.js";
 
 const RUN = randomBytes(6).toString("hex");
 const unique = (prefix: string) => `${prefix}${randomBytes(12).toString("hex")}`;
@@ -154,6 +155,25 @@ describe("watch streams", () => {
     const output = await watch([], async () => {});
     expect(output).toContain(id);
     expect(output.toLowerCase()).not.toContain(start(secret));
+  });
+
+  it("builds a recent-event label from the withheld view of the snapshot", async () => {
+    const secret = unique("zqxlabel");
+    const id = await store(secret);
+    // A reader with nothing stored: the value is found in the snapshot itself.
+    const noStoredRows = { prepare: () => ({ all: async () => [] }) };
+    const snapshot = { title: `${secret} ${LABEL}`, webhook_secret: secret };
+    const shown = await watchLabelSnapshot(noStoredRows, id, snapshot);
+    const label = getEntityDisplayName({
+      entity_type: TYPE,
+      canonical_name: `${TYPE} ${id.slice(-8)}`,
+      snapshot: shown,
+    });
+    expect(label.toLowerCase()).not.toContain(start(secret));
+    expect(JSON.stringify(shown).toLowerCase()).not.toContain(start(secret));
+    // Text and non-object rows carry no snapshot object to build a label from.
+    expect(await watchLabelSnapshot(noStoredRows, id, "{}")).toBeUndefined();
+    expect(await watchLabelSnapshot(noStoredRows, id, null)).toBeUndefined();
   });
 
   it("does the same for the interactive session stream", async () => {

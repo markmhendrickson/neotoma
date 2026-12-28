@@ -41,6 +41,7 @@ import {
   MirrorManifestSession,
   emptySafetyReport,
   relWithin,
+  sha256,
   type MirrorSafetyReport,
 } from "./mirror_manifest.js";
 import { getEntityDisplayName } from "../shared/entity_display_name.js";
@@ -686,63 +687,74 @@ export interface MirrorEntityRow {
   user_id?: string | null;
 }
 
-/**
- * Remove every other file in the entity's folder that carries the same id
- * suffix: an earlier version may have named it after a name that is now
- * withheld, or after a name the record no longer has.
- */
-async function removeEarlierEntityFiles(keepPath: string, entityId: string): Promise<void> {
-  const dir = path.dirname(keepPath);
-  const suffix = shortHash(entityId);
-  let names: string[];
-  try {
-    names = await fs.readdir(dir);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw err;
-  }
-  for (const name of names) {
-    if (name !== `${suffix}.md` && !name.endsWith(`-${suffix}.md`)) continue;
-    const candidate = path.join(dir, name);
-    if (candidate !== keepPath) await removeIfPresent(candidate);
-  }
-}
+/** Shorter values must equal a whole file name to count. */
+const MIN_SQUASHED_MATCH = 6;
+
+const ENTITY_ID_IN_TEXT = /\bent_[0-9a-f]{8,}\b/g;
 
 /**
- * Remove every file the mirror generated under the folder that holds `anchorPath`
- * whose path or content carries one of the entity's withheld `values`, other than
- * `keepPath`. The ownership manifest names the generated files, so a file made
- * from an earlier name or an earlier field value is found without recomputing
- * the path it was written to.
+ * Remove files the mirror generated for this record earlier and has since
+ * replaced or renamed. A file qualifies only when the ownership manifest lists
+ * it, its content is still exactly what the mirror wrote (a file the user
+ * edited or added stays), and it belongs to this record: its folder and id
+ * suffix, its path or its recorded id say so, or its path carries one of the
+ * record's own withheld values. A file that names a different record stays.
  */
-async function removeOwnedFilesHoldingValues(
+async function removeEarlierOwnedFiles(
   anchorPath: string,
   keepPath: string,
+  entityId: string,
   values: ReadonlySet<string>,
   config?: MirrorConfig
 ): Promise<void> {
-  if (values.size === 0) return;
-  const needles = [...values].map((value) => value.toLowerCase()).filter(Boolean);
-  if (needles.length === 0) return;
+  // Compared as names are stored and as file names are made: case, spacing and
+  // punctuation do not count, so a slugged or re-cased form still matches.
+  const squash = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const squashed = [...values].map(squash).filter(Boolean);
+  const idSuffix = shortHash(entityId);
+  const namesValue = (text: string, whole: boolean): boolean => {
+    const flat = squash(text);
+    return squashed.some((needle) =>
+      needle.length >= MIN_SQUASHED_MATCH ? flat.includes(needle) : whole && flat === needle
+    );
+  };
+  const namesOtherRecord = (text: string): boolean =>
+    (text.match(ENTITY_ID_IN_TEXT) ?? []).some((id) => id !== entityId);
   await withManifestFor(
     anchorPath,
     async (session) => {
       const root = session?.rootFor(anchorPath);
       if (!root) return;
-      for (const rel of [...root.files.keys()]) {
+      for (const [rel, recordedHash] of [...root.files.entries()]) {
         const candidate = path.join(root.root, rel);
         if (candidate === keepPath) continue;
-        let holds = needles.some((needle) => rel.toLowerCase().includes(needle));
-        if (!holds) {
-          let text: string;
+        const base = path.basename(rel);
+        const sameFolder = path.dirname(candidate) === path.dirname(keepPath);
+        let mine =
+          (sameFolder && (base === `${idSuffix}.md` || base.endsWith(`-${idSuffix}.md`))) ||
+          rel.includes(entityId);
+        if (!mine && !namesOtherRecord(rel) && squashed.length > 0) {
+          mine = namesValue(rel, false) || namesValue(base.replace(/\.md$/i, ""), true);
+        }
+        let text: string | undefined;
+        if (!mine && values.size > 0) {
+          // A generated record file repeats its id; one that names this record is ours.
           try {
-            text = (await fs.readFile(candidate, "utf8")).toLowerCase();
+            text = await fs.readFile(candidate, "utf8");
           } catch {
             continue;
           }
-          holds = needles.some((needle) => text.includes(needle));
+          mine = text.includes(entityId);
         }
-        if (!holds) continue;
+        if (!mine) continue;
+        if (text === undefined) {
+          try {
+            text = await fs.readFile(candidate, "utf8");
+          } catch {
+            continue;
+          }
+        }
+        if (sha256(text) !== recordedHash) continue;
         try {
           await fs.unlink(candidate);
         } catch (err) {
@@ -804,8 +816,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
     includeProvenance: true,
   });
   await writeFileIfChanged(filePath, rendered);
-  await removeEarlierEntityFiles(filePath, entity.entity_id);
-  await removeOwnedFilesHoldingValues(filePath, filePath, heldValues, c);
+  await removeEarlierOwnedFiles(filePath, filePath, entity.entity_id, heldValues, c);
 
   await regenerateEntityTypeIndex(entity.entity_type, c);
   await regenerateEntitiesRootIndex(c);
@@ -869,7 +880,7 @@ export async function mirrorEntity(entity: MirrorEntityRow, cfg?: MirrorConfig):
         entity.snapshot ?? {}
       );
       if (earlierPath !== profilePath) await removeIfPresent(earlierPath);
-      await removeOwnedFilesHoldingValues(profilePath, profilePath, heldValues, c);
+      await removeEarlierOwnedFiles(profilePath, profilePath, entity.entity_id, heldValues, c);
       if (profile.index_enabled !== false) {
         await regenerateProfileIndex(profile, c);
       }
@@ -1755,9 +1766,10 @@ async function rebuildProfile(
     writtenPaths.add(targetPath);
     const result = await writeFileIfChanged(targetPath, rendered);
     profileReport[result === "written" ? "written" : "unchanged"]++;
-    await removeOwnedFilesHoldingValues(
+    await removeEarlierOwnedFiles(
       targetPath,
       targetPath,
+      entityId,
       await storedWithheldValues(entityId, snapshot),
       cfg
     );

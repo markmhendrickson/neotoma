@@ -131,6 +131,15 @@ export function mentionsSecretName(value: string): boolean {
   return false;
 }
 
+/**
+ * Whether JSON text may name a secret field. A name written with JSON escapes
+ * (`\u0077ebhook_secret`) does not contain the plain name, so any text that
+ * carries a unicode escape has to be parsed before it can be ruled out.
+ */
+export function mayMentionSecretName(value: string): boolean {
+  return mentionsSecretName(value) || value.includes("\\u");
+}
+
 function isJsonContainer(text: string): unknown {
   try {
     const parsed = JSON.parse(text) as unknown;
@@ -141,7 +150,7 @@ function isJsonContainer(text: string): unknown {
 }
 
 function walkJsonString(text: string, inData: boolean): string {
-  if (!mentionsSecretName(text)) return text;
+  if (!mayMentionSecretName(text)) return text;
   const parsed = isJsonContainer(text);
   if (parsed === undefined) return text;
   const cleaned = walk(parsed, inData);
@@ -255,7 +264,7 @@ export function collectWithheldValues(value: unknown, into = new Set<string>()):
     if (SECRET_FIELD_NAMES.has(key) || (row && FIELD_VALUE_KEYS.has(key))) {
       addStrings(child, into);
     } else if (typeof child === "string" && JSON_STRING_KEYS.has(key)) {
-      if (mentionsSecretName(child)) collectWithheldValues(isJsonContainer(child), into);
+      if (mayMentionSecretName(child)) collectWithheldValues(isJsonContainer(child), into);
     } else {
       collectWithheldValues(child, into);
     }
@@ -462,7 +471,7 @@ export function isFileUploadSource(provenance: unknown): boolean {
 export function structuredSourceHoldsSecrets(buffer: Buffer): boolean {
   const text = buffer.toString("utf-8").replace(/^\uFEFF/, "");
   // A name written with JSON escapes still has to be found.
-  if (!mentionsSecretName(text) && !text.includes("\\u")) return false;
+  if (!mayMentionSecretName(text)) return false;
   let values: unknown[];
   try {
     const parsed = JSON.parse(text) as unknown;

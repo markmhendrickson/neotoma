@@ -82,9 +82,14 @@ export function getRecordText(type: string, properties: Record<string, unknown>)
 export function getEntitySearchableText(
   entityType: string,
   canonicalName: string,
-  snapshot: Record<string, unknown>
+  snapshot: Record<string, unknown>,
+  earlierValues?: ReadonlySet<string>
 ): string {
   const snapshotText = JSON.stringify(withholdSecretFields(snapshot, { entityData: true }));
-  const name = nameHoldsValue(canonicalName, collectWithheldValues(snapshot)) ? "" : canonicalName;
+  // The name is judged against the values stored earlier too, not only the
+  // fields the snapshot holds now.
+  const held = collectWithheldValues(snapshot);
+  for (const value of earlierValues ?? []) held.add(value);
+  const name = nameHoldsValue(canonicalName, held) ? "" : canonicalName;
   return `${entityType} ${name} ${snapshotText}`;
 }

@@ -26,7 +26,8 @@ const RUN = `${Date.now()}`;
 const SENTINEL = `sentinel-signing-value-${RUN}-aaaa`;
 const CORRECTED = `sentinel-signing-value-${RUN}-bbbb`;
 const MCP_SENTINEL = `sentinel-signing-value-${RUN}-cccc`;
-const ALL = [SENTINEL, CORRECTED, MCP_SENTINEL];
+const ESCAPED = `sentinel-signing-value-${RUN}-dddd`;
+const ALL = [SENTINEL, CORRECTED, MCP_SENTINEL, ESCAPED];
 const WATCHED_TYPE = `test_signing_watch_${RUN}`;
 
 interface Delivery {
@@ -193,6 +194,39 @@ describe("signing secrets on later reads", () => {
       expect(text, `${method} ${route}`).toContain(present);
       expectNoSentinel(`${method} ${route}`, text);
     }
+  });
+
+  it("omits a field named with JSON escapes inside a stored JSON string", async () => {
+    // The escape for "w" means the name never appears as plain text in the stored string.
+    const stored = JSON.parse(
+      await http("POST", "/store", {
+        entities: [
+          {
+            entity_type: WATCHED_TYPE,
+            label: "escaped",
+            value: `{"\\u0077ebhook_secret":"${ESCAPED}","note":"kept"}`,
+            fields: `{"\\u0077ebhook_secret":"${ESCAPED}"}`,
+          },
+        ],
+        idempotency_key: `escaped-${RUN}`,
+      })
+    ) as { entities: Array<{ entity_id: string }> };
+    const id = stored.entities[0]!.entity_id;
+    const reads: Array<[string, string, unknown?]> = [
+      ["GET", `/entities/${id}`],
+      ["GET", `/entities/${id}/markdown`],
+      ["GET", `/entities/${id}/observations`],
+      ["POST", "/entities/query", { entity_ids: [id], include_snapshots: true }],
+      ["POST", "/get_entity_snapshot", { entity_id: id }],
+      ["POST", "/observations/query", { entity_id: id }],
+    ];
+    for (const [method, route, body] of reads) {
+      expectNoSentinel(`${method} ${route}`, await http(method, route, body));
+    }
+    expectNoSentinel(
+      "retrieve_entity_snapshot",
+      await tool("retrieve_entity_snapshot", { entity_id: id })
+    );
   });
 
   it("refuses the stored source download for the subscription", async () => {

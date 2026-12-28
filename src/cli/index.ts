@@ -18633,6 +18633,19 @@ async function getRelationshipFromLocalDb(
 const WATCH_INITIAL_EVENT_LIMIT = 10;
 
 /**
+ * The snapshot a recent-event label is built from: the same withheld view as
+ * every other read of a record, or none when the row holds no snapshot object.
+ */
+export async function watchLabelSnapshot(
+  local: Parameters<typeof withholdLocalSnapshot>[0],
+  entityId: string,
+  raw: unknown
+): Promise<Record<string, unknown> | undefined> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  return withholdLocalSnapshot(local, entityId, raw as Record<string, unknown>);
+}
+
+/**
  * Last N watch entries: sourced from the local SQLite DB (same tables the watch command polls).
  * Returns WatchEvent[] for display with formatWatchTable (Recent events box).
  * When tagEnv is set, each event is tagged with that env (for cross-env merged display).
@@ -18725,9 +18738,8 @@ async function getLastNWatchEntries(
           )
           .all(...entityIds, userId)) as { entity_id: string; snapshot: unknown }[];
         for (const r of snapshotRows) {
-          if (r.snapshot && typeof r.snapshot === "object" && !Array.isArray(r.snapshot)) {
-            entitySnapshot.set(r.entity_id, r.snapshot as Record<string, unknown>);
-          }
+          const shown = await watchLabelSnapshot(db, r.entity_id, r.snapshot);
+          if (shown) entitySnapshot.set(r.entity_id, shown);
         }
       } catch {
         // entity_snapshots may not exist or column may differ
