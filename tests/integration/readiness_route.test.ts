@@ -25,13 +25,15 @@ describe("GET /ready during a database read outage", () => {
     const previousTimeout = process.env.NEOTOMA_READY_DB_TIMEOUT_MS;
     process.env.NEOTOMA_READY_DB_TIMEOUT_MS = "1000";
     const originalFrom = db.from.bind(db);
-    const read = vi.spyOn(db, "from").mockImplementation((table) =>
-      table === "sources"
-        ? ({ select: () => ({ limit: () => new Promise(() => undefined) }) } as unknown as ReturnType<
-            typeof db.from
-          >)
-        : originalFrom(table)
-    );
+    const read = vi
+      .spyOn(db, "from")
+      .mockImplementation((table) =>
+        table === "sources"
+          ? ({
+              select: () => ({ limit: () => new Promise(() => undefined) }),
+            } as unknown as ReturnType<typeof db.from>)
+          : originalFrom(table)
+      );
     const storage = vi
       .spyOn(nodeStorageWriteProbeFs, "freeBytes")
       .mockImplementation(() => new Promise(() => undefined));
@@ -96,13 +98,15 @@ describe("GET /ready during a database read outage", () => {
     process.env.NEOTOMA_READY_DB_TIMEOUT_MS = "1000";
     const timeoutMs = resolveReadyTimeoutMs();
     const originalFrom = db.from.bind(db);
-    const read = vi.spyOn(db, "from").mockImplementation((table) =>
-      table === "sources"
-        ? ({ select: () => ({ limit: () => new Promise(() => undefined) }) } as unknown as ReturnType<
-            typeof db.from
-          >)
-        : originalFrom(table)
-    );
+    const read = vi
+      .spyOn(db, "from")
+      .mockImplementation((table) =>
+        table === "sources"
+          ? ({
+              select: () => ({ limit: () => new Promise(() => undefined) }),
+            } as unknown as ReturnType<typeof db.from>)
+          : originalFrom(table)
+      );
 
     try {
       await withHttpServer(async (baseUrl) => {

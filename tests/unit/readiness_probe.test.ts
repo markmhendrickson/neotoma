@@ -277,7 +277,11 @@ describe("composeReadyResponse", () => {
   it("waits for storage when the read succeeds", async () => {
     vi.useFakeTimers();
     try {
-      const read = Promise.resolve({ ok: true, checks: { database: "ok" as const }, latency_ms: 1 });
+      const read = Promise.resolve({
+        ok: true,
+        checks: { database: "ok" as const },
+        latency_ms: 1,
+      });
       const storage = new Promise<{ status: "ok" }>((resolve) => {
         setTimeout(() => resolve({ status: "ok" }), 5_000);
       });
