@@ -4801,6 +4801,7 @@ export class NeotomaServer {
       entityTypes: parsed.entity_types,
       includeMerged: parsed.include_merged,
       includeSnapshots: parsed.include_snapshots,
+      includeTotal: parsed.include_total,
       sortBy: parsed.sort_by,
       sortOrder: parsed.sort_order,
       published: parsed.published,
@@ -4873,7 +4874,7 @@ export class NeotomaServer {
 
       return this.buildTextResponse({
         entities: [...collapsed, ...noKey],
-        total,
+        ...(total === undefined ? {} : { total }),
         read_contract: collapsedEntityReadContract(read_contract, collapsed.length + noKey.length),
         excluded_merged,
         collapsed_by: "canonical_key",
@@ -4887,7 +4888,7 @@ export class NeotomaServer {
 
     return this.buildTextResponse({
       entities,
-      total,
+      ...(total === undefined ? {} : { total }),
       excluded_merged,
       read_contract,
       ...(applied_search_strategies ? { applied_search_strategies } : {}),

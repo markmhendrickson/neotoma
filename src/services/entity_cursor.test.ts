@@ -26,6 +26,12 @@ describe("entity_cursor", () => {
     expect(decoded).toEqual(base);
   });
 
+  it("carries a measured total and rejects an invalid total", () => {
+    expect(decodeCursor(encodeCursor({ ...base, total: 3 }), { sortOrder: "asc" }).total).toBe(3);
+    const invalid = Buffer.from(JSON.stringify({ ...base, total: -1 })).toString("base64url");
+    expect(() => decodeCursor(invalid, { sortOrder: "asc" })).toThrow(/total/);
+  });
+
   it("preserves descending order through a round-trip", () => {
     const token = encodeCursor({ ...base, sort_order: "desc" });
     const decoded = decodeCursor(token, { sortOrder: "desc" });

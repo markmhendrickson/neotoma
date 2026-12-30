@@ -219,6 +219,10 @@ export function buildToolDefinitions(
             description:
               "Opaque keyset pagination cursor from a previous response's `next_cursor`. Returns the next page in O(page size) time regardless of position, unlike `offset` which is bounded and deprecated. Only supported with the default `sort_by=entity_id`; cannot be combined with `search` or a non-zero `offset`. Reusing a cursor after changing `sort_order` returns a structured error.",
           },
+          include_total: {
+            type: "boolean",
+            description: "When false, skip the total count and omit total from the response (default true).",
+          },
           sort_by: {
             type: "string",
             description:

@@ -588,6 +588,68 @@ it("a full last keyset page still requires its terminal empty page", async () =>
   expect(end).toHaveProperty("read_contract.coverage.scope_exhausted", true);
 });
 
+it("reuses the first page total on cursor continuation without another count query", async () => {
+  const from = db.from.bind(db);
+  let countQueries = 0;
+  const spy = vi.spyOn(db, "from").mockImplementation(((table: string) => {
+    const query = from(table);
+    if (table !== "entity_snapshots") return query;
+    return new Proxy(query, {
+      get(target, key) {
+        if (key !== "select") return Reflect.get(target, key);
+        return (...args: any[]) => {
+          if (args[0] === "entity_id" && args[1]?.count === "exact" && args[1]?.head === true) {
+            countQueries++;
+          }
+          return (target.select as any)(...args);
+        };
+      },
+    });
+  }) as typeof db.from);
+  try {
+    const first = await queryEntitiesWithCount({ userId, entityType, limit: 1 });
+    expect(first.total).toBe(3);
+    expect(countQueries).toBeGreaterThan(0);
+    const firstPageCountQueries = countQueries;
+    const next = await queryEntitiesWithCount({ userId, entityType, limit: 1, cursor: first.next_cursor });
+    expect(next.total).toBe(first.total);
+    expect(next.entities.map((row) => row.entity_id)).toEqual([ids[1]]);
+    expect(countQueries).toBe(firstPageCountQueries);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("include_total false omits the total across service, POST, GET, and MCP", async () => {
+  const service = await queryEntitiesWithCount({ userId, entityType, limit: 1, includeTotal: false });
+  expect(service).not.toHaveProperty("total");
+  expect(service.read_contract.coverage.total).toEqual({ value: null, relation: "unknown", unit: "entities" });
+  const request = { entity_type: entityType, limit: 1, include_total: false };
+  const post = await (await fetch(base + "/entities/query", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(request),
+  })).json() as any;
+  const get = await (await fetch(base + `/entities?entity_type=${entityType}&limit=1&include_total=false`)).json() as any;
+  const tool = toolResultJson((await modernPost(base, {
+    id: 993,
+    method: "tools/call",
+    params: { name: "retrieve_entities", arguments: request },
+  })).body) as any;
+  for (const result of [post, get, tool]) {
+    expect(result.entities.map((row: any) => row.entity_id)).toEqual([ids[0]]);
+    expect(result).not.toHaveProperty("total");
+    expect(result.read_contract.coverage.total.value).toBeNull();
+  }
+  const defaultPost = await (await fetch(base + "/entities/query", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ entity_type: entityType, limit: 1 }),
+  })).json() as any;
+  expect(defaultPost.total).toBe(3);
+  expect(defaultPost.read_contract.coverage.total.value).toBe(3);
+});
+
 it("a later never-observed entity prevents an exact population count even on a positive short page", async () => {
   const bare = ids[2] + "_bare";
   try {
