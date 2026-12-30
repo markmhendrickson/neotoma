@@ -152,18 +152,23 @@ const suiteMeta: Record<string, SuiteMeta> = {
 };
 
 function walk(relativeDir: string): string[] {
+  let output: string;
   try {
-    const output = execSync(`git ls-files -- "${relativeDir}"`, {
+    output = execSync(`git ls-files -- "${relativeDir}"`, {
       cwd: repoRoot,
       encoding: "utf-8",
     });
-    return output
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-  } catch {
-    return [];
+  } catch (error) {
+    // Some restricted runners report a spawn error after git has written its
+    // complete stdout. Keep that inventory instead of generating an empty catalog.
+    const failed = error as { code?: string; status?: number; stdout?: string };
+    if (failed.code !== "EPERM" || failed.status !== 0 || !failed.stdout) throw error;
+    output = failed.stdout;
   }
+  return output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
 }
 
 function isAutomatedTestFile(relativePath: string): boolean {

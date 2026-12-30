@@ -13,9 +13,9 @@ export function isReadUnavailable(error: unknown): boolean {
     return true;
   if (
     typeof candidate.message === "string" &&
-    (candidate.message.startsWith("DB statement exceeded ") ||
-      candidate.message === "DB pinned read exceeded its budget" ||
-      candidate.message === "DB pinned reader unavailable")
+    (candidate.message.includes("DB statement exceeded ") ||
+      candidate.message.includes("DB pinned read exceeded its budget") ||
+      candidate.message.includes("DB pinned reader unavailable"))
   )
     return true;
   return candidate.cause !== undefined && isReadUnavailable(candidate.cause);

@@ -3096,6 +3096,13 @@ export class NeotomaServer {
         try {
           return await withholdStoredResultNames(await this.executeToolUnlabeled(name, args));
         } catch (error) {
+          if (isReadUnavailable(error)) {
+            throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, {
+              error_code: READ_UNAVAILABLE_CODE,
+              retryable: true,
+              retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+            });
+          }
           if (error instanceof SecretFieldQueryError) {
             throw new McpError(ErrorCode.InvalidParams, error.message, {
               code: "INVALID_QUERY_FIELD",

@@ -3,6 +3,7 @@ import type { EntityReadTrace } from "../shared/entity_read_contract.js";
 // Provenance chain, merged entity exclusion
 
 import { db } from "../db.js";
+import { isReadUnavailable } from "./read_unavailable.js";
 import { assertFilterableFields } from "./secret_fields.js";
 import type { LifecycleTarget } from "./entity_lifecycle_authority.js";
 import {
@@ -967,6 +968,7 @@ async function readLegacyPageFragments(
     if (afterId) query = query.gt("id", afterId);
     const { data, error } = await query;
     if (error) {
+      if (isReadUnavailable(error)) throw error;
       readTrace?.reasons.add("raw_fragment_sources_unavailable");
       break;
     }
@@ -1007,6 +1009,7 @@ async function readLegacyPageFragments(
     .is("entity_id", null)
     .or(userFilter);
   if (fragmentError) {
+    if (isReadUnavailable(fragmentError)) throw fragmentError;
     readTrace?.reasons.add("raw_fragments_unavailable");
     return result;
   }
@@ -1023,7 +1026,10 @@ async function readLegacyPageFragments(
     .select("entity_id, source_id")
     .eq("entity_type", entityType)
     .in("source_id", legacySourceIds);
-  if (linkError) readTrace?.reasons.add("raw_fragment_links_unavailable");
+  if (linkError) {
+    if (isReadUnavailable(linkError)) throw linkError;
+    readTrace?.reasons.add("raw_fragment_links_unavailable");
+  }
   const entitiesBySource = new Map<string, Set<string>>();
   for (const link of (links ?? []) as Array<{ entity_id?: string; source_id?: string }>) {
     if (!link.source_id || !link.entity_id) continue;
@@ -1071,6 +1077,8 @@ export async function getEntityWithProvenance(
   }
   const { data: entity, error: entityError } = await entityQuery.single();
 
+  if (isReadUnavailable(entityError)) throw entityError;
+
   if (entityError || !entity) {
     return null;
   }
@@ -1100,6 +1108,8 @@ export async function getEntityWithProvenance(
     snapshotQuery = snapshotQuery.eq("user_id", userId);
   }
   const { data: snapshot, error: snapshotError } = await snapshotQuery.single();
+
+  if (isReadUnavailable(snapshotError)) throw snapshotError;
 
   let effectiveSnapshot: EntitySnapshotRow | null = snapshot as EntitySnapshotRow | null;
   if (snapshotError && snapshotError.code !== "PGRST116") {
@@ -1149,6 +1159,7 @@ export async function getEntityWithProvenance(
         }
       }
     } catch (fragmentError) {
+      if (isReadUnavailable(fragmentError)) throw fragmentError;
       console.warn(
         `Failed to get raw_fragments for entity ${entityId}:`,
         (fragmentError as Error).message
@@ -1180,6 +1191,7 @@ export async function getEntityWithProvenance(
       primaryFields = ordered.slice(0, 8);
     }
   } catch (err) {
+    if (isReadUnavailable(err)) throw err;
     // Non-fatal: leave enrichments unset.
     console.warn(
       `Failed to compute schema enrichments for entity ${entityId}:`,
