@@ -221,7 +221,8 @@ export function buildToolDefinitions(
           },
           include_total: {
             type: "boolean",
-            description: "When false, skip the total count and omit total from the response (default true).",
+            description:
+              "When false, skip the total count and omit total from the response (default true).",
           },
           sort_by: {
             type: "string",
