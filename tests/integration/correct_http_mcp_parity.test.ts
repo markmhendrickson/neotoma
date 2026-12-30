@@ -203,6 +203,37 @@ describe("HTTP /correct ↔ MCP correct response parity (#1540)", () => {
     expect(String(mcpBody.message)).toBe(String(httpBody.message));
   });
 
+  it("persists a REST correction in the observations listing and subsequent snapshot read", async () => {
+    const beforeResponse = await fetch(`${API_BASE}/entities/${entityId}`);
+    expect(beforeResponse.status).toBe(200);
+    const before = (await beforeResponse.json()) as { observation_count: number };
+    const response = await fetch(`${API_BASE}/correct`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entity_id: entityId,
+        entity_type: TYPE,
+        field: "status",
+        value: "durable",
+        idempotency_key: `parity-durable-${Date.now()}`,
+      }),
+    });
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as { observation_id: string };
+    const listingResponse = await fetch(`${API_BASE}/entities/${entityId}/observations`);
+    expect(listingResponse.status).toBe(200);
+    const listing = (await listingResponse.json()) as { observations: Array<{ id: string }> };
+    expect(listing.observations.map((observation) => observation.id)).toContain(result.observation_id);
+    const afterResponse = await fetch(`${API_BASE}/entities/${entityId}`);
+    expect(afterResponse.status).toBe(200);
+    const after = (await afterResponse.json()) as {
+      snapshot: Record<string, unknown>;
+      observation_count: number;
+    };
+    expect(after.snapshot.status).toBe("durable");
+    expect(after.observation_count).toBe(before.observation_count + 1);
+  });
+
   it("refuses a null recompute on HTTP and MCP while preserving the previous snapshot", async () => {
     const before = await db
       .from("entity_snapshots")

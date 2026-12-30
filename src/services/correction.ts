@@ -39,6 +39,9 @@ import {
 } from "../events/substrate_store_emit.js";
 import { computeEntityVersion } from "./entity_version.js";
 import { stableSerialize } from "./stable_serialize.js";
+import { resolveOwnedObservations } from "./attachment_resolution.js";
+import { acquireEntityLifecycleContext } from "./entity_lifecycle_storage.js";
+import { selectEntityLifecycleVisibility } from "./entity_lifecycle_authority.js";
 
 export interface CreateCorrectionParams {
   entity_id: string;
@@ -469,7 +472,24 @@ export async function createCorrection(params: CreateCorrectionParams): Promise<
   } else {
     snapshot = await recomputeSnapshot(entity_id, user_id);
   }
-  if (!snapshot || snapshot.user_id !== targetOwnerUserId) {
+  if (!snapshot) {
+    // A hidden entity has no snapshot by design. Check the same complete
+    // lifecycle selection used by the reducer; a marker alone is not proof
+    // after the lifecycle cutover, and a redirected id owns no observations.
+    const observations = await resolveOwnedObservations(entity_id, user_id);
+    if (!observations?.length) throw new CorrectionSnapshotInconsistentError();
+    const context = await acquireEntityLifecycleContext(
+      await getDb(),
+      { id: entity_id, user_id, entity_type },
+      observations
+    );
+    if (
+      !selectEntityLifecycleVisibility(observations, context).hidden ||
+      targetOwnerUserId !== user_id
+    ) {
+      throw new CorrectionSnapshotInconsistentError();
+    }
+  } else if (snapshot.user_id !== targetOwnerUserId) {
     throw new CorrectionSnapshotInconsistentError();
   }
   const snap = (snapshot?.snapshot as Record<string, unknown> | null | undefined) ?? null;

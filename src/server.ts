@@ -9286,7 +9286,14 @@ export class NeotomaServer {
       if (patchErr instanceof StorePolicyDeniedError) throw patchErr;
       if (patchErr instanceof StorePolicyUnavailableError) throw patchErr;
       {
-        const { CorrectionIdempotencyMismatchError } = await import("./services/correction.js");
+        const { CorrectionIdempotencyMismatchError, CorrectionSnapshotInconsistentError } =
+          await import("./services/correction.js");
+        if (patchErr instanceof CorrectionSnapshotInconsistentError) {
+          throw new McpError(ErrorCode.InvalidParams, patchErr.message, {
+            code: patchErr.code,
+            hint: patchErr.hint,
+          });
+        }
         if (patchErr instanceof CorrectionIdempotencyMismatchError) {
           throw new McpError(ErrorCode.InvalidParams, patchErr.message, {
             code: patchErr.code,

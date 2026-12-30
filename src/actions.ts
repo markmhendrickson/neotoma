@@ -6884,6 +6884,10 @@ app.post("/entities/:id/batch_correct", async (req, res) => {
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
     }
+    const { CorrectionSnapshotInconsistentError } = await import("./services/correction.js");
+    if (error instanceof CorrectionSnapshotInconsistentError) {
+      return sendError(res, error.statusCode, error.code, error.message, { hint: error.hint });
+    }
     // Capability denial: same 403 `capability_denied` envelope as /correct.
     if (error instanceof AgentCapabilityError) {
       return handleApiError(
@@ -14527,6 +14531,10 @@ app.post("/patch_array_item", writeRateLimit, async (req, res) => {
       return res
         .status(503)
         .json(buildErrorEnvelope(error.code, error.message, error.toErrorEnvelope()));
+    }
+    const { CorrectionSnapshotInconsistentError } = await import("./services/correction.js");
+    if (error instanceof CorrectionSnapshotInconsistentError) {
+      return sendError(res, error.statusCode, error.code, error.message, { hint: error.hint });
     }
     return handleApiError(
       req,

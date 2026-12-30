@@ -3,6 +3,7 @@ import { db } from "../db.js";
 import { getDb } from "../repositories/db/connection.js";
 import { recomputeSnapshot } from "./snapshot_computation.js";
 import { getEntityWithProvenance } from "./entity_queries.js";
+import * as entityQueries from "./entity_queries.js";
 import { createCorrectionWithVersionPrecondition } from "./correction.js";
 import * as instancePolicy from "./instance_policy.js";
 import { observationReducer } from "../reducers/observation_reducer.js";
@@ -106,6 +107,24 @@ afterEach(async () => {
   await connection.exec("DROP TRIGGER IF EXISTS fail_atomic_second_change");
 });
 describe("scoped atomic correction transaction", () => {
+  it("refuses disagreement between baseline and nullable observation counts before writing", async () => {
+    const before = await db.from("observations").select("id").eq("user_id", user);
+    const read = getEntityWithProvenance;
+    vi.spyOn(entityQueries, "getEntityWithProvenance").mockImplementation(async (...args) => {
+      const current = await read(...args);
+      if (current && args[0] === "ent_atomic_draft" && args[3]?.includeClearedFields) {
+        return { ...current, observation_count: current.observation_count + 1 };
+      }
+      return current;
+    });
+    await expect(applyCorrectionTransaction(request("count-disagreement"))).rejects.toMatchObject({
+      code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT",
+      hint: expect.stringContaining("observations, schema, and owner"),
+    });
+    const after = await db.from("observations").select("id").eq("user_id", user);
+    expect(after.data).toEqual(before.data);
+  });
+
   it("rolls back every target when recomputation yields no snapshot", async () => {
     const before = await snapshot("ent_atomic_draft");
     const observationsBefore = await db

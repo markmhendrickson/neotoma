@@ -15,6 +15,7 @@ const ids = [
   "ent_correction_recompute_null",
   "ent_correction_owner_normal",
   "ent_correction_missing",
+  "ent_correction_owner_read_error",
 ];
 
 async function seed(id: string, owner: string | null, observationOwner = originalOwner) {
@@ -130,5 +131,33 @@ describe("correction snapshot ownership and rollback", () => {
     });
     expect(await snapshot(id, originalOwner)).toMatchObject({ user_id: originalOwner });
     expect(await observationCount(id)).toBe(2);
+  });
+
+  it("refuses an unreadable entity owner without writing an observation", async () => {
+    const id = "ent_correction_owner_read_error";
+    await seed(id, originalOwner);
+    const from = db.from.bind(db);
+    vi.spyOn(db, "from").mockImplementation(((table: string) => {
+      if (table === "entities") {
+        const query = from(table);
+        return new Proxy(query, {
+          get(target, key) {
+            if (key === "select") {
+              return (fields: string) => {
+                if (fields === "user_id, entity_type")
+                  return {
+                    eq: () => ({ maybeSingle: async () => ({ data: null, error: new Error("owner read failed") }) }),
+                  };
+                return target.select(fields);
+              };
+            }
+            return Reflect.get(target, key);
+          },
+        });
+      }
+      return from(table);
+    }) as typeof db.from);
+    await expect(correct(id, originalOwner, "After")).rejects.toThrow("owner read failed");
+    expect(await observationCount(id)).toBe(1);
   });
 });

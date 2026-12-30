@@ -579,6 +579,52 @@ describe("agent grants on entity lifecycle and schema governance entry points", 
       );
       expect(res.status).toBe(200);
       expect(await isEntityDeleted(id, USER_ID)).toBe(true);
+      const restored = await post(
+        "/correct",
+        {
+          entity_id: id,
+          entity_type: "contact",
+          field: "_deleted",
+          value: false,
+          idempotency_key: `capcov-rsv-restore-${randomUUID()}`,
+        },
+        "ops-all"
+      );
+      expect(restored.status).toBe(200);
+      expect(await isEntityDeleted(id, USER_ID)).toBe(false);
+    });
+
+    it("MCP correct deletes and restores an entity for a grant with both operations", async () => {
+      const id = await seedContact("rsv-mcp-correct-ok");
+      const args = {
+        user_id: USER_ID,
+        entity_id: id,
+        entity_type: "contact",
+        field: "_deleted",
+        idempotency_key: `capcov-rsv-mcp-${randomUUID()}`,
+      };
+      await expect(tool("correct", { ...args, value: true }, "ops-all")).resolves.toHaveProperty(
+        "content"
+      );
+      expect(await isEntityDeleted(id, USER_ID)).toBe(true);
+      await expect(
+        tool("correct", { ...args, value: false, idempotency_key: `${args.idempotency_key}-restore` }, "ops-all")
+      ).resolves.toHaveProperty("content");
+      expect(await isEntityDeleted(id, USER_ID)).toBe(false);
+    });
+
+    it("REST batch_correct deletes an entity for a grant that names delete", async () => {
+      const id = await seedContact("rsv-batch-ok");
+      const res = await post(
+        `/entities/${encodeURIComponent(id)}/batch_correct`,
+        {
+          changes: [{ field: "_deleted", value: true }],
+          idempotency_prefix: `capcov-rsv-batch-ok-${randomUUID()}`,
+        },
+        "ops-all"
+      );
+      expect(res.status).toBe(200);
+      expect(await isEntityDeleted(id, USER_ID)).toBe(true);
     });
 
     it("REST /store judges the stored type of the entity a target_id extends", async () => {
