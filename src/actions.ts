@@ -7618,9 +7618,12 @@ app.get("/relationships/:id", async (req, res) => {
       }
       throw error;
     }
-    if (!(await isVisibleEntityForRead(data.source_entity_id, userId)) ||
-        !(await isVisibleEntityForRead(data.target_entity_id, userId)))
+    if (
+      !(await isVisibleEntityForRead(data.source_entity_id, userId)) ||
+      !(await isVisibleEntityForRead(data.target_entity_id, userId))
+    ) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Relationship not found");
+    }
 
     // Fetch entity details - filter by user_id for security
     const { data: sourceEntity } = await db
@@ -7678,9 +7681,17 @@ app.post("/relationships/snapshot", async (req, res) => {
     const { relationship_type, source_entity_id, target_entity_id, user_id } = parsed.data;
     const userId = await getAuthenticatedUserId(req, user_id);
     const relationshipKey = `${relationship_type}:${source_entity_id}:${target_entity_id}`;
-    if (!(await isVisibleEntityForRead(source_entity_id, userId)) ||
-        !(await isVisibleEntityForRead(target_entity_id, userId)))
-      return sendError(res, 404, "RESOURCE_NOT_FOUND", `Relationship not found: ${relationshipKey}`);
+    if (
+      !(await isVisibleEntityForRead(source_entity_id, userId)) ||
+      !(await isVisibleEntityForRead(target_entity_id, userId))
+    ) {
+      return sendError(
+        res,
+        404,
+        "RESOURCE_NOT_FOUND",
+        `Relationship not found: ${relationshipKey}`
+      );
+    }
 
     const { data: snapshot, error: snapshotError } = await db
       .from("relationship_snapshots")

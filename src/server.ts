@@ -4723,9 +4723,12 @@ export class NeotomaServer {
     const parsed = RelationshipSnapshotRequestSchema.parse(args ?? {});
 
     const userId = this.getAuthenticatedUserId();
-    if (!(await isVisibleEntityForRead(parsed.source_entity_id, userId)) ||
-        !(await isVisibleEntityForRead(parsed.target_entity_id, userId)))
+    if (
+      !(await isVisibleEntityForRead(parsed.source_entity_id, userId)) ||
+      !(await isVisibleEntityForRead(parsed.target_entity_id, userId))
+    ) {
       throw new McpError(ErrorCode.InvalidParams, "Relationship not found");
+    }
 
     // Get relationship snapshot
     const relationshipKey = `${parsed.relationship_type}:${parsed.source_entity_id}:${parsed.target_entity_id}`;
