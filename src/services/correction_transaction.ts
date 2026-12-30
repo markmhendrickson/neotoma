@@ -239,9 +239,12 @@ export async function applyCorrectionTransaction(options: CorrectionTransactionO
           "RESOURCE_NOT_FOUND",
           "Transaction entity not found in the authenticated graph."
         );
+      if (current.observation_count !== baseline.observation_count) {
+        const error = new CorrectionSnapshotInconsistentError();
+        throw new CorrectionTransactionError(error.code, error.message, error.hint);
+      }
       if (
         current.entity_type !== entity.entity_type ||
-        current.observation_count !== entity.expected_observation_count ||
         Object.entries(entity.expected_snapshot).some(
           ([field, value]) =>
             !Object.hasOwn(current.snapshot ?? {}, field) ||
