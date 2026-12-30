@@ -41,7 +41,7 @@ function failReadsOf(tableName: string): () => void {
         return () => proxy;
       },
     });
-    return proxy as ReturnType<typeof db.from>;
+    return proxy as unknown as ReturnType<typeof db.from>;
   }) as typeof db.from);
   return () => spy.mockRestore();
 }

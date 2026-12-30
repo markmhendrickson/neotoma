@@ -2853,7 +2853,7 @@ export class NeotomaServer {
         }
         return resultWithNotice;
       } catch (error) {
-        if (isReadUnavailable(error)) {
+        if (READ_TOOL_NAMES.has(name) && isReadUnavailable(error)) {
           throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, {
             error_code: READ_UNAVAILABLE_CODE,
             retryable: true,
@@ -3096,7 +3096,7 @@ export class NeotomaServer {
         try {
           return await withholdStoredResultNames(await this.executeToolUnlabeled(name, args));
         } catch (error) {
-          if (isReadUnavailable(error)) {
+          if (READ_TOOL_NAMES.has(name) && isReadUnavailable(error)) {
             throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, {
               error_code: READ_UNAVAILABLE_CODE,
               retryable: true,

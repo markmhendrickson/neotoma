@@ -9,8 +9,7 @@ export function isReadUnavailable(error: unknown): boolean {
   if (error instanceof WorkerDbTimeoutError) return true;
   if (!error || typeof error !== "object") return false;
   const candidate = error as { code?: unknown; message?: unknown; cause?: unknown };
-  if (candidate.code === READ_UNAVAILABLE_CODE || candidate.code === "DB_CONNECTION_FAILED")
-    return true;
+  if (candidate.code === READ_UNAVAILABLE_CODE) return true;
   if (
     typeof candidate.message === "string" &&
     (candidate.message.includes("DB statement exceeded ") ||

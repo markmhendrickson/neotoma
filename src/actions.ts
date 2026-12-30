@@ -458,6 +458,21 @@ app.use(async (req, res, next) => {
     await assertNoScopedCredentialInRequest(req);
     return next();
   } catch (error) {
+    if (isReadUnavailable(error)) {
+      if (req.path === "/mcp") {
+        res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+        return res.status(503).json({
+          jsonrpc: "2.0",
+          error: {
+            code: -32001,
+            message: READ_UNAVAILABLE_MESSAGE,
+            data: { error_code: READ_UNAVAILABLE_CODE },
+          },
+          id: null,
+        });
+      }
+      return sendReadUnavailable(res);
+    }
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -2595,6 +2610,18 @@ app.all("/mcp", async (req, res) => {
     try {
       await assertNoScopedCredentialInRequest(req);
     } catch (error) {
+      if (isReadUnavailable(error)) {
+        res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+        return res.status(503).json({
+          jsonrpc: "2.0",
+          error: {
+            code: -32001,
+            message: READ_UNAVAILABLE_MESSAGE,
+            data: { error_code: READ_UNAVAILABLE_CODE },
+          },
+          id: req.body?.id ?? null,
+        });
+      }
       if (
         error instanceof ScopedReadNotPermittedError ||
         error instanceof ScopedConnectionInvalidError
@@ -5582,6 +5609,7 @@ export async function restAuthMiddleware(
   try {
     await assertNoScopedCredentialInRequest(req);
   } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -6193,7 +6221,17 @@ function handleApiError(
   errorCode: string = "DB_QUERY_FAILED",
   logContext?: string
 ): express.Response {
-  if (isReadUnavailable(error)) return sendReadUnavailable(res);
+  if (
+    isReadUnavailable(error) &&
+    (req.method === "GET" ||
+      [
+        "/entities/query",
+        "/retrieve_entity_by_identifier",
+        "/get_entity_snapshot",
+        "/list_relationships",
+      ].includes(req.path))
+  )
+    return sendReadUnavailable(res);
   if (error instanceof GuestTokenInvalidError) {
     return sendError(res, 401, GUEST_TOKEN_INVALID_CODE, GUEST_TOKEN_INVALID_MESSAGE);
   }
