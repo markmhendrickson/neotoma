@@ -214,12 +214,12 @@ export function createEntityReadContract(input: {
         relation: input.total === undefined
           ? "unknown"
           : input.trace.count_capped
-          ? "lower_bound"
-          : structured
-            ? input.trace.count_exact === false || reasons.has("count_contradiction")
-              ? "unknown"
-              : "exact"
-            : "candidate_count",
+            ? "lower_bound"
+            : structured
+              ? input.trace.count_exact === false || reasons.has("count_contradiction")
+                ? "unknown"
+                : "exact"
+              : "candidate_count",
         unit: structured ? "entities" : "candidates",
       },
       page_exhausted: pageExhausted,
