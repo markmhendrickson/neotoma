@@ -2853,7 +2853,7 @@ export class NeotomaServer {
         }
         return resultWithNotice;
       } catch (error) {
-        if (READ_TOOL_NAMES.has(name) && isReadUnavailable(error)) {
+        if (READ_TOOL_NAMES.has(request.params.name) && isReadUnavailable(error)) {
           throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, {
             error_code: READ_UNAVAILABLE_CODE,
             retryable: true,
