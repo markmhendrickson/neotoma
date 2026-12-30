@@ -1,0 +1,132 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { db } from "../../src/db.js";
+import { softDeleteEntity } from "../../src/services/deletion.js";
+import { recomputeSnapshot } from "../../src/services/snapshot_computation.js";
+import {
+  makeMcpServer,
+  startOfflineServer,
+  stopServer,
+  PARITY_USER_ID,
+} from "../helpers/transport_parity_matrix.js";
+
+vi.mock("../../src/embeddings.js", async (original) => ({
+  ...(await original<typeof import("../../src/embeddings.js")>()),
+  generateEmbedding: vi.fn().mockResolvedValue(null),
+}));
+
+describe("soft-deleted entity read matrix", () => {
+  const suffix = createHash("sha256").update(import.meta.url).digest("hex").slice(0, 16);
+  const parent = `ent_synthetic_deleted_${suffix}`;
+  const child = `ent_synthetic_child_${suffix}`;
+  const type = "synthetic_read_matrix";
+  const relationshipType = "REFERS_TO";
+  const relationshipKey = `${relationshipType}:${parent}:${child}`;
+  const privateValue = "synthetic-original-value";
+  let offline: Awaited<ReturnType<typeof startOfflineServer>>;
+  const mcp = makeMcpServer() as any;
+
+  async function tool(name: string, args: Record<string, unknown>) {
+    const handler = mcp.mcpServer.server._requestHandlers.get("tools/call");
+    const response = await handler({ method: "tools/call", params: { name, arguments: args } }, {});
+    if (response.isError) throw new Error(response.content[0]?.text ?? "Tool failed");
+    return JSON.parse(response.content[0].text);
+  }
+  async function post(route: string, body: Record<string, unknown>) {
+    const response = await fetch(offline.base + route, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, text: await response.text() };
+  }
+  async function get(route: string) {
+    const response = await fetch(offline.base + route);
+    return { status: response.status, text: await response.text() };
+  }
+  const relationship = {
+    relationship_type: relationshipType,
+    source_entity_id: parent,
+    target_entity_id: child,
+  };
+
+  beforeAll(async () => {
+    offline = await startOfflineServer();
+    for (const [id, label] of [[parent, "Synthetic parent"], [child, "Synthetic child"]]) {
+      expect((await db.from("entities").insert({ id, user_id: PARITY_USER_ID, entity_type: type, canonical_name: label })).error).toBeNull();
+    }
+    for (const [index, fields] of [{ title: privateValue }, { detail: "synthetic-second-value" }].entries()) {
+      expect((await db.from("observations").insert({
+        id: `obs_synthetic_matrix_${suffix}_${index}`,
+        entity_id: parent,
+        user_id: PARITY_USER_ID,
+        entity_type: type,
+        schema_version: "1.0",
+        fields,
+        observed_at: `2025-01-0${index + 1}T00:00:00Z`,
+        source_priority: 10,
+      })).error).toBeNull();
+    }
+    await recomputeSnapshot(parent, PARITY_USER_ID, true);
+    expect((await db.from("relationship_observations").insert({
+      id: `relobs_synthetic_matrix_${suffix}`,
+      relationship_key: relationshipKey,
+      source_entity_id: parent,
+      target_entity_id: child,
+      relationship_type: relationshipType,
+      source_priority: 1,
+      metadata: {},
+      canonical_hash: createHash("sha256").update(relationshipKey).digest("hex"),
+      user_id: PARITY_USER_ID,
+      observed_at: "2025-01-03T00:00:00Z",
+      provenance: {},
+    })).error).toBeNull();
+    expect((await db.from("relationship_snapshots").upsert({
+      relationship_key: relationshipKey,
+      relationship_type: relationshipType,
+      source_entity_id: parent,
+      target_entity_id: child,
+      schema_version: "1.0",
+      snapshot: {},
+      computed_at: "2025-01-03T00:00:00Z",
+      observation_count: 1,
+      last_observation_at: "2025-01-03T00:00:00Z",
+      provenance: {},
+      user_id: PARITY_USER_ID,
+    })).error).toBeNull();
+    expect((await softDeleteEntity(parent, type, PARITY_USER_ID)).success).toBe(true);
+  });
+  afterAll(async () => {
+    await db.from("relationship_snapshots").delete().eq("relationship_key", relationshipKey);
+    await db.from("relationship_observations").delete().eq("relationship_key", relationshipKey);
+    await db.from("entity_snapshots").delete().eq("entity_id", parent);
+    await db.from("observations").delete().eq("entity_id", parent);
+    await db.from("entities").delete().in("id", [parent, child]);
+    await stopServer(offline.server);
+  });
+
+  const rows: Array<[string, () => Promise<unknown>]> = [
+    ["snapshot baseline (MCP)", () => tool("retrieve_entity_snapshot", { entity_id: parent })],
+    ["observations (MCP)", () => tool("list_observations", { entity_id: parent })],
+    ["related entities (MCP)", () => tool("retrieve_related_entities", { entity_id: parent })],
+    ["field provenance (MCP)", () => tool("retrieve_field_provenance", { entity_id: parent, field: "title" })],
+    ["graph neighborhood (MCP)", () => tool("retrieve_graph_neighborhood", { node_id: parent, node_type: "entity" })],
+    ["relationship snapshot (MCP)", () => tool("get_relationship_snapshot", relationship)],
+    ["observations (REST)", () => post("/list_observations", { entity_id: parent })],
+    ["related entities (REST)", () => post("/retrieve_related_entities", { entity_id: parent })],
+    ["field provenance (REST)", () => post("/get_field_provenance", { entity_id: parent, field: "title" })],
+    ["graph neighborhood (REST)", () => post("/retrieve_graph_neighborhood", { node_id: parent, node_type: "entity" })],
+    ["relationship snapshot (REST)", () => post("/relationships/snapshot", relationship)],
+    ["entity observations (REST)", () => get(`/entities/${parent}/observations`)],
+    ["entity relationships (REST)", () => get(`/entities/${parent}/relationships`)],
+  ];
+  it.each(rows)("%s returns not found without content", async (name, read) => {
+    let outcome: unknown;
+    try { outcome = await read(); } catch (error) { outcome = error; }
+    const serialized = JSON.stringify(outcome instanceof Error ? outcome.message : outcome);
+    expect(serialized).not.toContain(privateValue);
+    if (!name.includes("relationship snapshot")) expect(serialized).not.toContain(child);
+    if (outcome instanceof Error) expect(outcome.message).toMatch(/not found/i);
+    else expect(outcome).toMatchObject({ status: 404 });
+  });
+});

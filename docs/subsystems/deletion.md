@@ -55,7 +55,7 @@ This is software and owned synthetic migration preparation. Runtime migration, c
 
 - Adds a deletion observation without removing stored facts.
 - Uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
-- Hides a deleted entity from snapshot and entity-list reads. Not every read applies the deletion yet: `list_observations` still returns a deleted entity's observations, `retrieve_related_entities` can still return related records, and the Inspector has been reported to show them too ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
+- Hides a deleted entity from snapshot and entity-list reads. Current entity observation, provenance, relationship, and graph reads also use the snapshot reader's visibility decision. Inspector conversation views remain a separate follow-up under [#2010](https://github.com/markmhendrickson/neotoma/issues/2010).
 
 **Proposed tier 2: Hard Deletion (not operational)**
 

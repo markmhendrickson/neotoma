@@ -6,6 +6,7 @@ import {
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { isVisibleEntityForRead } from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -4271,6 +4272,8 @@ export class NeotomaServer {
     const parsed = ListObservationsRequestSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
+    if (!(await isVisibleEntityForRead(parsed.entity_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     let obsQuery = db
       .from("observations")
@@ -4720,6 +4723,9 @@ export class NeotomaServer {
     const parsed = RelationshipSnapshotRequestSchema.parse(args ?? {});
 
     const userId = this.getAuthenticatedUserId();
+    if (!(await isVisibleEntityForRead(parsed.source_entity_id, userId)) ||
+        !(await isVisibleEntityForRead(parsed.target_entity_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, "Relationship not found");
 
     // Get relationship snapshot
     const relationshipKey = `${parsed.relationship_type}:${parsed.source_entity_id}:${parsed.target_entity_id}`;
@@ -5065,6 +5071,8 @@ export class NeotomaServer {
     const parsed = RetrieveRelatedEntitiesSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
+    if (!(await isVisibleEntityForRead(parsed.entity_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
     // snapshots are all answered as recorded by the cutoff.
@@ -5238,6 +5246,8 @@ export class NeotomaServer {
     // node returns observations of any type, so it needs a "*" grant.
     if (parsed.node_type === "entity") await enforceRetrieveForEntityIds([parsed.node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
+    if (parsed.node_type === "entity" && !(await isVisibleEntityForRead(parsed.node_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.node_id}`);
 
     if (parsed.node_type === "entity") {
       // Get entity

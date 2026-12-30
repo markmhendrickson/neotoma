@@ -1,4 +1,5 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { isVisibleEntityForRead } from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import {
   OrdinaryConnectionNotFoundError,
@@ -6921,6 +6922,8 @@ app.get("/entities/:id/observations", async (req, res) => {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
     await enforceRetrieveForEntityIds([entityId], userId);
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     const limit = parseInt(req.query.limit as string) || 100;
     const offset = parseInt(req.query.offset as string) || 0;
@@ -6987,6 +6990,8 @@ app.get("/entities/:id/relationships", async (req, res) => {
       (await enforceRetrieveForEntityIds([entityId], userId, {
         refusalLogged: bindingRefusalLogged,
       })) || bindingRefusalLogged;
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     // Audit mode: a read enforce would refuse has no `would_narrow` to log.
     const retrieveScope = narrowingScopeForList(undefined, { skipAuditLog: rootWouldBeRefused });
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
@@ -7613,6 +7618,9 @@ app.get("/relationships/:id", async (req, res) => {
       }
       throw error;
     }
+    if (!(await isVisibleEntityForRead(data.source_entity_id, userId)) ||
+        !(await isVisibleEntityForRead(data.target_entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Relationship not found");
 
     // Fetch entity details - filter by user_id for security
     const { data: sourceEntity } = await db
@@ -7670,6 +7678,9 @@ app.post("/relationships/snapshot", async (req, res) => {
     const { relationship_type, source_entity_id, target_entity_id, user_id } = parsed.data;
     const userId = await getAuthenticatedUserId(req, user_id);
     const relationshipKey = `${relationship_type}:${source_entity_id}:${target_entity_id}`;
+    if (!(await isVisibleEntityForRead(source_entity_id, userId)) ||
+        !(await isVisibleEntityForRead(target_entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", `Relationship not found: ${relationshipKey}`);
 
     const { data: snapshot, error: snapshotError } = await db
       .from("relationship_snapshots")
@@ -12051,6 +12062,12 @@ app.post("/list_observations", async (req, res) => {
   } catch (err) {
     return handleApiError(req, res, err, "Failed to read entity");
   }
+  try {
+    if (!(await isVisibleEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
+  } catch (err) {
+    return handleApiError(req, res, err, "Failed to read entity");
+  }
 
   let query = db.from("observations").select("*").eq("entity_id", entity_id).eq("user_id", userId);
 
@@ -12545,6 +12562,8 @@ app.post("/retrieve_related_entities", async (req, res) => {
     } = parsed.data;
     const userId = await getAuthenticatedUserId(req, undefined);
     await enforceRetrieveForEntityIds([entity_id], userId);
+    if (!(await isVisibleEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
     // snapshots are all answered as recorded by the cutoff.
@@ -12718,6 +12737,8 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
     // node returns observations of any type, so it needs a "*" grant.
     if (node_type === "entity") await enforceRetrieveForEntityIds([node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
+    if (node_type === "entity" && !(await isVisibleEntityForRead(node_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     // Consult the scope (which logs `would_narrow` in audit mode) only when the
     // edge branch will run, so a read that returns no edges logs nothing.
     const narrowEdges =
