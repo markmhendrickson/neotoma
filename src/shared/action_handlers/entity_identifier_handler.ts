@@ -9,6 +9,12 @@ import {
 } from "../../services/entity_resolution.js";
 import { resolveIdentitySearchFields } from "../../services/schema_registry.js";
 import { logger } from "../../utils/logger.js";
+import {
+  assertFilterableFields,
+  isSecretFieldName,
+  nameHoldsValue,
+} from "../../services/secret_fields.js";
+import { loadWithheldValues } from "../../services/secret_names.js";
 import { SKILL_ENTITY_TYPE } from "../../services/skills/seed_schema.js";
 
 type RetrievedEntity = {
@@ -322,6 +328,7 @@ async function retrieveEntityByIdentifierUnscoped(
         `Must match ${SAFE_SNAPSHOT_FIELD_PATTERN.source}.`
     );
   }
+  assertFilterableFields([by]);
   const explicitFields = by ? [by] : null;
   // Cache resolved field sets per entity_type for the duration of one call so
   // a cross-type snapshot scan does not re-load the same schema repeatedly.
@@ -345,8 +352,9 @@ async function retrieveEntityByIdentifierUnscoped(
           `${rowEntityType}; using generic snapshot field set for identifier resolution`
       );
     }
-    fieldsByEntityType.set(rowEntityType, fields);
-    return fields;
+    const searchable = fields.filter((field) => !isSecretFieldName(field));
+    fieldsByEntityType.set(rowEntityType, searchable);
+    return searchable;
   }
 
   let query = db
@@ -380,6 +388,26 @@ async function retrieveEntityByIdentifierUnscoped(
       directEntities = [entityById];
     }
   }
+
+  // A name or alias that contains a withheld value does not count as a match.
+  const withheld = await loadWithheldValues(
+    directEntities.map((entity: { id: string }) => entity.id),
+    userId
+  );
+  directEntities = directEntities.filter(
+    (entity: { id: string; canonical_name?: unknown; aliases?: unknown }) => {
+      const values = withheld.get(entity.id);
+      if (!values) return true;
+      const names = [
+        entity.canonical_name,
+        ...(Array.isArray(entity.aliases) ? entity.aliases : []),
+      ]
+        .filter((name): name is string => typeof name === "string")
+        .map((name) => ({ name, holds: nameHoldsValue(name, values) }));
+      if (!names.some((entry) => entry.holds)) return true;
+      return names.some((entry) => !entry.holds && entry.name.toLowerCase().includes(normalized));
+    }
+  );
 
   if (directEntities.length === 0) {
     // Snapshot-field pass: resolve identifiers that never reached

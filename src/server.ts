@@ -1,3 +1,10 @@
+import {
+  withholdSecretFields,
+  SecretFieldQueryError,
+  SECRET_FIELD_QUERY_HINT,
+  assertFilterablePreconditions,
+} from "./services/secret_fields.js";
+import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -392,6 +399,24 @@ export interface CompactRelatedEntity {
   id: string;
   entity_type: string;
   canonical_name: string | null;
+}
+
+/** Check the entity names in a tool result against stored values. */
+async function withholdStoredResultNames<T extends { content: Array<{ text: string }> }>(
+  result: T
+): Promise<T> {
+  for (const part of result.content) {
+    if (typeof part.text !== "string") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(part.text);
+    } catch {
+      continue;
+    }
+    const cleaned = await withholdStoredNames(parsed);
+    if (cleaned !== parsed) part.text = JSON.stringify(cleaned);
+  }
+  return result;
 }
 
 export class NeotomaServer {
@@ -2389,7 +2414,8 @@ export class NeotomaServer {
           sync_peer_id: parsed.sync_peer_id,
         },
       });
-      return this.buildTextResponse(result);
+      // The one response that carries the new signing secret.
+      return this.buildTextResponse(result, { revealSecretOnce: true });
     } catch (err: unknown) {
       throw new McpError(
         ErrorCode.InvalidParams,
@@ -2541,7 +2567,7 @@ export class NeotomaServer {
     const { addPeerForUser } = await import("./services/sync/peer_ops.js");
     try {
       const out = await addPeerForUser({ userId, ...parsed });
-      return this.buildTextResponse(out);
+      return this.buildTextResponse(out, { revealSecretOnce: true });
     } catch (err: unknown) {
       throw new McpError(
         ErrorCode.InvalidParams,
@@ -3053,7 +3079,20 @@ export class NeotomaServer {
     // written while the tool runs; otherwise a plain call.
     return runWithRetrieveAuditOperation(
       { tool: name, operation: retrieveOperationIdForTool(name) },
-      () => this.executeToolUnlabeled(name, args)
+      async () => {
+        try {
+          return await withholdStoredResultNames(await this.executeToolUnlabeled(name, args));
+        } catch (error) {
+          if (error instanceof SecretFieldQueryError) {
+            throw new McpError(ErrorCode.InvalidParams, error.message, {
+              code: "INVALID_QUERY_FIELD",
+              field: error.field,
+              hint: SECRET_FIELD_QUERY_HINT,
+            });
+          }
+          throw error;
+        }
+      }
     );
   }
 
@@ -3477,7 +3516,13 @@ export class NeotomaServer {
             (result) => result
           );
           return {
-            contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data) }],
+            contents: [
+              {
+                uri,
+                mimeType: "application/json",
+                text: JSON.stringify(withholdSecretFields(await withholdStoredNames(data))),
+              },
+            ],
           };
         }
 
@@ -3525,7 +3570,7 @@ export class NeotomaServer {
             {
               uri,
               mimeType: "application/json",
-              text: JSON.stringify(data),
+              text: JSON.stringify(withholdSecretFields(await withholdStoredNames(data))),
             },
           ],
         };
@@ -3685,7 +3730,10 @@ export class NeotomaServer {
     };
   }
 
-  private buildTextResponse(data: unknown): {
+  private buildTextResponse(
+    data: unknown,
+    options: { revealSecretOnce?: boolean } = {}
+  ): {
     content: Array<{ type: string; text: string }>;
   } {
     // Use replacer to handle BigInt values (convert to number)
@@ -3697,7 +3745,15 @@ export class NeotomaServer {
     };
     // Use compact JSON (no indentation) to reduce response size and avoid Cursor file-writing threshold
     return {
-      content: [{ type: "text", text: JSON.stringify(data, replacer) }],
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            options.revealSecretOnce ? data : withholdSecretFields(data),
+            replacer
+          ),
+        },
+      ],
     };
   }
 
@@ -4100,7 +4156,8 @@ export class NeotomaServer {
           entity_id: payload.entity_id,
           entity_type: payload.entity_type,
           schema_version: payload.schema_version,
-          snapshot: payload.snapshot,
+          // Names and fields are checked against every stored version, as in the JSON form.
+          snapshot: await withholdStoredSnapshot(payload.entity_id, payload.snapshot),
           computed_at: payload.computed_at ?? null,
           observation_count: payload.observation_count,
           last_observation_at: payload.last_observation_at ?? null,
@@ -8932,6 +8989,7 @@ export class NeotomaServer {
       args as import("./services/correction_transaction.js").CorrectionTransactionOptions;
     const userId = this.getAuthenticatedUserId(body?.user_id);
     try {
+      assertFilterablePreconditions(body);
       return this.buildTextResponse(await applyCorrectionTransaction({ ...body, user_id: userId }));
     } catch (error) {
       if (error instanceof CorrectionTransactionError)

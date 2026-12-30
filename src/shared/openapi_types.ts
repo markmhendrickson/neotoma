@@ -795,6 +795,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/sources/{id}/content": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Download stored source content */
+    get: operations["getSourceContent"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/sources/{id}/relationships": {
     parameters: {
       query?: never;
@@ -4206,8 +4223,8 @@ export interface components {
     FieldProvenanceResponse: {
       field: string;
       entity_id: string;
-      /** @description The current snapshot value; not recomputed from the representative alias. */
-      value: unknown;
+      /** @description The current snapshot value; not recomputed from the representative alias. Omitted for fields that are not returned by reads, such as signing secrets. */
+      value?: unknown;
       observation_ids: string[];
       observations: components["schemas"]["FieldProvenanceObservation"][];
       sources: components["schemas"]["FieldProvenanceSource"][];
@@ -6953,7 +6970,11 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid query parameters */
+      /**
+       * @description Invalid query parameters. `INVALID_QUERY_FIELD` when a filter or sort
+       *     names a signing-secret field; `details` carries `field` and `hint`.
+       *     Query on other fields.
+       */
       400: {
         headers: {
           [name: string]: unknown;
@@ -7203,6 +7224,8 @@ export interface operations {
       /**
        * @description Invalid request. Error codes:
        *
+       *     - `INVALID_QUERY_FIELD` — a filter or sort named a signing-secret
+       *       field, which cannot be queried. `details` carries `field` and `hint`.
        *     - `INVALID_CURSOR` — the `cursor` is malformed, carries an
        *       unsupported version, or was minted under a different `sort_order`
        *       than this request (#1943). `details` carries `code`, `message`,
@@ -7604,6 +7627,52 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Source"];
+        };
+      };
+    };
+  };
+  getSourceContent: {
+    parameters: {
+      query?: {
+        user_id?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The stored bytes, unaltered. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "*/*": string;
+        };
+      };
+      /**
+       * @description `SOURCE_CONTENT_WITHHELD` when the source holds a signing-secret field
+       *     and is not a recognized plain file upload. Read the records created
+       *     from the source instead.
+       */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Source or stored content not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -9322,7 +9391,10 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid request */
+      /**
+       * @description Invalid request. `INVALID_QUERY_FIELD` when `by` names a signing-secret
+       *     field, which cannot be matched on; `details` carries `field` and `hint`.
+       */
       400: {
         headers: {
           [name: string]: unknown;
@@ -9430,7 +9502,10 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid request */
+      /**
+       * @description Invalid request. `INVALID_QUERY_FIELD` when `signals` names a
+       *     signing-secret field, which cannot be matched on. Query on other fields.
+       */
       400: {
         headers: {
           [name: string]: unknown;
@@ -10658,7 +10733,7 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid transaction, undeclared fields or instance policy denial; nothing committed. */
+      /** @description Invalid transaction, undeclared fields or instance policy denial; nothing committed. `INVALID_QUERY_FIELD` when `expected_snapshot` names a signing-secret field. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -11523,6 +11598,7 @@ export interface operations {
           "application/json": {
             subscription_id?: string;
             entity_id?: string;
+            /** @description Returned only in this response; later reads omit it. */
             webhook_secret?: string;
           } & {
             [key: string]: unknown;
@@ -11737,7 +11813,10 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Peer created */
+      /**
+       * @description Peer created. A shared secret is returned only in this response; later reads
+       *     omit it. To set a new one, correct shared_secret on the peer_config entity.
+       */
       201: {
         headers: {
           [name: string]: unknown;

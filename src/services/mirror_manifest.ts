@@ -171,6 +171,8 @@ export class RootManifest {
   loadState: LoadState = "absent";
   /** rel path -> sha256 of content the mirror wrote. */
   files = new Map<string, string>();
+  /** rel path -> id of the record the mirror wrote the file for, when it said so. */
+  owners = new Map<string, string>();
   /** rel paths of directories the mirror created. */
   dirs = new Set<string>();
   dirty = false;
@@ -266,6 +268,7 @@ export class RootManifest {
         version?: unknown;
         files?: unknown;
         dirs?: unknown;
+        owners?: unknown;
       };
       if (parsed.version !== MANIFEST_VERSION) throw new Error("unsupported version");
       if (!parsed.files || typeof parsed.files !== "object" || Array.isArray(parsed.files)) {
@@ -289,12 +292,28 @@ export class RootManifest {
           dirs.add(d);
         }
       }
+      // Owners are optional and never make a manifest invalid: an entry that
+      // is not a record id for a listed file is ignored.
+      const owners = new Map<string, string>();
+      if (parsed.owners && typeof parsed.owners === "object" && !Array.isArray(parsed.owners)) {
+        for (const [rel, id] of Object.entries(parsed.owners as Record<string, unknown>)) {
+          if (
+            files.has(rel) &&
+            typeof id === "string" &&
+            /^ent_[0-9a-f]{8,}(#[^\s]{1,200})?$/.test(id)
+          ) {
+            owners.set(rel, id);
+          }
+        }
+      }
       this.files = files;
+      this.owners = owners;
       this.dirs = dirs;
       this.loadState = "valid";
     } catch (err) {
       this.loadState = "invalid";
       this.files = new Map();
+      this.owners = new Map();
       this.dirs = new Set();
       report.refused++;
       report.refused_paths.push(this.manifestPath);
@@ -311,9 +330,20 @@ export class RootManifest {
     if (!this.dirty || !this.touched || this.loadState === "unreadable") return;
     const files: Record<string, string> = {};
     for (const k of [...this.files.keys()].sort()) files[k] = this.files.get(k)!;
+    const owners: Record<string, string> = {};
+    for (const k of [...this.owners.keys()].sort())
+      if (this.files.has(k)) owners[k] = this.owners.get(k)!;
     const body =
-      JSON.stringify({ version: MANIFEST_VERSION, files, dirs: [...this.dirs].sort() }, null, 2) +
-      "\n";
+      JSON.stringify(
+        {
+          version: MANIFEST_VERSION,
+          files,
+          dirs: [...this.dirs].sort(),
+          ...(Object.keys(owners).length > 0 ? { owners } : {}),
+        },
+        null,
+        2
+      ) + "\n";
     await fs.mkdir(this.root, { recursive: true });
     const tmp = `${this.manifestPath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
     try {
@@ -358,7 +388,7 @@ export class RootManifest {
    * Write `content` to `filePath` exactly as the mirror always has (overwrite
    * when different), recording the written content's hash.
    */
-  async write(filePath: string, content: string): Promise<"written" | "unchanged"> {
+  async write(filePath: string, content: string, owner?: string): Promise<"written" | "unchanged"> {
     const rel = this.rel(filePath);
     const hash = sha256(content);
     await this.ensureDir(path.dirname(filePath));
@@ -383,6 +413,17 @@ export class RootManifest {
       this.files.set(rel, hash);
       this.markChanged();
     }
+    // The record a file was written for. A later write that names none clears it.
+    if (rel && isMirrorOutputFile(rel)) {
+      if (owner) {
+        if (this.owners.get(rel) !== owner) {
+          this.owners.set(rel, owner);
+          this.markChanged();
+        }
+      } else if (this.owners.delete(rel)) {
+        this.markChanged();
+      }
+    }
     return result;
   }
 
@@ -390,6 +431,7 @@ export class RootManifest {
   forget(filePath: string): void {
     this.touched = true;
     const rel = this.rel(filePath);
+    if (rel && this.owners.delete(rel)) this.markChanged();
     if (rel && this.files.delete(rel)) this.markChanged();
   }
 
@@ -613,6 +655,7 @@ export class MirrorManifestSession {
       this.roots.set(s, into);
     }
     for (const [k, v] of other.files) into.files.set(k, v);
+    for (const [k, v] of other.owners) into.owners.set(k, v);
     for (const d of other.dirs) into.dirs.add(d);
     into.dirty ||= other.dirty;
     into.touched ||= other.touched;

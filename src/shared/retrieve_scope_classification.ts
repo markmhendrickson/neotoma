@@ -117,6 +117,7 @@ export const OPERATION_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry> = {
   listPotentialDuplicates: FULL("candidate entity pairs across types"),
   listSources: FULL("sources may back any entity type"),
   getSourceById: FULL("source may back any entity type"),
+  getSourceContent: FULL("source content; a source may back any entity type"),
   getSourceRelationships: FULL("entities derived from a source"),
   getComplianceScorecard: FULL("per-agent write activity across entity types"),
   getAgentRecords: FULL("per-agent record activity rows with entity ids and types"),
@@ -311,7 +312,6 @@ export const UNDECLARED_ROUTE_RETRIEVE_CLASS: Record<string, RetrieveScopeEntry>
   "GET /entities/:id/markdown": R1("one named entity"),
   // Aliases of reads with no per-type check: a type-limited grant is refused
   "POST /api/issues/status": FULL("alias of issuesGetStatus"),
-  "GET /sources/:id/content": FULL("source content; a source may back any entity type"),
   "GET /turns": FULL("conversation turn records"),
   "GET /turns/:turn_key": FULL("conversation turn record"),
   "GET /agents": FULL("per-agent write activity across entity types"),

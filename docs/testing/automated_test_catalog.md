@@ -61,20 +61,20 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **949**
-- Backend and repo Vitest files: **895**
+- Total automated test files: **961**
+- Backend and repo Vitest files: **907**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 274 |
+| Vitest unit tests | 278 |
 | Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 283 |
+| Vitest integration tests | 290 |
 | Vitest CLI tests | 100 |
-| Vitest contract tests | 34 |
+| Vitest contract tests | 35 |
 | Vitest security tests | 39 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (274):**
+**Files (278):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -208,6 +208,7 @@ flowchart TD
 - `tests/unit/entities_user_type_index.test.ts`
 - `tests/unit/entity_id_tenant_scope.test.ts`
 - `tests/unit/entity_queries_status_projection.test.ts`
+- `tests/unit/entity_snapshot_embedding_withheld_names.test.ts`
 - `tests/unit/env_contamination_audit.test.ts`
 - `tests/unit/eval_backup_cli_contract.test.ts`
 - `tests/unit/eval_harness_assertion_primitives.test.ts`
@@ -270,8 +271,10 @@ flowchart TD
 - `tests/unit/mirror_manifest_spellings.test.ts`
 - `tests/unit/mirror_manifest.test.ts`
 - `tests/unit/mirror_profiles.test.ts`
+- `tests/unit/mirror_read_failure.test.ts`
 - `tests/unit/mirror_rebuild_auth.test.ts`
 - `tests/unit/mirror_rebuild_clean_e2e.test.ts`
+- `tests/unit/mirror_rebuild_withheld_values.test.ts`
 - `tests/unit/mirror_writeback_integration.test.ts`
 - `tests/unit/mirror_writeback.test.ts`
 - `tests/unit/neotoma_entity_id.test.ts`
@@ -332,6 +335,7 @@ flowchart TD
 - `tests/unit/schema_scoped_safe_validation.test.ts`
 - `tests/unit/scoped_entity_ids.test.ts`
 - `tests/unit/search_normalization.test.ts`
+- `tests/unit/secret_fields.test.ts`
 - `tests/unit/security_hardening.test.ts`
 - `tests/unit/seo_metadata.test.ts`
 - `tests/unit/services/bounded_identity_read.test.ts`
@@ -550,7 +554,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (283):**
+**Files (290):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -744,6 +748,7 @@ flowchart TD
 - `tests/integration/plan_body_raw_fragment_backfill.test.ts`
 - `tests/integration/process_issues_skill.test.ts`
 - `tests/integration/public_key_registry.test.ts`
+- `tests/integration/readiness_route.test.ts`
 - `tests/integration/record_activity_attribution.test.ts`
 - `tests/integration/record_wide_as_of.test.ts`
 - `tests/integration/relationship_agent_attribution_api.test.ts`
@@ -771,6 +776,12 @@ flowchart TD
 - `tests/integration/session_introspection.test.ts`
 - `tests/integration/shared_graph_identity.test.ts`
 - `tests/integration/shared_graph_write_attribution.test.ts`
+- `tests/integration/signing_secret_names.test.ts`
+- `tests/integration/signing_secret_queries.test.ts`
+- `tests/integration/signing_secret_reads.test.ts`
+- `tests/integration/signing_secret_recovery.test.ts`
+- `tests/integration/signing_secret_surfaces.test.ts`
+- `tests/integration/signing_secret_watch.test.ts`
 - `tests/integration/skill_lookup_not_found_hint.test.ts`
 - `tests/integration/snapshot_ingestion_cutoff.test.ts`
 - `tests/integration/snapshot_seam_callers.test.ts`
@@ -947,7 +958,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/contract`
 **Requirements:** Generated contract artifacts present when the suite expects them.
-**Files (34):**
+**Files (35):**
 - `tests/contract/cli_handler_dist_smoke.test.ts`
 - `tests/contract/contract_mapping.test.ts`
 - `tests/contract/contract_mcp_cli_parity.test.ts`
@@ -977,6 +988,7 @@ flowchart TD
 - `tests/contract/sdk_client_store_shape.test.ts`
 - `tests/contract/security_gates_ci_wiring.test.ts`
 - `tests/contract/snapshot_temporal_cutoff_wording.test.ts`
+- `tests/contract/store_dry_run_batch_collision.test.ts`
 - `tests/contract/store_marker_unconfirmed.test.ts`
 - `tests/contract/store_plan_mode_response_schema.test.ts`
 - `tests/contract/sync_issues_contract.test.ts`

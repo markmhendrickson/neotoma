@@ -3,6 +3,7 @@ import type { EntityReadTrace } from "../shared/entity_read_contract.js";
 // Provenance chain, merged entity exclusion
 
 import { db } from "../db.js";
+import { assertFilterableFields } from "./secret_fields.js";
 import type { LifecycleTarget } from "./entity_lifecycle_authority.js";
 import {
   decodeCursor,
@@ -383,6 +384,7 @@ export async function queryEntities(
     identityBasis,
     snapshotFilters,
   } = options;
+  assertFilterableFields([sortBy, ...Object.keys(snapshotFilters ?? {})]);
 
   // #1943: keyset seek. Only the default `entity_id` sort has a unique,
   // SQL-comparable key, so a cursor is honored only there; on any other sort a

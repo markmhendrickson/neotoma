@@ -55,6 +55,9 @@ export function registerPeersCommand(
       });
       if (error) throw new Error("Failed to add peer: " + deps.formatApiError(error));
       deps.writeOutput(data, outputMode);
+      if (opts.authMethod === "shared_secret") {
+        process.stderr.write("Keep the shared secret now: it is not returned by later reads.\n");
+      }
     });
 
   peersCommand

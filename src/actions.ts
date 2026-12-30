@@ -134,6 +134,20 @@ import {
 } from "./services/mcp_lookup_timing.js";
 import { redactMemberAttribution } from "./services/attribution_redaction.js";
 import {
+  SECRET_FIELD_NAMES,
+  withholdSecretFields,
+  holdsNameFields,
+  SecretFieldQueryError,
+  SECRET_FIELD_QUERY_HINT,
+  assertFilterablePreconditions,
+  isSecretRow,
+  isSecretRowValueKey,
+  isFileUploadSource,
+  mayMentionSecretName,
+  structuredSourceHoldsSecrets,
+} from "./services/secret_fields.js";
+import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
+import {
   createAgentIdentity as buildAgentIdentity,
   type ExternalActor,
   type AgentIdentity,
@@ -3071,6 +3085,15 @@ function redactHeaders(headers: Record<string, unknown>): Record<string, unknown
 }
 
 function redactSensitiveFields(obj: unknown): unknown {
+  if (typeof obj === "string" && mayMentionSecretName(obj)) {
+    // A JSON-encoded parameter carries the same names one level down.
+    try {
+      const parsed = JSON.parse(obj) as unknown;
+      if (parsed && typeof parsed === "object") return redactSensitiveFields(parsed);
+    } catch {
+      return obj;
+    }
+  }
   if (!obj || typeof obj !== "object") {
     return obj;
   }
@@ -3080,11 +3103,17 @@ function redactSensitiveFields(obj: unknown): unknown {
   }
 
   const redacted = { ...(obj as Record<string, unknown>) };
+  const secretRow = isSecretRow(redacted);
   for (const key in redacted) {
     const lowerKey = key.toLowerCase();
-    if (SENSITIVE_FIELDS.has(key) || SENSITIVE_FIELDS.has(lowerKey)) {
+    if (
+      SENSITIVE_FIELDS.has(key) ||
+      SENSITIVE_FIELDS.has(lowerKey) ||
+      SECRET_FIELD_NAMES.has(lowerKey) ||
+      (secretRow && isSecretRowValueKey(key))
+    ) {
       redacted[key] = "[REDACTED]";
-    } else if (typeof redacted[key] === "object" && redacted[key] !== null) {
+    } else {
       redacted[key] = redactSensitiveFields(redacted[key]);
     }
   }
@@ -5964,6 +5993,31 @@ app.use((req, res, next) => {
   next();
 });
 
+// Signing secrets are shown once when created and are not returned by later
+// reads. Applies to every principal. A handler that has just created a secret
+// sets `res.locals.revealSecretOnce`. Registered after
+// encryptResponseMiddleware so it runs first on send.
+app.use((req, res, next) => {
+  const sendJson = res.json.bind(res);
+  res.json = ((body?: unknown) => {
+    if (res.locals.revealSecretOnce === true) return sendJson(body);
+    const cleaned = withholdSecretFields(body);
+    if (!holdsNameFields(cleaned)) return sendJson(cleaned);
+    // Names are checked against stored values before the response is written.
+    withholdStoredNames(cleaned)
+      .then(sendJson)
+      .catch((error: unknown) => {
+        logger.error(
+          `Failed to prepare entity names: ${error instanceof Error ? error.message : String(error)}`
+        );
+        res.status(500);
+        sendJson(buildErrorEnvelope("DB_QUERY_FAILED", "Failed to prepare the response"));
+      });
+    return res;
+  }) as typeof res.json;
+  next();
+});
+
 // Sandbox-mode write gate: destructive routes blocked + tighter per-IP rate
 // limit on all write methods. No-op outside sandbox.
 app.use(sandboxWriteGate);
@@ -6235,6 +6289,14 @@ function handleApiError(
       .json(
         buildErrorEnvelope(e.code ?? "agent_grant_invalid", e.message, { field: e.field ?? null })
       );
+  }
+  if (error instanceof SecretFieldQueryError) {
+    return res.status(400).json(
+      buildErrorEnvelope("INVALID_QUERY_FIELD", error.message, {
+        field: error.field,
+        hint: SECRET_FIELD_QUERY_HINT,
+      })
+    );
   }
   // SECURITY (advisory 2026-08-07-sort-by-order-by-sql-injection): a rejected
   // snapshot field name (sort_by / snapshot_filters) or an unsafe column
@@ -6643,7 +6705,11 @@ app.get("/entities/:id/markdown", async (req, res) => {
         entity_id: current.entity_id ?? entityId,
         entity_type: current.entity_type,
         schema_version: current.schema_version ?? "1.0",
-        snapshot: (current.snapshot as Record<string, unknown>) ?? {},
+        // Names and fields are checked against every stored version, as in the JSON reads.
+        snapshot: await withholdStoredSnapshot(
+          current.entity_id ?? entityId,
+          (current.snapshot as Record<string, unknown>) ?? {}
+        ),
         computed_at: current.computed_at ?? null,
         observation_count: current.observation_count ?? 0,
         last_observation_at: current.last_observation_at ?? null,
@@ -8678,6 +8744,17 @@ app.get("/sources/:id/content", async (req, res) => {
       else if (f.endsWith(".webp")) mimeType = "image/webp";
     }
     const inline = /^(application\/pdf|text\/|image\/|audio\/)/i.test(mimeType);
+    // Stored bytes are served unaltered or not at all.
+    // Only a recognized plain file upload is served without a look at its content.
+    if (!isFileUploadSource(sourceToServe.provenance) && structuredSourceHoldsSecrets(buffer)) {
+      return sendError(
+        res,
+        403,
+        "SOURCE_CONTENT_WITHHELD",
+        "This source holds a signing secret, which is returned only when it is created, so its content cannot be downloaded.",
+        { hint: "Read the entities created from this source instead." }
+      );
+    }
 
     res.setHeader("Content-Type", mimeType);
     res.setHeader("Content-Length", buffer.length);
@@ -11460,6 +11537,7 @@ app.post("/peers", express.json(), async (req, res) => {
     const userId = await getAuthenticatedUserId(req);
     const { addPeerForUser } = await import("./services/sync/peer_ops.js");
     const out = await addPeerForUser({ userId, ...parsed.data });
+    res.locals.revealSecretOnce = true;
     return res.status(201).json(out);
   } catch (error) {
     if (error instanceof AgentCapabilityError) {
@@ -14104,6 +14182,7 @@ app.post("/corrections/transaction", async (req, res) => {
     const { applyCorrectionTransaction, CorrectionTransactionError } =
       await import("./services/correction_transaction.js");
     try {
+      assertFilterablePreconditions(req.body);
       return res.json(await applyCorrectionTransaction({ ...req.body, user_id: userId }));
     } catch (error) {
       if (error instanceof CorrectionTransactionError) {
@@ -14660,6 +14739,8 @@ app.post("/subscribe", guestWriteRateLimit, async (req, res) => {
         sync_peer_id: parsed.data.sync_peer_id,
       },
     });
+    // The one response that carries the new signing secret.
+    res.locals.revealSecretOnce = true;
     return res.json(result);
   } catch (error) {
     return handleApiError(

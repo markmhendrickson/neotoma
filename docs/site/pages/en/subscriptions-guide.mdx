@@ -36,6 +36,7 @@ Webhook subscriptions receive an HTTP POST for each matching event:
 
 <ul className="list-none pl-0 space-y-2 mb-6">
   <li className="text-[15px] leading-7 text-muted-foreground"><strong>Signing</strong>: every request includes <code>X-Neotoma-Signature-256: sha256=&lt;hex&gt;</code> computed over the JSON body with the subscription's <code>webhook_secret</code>. Verify this to confirm authenticity.</li>
+  <li className="text-[15px] leading-7 text-muted-foreground"><strong>Secret</strong>: the signing secret is shown once when the subscription is created and is not returned by later reads. Save it then. To get a new one, unsubscribe and subscribe again.</li>
   <li className="text-[15px] leading-7 text-muted-foreground"><strong>Retries</strong>: failed deliveries retry with exponential backoff (<code>1s, 5s, 30s, 5m</code>).</li>
   <li className="text-[15px] leading-7 text-muted-foreground"><strong>Circuit breaker</strong>: after 10 consecutive failures (configurable via <code>max_failures</code>), the subscription is deactivated. Reactivate by updating the subscription.</li>
   <li className="text-[15px] leading-7 text-muted-foreground"><strong>HTTPS required</strong>: webhook URLs must use HTTPS in production. <code>http://localhost</code> and <code>http://127.0.0.1</code> are allowed in development.</li>

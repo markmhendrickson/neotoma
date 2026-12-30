@@ -2351,7 +2351,6 @@ components:
         [
           field,
           entity_id,
-          value,
           observation_ids,
           observations,
           sources,
@@ -2365,7 +2364,7 @@ components:
         entity_id:
           type: string
         value:
-          description: The current snapshot value; not recomputed from the representative alias.
+          description: The current snapshot value; not recomputed from the representative alias. Omitted for fields that are not returned by reads, such as signing secrets.
         observation_ids:
           type: array
           minItems: 1
@@ -5427,7 +5426,10 @@ paths:
                       (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`). Totals and pagination describe
                       the narrowed result. Omitted otherwise.
         "400":
-          description: Invalid query parameters
+          description: |
+            Invalid query parameters. `INVALID_QUERY_FIELD` when a filter or sort
+            names a signing-secret field; `details` carries `field` and `hint`.
+            Query on other fields.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -5712,6 +5714,8 @@ paths:
           description: |
             Invalid request. Error codes:
 
+            - `INVALID_QUERY_FIELD` — a filter or sort named a signing-secret
+              field, which cannot be queried. `details` carries `field` and `hint`.
             - `INVALID_CURSOR` — the `cursor` is malformed, carries an
               unsupported version, or was minted under a different `sort_order`
               than this request (#1943). `details` carries `code`, `message`,
@@ -6189,6 +6193,39 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Source" }
+
+  /sources/{id}/content:
+    get:
+      summary: Download stored source content
+      operationId: getSourceContent
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: user_id
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: The stored bytes, unaltered.
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "403":
+          description: |
+            `SOURCE_CONTENT_WITHHELD` when the source holds a signing-secret field
+            and is not a recognized plain file upload. Read the records created
+            from the source instead.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: Source or stored content not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /sources/{id}/relationships:
     get:
@@ -8289,7 +8326,9 @@ paths:
                       `get_authenticated_user` with the account that owns the graph the
                       instructions came from. Omitted for every other result.
         "400":
-          description: Invalid request
+          description: |
+            Invalid request. `INVALID_QUERY_FIELD` when `by` names a signing-secret
+            field, which cannot be matched on; `details` carries `field` and `hint`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -8427,7 +8466,9 @@ paths:
                       Entity types actually searched. May be wider than the
                       caller's input when synonym expansion fires.
         "400":
-          description: Invalid request
+          description: |
+            Invalid request. `INVALID_QUERY_FIELD` when `signals` names a
+            signing-secret field, which cannot be matched on. Query on other fields.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -10210,7 +10251,9 @@ paths:
                         snapshot: { type: object, additionalProperties: true }
                         observation_count: { type: integer }
         "400":
-          description: Invalid transaction, undeclared fields or instance policy denial; nothing committed.
+          description: >-
+            Invalid transaction, undeclared fields or instance policy denial; nothing committed.
+            `INVALID_QUERY_FIELD` when `expected_snapshot` names a signing-secret field.
           content:
             application/json:
               schema:
@@ -11178,6 +11221,7 @@ paths:
                     type: string
                   webhook_secret:
                     type: string
+                    description: Returned only in this response; later reads omit it.
         "401":
           $ref: "#/components/responses/GuestTokenInvalid"
         "403":
@@ -11398,7 +11442,9 @@ paths:
                   description: Optional. Authenticated user_id on the peer instance for outbound POST /sync/webhook target_user_id.
       responses:
         "201":
-          description: Peer created
+          description: |
+            Peer created. A shared secret is returned only in this response; later reads
+            omit it. To set a new one, correct shared_secret on the peer_config entity.
           content:
             application/json:
               schema:
