@@ -330,7 +330,10 @@ export async function createCorrection(params: CreateCorrectionParams): Promise<
   // checked anywhere until this guard. Runs BEFORE the pin-uniqueness check:
   // ownership answers "is this the writer's entity at all", which must hold
   // before asking whether the write's pin is still unique on it.
-  let targetOwnerUserId: string | null | undefined;
+  // An id without an entity row can still be corrected; its first observation
+  // establishes the writer as the snapshot owner. Existing rows use their
+  // stored owner, including a legacy null owner.
+  let targetOwnerUserId: string | null = params.user_id;
   {
     const { data: targetEntity, error: targetError } = await db
       .from("entities")

@@ -14,6 +14,7 @@ const ids = [
   "ent_correction_owner_legacy",
   "ent_correction_recompute_null",
   "ent_correction_owner_normal",
+  "ent_correction_missing",
 ];
 
 async function seed(id: string, owner: string | null, observationOwner = originalOwner) {
@@ -76,6 +77,21 @@ afterEach(async () => {
 });
 
 describe("correction snapshot ownership and rollback", () => {
+  it("assigns the writer's ownership to successive corrections of a missing entity id", async () => {
+    const id = "ent_correction_missing";
+    await expect(correct(id, originalOwner, "First")).resolves.toMatchObject({
+      snapshot: { name: "First" },
+    });
+    await expect(correct(id, originalOwner, "Second")).resolves.toMatchObject({
+      snapshot: { name: "Second" },
+    });
+    expect(await snapshot(id, originalOwner)).toMatchObject({
+      user_id: originalOwner,
+      snapshot: { name: "Second" },
+    });
+    expect(await observationCount(id)).toBe(2);
+  });
+
   it.each([
     ["ent_correction_owner_null", null],
     ["ent_correction_owner_legacy", LEGACY_UNOWNED_USER_ID],
