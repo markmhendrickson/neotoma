@@ -6500,7 +6500,13 @@ function coerceEntitiesQueryParams(query: express.Request["query"]): Record<stri
     }
   }
 
-  for (const key of ["published", "include_snapshots", "include_total", "include_merged", "exclude_bookkeeping"]) {
+  for (const key of [
+    "published",
+    "include_snapshots",
+    "include_total",
+    "include_merged",
+    "exclude_bookkeeping",
+  ]) {
     const value = readString(key);
     if (value !== undefined) out[key] = parseBool(value);
   }
