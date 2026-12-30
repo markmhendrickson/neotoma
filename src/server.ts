@@ -6,7 +6,7 @@ import {
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
-import { isVisibleEntityForRead } from "./services/visible_entity_read.js";
+import { isHiddenOwnedEntityForRead, isVisibleEntityForRead } from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -5089,7 +5089,7 @@ export class NeotomaServer {
     const parsed = RetrieveRelatedEntitiesSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
-    if (!(await isVisibleEntityForRead(parsed.entity_id, userId)))
+    if (await isHiddenOwnedEntityForRead(parsed.entity_id, userId))
       throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity

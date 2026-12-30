@@ -1,5 +1,5 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
-import { isVisibleEntityForRead } from "./services/visible_entity_read.js";
+import { isHiddenOwnedEntityForRead, isVisibleEntityForRead } from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import {
   OrdinaryConnectionNotFoundError,
@@ -12583,9 +12583,9 @@ app.post("/retrieve_related_entities", async (req, res) => {
       at,
       at_ingested,
     } = parsed.data;
-    const userId = await getAuthenticatedUserId(req, undefined);
+    const userId = await getAuthenticatedUserId(req, req.body.user_id);
     await enforceRetrieveForEntityIds([entity_id], userId);
-    if (!(await isVisibleEntityForRead(entity_id, userId)))
+    if (await isHiddenOwnedEntityForRead(entity_id, userId))
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
@@ -12760,7 +12760,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
     // node returns observations of any type, so it needs a "*" grant.
     if (node_type === "entity") await enforceRetrieveForEntityIds([node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
-    if (node_type === "entity" && !(await isVisibleEntityForRead(node_id, userId)))
+    if (node_type === "entity" && (await isHiddenOwnedEntityForRead(node_id, userId)))
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     // Consult the scope (which logs `would_narrow` in audit mode) only when the
     // edge branch will run, so a read that returns no edges logs nothing.
