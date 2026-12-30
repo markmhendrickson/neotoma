@@ -5,6 +5,12 @@ import {
   assertFilterablePreconditions,
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
+import {
+  isReadUnavailable,
+  READ_UNAVAILABLE_CODE,
+  READ_UNAVAILABLE_MESSAGE,
+  READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+} from "./services/read_unavailable.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -2847,6 +2853,13 @@ export class NeotomaServer {
         }
         return resultWithNotice;
       } catch (error) {
+        if (isReadUnavailable(error)) {
+          throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, {
+            error_code: READ_UNAVAILABLE_CODE,
+            retryable: true,
+            retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+          });
+        }
         if (error instanceof McpError) {
           throw error;
         }

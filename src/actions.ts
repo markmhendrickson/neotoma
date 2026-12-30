@@ -45,6 +45,12 @@ import path from "path";
 import { writeLocalHttpPortFile } from "./utils/local_http_port_file.js";
 import { buildContentDisposition } from "./utils/content_disposition.js";
 import { WorkerDbAbortError } from "./repositories/worker/worker_file_database.js";
+import {
+  isReadUnavailable,
+  READ_UNAVAILABLE_CODE,
+  READ_UNAVAILABLE_MESSAGE,
+  READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+} from "./services/read_unavailable.js";
 import { peekCachedDb } from "./repositories/db/connection.js";
 import yaml from "js-yaml";
 import {
@@ -2680,7 +2686,19 @@ app.all("/mcp", async (req, res) => {
           setGateConnectionIdHeader(req, connectionId);
           connectionIdHeader = connectionId;
           bearerValidated = true;
-        } catch {
+        } catch (error) {
+          if (isReadUnavailable(error)) {
+            res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+            return res.status(503).json({
+              jsonrpc: "2.0",
+              error: {
+                code: -32001,
+                message: READ_UNAVAILABLE_MESSAGE,
+                data: { error_code: READ_UNAVAILABLE_CODE },
+              },
+              id: req.body?.id ?? null,
+            });
+          }
           logger.info("[MCP HTTP] Invalid or expired Bearer token. Returning 401 invalid_token.");
           const desc =
             "Invalid or expired Bearer token. Remove Authorization from mcp.json and click Connect to re-authenticate.";
@@ -3223,6 +3241,12 @@ function sendError(
 
 /** Seconds a caller should wait before retrying after `ADMISSION_UNAVAILABLE`. */
 const ADMISSION_UNAVAILABLE_RETRY_AFTER_SECONDS = 3;
+function sendReadUnavailable(res: express.Response): express.Response {
+  res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+  return sendError(res, 503, READ_UNAVAILABLE_CODE, READ_UNAVAILABLE_MESSAGE, {
+    retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+  });
+}
 const ADMISSION_UNAVAILABLE_MESSAGE =
   "The agent identity on this request could not be checked right now. " +
   "Retry the request unchanged.";
@@ -5917,6 +5941,7 @@ export async function restAuthMiddleware(
         `[Auth] ${req.method} ${req.path} auth_method=session_bearer user_id=${validated.userId}`
       );
     } catch (authError) {
+      if (isReadUnavailable(authError)) return sendReadUnavailable(res);
       // A scoped credential whose row is invalid, expired or revoked (or whose
       // lookup failed) is refused outright: no guest-token or sandbox fallback.
       if (authError instanceof ScopedReadNotPermittedError) {
@@ -6010,8 +6035,14 @@ app.use((req, res, next) => {
         logger.error(
           `Failed to prepare entity names: ${error instanceof Error ? error.message : String(error)}`
         );
-        res.status(500);
-        sendJson(buildErrorEnvelope("DB_QUERY_FAILED", "Failed to prepare the response"));
+        if (isReadUnavailable(error)) {
+          res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+          res.status(503);
+          sendJson(buildErrorEnvelope(READ_UNAVAILABLE_CODE, READ_UNAVAILABLE_MESSAGE));
+        } else {
+          res.status(500);
+          sendJson(buildErrorEnvelope("DB_QUERY_FAILED", "Failed to prepare the response"));
+        }
       });
     return res;
   }) as typeof res.json;
@@ -6162,6 +6193,7 @@ function handleApiError(
   errorCode: string = "DB_QUERY_FAILED",
   logContext?: string
 ): express.Response {
+  if (isReadUnavailable(error)) return sendReadUnavailable(res);
   if (error instanceof GuestTokenInvalidError) {
     return sendError(res, 401, GUEST_TOKEN_INVALID_CODE, GUEST_TOKEN_INVALID_MESSAGE);
   }
@@ -6635,6 +6667,7 @@ app.get("/entities/:id", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .single();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError || !entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -11967,6 +12000,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
       return res.json(await withSnapshotDataOrigins(result, userId));
     } catch (err) {
       logError("Error:get_entity_snapshot:at_time", req, err);
+      if (isReadUnavailable(err)) return sendReadUnavailable(res);
       return sendError(res, 500, "DB_QUERY_FAILED", (err as Error).message);
     }
   }
@@ -11987,6 +12021,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
   } catch (err) {
     logError("Error:get_entity_snapshot:authority", req, err);
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 500, "DB_QUERY_FAILED", "Entity lifecycle authority acquisition failed");
   }
 
@@ -11999,6 +12034,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
     .single();
 
   if (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error.code === "PGRST116") {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
