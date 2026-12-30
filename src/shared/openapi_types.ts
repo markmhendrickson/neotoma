@@ -10771,10 +10771,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
-      /** @description Stale precondition, changed idempotency payload, snapshot mismatch or
-       *     `ERR_CORRECTION_SNAPSHOT_INCONSISTENT` (no snapshot or snapshot owner
-       *     differs from the entity owner); no new changes committed. Inspect
-       *     the entity's observations, schema, and owner before retrying. */
+      /** @description Stale precondition, changed idempotency payload, snapshot mismatch or `ERR_CORRECTION_SNAPSHOT_INCONSISTENT` (no snapshot or snapshot owner differs from the entity owner); no new changes committed. Inspect the entity's observations, schema, and owner before retrying. */
       409: {
         headers: {
           [name: string]: unknown;
