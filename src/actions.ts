@@ -14189,7 +14189,9 @@ app.post("/corrections/transaction", async (req, res) => {
         const status =
           error.code === "VALIDATION_ERROR" ? 400 : error.code === "RESOURCE_NOT_FOUND" ? 404 : 409;
         return sendError(res, status, error.code, error.message, {
-          hint: "Read current entity snapshots and resolve conflicts; retry an uncertain request with exactly the original payload and key.",
+          hint:
+            error.hint ??
+            "Read current entity snapshots and resolve conflicts; retry an uncertain request with exactly the original payload and key.",
         });
       }
       throw error;
@@ -14306,6 +14308,7 @@ app.post("/correct", async (req, res) => {
     const {
       CorrectionSchemaNotFoundError,
       CorrectionEntityTypeMismatchError,
+      CorrectionSnapshotInconsistentError,
       CorrectionIdempotencyMismatchError,
       FieldVersionConflictError,
     } = await import("./services/correction.js");
@@ -14324,6 +14327,9 @@ app.post("/correct", async (req, res) => {
           stored_entity_type: error.storedEntityType,
         })
       );
+    }
+    if (error instanceof CorrectionSnapshotInconsistentError) {
+      return sendError(res, error.statusCode, error.code, error.message, { hint: error.hint });
     }
     if (error instanceof CorrectionIdempotencyMismatchError) {
       return res.status(400).json(

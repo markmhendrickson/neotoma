@@ -10771,7 +10771,10 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
-      /** @description Stale precondition, changed idempotency payload or snapshot mismatch; no new changes committed. */
+      /** @description Stale precondition, changed idempotency payload, snapshot mismatch or
+       *     `ERR_CORRECTION_SNAPSHOT_INCONSISTENT` (no snapshot or snapshot owner
+       *     differs from the entity owner); no new changes committed. Inspect
+       *     the entity's observations, schema, and owner before retrying. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -10924,7 +10927,13 @@ export interface operations {
         };
       };
       /**
-       * @description Two distinct conflict causes share this status:
+       * @description Conflict causes share this status:
+       *
+       *     `ERR_CORRECTION_SNAPSHOT_INCONSISTENT` — recomputation produced no
+       *     snapshot or the resulting snapshot owner differs from the entity
+       *     owner. The correction rolls back, preserving the prior
+       *     snapshot and observations. Inspect the entity's observations,
+       *     schema, and owner before retrying.
        *
        *     `entity_owner_conflict` — `entity_id` resolves to an existing
        *     entity owned by a different, non-null user than the writer. No

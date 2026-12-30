@@ -111,6 +111,20 @@ export class CorrectionEntityTypeMismatchError extends Error {
   }
 }
 
+export class CorrectionSnapshotInconsistentError extends Error {
+  readonly code = "ERR_CORRECTION_SNAPSHOT_INCONSISTENT";
+  readonly statusCode = 409;
+  readonly hint =
+    "Inspect the entity's observations, schema, and owner; repair the inconsistency before retrying.";
+
+  constructor() {
+    super(
+      "Correction did not produce a snapshot owned by the entity's owner; no correction was committed."
+    );
+    this.name = "CorrectionSnapshotInconsistentError";
+  }
+}
+
 export class CorrectionIdempotencyMismatchError extends Error {
   readonly code = "ERR_IDEMPOTENCY_MISMATCH";
   readonly statusCode = 400;
@@ -316,17 +330,20 @@ export async function createCorrection(params: CreateCorrectionParams): Promise<
   // checked anywhere until this guard. Runs BEFORE the pin-uniqueness check:
   // ownership answers "is this the writer's entity at all", which must hold
   // before asking whether the write's pin is still unique on it.
+  let targetOwnerUserId: string | null | undefined;
   {
-    const { data: targetEntity } = await db
+    const { data: targetEntity, error: targetError } = await db
       .from("entities")
       .select("user_id, entity_type")
       .eq("id", params.entity_id)
       .maybeSingle();
+    if (targetError) throw targetError;
     if (targetEntity) {
       const storedEntity = targetEntity as {
         user_id: string | null;
         entity_type: string;
       };
+      targetOwnerUserId = storedEntity.user_id;
       assertNoOwnerConflict({
         entityId: params.entity_id,
         entityType: params.entity_type,
@@ -448,6 +465,9 @@ export async function createCorrection(params: CreateCorrectionParams): Promise<
     snapshot = computed as SnapshotRecord;
   } else {
     snapshot = await recomputeSnapshot(entity_id, user_id);
+  }
+  if (!snapshot || snapshot.user_id !== targetOwnerUserId) {
+    throw new CorrectionSnapshotInconsistentError();
   }
   const snap = (snapshot?.snapshot as Record<string, unknown> | null | undefined) ?? null;
   const emitTs = row.observed_at;

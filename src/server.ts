@@ -8995,7 +8995,9 @@ export class NeotomaServer {
       if (error instanceof CorrectionTransactionError)
         throw new McpError(ErrorCode.InvalidParams, error.message, {
           code: error.code,
-          hint: "Read current entity snapshots and resolve conflicts; retry an uncertain request with exactly the original payload and key.",
+          hint:
+            error.hint ??
+            "Read current entity snapshots and resolve conflicts; retry an uncertain request with exactly the original payload and key.",
         });
       throw error;
     }
@@ -9053,6 +9055,7 @@ export class NeotomaServer {
       buildCorrectionResponse,
       CorrectionSchemaNotFoundError,
       CorrectionEntityTypeMismatchError,
+      CorrectionSnapshotInconsistentError,
       CorrectionIdempotencyMismatchError,
       FieldVersionConflictError,
       createCorrectionWithVersionPrecondition,
@@ -9163,6 +9166,12 @@ export class NeotomaServer {
           entity_id: corrErr.entityId,
           supplied_entity_type: corrErr.suppliedEntityType,
           stored_entity_type: corrErr.storedEntityType,
+        });
+      }
+      if (corrErr instanceof CorrectionSnapshotInconsistentError) {
+        throw new McpError(ErrorCode.InvalidParams, corrErr.message, {
+          code: corrErr.code,
+          hint: corrErr.hint,
         });
       }
       // A grant refusal keeps its capability_denied envelope (mapped centrally).

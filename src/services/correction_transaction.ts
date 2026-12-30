@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { db } from "../db.js";
 import { getDb } from "../repositories/db/connection.js";
-import { createCorrection } from "./correction.js";
+import { createCorrection, CorrectionSnapshotInconsistentError } from "./correction.js";
 import { validateChangesAgainstSchema } from "./batch_correction.js";
 import { getEntityWithProvenance } from "./entity_queries.js";
 import { schemaRegistry } from "./schema_registry.js";
@@ -28,8 +28,10 @@ export class CorrectionTransactionError extends Error {
       | "RESOURCE_NOT_FOUND"
       | "CONFLICT"
       | "IDEMPOTENCY_CONFLICT"
-      | "SNAPSHOT_MISMATCH",
-    message: string
+      | "SNAPSHOT_MISMATCH"
+      | "ERR_CORRECTION_SNAPSHOT_INCONSISTENT",
+    message: string,
+    public readonly hint?: string
   ) {
     super(message);
   }
@@ -253,19 +255,26 @@ export async function applyCorrectionTransaction(options: CorrectionTransactionO
       prepared.push({ entity, schema });
     }
     for (const { entity, schema } of prepared)
-      for (const change of entity.changes)
-        await createCorrection({
-          entity_id: entity.entity_id,
-          entity_type: entity.entity_type,
-          user_id: options.user_id,
-          schema_version: schema.schema_version,
-          field: change.field,
-          value: change.value,
-          idempotency_key: receiptKey,
-          canonical_hash: hash,
-          in_transaction: true,
-          deferred_events: notifications,
-        });
+      for (const change of entity.changes) {
+        try {
+          await createCorrection({
+            entity_id: entity.entity_id,
+            entity_type: entity.entity_type,
+            user_id: options.user_id,
+            schema_version: schema.schema_version,
+            field: change.field,
+            value: change.value,
+            idempotency_key: receiptKey,
+            canonical_hash: hash,
+            in_transaction: true,
+            deferred_events: notifications,
+          });
+        } catch (error) {
+          if (error instanceof CorrectionSnapshotInconsistentError)
+            throw new CorrectionTransactionError(error.code, error.message, error.hint);
+          throw error;
+        }
+      }
     const snapshots = [];
     for (const { entity } of prepared) {
       const current = await getEntityWithProvenance(entity.entity_id, false, options.user_id, {

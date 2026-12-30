@@ -5,6 +5,8 @@ import { recomputeSnapshot } from "./snapshot_computation.js";
 import { getEntityWithProvenance } from "./entity_queries.js";
 import { createCorrectionWithVersionPrecondition } from "./correction.js";
 import * as instancePolicy from "./instance_policy.js";
+import { observationReducer } from "../reducers/observation_reducer.js";
+import { forgetSnapshotCertificates } from "./snapshot_incremental.js";
 import { substrateEventBus } from "../events/substrate_event_bus.js";
 import {
   applyCorrectionTransaction,
@@ -104,6 +106,26 @@ afterEach(async () => {
   await connection.exec("DROP TRIGGER IF EXISTS fail_atomic_second_change");
 });
 describe("scoped atomic correction transaction", () => {
+  it("rolls back every target when recomputation yields no snapshot", async () => {
+    const before = await snapshot("ent_atomic_draft");
+    const observationsBefore = await db
+      .from("observations")
+      .select("id")
+      .eq("entity_id", "ent_atomic_draft");
+    forgetSnapshotCertificates({ userId: user });
+    vi.spyOn(observationReducer, "computeSnapshot").mockResolvedValue(null);
+    await expect(applyCorrectionTransaction(request("null-recompute"))).rejects.toMatchObject({
+      code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT",
+      hint: expect.stringContaining("observations, schema, and owner"),
+    });
+    expect(await snapshot("ent_atomic_draft")).toEqual(before);
+    const observationsAfter = await db
+      .from("observations")
+      .select("id")
+      .eq("entity_id", "ent_atomic_draft");
+    expect(observationsAfter.data).toEqual(observationsBefore.data);
+    expect(events).toHaveLength(0);
+  });
   it("compares an unchanged participant inside the write transaction without recording it", async () => {
     const input = request("guard-unchanged-source");
     input.entities[1].changes = [];
