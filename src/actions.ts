@@ -12586,7 +12586,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
       at,
       at_ingested,
     } = parsed.data;
-    const userId = await getAuthenticatedUserId(req, req.body.user_id);
+    const userId = await getAuthenticatedUserId(req, undefined);
     await enforceRetrieveForEntityIds([entity_id], userId);
     if (await isHiddenOwnedEntityForRead(entity_id, userId))
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
