@@ -42,7 +42,7 @@ export interface CursorPayload {
   sort_order: "asc" | "desc";
   /** The last row of the page this cursor advances past (the unique seek key). */
   entity_id: string;
-  /** Total measured on the first page, when requested. Older cursors omit it. */
+  /** Legacy count metadata is accepted for cursor compatibility but never reused. */
   total?: number;
   count_exact?: boolean;
   count_capped?: boolean;

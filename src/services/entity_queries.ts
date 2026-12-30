@@ -922,9 +922,6 @@ export function computeNextCursor(
     sortBy?: string;
     sortOrder?: "asc" | "desc";
     limit?: number;
-    total?: number;
-    countExact?: boolean;
-    countCapped?: boolean;
   }
 ): string | null {
   const limit = opts.limit ?? 100;
@@ -937,9 +934,6 @@ export function computeNextCursor(
     sort_by: "entity_id",
     sort_order: opts.sortOrder === "desc" ? "desc" : "asc",
     entity_id: last.entity_id,
-    ...(opts.total === undefined ? {} : { total: opts.total }),
-    ...(opts.countExact === undefined ? {} : { count_exact: opts.countExact }),
-    ...(opts.countCapped === undefined ? {} : { count_capped: opts.countCapped }),
   });
 }
 

@@ -588,7 +588,7 @@ it("a full last keyset page still requires its terminal empty page", async () =>
   expect(end).toHaveProperty("read_contract.coverage.scope_exhausted", true);
 });
 
-it("reuses the first page total on cursor continuation without another count query", async () => {
+it("recounts default cursor continuations and exposes count drift", async () => {
   const from = db.from.bind(db);
   let countQueries = 0;
   const spy = vi.spyOn(db, "from").mockImplementation(((table: string) => {
@@ -606,26 +606,65 @@ it("reuses the first page total on cursor continuation without another count que
       },
     });
   }) as typeof db.from);
+  const addedId = ids[2] + "_count_drift";
   try {
     const first = await queryEntitiesWithCount({ userId, entityType, limit: 1 });
     expect(first.total).toBe(3);
     expect(countQueries).toBeGreaterThan(0);
     const firstPageCountQueries = countQueries;
+    expect(
+      (
+        await db.from("entities").insert({
+          id: addedId,
+          user_id: userId,
+          entity_type: entityType,
+          canonical_name: "Synthetic count drift",
+        })
+      ).error
+    ).toBeNull();
+    expect(
+      (
+        await db.from("entity_snapshots").insert({
+          entity_id: addedId,
+          user_id: userId,
+          entity_type: entityType,
+          schema_version: "1.0",
+          snapshot: {},
+          observation_count: 0,
+          provenance: {},
+        })
+      ).error
+    ).toBeNull();
     const next = await queryEntitiesWithCount({
       userId,
       entityType,
       limit: 1,
       cursor: first.next_cursor,
     });
-    expect(next.total).toBe(first.total);
+    expect(next.total).toBe(4);
     expect(next.entities.map((row) => row.entity_id)).toEqual([ids[1]]);
-    expect(countQueries).toBe(firstPageCountQueries);
+    expect(countQueries).toBeGreaterThan(firstPageCountQueries);
   } finally {
     spy.mockRestore();
+    await db.from("entity_snapshots").delete().eq("entity_id", addedId);
+    await db.from("entities").delete().eq("id", addedId);
   }
 });
 
 it("include_total false omits the total across service, POST, GET, and MCP", async () => {
+  const defaultFirst = await queryEntitiesWithCount({ userId, entityType, limit: 1 });
+  const defaultNext = await queryEntitiesWithCount({
+    userId,
+    entityType,
+    limit: 1,
+    cursor: defaultFirst.next_cursor,
+  });
+  const defaultThird = await queryEntitiesWithCount({
+    userId,
+    entityType,
+    limit: 1,
+    cursor: defaultNext.next_cursor,
+  });
   const from = db.from.bind(db);
   let countQueries = 0;
   const spy = vi.spyOn(db, "from").mockImplementation(((table: string) => {
@@ -641,50 +680,105 @@ it("include_total false omits the total across service, POST, GET, and MCP", asy
       },
     });
   }) as typeof db.from);
-  const service = await (async () => {
-    try {
-      const result = await queryEntitiesWithCount({
-        userId,
-        entityType,
-        limit: 1,
-        includeTotal: false,
-      });
-      expect(countQueries).toBe(0);
-      return result;
-    } finally {
-      spy.mockRestore();
-    }
-  })();
-  expect(service).not.toHaveProperty("total");
-  expect(service.read_contract.coverage.total).toEqual({
-    value: null,
-    relation: "unknown",
-    unit: "entities",
-  });
-  const request = { entity_type: entityType, limit: 1, include_total: false };
-  const post = (await (
-    await fetch(base + "/entities/query", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(request),
-    })
-  ).json()) as any;
-  const get = (await (
-    await fetch(base + `/entities?entity_type=${entityType}&limit=1&include_total=false`)
-  ).json()) as any;
-  const tool = toolResultJson(
-    (
-      await modernPost(base, {
-        id: 993,
-        method: "tools/call",
-        params: { name: "retrieve_entities", arguments: request },
+  try {
+    const service = await queryEntitiesWithCount({
+      userId,
+      entityType,
+      limit: 1,
+      includeTotal: false,
+    });
+    const serviceNext = await queryEntitiesWithCount({
+      userId,
+      entityType,
+      limit: 1,
+      cursor: service.next_cursor,
+      includeTotal: false,
+    });
+    const serviceThird = await queryEntitiesWithCount({
+      userId,
+      entityType,
+      limit: 1,
+      cursor: serviceNext.next_cursor,
+      includeTotal: false,
+    });
+    const serviceEnd = await queryEntitiesWithCount({
+      userId,
+      entityType,
+      limit: 1,
+      cursor: serviceThird.next_cursor,
+      includeTotal: false,
+    });
+    expect(countQueries).toBe(0);
+    expect(service.entities.map((row) => row.entity_id)).toEqual(
+      defaultFirst.entities.map((row) => row.entity_id)
+    );
+    expect(serviceNext.entities.map((row) => row.entity_id)).toEqual(
+      defaultNext.entities.map((row) => row.entity_id)
+    );
+    expect(serviceThird.entities.map((row) => row.entity_id)).toEqual(
+      defaultThird.entities.map((row) => row.entity_id)
+    );
+    expect(serviceEnd.entities).toEqual([]);
+    expect(serviceNext).not.toHaveProperty("total");
+    expect(serviceNext.read_contract.coverage.total.value).toBeNull();
+    expect(serviceNext.read_contract.coverage.reasons).toContain("total_not_requested");
+    expect(serviceNext.read_contract.coverage.reasons).not.toContain("count_contradiction");
+    expect(service).not.toHaveProperty("total");
+    expect(service.read_contract.coverage.total).toEqual({
+      value: null,
+      relation: "unknown",
+      unit: "entities",
+    });
+    const request = { entity_type: entityType, limit: 1, include_total: false };
+    const post = (await (
+      await fetch(base + "/entities/query", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(request),
       })
-    ).body
-  ) as any;
-  for (const result of [post, get, tool]) {
-    expect(result.entities.map((row: any) => row.entity_id)).toEqual([ids[0]]);
-    expect(result).not.toHaveProperty("total");
-    expect(result.read_contract.coverage.total.value).toBeNull();
+    ).json()) as any;
+    const get = (await (
+      await fetch(base + `/entities?entity_type=${entityType}&limit=1&include_total=false`)
+    ).json()) as any;
+    const tool = toolResultJson(
+      (
+        await modernPost(base, {
+          id: 993,
+          method: "tools/call",
+          params: { name: "retrieve_entities", arguments: request },
+        })
+      ).body
+    ) as any;
+    for (const result of [post, get, tool]) {
+      expect(result.entities.map((row: any) => row.entity_id)).toEqual([ids[0]]);
+      expect(result).not.toHaveProperty("total");
+      expect(result.read_contract.coverage.total.value).toBeNull();
+    }
+    const laterRequests = [
+      fetch(base + "/entities/query", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...request, cursor: post.next_cursor }),
+      }).then((response) => response.json()),
+      fetch(
+        base +
+          `/entities?entity_type=${entityType}&limit=1&include_total=false&cursor=${encodeURIComponent(get.next_cursor)}`
+      ).then((response) => response.json()),
+      modernPost(base, {
+        id: 994,
+        method: "tools/call",
+        params: { name: "retrieve_entities", arguments: { ...request, cursor: tool.next_cursor } },
+      }).then((response) => toolResultJson(response.body)),
+    ];
+    const laterPages = await Promise.all(laterRequests);
+    for (const result of laterPages) {
+      expect(result.entities.map((row: any) => row.entity_id)).toEqual([ids[1]]);
+      expect(result).not.toHaveProperty("total");
+      expect(result.read_contract.coverage.total.value).toBeNull();
+    }
+    expect(countQueries).toBe(0);
+  } finally {
+    spy.mockRestore();
   }
   const defaultPost = (await (
     await fetch(base + "/entities/query", {
