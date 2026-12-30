@@ -309,6 +309,7 @@ async function getDeletedEntityIds(
       .in("id", ids);
     if (userId) query = query.eq("user_id", userId);
     const { data, error } = await query;
+    if (isReadUnavailable(error)) throw error;
     if (error)
       throw new Error("Entity lifecycle authority acquisition is incomplete or inconsistent");
     const rows = new Map(
