@@ -4272,8 +4272,23 @@ export class NeotomaServer {
     const parsed = ListObservationsRequestSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
-    if (!(await isVisibleEntityForRead(parsed.entity_id, userId)))
-      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
+    if (!(await isVisibleEntityForRead(parsed.entity_id, userId))) {
+      const { data: ownedEntity, error: entityError } = await db
+        .from("entities")
+        .select("id")
+        .eq("id", parsed.entity_id)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (entityError) {
+        throw new McpError(
+          ErrorCode.InternalError,
+          `Failed to read entity: ${entityError.message}`
+        );
+      }
+      if (ownedEntity) {
+        throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
+      }
+    }
 
     let obsQuery = db
       .from("observations")

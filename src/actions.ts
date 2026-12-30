@@ -12074,8 +12074,20 @@ app.post("/list_observations", async (req, res) => {
     return handleApiError(req, res, err, "Failed to read entity");
   }
   try {
-    if (!(await isVisibleEntityForRead(entity_id, userId)))
-      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
+    if (!(await isVisibleEntityForRead(entity_id, userId))) {
+      const { data: ownedEntity, error: entityError } = await db
+        .from("entities")
+        .select("id")
+        .eq("id", entity_id)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (entityError) {
+        throw entityError;
+      }
+      if (ownedEntity) {
+        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
+      }
+    }
   } catch (err) {
     return handleApiError(req, res, err, "Failed to read entity");
   }
