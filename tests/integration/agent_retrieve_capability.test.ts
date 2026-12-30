@@ -622,6 +622,21 @@ describe("agent grant retrieve capability on entity reads", () => {
         }
       });
 
+      it("a cyclic merge refuses a typed relationship read without stalling an unrestricted observation read", async () => {
+        const tag = randomBytes(5).toString("hex");
+        const a = await seed({ entity_type: "task", title: `retrcap-cyc-rel-a-${tag}` });
+        const b = await seed({ entity_type: "task", title: `retrcap-cyc-rel-b-${tag}` });
+        await link(a, b);
+        await link(b, a);
+        try {
+          expectRest403(await get(`/entities/${a}/relationships`, "retrieve-task"));
+          expect((await get(`/entities/${a}/observations`, "retrieve-star")).status).toBe(200);
+        } finally {
+          await link(a, null);
+          await link(b, null);
+        }
+      });
+
       it("an over-deep chain refuses a typed grant even when every type is listed; * reads", async () => {
         const tag = randomBytes(5).toString("hex");
         const ids: string[] = [];
