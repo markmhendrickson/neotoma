@@ -7,7 +7,10 @@ export async function isVisibleEntityForRead(entityId: string, userId: string): 
 }
 
 /** Preserve empty scoped graph reads for absent or foreign roots while hiding owned deletions. */
-export async function isHiddenOwnedEntityForRead(entityId: string, userId: string): Promise<boolean> {
+export async function isHiddenOwnedEntityForRead(
+  entityId: string,
+  userId: string
+): Promise<boolean> {
   const { data, error } = await db
     .from("entities")
     .select("id")

@@ -6,7 +6,10 @@ import {
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
-import { isHiddenOwnedEntityForRead, isVisibleEntityForRead } from "./services/visible_entity_read.js";
+import {
+  isHiddenOwnedEntityForRead,
+  isVisibleEntityForRead,
+} from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

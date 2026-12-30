@@ -1,5 +1,8 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
-import { isHiddenOwnedEntityForRead, isVisibleEntityForRead } from "./services/visible_entity_read.js";
+import {
+  isHiddenOwnedEntityForRead,
+  isVisibleEntityForRead,
+} from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import {
   OrdinaryConnectionNotFoundError,
