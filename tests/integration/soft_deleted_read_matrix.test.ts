@@ -107,6 +107,7 @@ describe("soft-deleted entity read matrix", () => {
 
   const rows: Array<[string, () => Promise<unknown>]> = [
     ["snapshot baseline (MCP)", () => tool("retrieve_entity_snapshot", { entity_id: parent })],
+    ["snapshot baseline (REST)", () => post("/get_entity_snapshot", { entity_id: parent })],
     ["observations (MCP)", () => tool("list_observations", { entity_id: parent })],
     ["related entities (MCP)", () => tool("retrieve_related_entities", { entity_id: parent })],
     ["field provenance (MCP)", () => tool("retrieve_field_provenance", { entity_id: parent, field: "title" })],
@@ -117,6 +118,7 @@ describe("soft-deleted entity read matrix", () => {
     ["field provenance (REST)", () => post("/get_field_provenance", { entity_id: parent, field: "title" })],
     ["graph neighborhood (REST)", () => post("/retrieve_graph_neighborhood", { node_id: parent, node_type: "entity" })],
     ["relationship snapshot (REST)", () => post("/relationships/snapshot", relationship)],
+    ["relationship detail (REST)", () => get(`/relationships/${encodeURIComponent(relationshipKey)}`)],
     ["entity observations (REST)", () => get(`/entities/${parent}/observations`)],
     ["entity relationships (REST)", () => get(`/entities/${parent}/relationships`)],
   ];
@@ -125,7 +127,8 @@ describe("soft-deleted entity read matrix", () => {
     try { outcome = await read(); } catch (error) { outcome = error; }
     const serialized = JSON.stringify(outcome instanceof Error ? outcome.message : outcome);
     expect(serialized).not.toContain(privateValue);
-    if (!name.includes("relationship snapshot")) expect(serialized).not.toContain(child);
+    if (!name.includes("relationship snapshot") && !name.includes("relationship detail"))
+      expect(serialized).not.toContain(child);
     if (outcome instanceof Error) expect(outcome.message).toMatch(/not found/i);
     else expect(outcome).toMatchObject({ status: 404 });
   });
