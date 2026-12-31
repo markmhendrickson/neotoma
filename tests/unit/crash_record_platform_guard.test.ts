@@ -135,3 +135,56 @@ describe("crash record locations", () => {
     }
   });
 });
+
+describe("crash record attribution and scope", () => {
+  it("does not record a frame from a dependency, even a real file", async () => {
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    const root = path.resolve(__dirname, "..", "..");
+    const dir = path.join(root, "node_modules", ".crash-record-dep-test");
+    mkdirSync(dir, { recursive: true });
+    const dep = path.join(dir, "dep.js");
+    writeFileSync(dep, "");
+    try {
+      const error = new TypeError("PRIVATE_MESSAGE");
+      error.stack = `TypeError: PRIVATE_MESSAGE\n    at ${dep}:1:1\n    at ${path.join(root, "package.json").replace("package.json", "dist/actions.js")}:2:2`;
+      appendCrashRecord("unhandled_rejection", 1, error, "0.0.0");
+      const record = JSON.parse(readFileSync(recordPath, "utf8").trim());
+      expect(record.frames).toEqual(["dist/actions.js:2:2"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("marks every record with the process id and one run id", async () => {
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    appendCrashRecord("exit", 3, undefined, "0.0.0");
+    const first = JSON.parse(readFileSync(recordPath, "utf8").trim());
+    expect(first).toMatchObject({ pid: process.pid });
+    expect(first.run_id).toMatch(/^[0-9a-f-]{36}$/);
+    appendCrashRecord("exit", 4, undefined, "0.0.0");
+    const lines = readFileSync(recordPath, "utf8").split("\n").filter(Boolean);
+    expect(JSON.parse(lines[1]).run_id).toBe(first.run_id);
+  });
+
+  it("does not mark the exit line after_error when the error record was only partly written", async () => {
+    const actual = await vi.importActual<RealFs>("node:fs");
+    let calls = 0;
+    const firstShort = ((fd: number, buffer: Buffer) => {
+      calls += 1;
+      return calls === 1
+        ? actual.writeSync(fd, buffer, 0, Math.min(buffer.length, 7))
+        : actual.writeSync(fd, buffer);
+    }) as RealFs["writeSync"];
+    vi.doMock("node:fs", () => ({
+      ...actual,
+      writeSync: firstShort,
+      default: { ...actual, writeSync: firstShort },
+    }));
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    appendCrashRecord("unhandled_rejection", 1, new TypeError("x"), "0.0.0");
+    appendCrashRecord("exit", 1, undefined, "0.0.0");
+    const lines = readFileSync(recordPath, "utf8").split("\n").filter(Boolean);
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[1])).toMatchObject({ kind: "exit", after_error: false });
+  });
+});

@@ -269,6 +269,14 @@ describe("persistent crash record", () => {
     const records = lines.map((line) => JSON.parse(line));
     expect(records.filter((r) => r.kind === "unhandled_rejection")).toHaveLength(6);
     expect(records.filter((r) => r.kind === "exit")).toHaveLength(6);
+    // Each exit line can be matched to its own error line by run id, however the lines interleave.
+    const runIds = new Set(records.map((r) => r.run_id));
+    expect(runIds.size).toBe(6);
+    for (const runId of runIds) {
+      const own = records.filter((r) => r.run_id === runId);
+      expect(own.map((r) => r.kind).sort()).toEqual(["exit", "unhandled_rejection"]);
+      expect(own.find((r) => r.kind === "exit")).toMatchObject({ after_error: true });
+    }
     expect(statSync(path.join(dataDir, "crash_log.jsonl")).size).toBeLessThanOrEqual(256 * 1024);
   }, 60_000);
 

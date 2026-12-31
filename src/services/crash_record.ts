@@ -7,6 +7,7 @@ import {
   openSync,
   writeSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { constants as osConstants } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,6 +75,8 @@ function stackParts(stack: string, message: string): { className: string; rest: 
  * because of that error; an exit record without the mark has no error record behind it.
  */
 let lastErrorExitCode: number | null = null;
+/** Random per-process identifier: every line of one process carries it, so lines can be matched even when processes interleave or a pid is reused. */
+const RUN_ID = randomUUID();
 
 /**
  * Reduce one `at ...` stack line to its file location. The function name part is
@@ -92,8 +95,10 @@ function frameLocation(line: string): string | null {
   // `..` or repeated separators. Text cannot be hidden in the name of a real file.
   const file = match[1].replace(/^file:\/\//, "");
   if (resolve(file) !== file || !file.startsWith(`${APP_ROOT}${sep}`)) return null;
+  const relative = file.slice(APP_ROOT.length + 1);
+  if (relative.split(sep).includes("node_modules")) return null;
   if (!existsSync(file)) return null;
-  return `${file.slice(APP_ROOT.length + 1)}:${match[2]}:${match[3]}`;
+  return `${relative}:${match[2]}:${match[3]}`;
 }
 
 /**
@@ -173,6 +178,8 @@ export function appendCrashRecord(
     const record = {
       timestamp: new Date().toISOString(),
       kind,
+      pid: process.pid,
+      run_id: RUN_ID,
       exit_code: exitCode,
       after_error: kind === "exit" ? lastErrorExitCode === exitCode : null,
       error_class: name,
@@ -188,14 +195,15 @@ export function appendCrashRecord(
     // another process may have written after the size was read.
     const bytes = Buffer.from(`\n${JSON.stringify(record)}\n`);
     const fd = openAppend(join(config.dataDir, "crash_log.jsonl"), bytes.length);
+    let complete = false;
     try {
       // One append attempt, never retried: a retry after a short write could land after
       // another process's record. An incomplete record is left for readers to skip.
-      writeSync(fd, bytes);
+      complete = writeSync(fd, bytes) === bytes.length;
     } finally {
       closeSync(fd);
     }
-    if (kind !== "exit") lastErrorExitCode = exitCode;
+    if (kind !== "exit" && complete) lastErrorExitCode = exitCode;
   } catch {
     // A diagnostic must never alter process-exit behavior.
   }
