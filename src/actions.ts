@@ -7524,16 +7524,17 @@ app.get("/relationships", async (req, res) => {
     // sharing a `last_observation_at` value (batch upserts) keep a fixed order
     // across paginated calls (docs/architecture/determinism.md). Same defect
     // class as issue #368 on /list_relationships and /retrieve_graph_neighborhood.
-    const { data, error, count } = await query
+    const { data, error } = await query
       .order("last_observation_at", { ascending: false })
-      .order("relationship_key", { ascending: true })
-      .range(offset, offset + limit - 1);
+      .order("relationship_key", { ascending: true });
 
     if (error) throw error;
 
+    const visible = await filterVisibleRelationshipRows(data || [], userId);
+    const page = visible.slice(offset, offset + limit);
     // Get unique entity IDs to fetch entity details
     const entityIds = new Set<string>();
-    (data || []).forEach((rel: any) => {
+    page.forEach((rel: any) => {
       entityIds.add(rel.source_entity_id);
       entityIds.add(rel.target_entity_id);
     });
@@ -7562,12 +7563,12 @@ app.get("/relationships", async (req, res) => {
     // field is reducer provenance (field → observation_id), not AAuth /
     // clientInfo attribution, so we surface agent attribution separately.
     const attributionByKey = await fetchLatestRelationshipAttribution(
-      (data || []).map((rel: any) => rel.relationship_key),
+      page.map((rel: any) => rel.relationship_key),
       userId
     );
 
     // Add id field and entity information for frontend compatibility
-    const relationships = (data || []).map((rel: any) => {
+    const relationships = page.map((rel: any) => {
       const sourceEntity = entityMap.get(rel.source_entity_id);
       const targetEntity = entityMap.get(rel.target_entity_id);
       const agentAttribution = attributionByKey[rel.relationship_key] ?? null;
@@ -7585,7 +7586,7 @@ app.get("/relationships", async (req, res) => {
 
     return res.json({
       relationships,
-      total: count || 0,
+      total: visible.length,
       limit,
       offset,
       ...(retrieveScope ? { narrowed_by_capability: true } : {}),
@@ -12355,7 +12356,10 @@ app.post("/list_relationships", async (req, res) => {
         { at, at_ingested }
       );
       // The replay is held in memory, so it is narrowed before `total` and the page.
-      const all = await filterRelationshipRowsToScope(replayed, retrieveScope, userId);
+      const all = await filterVisibleRelationshipRows(
+        await filterRelationshipRowsToScope(replayed, retrieveScope, userId),
+        userId
+      );
       const page = all.slice(offset, offset + limit);
       return res.json({
         relationships: page,
@@ -12441,9 +12445,7 @@ app.post("/list_relationships", async (req, res) => {
     // default path, so the exact count and the page slice both reflect the
     // correct (live, or all-when-include_deleted) set without loading the full
     // match into memory.
-    query = query.range(offset, offset + limit - 1);
-
-    const { data, error, count } = await query;
+    const { data, error } = await query;
     if (error) {
       throw new Error(error.message);
     }
@@ -12451,8 +12453,9 @@ app.post("/list_relationships", async (req, res) => {
     // `count` is the exact total of rows matching the (filtered) query — live
     // edges only on the default path (#277/#1570), all rows on the audit path
     // (#367/#369).
-    const paginated = data || [];
-    const total = count ?? paginated.length;
+    const visible = await filterVisibleRelationshipRows(data || [], userId);
+    const paginated = visible.slice(offset, offset + limit);
+    const total = visible.length;
 
     logDebug("Success:list_relationships", req, {
       entity_id,

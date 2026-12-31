@@ -4556,7 +4556,10 @@ export class NeotomaServer {
         },
         asOf
       );
-      const rows = await filterRelationshipRowsToScope(replayed, retrieveScope, userId);
+      const rows = await filterVisibleRelationshipRows(
+        await filterRelationshipRowsToScope(replayed, retrieveScope, userId),
+        userId
+      );
       if (useDirectionalEntityIdPath) {
         // Tag each row with the side it was matched on, as the live path does
         // (a self-edge matches both sides under direction "both").
@@ -4664,6 +4667,12 @@ export class NeotomaServer {
         }
       }
     }
+
+    relationships.splice(
+      0,
+      relationships.length,
+      ...(await filterVisibleRelationshipRows(relationships, userId))
+    );
 
     // Sort by last_observation_at DESC, tiebroken by relationship_key ASC
     // (#1571). last_observation_at is mutable and ties for rows upserted in the
@@ -10344,13 +10353,19 @@ export class NeotomaServer {
       );
     }
 
+    const visible = await filterVisibleRelationshipRows(
+      [...(outbound || []), ...(inbound || [])],
+      userId
+    );
+    const visibleOutbound = visible.filter((row) => row.source_entity_id === entityId);
+    const visibleInbound = visible.filter((row) => row.target_entity_id === entityId);
     return {
       type: "entity_relationships",
       entity_id: entityId,
-      outbound_relationships: outbound || [],
-      inbound_relationships: inbound || [],
-      total_outbound: outbound?.length || 0,
-      total_inbound: inbound?.length || 0,
+      outbound_relationships: visibleOutbound,
+      inbound_relationships: visibleInbound,
+      total_outbound: visibleOutbound.length,
+      total_inbound: visibleInbound.length,
       ...(retrieveScope ? { narrowed_by_capability: true } : {}),
       uri: `neotoma://entity/${entityId}/relationships`,
     };
@@ -10707,12 +10722,6 @@ export class NeotomaServer {
 
       query = query.order(sortField, { ascending: sortOrder });
 
-      if (offset > 0) {
-        query = query.range(offset, offset + limit - 1);
-      } else {
-        query = query.limit(limit);
-      }
-
       const { data: relationships, error } = await query;
 
       if (error) {
@@ -10736,14 +10745,16 @@ export class NeotomaServer {
         logger.warn("Failed to count relationships:", countError);
       }
 
+      const visible = await filterVisibleRelationshipRows(relationships || [], userId);
+      const page = visible.slice(offset, offset + limit);
       return {
         type: "relationship_collection_all",
         category: "relationships",
-        relationships: relationships || [],
-        total: count || 0,
-        returned: (relationships || []).length,
+        relationships: page,
+        total: visible.length,
+        returned: page.length,
         ...(retrieveScope ? { narrowed_by_capability: true } : {}),
-        has_more: (count || 0) > (relationships || []).length,
+        has_more: offset + limit < visible.length,
         last_updated:
           relationships && relationships.length > 0
             ? relationships[0].computed_at
@@ -10804,12 +10815,6 @@ export class NeotomaServer {
 
       query = query.order(sortField, { ascending: sortOrder });
 
-      if (offset > 0) {
-        query = query.range(offset, offset + limit - 1);
-      } else {
-        query = query.limit(limit);
-      }
-
       const { data: relationships, error } = await query;
 
       if (error) {
@@ -10834,15 +10839,17 @@ export class NeotomaServer {
         logger.warn("Failed to count relationships:", countError);
       }
 
+      const visible = await filterVisibleRelationshipRows(relationships || [], userId);
+      const page = visible.slice(offset, offset + limit);
       return {
         type: "relationship_collection",
         category: "relationships",
         relationship_type: relationshipType,
-        relationships: relationships || [],
-        total: count || 0,
-        returned: (relationships || []).length,
+        relationships: page,
+        total: visible.length,
+        returned: page.length,
         ...(retrieveScope ? { narrowed_by_capability: true } : {}),
-        has_more: (count || 0) > (relationships || []).length,
+        has_more: offset + limit < visible.length,
         last_updated:
           relationships && relationships.length > 0
             ? relationships[0].computed_at
