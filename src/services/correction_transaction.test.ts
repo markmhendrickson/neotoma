@@ -125,6 +125,28 @@ describe("scoped atomic correction transaction", () => {
     expect(after.data).toEqual(before.data);
   });
 
+  it("refuses a stale caller count when both stored reads agree without committing changes", async () => {
+    const input = request("stale-caller-count");
+    input.entities[1].changes = [];
+    input.entities[1].expected_observation_count = 2;
+    const beforeDraft = await snapshot("ent_atomic_draft");
+    const beforeSource = await snapshot("ent_atomic_source");
+    const before = await db.from("observations").select("id").eq("user_id", user);
+    expect(before.error).toBeNull();
+    expect(before.data).toHaveLength(2);
+
+    await expect(applyCorrectionTransaction(input)).rejects.toMatchObject({
+      code: "SNAPSHOT_MISMATCH",
+    });
+
+    const after = await db.from("observations").select("id").eq("user_id", user);
+    expect(after.error).toBeNull();
+    expect(after.data).toEqual(before.data);
+    expect(await snapshot("ent_atomic_draft")).toEqual(beforeDraft);
+    expect(await snapshot("ent_atomic_source")).toEqual(beforeSource);
+    expect(events).toHaveLength(0);
+  });
+
   it("rolls back every target when recomputation yields no snapshot", async () => {
     const before = await snapshot("ent_atomic_draft");
     const observationsBefore = await db
@@ -180,7 +202,9 @@ describe("scoped atomic correction transaction", () => {
     expect(inserted.error).toBeNull();
     await recomputeSnapshot("ent_atomic_source", user);
     events.length = 0;
-    await expect(applyCorrectionTransaction(input)).rejects.toThrow(/precondition/);
+    await expect(applyCorrectionTransaction(input)).rejects.toMatchObject({
+      code: "SNAPSHOT_MISMATCH",
+    });
     expect(await snapshot("ent_atomic_draft")).toMatchObject({ status: "ready" });
     expect(events).toHaveLength(0);
     const rows = await db.from("observations").select("id").eq("entity_id", "ent_atomic_draft");
