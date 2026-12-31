@@ -107,6 +107,11 @@ it("keeps the query error code after the identifier handler wraps a different me
   );
 });
 
+it("returns 503 when the pinned reader pool is unavailable", async () => {
+  forceQueryFailure("entities", { code: "DB_QUERY_FAILED", message: "DB pinned reader unavailable" });
+  await expectRetryable(await request("GET", `/entities/${entityId}`));
+});
+
 it("keeps confirmed absence at 404", async () => {
   const response = await request("GET", "/entities/ent_222222222222222222222222");
   expect(response.status).toBe(404);
