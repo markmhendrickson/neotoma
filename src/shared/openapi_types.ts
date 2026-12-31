@@ -5556,6 +5556,15 @@ export interface components {
         [name: string]: unknown;
       };
       content: {
+        /**
+         * @example {
+         *       "error_code": "READ_UNAVAILABLE",
+         *       "message": "The database read was not completed; retry the request.",
+         *       "details": {
+         *         "retry_after_seconds": 3
+         *       }
+         *     }
+         */
         "application/json": components["schemas"]["ErrorEnvelope"];
       };
     };
