@@ -12841,42 +12841,38 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
         // `relationship_key` as a stable, unique tiebreaker so pagination is
         // reproducible (docs/architecture/determinism.md). See issue #368.
         const relationships = visibleEdges.slice(offset, offset + limit);
-        const relError = null;
+        result.relationships = relationships || [];
+        const relatedEntityIds = Array.from(
+          new Set(
+            (relationships || [])
+              .flatMap((relationship: any) => [
+                relationship.source_entity_id,
+                relationship.target_entity_id,
+              ])
+              .filter(
+                (entityId: string | undefined): entityId is string =>
+                  typeof entityId === "string" && entityId.length > 0 && entityId !== node_id
+              )
+          )
+        );
+        if (relatedEntityIds.length > 0) {
+          const { data: relatedEntities, error: relatedEntitiesError } = await db
+            .from("entities")
+            .select("*")
+            .in("id", relatedEntityIds)
+            .eq("user_id", userId);
 
-        if (!relError) {
-          result.relationships = relationships || [];
-          const relatedEntityIds = Array.from(
-            new Set(
-              (relationships || [])
-                .flatMap((relationship: any) => [
-                  relationship.source_entity_id,
-                  relationship.target_entity_id,
-                ])
-                .filter(
-                  (entityId: string | undefined): entityId is string =>
-                    typeof entityId === "string" && entityId.length > 0 && entityId !== node_id
-                )
-            )
-          );
-          if (relatedEntityIds.length > 0) {
-            const { data: relatedEntities, error: relatedEntitiesError } = await db
-              .from("entities")
-              .select("*")
-              .in("id", relatedEntityIds)
-              .eq("user_id", userId);
-
-            if (!relatedEntitiesError) {
-              // Expose the canonical `entity_id` (issue #276) so callers can
-              // correlate against relationships[].source_entity_id /
-              // target_entity_id. Keep `id` as a deprecated alias with the same
-              // value for one minor release to avoid breaking callers that read
-              // the legacy field. Prefer `entity_id`; `id` will be removed later.
-              result.related_entities = (relatedEntities || []).map(({ id, ...rest }: any) => ({
-                entity_id: id,
-                id,
-                ...rest,
-              }));
-            }
+          if (!relatedEntitiesError) {
+            // Expose the canonical `entity_id` (issue #276) so callers can
+            // correlate against relationships[].source_entity_id /
+            // target_entity_id. Keep `id` as a deprecated alias with the same
+            // value for one minor release to avoid breaking callers that read
+            // the legacy field. Prefer `entity_id`; `id` will be removed later.
+            result.related_entities = (relatedEntities || []).map(({ id, ...rest }: any) => ({
+              entity_id: id,
+              id,
+              ...rest,
+            }));
           }
         }
       }

@@ -8,7 +8,9 @@ import { getDeletedEntityIds } from "./entity_queries.js";
 export async function filterVisibleRelationshipRows<
   T extends { source_entity_id: string; target_entity_id: string },
 >(rows: readonly T[], userId: string): Promise<T[]> {
-  const ids = [...new Set(rows.flatMap((row) => [row.source_entity_id, row.target_entity_id]))].sort();
+  const ids = [
+    ...new Set(rows.flatMap((row) => [row.source_entity_id, row.target_entity_id])),
+  ].sort();
   const hidden = await hiddenIds(ids, userId);
   return rows.filter(
     (row) => !hidden.has(row.source_entity_id) && !hidden.has(row.target_entity_id)
