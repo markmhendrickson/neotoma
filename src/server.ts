@@ -4588,7 +4588,10 @@ export class NeotomaServer {
       }
 
       const data = await readAllRowsInBatches(
-        narrowQueryToScope(query, retrieveScope, relationshipColumns, userId).order("relationship_key", { ascending: true })
+        narrowQueryToScope(query, retrieveScope, relationshipColumns, userId).order(
+          "relationship_key",
+          { ascending: true }
+        )
       );
       relationships.push(...data.map((r: any) => decorate(r)));
     } else {
@@ -4611,7 +4614,10 @@ export class NeotomaServer {
         }
 
         const outbound = await readAllRowsInBatches(
-          narrowQueryToScope(outboundQuery, retrieveScope, relationshipColumns, userId).order("relationship_key", { ascending: true })
+          narrowQueryToScope(outboundQuery, retrieveScope, relationshipColumns, userId).order(
+            "relationship_key",
+            { ascending: true }
+          )
         );
         relationships.push(...outbound.map((r: any) => decorate(r, "outbound")));
       }
@@ -4633,7 +4639,10 @@ export class NeotomaServer {
         }
 
         const inbound = await readAllRowsInBatches(
-          narrowQueryToScope(inboundQuery, retrieveScope, relationshipColumns, userId).order("relationship_key", { ascending: true })
+          narrowQueryToScope(inboundQuery, retrieveScope, relationshipColumns, userId).order(
+            "relationship_key",
+            { ascending: true }
+          )
         );
         relationships.push(...inbound.map((r: any) => decorate(r, "inbound")));
       }
@@ -5274,12 +5283,14 @@ export class NeotomaServer {
 
       // Get relationships
       if (parsed.include_relationships) {
-        const relationships = await readAllRowsInBatches(db
-          .from("relationship_snapshots")
-          .select("*")
-          .or(`source_entity_id.eq.${parsed.node_id},target_entity_id.eq.${parsed.node_id}`)
-          .eq("user_id", userId)
-          .order("relationship_key", { ascending: true }));
+        const relationships = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .or(`source_entity_id.eq.${parsed.node_id},target_entity_id.eq.${parsed.node_id}`)
+            .eq("user_id", userId)
+            .order("relationship_key", { ascending: true })
+        );
 
         {
           relationships.splice(
@@ -5413,12 +5424,14 @@ export class NeotomaServer {
       }
 
       // Get observations from this source
-      const observations = await readAllRowsInBatches(db
-        .from("observations")
-        .select("*")
-        .eq("source_id", parsed.node_id)
-        .eq("user_id", userId)
-        .order("id", { ascending: true }));
+      const observations = await readAllRowsInBatches(
+        db
+          .from("observations")
+          .select("*")
+          .eq("source_id", parsed.node_id)
+          .eq("user_id", userId)
+          .order("id", { ascending: true })
+      );
 
       {
         const visibleObservations = await filterVisibleObservationRows(observations, userId);
@@ -10291,16 +10304,32 @@ export class NeotomaServer {
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
     // Get outbound relationships
-    const outbound = await readAllRowsInBatches(narrowQueryToScope(
-      db.from("relationship_snapshots").select("*").eq("source_entity_id", entityId).eq("user_id", userId),
-      retrieveScope, relationshipColumns, userId
-    ).order("relationship_key", { ascending: true }));
+    const outbound = await readAllRowsInBatches(
+      narrowQueryToScope(
+        db
+          .from("relationship_snapshots")
+          .select("*")
+          .eq("source_entity_id", entityId)
+          .eq("user_id", userId),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      ).order("relationship_key", { ascending: true })
+    );
 
     // Get inbound relationships
-    const inbound = await readAllRowsInBatches(narrowQueryToScope(
-      db.from("relationship_snapshots").select("*").eq("target_entity_id", entityId).eq("user_id", userId),
-      retrieveScope, relationshipColumns, userId
-    ).order("relationship_key", { ascending: true }));
+    const inbound = await readAllRowsInBatches(
+      narrowQueryToScope(
+        db
+          .from("relationship_snapshots")
+          .select("*")
+          .eq("target_entity_id", entityId)
+          .eq("user_id", userId),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      ).order("relationship_key", { ascending: true })
+    );
 
     const visible = await filterVisibleRelationshipRows(
       [...(outbound || []), ...(inbound || [])],
@@ -10670,7 +10699,8 @@ export class NeotomaServer {
       query = narrowQueryToScope(query, retrieveScope, relationshipColumns, userId);
 
       query = query.order(sortField, { ascending: sortOrder });
-      if (sortField !== "relationship_key") query = query.order("relationship_key", { ascending: true });
+      if (sortField !== "relationship_key")
+        query = query.order("relationship_key", { ascending: true });
 
       const relationships = await readAllRowsInBatches(query);
 
@@ -10734,7 +10764,8 @@ export class NeotomaServer {
       );
 
       query = query.order(sortField, { ascending: sortOrder });
-      if (sortField !== "relationship_key") query = query.order("relationship_key", { ascending: true });
+      if (sortField !== "relationship_key")
+        query = query.order("relationship_key", { ascending: true });
 
       const relationships = await readAllRowsInBatches(query);
 
