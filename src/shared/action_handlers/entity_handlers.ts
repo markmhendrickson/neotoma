@@ -1577,7 +1577,8 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
         (await schemaRegistry.listActiveSchemas(userId)).map((row) => row.entity_type)
       );
       disclosedTypes = acquiredTypes.filter((type) => visible.has(type));
-    } catch {
+    } catch (error) {
+      if (isReadUnavailable(error)) throw error;
       disclosedTypes = [];
       readTrace.reasons.add("schema_registry_unavailable");
     }

@@ -846,13 +846,15 @@ export async function queryEntities(
           userId
         ))
           merged.set(entityId, byKey);
-      } catch {
+      } catch (error) {
+        if (isReadUnavailable(error)) throw error;
         readTrace?.reasons.add("raw_fragments_unavailable");
       }
       let legacyPresent = false;
       try {
         legacyPresent = await hasLegacyFragments(entityType);
-      } catch {
+      } catch (error) {
+        if (isReadUnavailable(error)) throw error;
         readTrace?.reasons.add("raw_fragments_unavailable");
       }
       if (legacyPresent) {

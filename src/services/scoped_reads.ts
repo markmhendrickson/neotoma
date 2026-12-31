@@ -84,7 +84,9 @@ export async function getOwnedSourceByStoragePath(
     .eq("user_id", userId)
     .limit(1);
   if (error) {
-    throw new Error(`Failed to look up source: ${error.message}`);
+    throw Object.assign(new Error(`Failed to look up source: ${error.message}`), {
+      cause: error,
+    });
   }
   const row = (data as Array<{ id: string; storage_url: string }> | null)?.[0];
   return row ?? null;
@@ -101,7 +103,9 @@ export async function filterOwnedEntityIds(
   if (unique.length === 0) return new Set();
   const { data, error } = await db.from("entities").select("id, user_id").in("id", unique);
   if (error) {
-    throw new Error(`Failed to look up entities: ${error.message}`);
+    throw Object.assign(new Error(`Failed to look up entities: ${error.message}`), {
+      cause: error,
+    });
   }
   // Filter by owner here: with user_id in the WHERE clause the planner picks
   // the user_id index and reads every entity of a single-user instance.

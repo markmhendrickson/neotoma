@@ -377,7 +377,9 @@ async function retrieveEntityByIdentifierUnscoped(
 
   const { data: entities, error } = await query.limit(limit);
   if (error) {
-    throw new Error(`Failed to search entities: ${error.message}`);
+    throw Object.assign(new Error(`Failed to search entities: ${error.message}`), {
+      cause: error,
+    });
   }
 
   let directEntities = entities || [];
