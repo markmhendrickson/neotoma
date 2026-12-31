@@ -30,6 +30,21 @@ components:
         AUTH_SIGNATURE_REPLAYED, AUTH_SIGNATURE_MALFORMED;
         403 AUTH_INVALID). See docs/subsystems/auth.md.
   responses:
+    ReadUnavailable:
+      description: Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          required: true
+          schema: { type: integer, enum: [3] }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error_code: READ_UNAVAILABLE
+            message: The database read was not completed; retry the request.
+            details:
+              retry_after_seconds: 3
     ScopedReadNotFound:
       description: >
         Not found, in the standard error envelope (wrapped as `{ error: {...} }`). For a read-only scoped
@@ -4440,7 +4455,9 @@ paths:
             with a `Retry-After` header; retry the request unchanged. A JSON-RPC POST gets
             a JSON-RPC error `-32001` with `error.data.error_code` `ADMISSION_UNAVAILABLE`;
             any other request gets the `ErrorEnvelope` with `error_code`
-            `ADMISSION_UNAVAILABLE`.
+            `ADMISSION_UNAVAILABLE`. A database read timeout during authentication
+            returns `READ_UNAVAILABLE` with `error.data.retryable: true` and
+            `error.data.retry_after_seconds: 3`; this is not invalid credentials.
           headers:
             Retry-After:
               description: Seconds to wait before retrying.
@@ -5617,6 +5634,7 @@ paths:
                           - contains_word
                       value: {}
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity list
@@ -5754,6 +5772,7 @@ paths:
           description: Optional guest read-back token scoped to this entity.
           schema: { type: string }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Entity
           content:
@@ -5826,6 +5845,7 @@ paths:
           required: true
           schema: { type: string }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Observations
           content:
@@ -5873,6 +5893,7 @@ paths:
             and must never hold entity content.
           schema: { type: boolean }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Relationships
           content:
@@ -6342,6 +6363,7 @@ paths:
                     ISO 8601 timestamp. Return only observations whose
                     observed_at is greater than or equal to this value.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
@@ -7138,6 +7160,7 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/GetRelationshipSnapshotRequest" }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Relationship snapshot and observations
           content:
@@ -7698,6 +7721,7 @@ paths:
                     deterministic markdown for KV-cache stability. `json` returns the raw
                     snapshot payload for programmatic callers.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity snapshot
@@ -7733,6 +7757,7 @@ paths:
                     ISO 8601 timestamp. Return only observations whose
                     observed_at is greater than or equal to this value.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
@@ -7762,6 +7787,7 @@ paths:
                 field:
                   type: string
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Complete field provenance, with declared compatibility aliases.
           content:
@@ -8016,6 +8042,7 @@ paths:
                     Optional user_id override (scoped to callers with privilege to query on
                     behalf of another user). When omitted, the authenticated user is used.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Relationships
           content:
@@ -8249,6 +8276,7 @@ paths:
                     Maximum observations to attach per entity when
                     include_observations is true. Ignored otherwise.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity search results
@@ -8527,6 +8555,7 @@ paths:
                     carries an `as_of` echo of the cutoffs applied. Replays observations in
                     memory, so it costs more than a current read.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Related entities
           content:
@@ -8603,6 +8632,7 @@ paths:
                 user_id:
                   type: string
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Graph neighborhood
           content:
