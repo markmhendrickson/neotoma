@@ -359,6 +359,7 @@ components:
                 value:
                   type: integer
                   minimum: 0
+                  nullable: true
                 relation:
                   type: string
                   enum:
@@ -423,7 +424,7 @@ components:
               enum: [false]
             collection_and_total:
               type: string
-              enum: [separate_acquisitions, candidate_derived]
+              enum: [separate_acquisitions, candidate_derived, not_requested]
         diagnostics:
           type: array
           items:
@@ -5308,6 +5309,11 @@ paths:
           description: When false, omit snapshot/provenance/raw_fragments payloads for lighter responses.
           schema: { type: boolean }
         - in: query
+          name: include_total
+          required: false
+          description: When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates.
+          schema: { type: boolean, default: true }
+        - in: query
           name: include_merged
           required: false
           schema: { type: boolean }
@@ -5538,6 +5544,10 @@ paths:
                 include_snapshots:
                   type: boolean
                   description: When false, omit snapshot/provenance/raw_fragments payloads for lighter responses.
+                include_total:
+                  type: boolean
+                  default: true
+                  description: When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates.
                 include_merged:
                   type: boolean
                 user_id:

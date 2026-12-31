@@ -918,7 +918,11 @@ export async function queryEntities(
  */
 export function computeNextCursor(
   entities: EntityWithProvenance[],
-  opts: { sortBy?: string; sortOrder?: "asc" | "desc"; limit?: number }
+  opts: {
+    sortBy?: string;
+    sortOrder?: "asc" | "desc";
+    limit?: number;
+  }
 ): string | null {
   const limit = opts.limit ?? 100;
   if (!isCursorEligibleSort(opts.sortBy)) return null;
