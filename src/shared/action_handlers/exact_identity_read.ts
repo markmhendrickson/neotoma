@@ -1,5 +1,4 @@
 import { peekCachedDb } from "../../repositories/db/connection.js";
-import { isReadUnavailable } from "../../services/read_unavailable.js";
 import { enforceCurrentAgentRetrieveScope } from "../../services/agent_capabilities.js";
 import { WorkerFileDatabase } from "../../repositories/worker/worker_file_database.js";
 import {
@@ -83,8 +82,7 @@ export async function readExactIdentity(
       requested_scope,
       ...(result.state === "singleton" ? { entity: result.entity } : {}),
     };
-  } catch (error) {
-    if (isReadUnavailable(error)) throw error;
+  } catch {
     return unproved;
   }
 }
