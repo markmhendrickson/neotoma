@@ -106,7 +106,9 @@ import {
 // Read refusals: one short section telling agents what to do after
 // `SOURCE_CONTENT_WITHHELD` and `INVALID_QUERY_FIELD` (+216 chars). Raised 200 chars
 // to 154,000.
-const FULL_BLOCK_MAX_CHARS = 154_000;
+// Correction-snapshot refusal guidance: one rule telling agents to inspect and repair the entity and not retry unchanged after ERR_CORRECTION_SNAPSHOT_INCONSISTENT (+244 chars). Raised 300 chars
+// to 154,300.
+const FULL_BLOCK_MAX_CHARS = 154_300;
 
 /**
  * Ceiling for the compact payload served when NEOTOMA_MCP_COMPACT_INSTRUCTIONS=1.

@@ -600,6 +600,7 @@ flowchart TD
 - `tests/integration/correction_identity_rest_observations_create.test.ts`
 - `tests/integration/correction_incremental_snapshot_lifecycle_cutover.test.ts`
 - `tests/integration/correction_scalar_tiebreak_surfaces.test.ts`
+- `tests/integration/correction_snapshot_owner.test.ts`
 - `tests/integration/correction_transaction_mcp_transport.test.ts`
 - `tests/integration/correction_wins_every_field.test.ts`
 - `tests/integration/cross_instance_issues.test.ts`

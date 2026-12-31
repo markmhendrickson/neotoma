@@ -4,6 +4,10 @@ One entry per payload whose declared `outcome` changed in a release. The release
 
 Format: one bullet per flip, keyed by the Neotoma version that introduced the new outcome. Name the fixture path and the before/after state.
 
+## v0.34.0
+
+- No payload fixture flips for issue #2375: the new refusal requires a pre-existing entity whose correction would produce no snapshot or a snapshot with an owner different from the entity row. The single-request legacy-payload replay corpus cannot seed that state. `tests/integration/correction_snapshot_owner.test.ts` exercises the stateful refusal and rollback instead. The caller should inspect the entity's observations, schema, and owner and repair the inconsistency before retrying.
+
 ## v0.33.0
 
 - No payload fixture flips: the new outcome needs a guest token, so `tests/security/guest_current_view_only.test.ts` and `tests/security/guest_entity_list_reads.test.ts` exercise it instead of the unauthenticated replay runner. `GET /entities/:id/observations` and `GET /entities/:id/relationships` now refuse every guest principal with `403 GUEST_TOKEN_SCOPE`; previously a guest whose link covered the record could read them when the type's access mode allowed it. A guest reads the record through `GET /entities/:id` or `GET /entities/:id/html`. The refusal carries no structured hint yet. Named in the v0.33.0 supplement's **Breaking changes** section.

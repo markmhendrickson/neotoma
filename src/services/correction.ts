@@ -39,6 +39,9 @@ import {
 } from "../events/substrate_store_emit.js";
 import { computeEntityVersion } from "./entity_version.js";
 import { stableSerialize } from "./stable_serialize.js";
+import { resolveOwnedObservations } from "./attachment_resolution.js";
+import { acquireEntityLifecycleContext } from "./entity_lifecycle_storage.js";
+import { selectEntityLifecycleVisibility } from "./entity_lifecycle_authority.js";
 
 export interface CreateCorrectionParams {
   entity_id: string;
@@ -108,6 +111,20 @@ export class CorrectionEntityTypeMismatchError extends Error {
     this.entityId = params.entityId;
     this.suppliedEntityType = params.suppliedEntityType;
     this.storedEntityType = params.storedEntityType;
+  }
+}
+
+export class CorrectionSnapshotInconsistentError extends Error {
+  readonly code = "ERR_CORRECTION_SNAPSHOT_INCONSISTENT";
+  readonly statusCode = 409;
+  readonly hint =
+    "Inspect the entity's observations, schema, and owner; repair the inconsistency before retrying.";
+
+  constructor() {
+    super(
+      "Correction did not produce a snapshot owned by the entity's owner; no correction was committed."
+    );
+    this.name = "CorrectionSnapshotInconsistentError";
   }
 }
 
@@ -316,17 +333,23 @@ export async function createCorrection(params: CreateCorrectionParams): Promise<
   // checked anywhere until this guard. Runs BEFORE the pin-uniqueness check:
   // ownership answers "is this the writer's entity at all", which must hold
   // before asking whether the write's pin is still unique on it.
+  // An id without an entity row can still be corrected; its first observation
+  // establishes the writer as the snapshot owner. Existing rows use their
+  // stored owner, including a legacy null owner.
+  let targetOwnerUserId: string | null = params.user_id;
   {
-    const { data: targetEntity } = await db
+    const { data: targetEntity, error: targetError } = await db
       .from("entities")
       .select("user_id, entity_type")
       .eq("id", params.entity_id)
       .maybeSingle();
+    if (targetError) throw targetError;
     if (targetEntity) {
       const storedEntity = targetEntity as {
         user_id: string | null;
         entity_type: string;
       };
+      targetOwnerUserId = storedEntity.user_id;
       assertNoOwnerConflict({
         entityId: params.entity_id,
         entityType: params.entity_type,
@@ -448,6 +471,26 @@ export async function createCorrection(params: CreateCorrectionParams): Promise<
     snapshot = computed as SnapshotRecord;
   } else {
     snapshot = await recomputeSnapshot(entity_id, user_id);
+  }
+  if (!snapshot) {
+    // A hidden entity has no snapshot by design. Check the same complete
+    // lifecycle selection used by the reducer; a marker alone is not proof
+    // after the lifecycle cutover, and a redirected id owns no observations.
+    const observations = await resolveOwnedObservations(entity_id, user_id);
+    if (!observations?.length) throw new CorrectionSnapshotInconsistentError();
+    const context = await acquireEntityLifecycleContext(
+      await getDb(),
+      { id: entity_id, user_id, entity_type },
+      observations
+    );
+    if (
+      !selectEntityLifecycleVisibility(observations, context).hidden ||
+      targetOwnerUserId !== user_id
+    ) {
+      throw new CorrectionSnapshotInconsistentError();
+    }
+  } else if (snapshot.user_id !== targetOwnerUserId) {
+    throw new CorrectionSnapshotInconsistentError();
   }
   const snap = (snapshot?.snapshot as Record<string, unknown> | null | undefined) ?? null;
   const emitTs = row.observed_at;

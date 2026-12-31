@@ -6884,6 +6884,10 @@ app.post("/entities/:id/batch_correct", async (req, res) => {
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
     }
+    const { CorrectionSnapshotInconsistentError } = await import("./services/correction.js");
+    if (error instanceof CorrectionSnapshotInconsistentError) {
+      return sendError(res, error.statusCode, error.code, error.message, { hint: error.hint });
+    }
     // Capability denial: same 403 `capability_denied` envelope as /correct.
     if (error instanceof AgentCapabilityError) {
       return handleApiError(
@@ -14189,7 +14193,9 @@ app.post("/corrections/transaction", async (req, res) => {
         const status =
           error.code === "VALIDATION_ERROR" ? 400 : error.code === "RESOURCE_NOT_FOUND" ? 404 : 409;
         return sendError(res, status, error.code, error.message, {
-          hint: "Read current entity snapshots and resolve conflicts; retry an uncertain request with exactly the original payload and key.",
+          hint:
+            error.hint ??
+            "Read current entity snapshots and resolve conflicts; retry an uncertain request with exactly the original payload and key.",
         });
       }
       throw error;
@@ -14306,6 +14312,7 @@ app.post("/correct", async (req, res) => {
     const {
       CorrectionSchemaNotFoundError,
       CorrectionEntityTypeMismatchError,
+      CorrectionSnapshotInconsistentError,
       CorrectionIdempotencyMismatchError,
       FieldVersionConflictError,
     } = await import("./services/correction.js");
@@ -14324,6 +14331,9 @@ app.post("/correct", async (req, res) => {
           stored_entity_type: error.storedEntityType,
         })
       );
+    }
+    if (error instanceof CorrectionSnapshotInconsistentError) {
+      return sendError(res, error.statusCode, error.code, error.message, { hint: error.hint });
     }
     if (error instanceof CorrectionIdempotencyMismatchError) {
       return res.status(400).json(
@@ -14521,6 +14531,10 @@ app.post("/patch_array_item", writeRateLimit, async (req, res) => {
       return res
         .status(503)
         .json(buildErrorEnvelope(error.code, error.message, error.toErrorEnvelope()));
+    }
+    const { CorrectionSnapshotInconsistentError } = await import("./services/correction.js");
+    if (error instanceof CorrectionSnapshotInconsistentError) {
+      return sendError(res, error.statusCode, error.code, error.message, { hint: error.hint });
     }
     return handleApiError(
       req,

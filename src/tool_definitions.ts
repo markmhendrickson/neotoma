@@ -560,13 +560,13 @@ export function buildToolDefinitions(
     {
       name: "correct_transaction",
       description:
-        "Atomically compare and correct declared fields on multiple entities. Supply each loaded observation count and expected fields. Any conflict, denied write or snapshot mismatch rolls back every change. Retry the identical request and key after uncertainty. This primitive does not authorize application-level approval.",
+        "Atomically compare and correct declared fields on multiple entities. Supply each loaded observation count and expected fields. Any conflict, denied write or snapshot mismatch rolls back every change. ERR_CORRECTION_SNAPSHOT_INCONSISTENT commits no correction: inspect and repair the entity's observations, schema, or owner; do not retry unchanged. Retry the identical request and key after network uncertainty. This primitive does not authorize application-level approval.",
       inputSchema: getOpenApiInputSchemaOrThrow("correct_transaction"),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     },
     {
       name: "correct",
-      description: `Create a priority-1000 correction observation to override lower-priority extracted fields. ${CORRECTION_RULE_TEXT} Read back the entity snapshot and field provenance before claiming the correction took effect. On a merge_array field send the complete list you want, not just the change (pass [] to clear it, and expected_version if another writer may change it concurrently).`,
+      description: `Create a priority-1000 correction observation to override lower-priority extracted fields. ${CORRECTION_RULE_TEXT} Read back the entity snapshot and field provenance before claiming the correction took effect. ERR_CORRECTION_SNAPSHOT_INCONSISTENT commits no correction: inspect and repair the entity's observations, schema, or owner; do not retry unchanged. On a merge_array field send the complete list you want, not just the change (pass [] to clear it, and expected_version if another writer may change it concurrently).`,
       inputSchema: {
         type: "object",
         properties: {
@@ -610,7 +610,7 @@ export function buildToolDefinitions(
       name: "patch_array_item",
       description: desc(
         "patch_array_item",
-        "Atomically patch one item of a structured array field by key, instead of read-modify-full-array-write. Loads the current array fresh, finds/replaces the item matching key_field/key_value, and writes the reconciled array as one new observation. Concurrent patches to DIFFERENT keys both survive. Pass expected_item_version (from a prior patch's response) to detect a same-key race, or expected_item_absent for race-safe creation; a conflict returns the current item instead of overwriting."
+        "Atomically patch one item of a structured array field by key, instead of read-modify-full-array-write. Loads the current array fresh, finds/replaces the item matching key_field/key_value, and writes the reconciled array as one new observation. Concurrent patches to DIFFERENT keys both survive. Pass expected_item_version (from a prior patch's response) to detect a same-key race, or expected_item_absent for race-safe creation; a conflict returns the current item instead of overwriting. ERR_CORRECTION_SNAPSHOT_INCONSISTENT commits no correction: inspect and repair the entity's observations, schema, or owner; do not retry unchanged."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("patch_array_item"),
     },

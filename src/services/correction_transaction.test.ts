@@ -3,8 +3,11 @@ import { db } from "../db.js";
 import { getDb } from "../repositories/db/connection.js";
 import { recomputeSnapshot } from "./snapshot_computation.js";
 import { getEntityWithProvenance } from "./entity_queries.js";
+import * as entityQueries from "./entity_queries.js";
 import { createCorrectionWithVersionPrecondition } from "./correction.js";
 import * as instancePolicy from "./instance_policy.js";
+import { observationReducer } from "../reducers/observation_reducer.js";
+import { forgetSnapshotCertificates } from "./snapshot_incremental.js";
 import { substrateEventBus } from "../events/substrate_event_bus.js";
 import {
   applyCorrectionTransaction,
@@ -104,6 +107,66 @@ afterEach(async () => {
   await connection.exec("DROP TRIGGER IF EXISTS fail_atomic_second_change");
 });
 describe("scoped atomic correction transaction", () => {
+  it("refuses disagreement between baseline and nullable observation counts before writing", async () => {
+    const before = await db.from("observations").select("id").eq("user_id", user);
+    const read = getEntityWithProvenance;
+    vi.spyOn(entityQueries, "getEntityWithProvenance").mockImplementation(async (...args) => {
+      const current = await read(...args);
+      if (current && args[0] === "ent_atomic_draft" && args[3]?.includeClearedFields) {
+        return { ...current, observation_count: current.observation_count + 1 };
+      }
+      return current;
+    });
+    await expect(applyCorrectionTransaction(request("count-disagreement"))).rejects.toMatchObject({
+      code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT",
+      hint: expect.stringContaining("observations, schema, and owner"),
+    });
+    const after = await db.from("observations").select("id").eq("user_id", user);
+    expect(after.data).toEqual(before.data);
+  });
+
+  it("refuses a stale caller count when both stored reads agree without committing changes", async () => {
+    const input = request("stale-caller-count");
+    input.entities[1].changes = [];
+    input.entities[1].expected_observation_count = 2;
+    const beforeDraft = await snapshot("ent_atomic_draft");
+    const beforeSource = await snapshot("ent_atomic_source");
+    const before = await db.from("observations").select("id").eq("user_id", user);
+    expect(before.error).toBeNull();
+    expect(before.data).toHaveLength(2);
+
+    await expect(applyCorrectionTransaction(input)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+
+    const after = await db.from("observations").select("id").eq("user_id", user);
+    expect(after.error).toBeNull();
+    expect(after.data).toEqual(before.data);
+    expect(await snapshot("ent_atomic_draft")).toEqual(beforeDraft);
+    expect(await snapshot("ent_atomic_source")).toEqual(beforeSource);
+    expect(events).toHaveLength(0);
+  });
+
+  it("rolls back every target when recomputation yields no snapshot", async () => {
+    const before = await snapshot("ent_atomic_draft");
+    const observationsBefore = await db
+      .from("observations")
+      .select("id")
+      .eq("entity_id", "ent_atomic_draft");
+    forgetSnapshotCertificates({ userId: user });
+    vi.spyOn(observationReducer, "computeSnapshot").mockResolvedValue(null);
+    await expect(applyCorrectionTransaction(request("null-recompute"))).rejects.toMatchObject({
+      code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT",
+      hint: expect.stringContaining("observations, schema, and owner"),
+    });
+    expect(await snapshot("ent_atomic_draft")).toEqual(before);
+    const observationsAfter = await db
+      .from("observations")
+      .select("id")
+      .eq("entity_id", "ent_atomic_draft");
+    expect(observationsAfter.data).toEqual(observationsBefore.data);
+    expect(events).toHaveLength(0);
+  });
   it("compares an unchanged participant inside the write transaction without recording it", async () => {
     const input = request("guard-unchanged-source");
     input.entities[1].changes = [];
@@ -139,7 +202,9 @@ describe("scoped atomic correction transaction", () => {
     expect(inserted.error).toBeNull();
     await recomputeSnapshot("ent_atomic_source", user);
     events.length = 0;
-    await expect(applyCorrectionTransaction(input)).rejects.toThrow(/precondition/);
+    await expect(applyCorrectionTransaction(input)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
     expect(await snapshot("ent_atomic_draft")).toMatchObject({ status: "ready" });
     expect(events).toHaveLength(0);
     const rows = await db.from("observations").select("id").eq("entity_id", "ent_atomic_draft");

@@ -13,12 +13,14 @@
  */
 
 import { createServer } from "node:http";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { app } from "../../src/actions.js";
 import { NeotomaServer } from "../../src/server.js";
 import { db } from "../../src/db.js";
 import { schemaRegistry } from "../../src/services/schema_registry.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
+import { observationReducer } from "../../src/reducers/observation_reducer.js";
+import { forgetSnapshotCertificates } from "../../src/services/snapshot_incremental.js";
 import { cleanupEntityType, cleanupTestSchema } from "../helpers/cleanup_helpers.js";
 
 // HTTP local path resolves the nil-UUID; use the same user for the MCP path so
@@ -199,6 +201,91 @@ describe("HTTP /correct ↔ MCP correct response parity (#1540)", () => {
         .sort()
     ).toEqual(sharedKeys);
     expect(String(mcpBody.message)).toBe(String(httpBody.message));
+  });
+
+  it("persists a REST correction in the observations listing and subsequent snapshot read", async () => {
+    const beforeResponse = await fetch(`${API_BASE}/entities/${entityId}`);
+    expect(beforeResponse.status).toBe(200);
+    const before = (await beforeResponse.json()) as { observation_count: number };
+    const response = await fetch(`${API_BASE}/correct`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        entity_id: entityId,
+        entity_type: TYPE,
+        field: "status",
+        value: "durable",
+        idempotency_key: `parity-durable-${Date.now()}`,
+      }),
+    });
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as { observation_id: string };
+    const listingResponse = await fetch(`${API_BASE}/entities/${entityId}/observations`);
+    expect(listingResponse.status).toBe(200);
+    const listing = (await listingResponse.json()) as { observations: Array<{ id: string }> };
+    expect(listing.observations.map((observation) => observation.id)).toContain(result.observation_id);
+    const afterResponse = await fetch(`${API_BASE}/entities/${entityId}`);
+    expect(afterResponse.status).toBe(200);
+    const after = (await afterResponse.json()) as {
+      snapshot: Record<string, unknown>;
+      observation_count: number;
+    };
+    expect(after.snapshot.status).toBe("durable");
+    expect(after.observation_count).toBe(before.observation_count + 1);
+  });
+
+  it("refuses a null recompute on HTTP and MCP while preserving the previous snapshot", async () => {
+    const before = await db
+      .from("entity_snapshots")
+      .select("snapshot")
+      .eq("entity_id", entityId)
+      .eq("user_id", USER_ID)
+      .single();
+    expect(before.error).toBeNull();
+    const observationsBefore = await db.from("observations").select("id").eq("entity_id", entityId);
+    forgetSnapshotCertificates({ userId: USER_ID });
+    vi.spyOn(observationReducer, "computeSnapshot").mockResolvedValue(null);
+    try {
+      const response = await fetch(`${API_BASE}/correct`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entity_id: entityId,
+          entity_type: TYPE,
+          field: "status",
+          value: "lost-http",
+          idempotency_key: "parity-null-http",
+        }),
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error_code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT",
+        details: { hint: expect.any(String) },
+      });
+      await expect(
+        callCorrect(server, {
+          user_id: USER_ID,
+          entity_id: entityId,
+          entity_type: TYPE,
+          field: "status",
+          value: "lost-mcp",
+          idempotency_key: "parity-null-mcp",
+        })
+      ).rejects.toMatchObject({
+        data: { code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT", hint: expect.any(String) },
+      });
+      const after = await db
+        .from("entity_snapshots")
+        .select("snapshot")
+        .eq("entity_id", entityId)
+        .eq("user_id", USER_ID)
+        .single();
+      expect(after.data).toEqual(before.data);
+      const observationsAfter = await db.from("observations").select("id").eq("entity_id", entityId);
+      expect(observationsAfter.data).toEqual(observationsBefore.data);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("HTTP /correct against a type with no active schema returns ERR_NO_SCHEMA_FOR_ENTITY_TYPE", async () => {
