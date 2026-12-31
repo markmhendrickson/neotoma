@@ -62,6 +62,8 @@
 import { spawn } from "node:child_process";
 import {
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -179,16 +181,55 @@ describe("persistent crash record", () => {
     }
   }, 30_000);
 
-  it("does not write through a symbolic link at the record path", async () => {
+  it("rotates an oversized record to the newest 100 lines before appending", async () => {
+    const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const file = path.join(dataDir, "crash_log.jsonl");
+    const prior = Array.from({ length: 400 }, (_, n) =>
+      JSON.stringify({ n, pad: "x".repeat(900) })
+    );
+    writeFileSync(file, `${prior.join("\n")}\n`);
+    expect(statSync(file).size).toBeGreaterThan(256 * 1024);
+    const { exitCode } = await crashRun(dataDir, rejectionSource);
+    expect(exitCode).toBe(1);
+    const lines = readRecords(dataDir);
+    expect(lines).toHaveLength(101);
+    expect(lines[0].n).toBe(300);
+    expect(lines[99].n).toBe(399);
+    expect(lines[100]).toMatchObject({ kind: "unhandled_rejection", exit_code: 1 });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  }, 15_000);
+
+  it("does not write through a hard link at the record path", async () => {
     const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
     const target = path.join(dataDir, "elsewhere.txt");
     writeFileSync(target, "untouched\n", { mode: 0o644 });
-    symlinkSync(target, path.join(dataDir, "crash_log.jsonl"));
+    linkSync(target, path.join(dataDir, "crash_log.jsonl"));
     const { exitCode } = await crashRun(dataDir, rejectionSource);
     expect(exitCode).toBe(1);
     expect(readFileSync(target, "utf8")).toBe("untouched\n");
     expect(statSync(target).mode & 0o777).toBe(0o644);
   }, 15_000);
+
+  it.each([false, true])(
+    "does not read or write through a symbolic link at the record path (oversized=%s)",
+    async (oversized) => {
+      const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+      const target = path.join(dataDir, "elsewhere.txt");
+      const content = oversized
+        ? `${Array.from({ length: 400 }, (_, n) => `target-line-${n}-${"x".repeat(900)}`).join("\n")}\n`
+        : "untouched\n";
+      writeFileSync(target, content, { mode: 0o644 });
+      const link = path.join(dataDir, "crash_log.jsonl");
+      symlinkSync(target, link);
+      const { exitCode } = await crashRun(dataDir, rejectionSource);
+      expect(exitCode).toBe(1);
+      expect(readFileSync(target, "utf8")).toBe(content);
+      expect(statSync(target).mode & 0o777).toBe(0o644);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(existsSync(path.join(dataDir, `.crash_log.${process.pid}.tmp`))).toBe(false);
+    },
+    15_000
+  );
 });
 
 afterAll(() => {

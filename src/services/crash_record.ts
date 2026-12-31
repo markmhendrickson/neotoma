@@ -3,7 +3,6 @@ import {
   constants as fsConstants,
   fchmodSync,
   fstatSync,
-  lstatSync,
   openSync,
   readFileSync,
   renameSync,
@@ -38,16 +37,25 @@ function frameLocation(line: string): string | null {
   return FRAME_LOCATION.test(location) ? location : null;
 }
 
+/**
+ * O_NOFOLLOW refuses a symbolic link at the final path component: the open
+ * fails instead of reading or writing through it. Where the platform has no
+ * O_NOFOLLOW (Windows) the final path cannot be opened safely, so the record is
+ * neither read, rotated nor written.
+ */
+function noFollowFlag(): number {
+  const noFollow = fsConstants.O_NOFOLLOW;
+  if (typeof noFollow !== "number" || noFollow === 0) {
+    throw new Error("crash record needs O_NOFOLLOW; not written on this platform");
+  }
+  return noFollow;
+}
+
 function openAppend(file: string): number {
-  // O_NOFOLLOW refuses a symbolic link at the final path component; the open
-  // fails instead of writing through it. O_NOFOLLOW is absent on Windows, where
-  // the lstat check below is the only guard.
+  const noFollow = noFollowFlag();
   const fd = openSync(
     file,
-    fsConstants.O_WRONLY |
-      fsConstants.O_APPEND |
-      fsConstants.O_CREAT |
-      (fsConstants.O_NOFOLLOW ?? 0),
+    fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | noFollow,
     0o600
   );
   try {
@@ -63,10 +71,23 @@ function openAppend(file: string): number {
 
 /** Keep the newest lines, replacing the file by renaming a fresh one over it. */
 function rotate(file: string): void {
-  const before = lstatSync(file);
-  if (!before.isFile() || before.nlink !== 1 || before.size <= MAX_FILE_BYTES) return;
-  const tail = readFileSync(file, "utf8").trimEnd().split("\n").slice(-KEEP_LINES).join("\n");
+  // The tail is read through one validated descriptor, never by pathname, so a
+  // path swapped after the check cannot redirect the read.
+  const readFd = openSync(file, fsConstants.O_RDONLY | noFollowFlag());
+  let tail: string;
+  try {
+    const before = fstatSync(readFd);
+    if (!before.isFile() || before.nlink !== 1 || before.size <= MAX_FILE_BYTES) return;
+    tail = readFileSync(readFd, "utf8").trimEnd().split("\n").slice(-KEEP_LINES).join("\n");
+  } finally {
+    closeSync(readFd);
+  }
   const temp = join(dirname(file), `.crash_log.${process.pid}.tmp`);
+  try {
+    unlinkSync(temp);
+  } catch {
+    // No stale temporary file from an earlier process with the same id.
+  }
   try {
     const fd = openSync(
       temp,

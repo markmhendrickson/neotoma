@@ -10,7 +10,7 @@ Each line contains a timestamp, the kind (`unhandled_rejection`, `uncaught_excep
 
 To find the latest crash, read the last line of the file. When a process dies from an unhandled rejection or an uncaught exception, that error line is the last one it writes: the generic `exit` line is skipped for it. An `exit` line appears on its own only when a process exits with a non-zero code without such an error, such as an explicit `process.exit(3)`; it has no error class and no locations.
 
-An absent file or an empty one does not show that nothing crashed. The record is best effort: it is skipped, without any change to the exit code, when the data directory cannot be written or the record path is a symbolic link or hard-linked file. A native abort, an out-of-memory kill, or any other end before JavaScript can run leaves no line.
+An absent file or an empty one does not show that nothing crashed. The record is best effort: it is skipped, without any change to the exit code, when the data directory cannot be written or the record path is a symbolic link or hard-linked file, and always on a platform that cannot open the path without following links (Windows). Two processes that rotate the file at the same moment can drop a line the other just wrote. A native abort, an out-of-memory kill, or any other end before JavaScript can run leaves no line.
 
 ## Envelope Taxonomy
 
