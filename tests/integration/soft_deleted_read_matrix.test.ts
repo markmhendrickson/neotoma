@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { db } from "../../src/db.js";
 import { softDeleteEntity } from "../../src/services/deletion.js";
 import { recomputeSnapshot } from "../../src/services/snapshot_computation.js";
+import { getDb } from "../../src/repositories/db/connection.js";
+import { migrateEntityLifecycleAuthority } from "../../src/services/entity_lifecycle_storage.js";
 import {
   makeMcpServer,
   startOfflineServer,
@@ -62,6 +64,9 @@ describe("soft-deleted entity read matrix", () => {
 
   beforeAll(async () => {
     offline = await startOfflineServer();
+    await migrateEntityLifecycleAuthority(await getDb(), async (_tx, targets) => {
+      for (const target of targets) await recomputeSnapshot(target.id, target.user_id, true);
+    });
     for (const [id, label] of [[parent, "Synthetic parent"], [child, "Synthetic child"], [grandchild, "Synthetic grandchild"], [historyPeer, "Synthetic historical peer"]]) {
       expect((await db.from("entities").insert({ id, user_id: PARITY_USER_ID, entity_type: type, canonical_name: label })).error).toBeNull();
     }
@@ -163,6 +168,18 @@ describe("soft-deleted entity read matrix", () => {
       const before = JSON.stringify(await read());
       expect(before, `${name} must return seeded data before deletion`).toContain(parent);
     }
+    const beforeResource = await resource(`neotoma://entity/${parent}/observations`);
+    expect(beforeResource.total).toBe(2);
+    expect(beforeResource.observations).toHaveLength(2);
+    for (const before of [
+      await get(`/observations?entity_id=${parent}`),
+      await post("/observations/query", { entity_id: parent }),
+    ]) {
+      expect(before.status).toBe(200);
+      const body = JSON.parse(before.text);
+      expect(body.total).toBe(2);
+      expect(body.observations).toHaveLength(2);
+    }
     expect((await softDeleteEntity(parent, type, PARITY_USER_ID)).success).toBe(true);
   });
   afterAll(async () => {
@@ -193,11 +210,8 @@ describe("soft-deleted entity read matrix", () => {
     ["entity relationships resource", () => resource(`neotoma://entity/${child}/relationships`)],
     ["all relationships resource", () => resource("neotoma://relationships")],
     ["typed relationships resource", () => resource(`neotoma://relationships/${relationshipType}`)],
-    ["entity observations resource", () => resource(`neotoma://entity/${parent}/observations`)],
-    ["observations GET entity", () => get(`/observations?entity_id=${parent}`)],
     ["observations GET source", () => get(`/observations?source_id=${source}`)],
     ["observations GET owner", () => get("/observations?limit=10000")],
-    ["observations query entity", () => post("/observations/query", { entity_id: parent })],
     ["observations query observation", () => post("/observations/query", { observation_id: `obs_synthetic_matrix_${suffix}_0` })],
     ["observations query source", () => post("/observations/query", { source_id: source })],
     ["observations query type", () => post("/observations/query", { entity_type: type })],
@@ -210,6 +224,23 @@ describe("soft-deleted entity read matrix", () => {
     const serialized = JSON.stringify(outcome instanceof Error ? outcome.message : outcome);
     expect(serialized).not.toContain(privateValue);
     expect(serialized).not.toContain(relationshipKey);
+  });
+  it.each([
+    ["MCP resource", () => resource(`neotoma://entity/${parent}/observations`)],
+    ["REST GET", async () => JSON.parse((await get(`/observations?entity_id=${parent}`)).text)],
+    ["REST query", async () => JSON.parse((await post("/observations/query", { entity_id: parent })).text)],
+  ])("%s returns only lifecycle receipts for a deleted entity", async (_surface, read) => {
+    const audit = await read();
+    expect(audit.total).toBe(1);
+    expect(audit.observations).toHaveLength(1);
+    expect(audit.observations[0]).toMatchObject({
+      entity_lifecycle_kind: "delete",
+      entity_lifecycle_sequence: 1,
+      entity_lifecycle_target_id: parent,
+      user_id: PARITY_USER_ID,
+    });
+    expect(JSON.stringify(audit)).not.toContain(privateValue);
+    expect(JSON.stringify(audit)).not.toContain("synthetic-second-value");
   });
   it.each([
     ["MCP", () => tool("retrieve_related_entities", { entity_id: child, max_hops: 2 })],

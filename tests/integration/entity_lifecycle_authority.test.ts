@@ -247,10 +247,9 @@ describe("authenticated entity lifecycle", () => {
     expect(result.status).toBe(200);
     const audit = await post("observations/query", { entity_id: id, limit: 100, offset: 0 });
     expect(audit.status).toBe(200);
-    expect(audit.body.total).toBe(2);
-    expect(audit.body.observations.find((row: any) => row.id === original[0].id)).toEqual(
-      original[0]
-    );
+    expect(audit.body.total).toBe(1);
+    expect(audit.body.observations).toHaveLength(1);
+    expect(audit.body.observations.find((row: any) => row.id === original[0].id)).toBeUndefined();
     expect(
       audit.body.observations.find((row: any) => row.id === result.body.observation_id)
     ).toMatchObject({
@@ -266,9 +265,25 @@ describe("authenticated entity lifecycle", () => {
     const duplicate = await post("delete_entity", { entity_id: id, entity_type: type });
     expect(duplicate.status).toBe(200);
     expect(duplicate.body.observation_id).not.toBe(result.body.observation_id);
+    const duplicateAudit = await post("observations/query", {
+      entity_id: id,
+      limit: 100,
+      offset: 0,
+    });
+    expect(duplicateAudit.status).toBe(200);
+    expect(duplicateAudit.body.total).toBe(2);
+    expect(duplicateAudit.body.observations).toHaveLength(2);
     expect(
-      (await post("observations/query", { entity_id: id, limit: 100, offset: 0 })).body.total
-    ).toBe(3);
+      duplicateAudit.body.observations.find((row: any) => row.id === original[0].id)
+    ).toBeUndefined();
+    expect(
+      duplicateAudit.body.observations.find((row: any) => row.id === duplicate.body.observation_id)
+    ).toMatchObject({
+      entity_lifecycle_kind: "delete",
+      entity_lifecycle_sequence: 2,
+      entity_lifecycle_target_id: id,
+      user_id: owner,
+    });
   });
   it("current HTTP snapshot refuses malformed authority despite a previously materialized fact", async () => {
     expect((await post("get_entity_snapshot", { entity_id: id })).body.snapshot.title).toBe(
