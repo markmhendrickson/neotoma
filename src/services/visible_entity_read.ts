@@ -29,7 +29,8 @@ export async function filterVisibleObservationRows<
   return rows.filter(
     (row) =>
       !hidden.has(row.entity_id) ||
-      (includeDeletedLifecycle && row.entity_lifecycle_kind != null)
+      (includeDeletedLifecycle &&
+        (row.entity_lifecycle_kind === "delete" || row.entity_lifecycle_kind === "restore"))
   );
 }
 

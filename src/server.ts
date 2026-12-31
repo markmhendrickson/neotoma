@@ -10257,7 +10257,7 @@ export class NeotomaServer {
       .select("*")
       .eq("entity_id", entityId)
       .eq("user_id", userId);
-    if (deleted) observationQuery = observationQuery.not("entity_lifecycle_kind", "is", null);
+    if (deleted) observationQuery = observationQuery.in("entity_lifecycle_kind", ["delete", "restore"]);
     const { data: observations, error } = await observationQuery
       .order("observed_at", { ascending: false })
       .limit(100);
@@ -10272,7 +10272,7 @@ export class NeotomaServer {
       .select("*", { count: "exact", head: true })
       .eq("entity_id", entityId)
       .eq("user_id", userId);
-    if (deleted) countQuery = countQuery.not("entity_lifecycle_kind", "is", null);
+    if (deleted) countQuery = countQuery.in("entity_lifecycle_kind", ["delete", "restore"]);
     const { count, error: countError } = await countQuery;
 
     if (countError) {
