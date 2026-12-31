@@ -64,6 +64,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -79,6 +80,58 @@ const entryDir = mkdtempSync(path.join(repoRoot, "node_modules", ".neotoma-abort
 const dataDirRoot = mkdtempSync(path.join(tmpdir(), "neotoma-abort-contain-data-"));
 const entries: string[] = [];
 let nextEntry = 0;
+
+describe("persistent crash record", () => {
+  it.each([false, true])(
+    "keeps the exit code and excludes sensitive text (unwritable=%s)",
+    async (unwritable) => {
+      const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+      const targetDir = unwritable ? path.join(dataDir, "not-a-directory") : dataDir;
+      if (unwritable) writeFileSync(targetDir, "");
+      const followUpPath = path.join(entryDir, `followup-crash-${nextEntry++}.mjs`);
+      entries.push(followUpPath);
+      writeFileSync(
+        followUpPath,
+        'void Promise.reject(new TypeError("PRIVATE_CRASH_MESSAGE_MARKER\\n    at PRIVATE_CRASH_MESSAGE_MARKER"));\n'
+      );
+      const proc = spawn(process.execPath, [path.join(repoRoot, "dist/actions.js")], {
+        cwd: repoRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          NEOTOMA_ACTIONS_SKIP_HTTP_SERVER_FOR_TEST: "1",
+          NEOTOMA_ACTIONS_TEST_FOLLOWUP_MODULE: followUpPath,
+          NEOTOMA_DATA_DIR: targetDir,
+          CRASH_TEST_SECRET: "PRIVATE_ENV_VALUE_MARKER",
+        },
+      });
+      let stderr = "";
+      proc.stderr?.on("data", (chunk) => (stderr += String(chunk)));
+      const result = await waitForExitOrTimeout(proc, 5_000);
+      expect(result.timedOut).toBe(false);
+      expect(result.exitCode).toBe(1);
+      expect(stderr).toContain("PRIVATE_CRASH_MESSAGE_MARKER");
+      if (!unwritable) {
+        const raw = readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8");
+        const lines = raw
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        expect(
+          lines.some(
+            (line) =>
+              line.kind === "unhandled_rejection" &&
+              line.error_class === "TypeError" &&
+              line.frames.length > 0
+          )
+        ).toBe(true);
+        expect(raw).not.toContain("PRIVATE_CRASH_MESSAGE_MARKER");
+        expect(raw).not.toContain("PRIVATE_ENV_VALUE_MARKER");
+      }
+    },
+    15_000
+  );
+});
 
 afterAll(() => {
   for (const entry of entries) rmSync(entry, { force: true });

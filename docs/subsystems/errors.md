@@ -2,6 +2,10 @@
 
 _(Structured Error Envelope and Canonical Error Codes)_
 
+## Local crash record
+
+The server appends JavaScript exit diagnostics to `crash_log.jsonl` in its configured data directory, beside the database. Each line contains a timestamp, exit kind and code, error class and short error code when available, stack frames, server and Node versions, and process uptime. It never contains the error message, environment values, request or record contents, SQL, or headers; stack frames may contain source file paths. A native abort or other failure before JavaScript can run leaves no line.
+
 ## Envelope Taxonomy
 
 Two envelope shapes exist. Pick the right one and do not mix them.
