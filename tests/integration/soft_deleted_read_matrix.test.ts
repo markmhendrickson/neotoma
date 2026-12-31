@@ -290,4 +290,15 @@ describe("soft-deleted entity read matrix", () => {
     if (outcome instanceof Error) expect(outcome.message).toMatch(/not found/i);
     else expect(outcome).toMatchObject({ status: 404 });
   });
+  it("refuses a deleted row owner even when it resolves to a visible merge target", async () => {
+    expect((await db.from("entities").update({ merged_to_entity_id: child }).eq("id", parent)).error).toBeNull();
+    try {
+      expect((await get(`/entities/${parent}/observations`)).status).toBe(404);
+      expect((await get(`/entities/${parent}/relationships`)).status).toBe(404);
+      await expect(tool("list_observations", { entity_id: parent })).rejects.toThrow(/not found/i);
+      await expect(tool("list_relationships", { entity_id: parent })).rejects.toThrow(/not found/i);
+    } finally {
+      expect((await db.from("entities").update({ merged_to_entity_id: null }).eq("id", parent)).error).toBeNull();
+    }
+  });
 });

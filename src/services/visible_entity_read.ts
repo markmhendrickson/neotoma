@@ -55,24 +55,27 @@ async function hiddenIds(ids: string[], userId: string): Promise<Set<string>> {
   return hidden;
 }
 
-/** Check the resolved entity's lifecycle without following merge links recursively. */
+/** Both the requested row owner and its resolved target must be visible. */
 export async function isVisibleEntityForRead(entityId: string, userId: string): Promise<boolean> {
   const resolved = await resolveAttachmentTarget(entityId, userId);
-  const id = resolved.truncated ? entityId : resolved.resolvedEntityId;
-  const { data: entity, error } = await db
-    .from("entities")
-    .select("id, user_id, entity_type")
-    .eq("id", id)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (error) throw new Error(`Failed to look up entity: ${error.message}`);
-  if (!entity) return false;
-  const hidden = await isEntityHiddenNow({
-    id: entity.id as string,
-    user_id: entity.user_id as string,
-    entity_type: entity.entity_type as string,
-  });
-  return !(hidden === undefined ? await isEntityDeleted(id, userId) : hidden);
+  if (resolved.truncated) return false;
+  for (const id of new Set([entityId, resolved.resolvedEntityId])) {
+    const { data: entity, error } = await db
+      .from("entities")
+      .select("id, user_id, entity_type")
+      .eq("id", id)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!entity) return false;
+    const hidden = await isEntityHiddenNow({
+      id: entity.id as string,
+      user_id: entity.user_id as string,
+      entity_type: entity.entity_type as string,
+    });
+    if (hidden === undefined ? await isEntityDeleted(id, userId) : hidden) return false;
+  }
+  return true;
 }
 
 /** Preserve empty scoped graph reads for absent or foreign roots while hiding owned deletions. */
@@ -86,6 +89,6 @@ export async function isHiddenOwnedEntityForRead(
     .eq("id", entityId)
     .eq("user_id", userId)
     .maybeSingle();
-  if (error) throw new Error(`Failed to look up entity: ${error.message}`);
+  if (error) throw error;
   return Boolean(data) && !(await isVisibleEntityForRead(entityId, userId));
 }

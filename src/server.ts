@@ -4459,6 +4459,8 @@ export class NeotomaServer {
     // See docs/security/advisories/2026-05-21-relationship-endpoint-
     // tenant-isolation.md for context.
     const userId = this.getAuthenticatedUserId(parsed.user_id);
+    if (parsed.entity_id && (await isHiddenOwnedEntityForRead(parsed.entity_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     const normalizedDirection =
       parsed.direction === "incoming" || parsed.direction === "inbound"

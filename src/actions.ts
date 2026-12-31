@@ -6382,6 +6382,7 @@ async function runEntitiesQuery(
     // the request for access control.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
 
+
     const {
       entity_type,
       entity_types,
@@ -12318,6 +12319,8 @@ app.post("/list_relationships", async (req, res) => {
     // their records. See docs/security/advisories/2026-05-21-relationship-
     // endpoint-tenant-isolation.md for context.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
+    if (entity_id && (await isHiddenOwnedEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
     // allowed type, applied before the count and the page.
