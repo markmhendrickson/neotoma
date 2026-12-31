@@ -199,9 +199,9 @@ export async function applyCorrectionTransaction(options: CorrectionTransactionO
     // observation count catches concurrent writes even with equal timestamps.
     const prepared = [];
     for (const entity of entities) {
-      // Preserve the established cheap refusal before stricter nullable
-      // acquisition: a stale count/type is already a conflict, even when an
-      // unrelated active-schema dependency is unavailable.
+      // Check entity visibility and type before acquiring the active schema.
+      // Compare observation counts after both read shapes are available so a
+      // stale caller count and an inconsistent read receive distinct refusals.
       const baseline = await getEntityWithProvenance(entity.entity_id, false, options.user_id);
       if (!baseline || baseline.entity_id !== entity.entity_id)
         throw new CorrectionTransactionError(
