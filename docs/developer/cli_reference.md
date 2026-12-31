@@ -630,6 +630,8 @@ See `docs/developer/agent_cli_configuration.md` for the rule text and strategy.
   - `--search <query>`
   - `--limit <n>`
   - `--offset <n>`
+  - `--cursor <token>`: Continue a default-sort listing from `next_cursor`.
+  - `--no-total`: Omit `total`; non-search listings skip counting, while search still counts matches.
   - `--include-merged`
   - `--status <value>`: Server-side exact-match filter on the snapshot `status` field. Returns only entities whose `snapshot.status` equals the given value (e.g. `--status active`). Applied before pagination. Each returned entity includes `status` in its snapshot projection even without `--include-snapshots`. Passing `--status ""` is not meaningful; omit the flag to return all statuses.
   - `--updated-since <iso>` / `--since <iso>`: Return only entities whose `updated_at` is >= this ISO 8601 timestamp.

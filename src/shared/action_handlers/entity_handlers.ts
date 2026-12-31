@@ -64,6 +64,7 @@ interface QueryEntitiesParams {
   entityTypes?: string[];
   includeMerged?: boolean;
   includeSnapshots?: boolean;
+  includeTotal?: boolean;
   sortBy?: string;
   sortOrder?: "asc" | "desc";
   published?: boolean;
@@ -1256,7 +1257,7 @@ export type EntitySearchMode = "none" | "semantic" | "lexical_typed" | "lexical_
 
 type QueryEntitiesWithCountResult = {
   entities: EntityWithProvenance[];
-  total: number;
+  total?: number;
   excluded_merged: boolean;
   /**
    * Non-strict retrieval strategies that contributed to a `search` result set
@@ -1310,7 +1311,7 @@ export async function queryEntitiesWithCount(
 
 async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Promise<{
   entities: EntityWithProvenance[];
-  total: number;
+  total?: number;
   excluded_merged: boolean;
   /**
    * Non-strict retrieval strategies that contributed to a `search` result set
@@ -1337,6 +1338,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
     entityTypes,
     includeMerged = false,
     includeSnapshots = true,
+    includeTotal = true,
     sortBy = "entity_id",
     sortOrder = "asc",
     published,
@@ -1359,7 +1361,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
   const typeFilter = normalizeEntityTypeFilter(entityType, entityTypes);
 
   let entities: EntityWithProvenance[];
-  let total: number;
+  let total: number | undefined;
   // Collected only on the search path; left undefined for plain listings so
   // the response omits `applied_search_strategies` entirely.
   let appliedStrategies: Set<SearchStrategy> | undefined;
@@ -1516,7 +1518,9 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
     // R3: when filtering by identity_basis, the visible count must reflect
     // the same pre-filter, so derive the total from the non-paginated result
     // set rather than counting all entities.
-    if (identityBasis || snapshotFilters) {
+    if (!includeTotal) {
+      total = undefined;
+    } else if (identityBasis || snapshotFilters) {
       const allMatches = await queryEntities({
         userId,
         entityType,
@@ -1558,6 +1562,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
     readTrace.ordering = { field: "search_rank", direction: "desc", tie_breaker: "entity_id" };
     readTrace.continuation_supported = false;
   }
+  if (!includeTotal) total = undefined;
 
   // #1943: only the plain-listing path (no search) supports keyset cursors;
   // search reorders by relevance so an entity_id cursor is meaningless there.
@@ -1588,7 +1593,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
 
   return {
     entities,
-    total,
+    ...(total === undefined ? {} : { total }),
     excluded_merged: !includeMerged,
     applied_search_strategies: appliedStrategies ? [...appliedStrategies].sort() : undefined,
     search_mode: searchMode,

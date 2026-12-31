@@ -172,7 +172,7 @@ A list carrying `narrowed_by_capability: true` may be narrowed to the types you 
 
 **Agent-initiated file reads and dangling source-file citations:** see `docs/developer/mcp/instructions.md` [PROVENANCE] (search "Agent-initiated file reads") and [QA REFLECTION] (search "Dangling source-file citation check"). The persistence obligation for a file the agent reads itself (not just user-attached files) is identical in the CLI backup path, including its exception for secret-bearing files, whose bytes are never persisted: run `neotoma instructions print` to see the canonical behavioral rule before relying on a `source_file`-style field without a stored file asset.
 
-**Deep pagination:** use `--cursor`, not `--offset`. Offset paging re-scans every prior row, so deep pages get slower the further you go and are rejected past a bounded depth (2000). Pass the `next_cursor` from the previous response to `--cursor` to page in constant time at any depth:
+**Deep pagination:** use `--cursor`, not `--offset`. Offset paging re-scans every prior row, so deep pages get slower the further you go and are rejected past a bounded depth (2000). Read the total on page one if needed, then use `--no-total` on continuation pages to skip recounting; default continuations recount and can show count drift. Pass the `next_cursor` from the previous response to `--cursor` to page in constant time at any depth:
 
 A full walk, including the error branch — this is the canonical shape:
 
@@ -186,7 +186,7 @@ while :; do
   if [ -z "$cursor" ]; then
     out=$(neotoma entities list --type contact --limit 100 --json 2>&1)
   else
-    out=$(neotoma entities list --type contact --limit 100 --cursor "$cursor" --json 2>&1)
+    out=$(neotoma entities list --type contact --limit 100 --cursor "$cursor" --no-total --json 2>&1)
   fi
 
   # Every rejection carries a machine-readable code — branch on it, never on prose.

@@ -26,6 +26,13 @@ describe("entity_cursor", () => {
     expect(decoded).toEqual(base);
   });
 
+  it("decodes older cursors without carrying count metadata forward", () => {
+    const oldToken = Buffer.from(
+      JSON.stringify({ ...base, total: 3, count_exact: true, count_capped: false })
+    ).toString("base64url");
+    expect(decodeCursor(oldToken, { sortOrder: "asc" })).toEqual(base);
+  });
+
   it("preserves descending order through a round-trip", () => {
     const token = encodeCursor({ ...base, sort_order: "desc" });
     const decoded = decodeCursor(token, { sortOrder: "desc" });

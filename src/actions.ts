@@ -6408,6 +6408,7 @@ async function runEntitiesQuery(
       published_after,
       published_before,
       include_snapshots,
+      include_total,
       include_merged,
       updated_since,
       created_since,
@@ -6434,6 +6435,7 @@ async function runEntitiesQuery(
       entityTypes: entity_types,
       includeMerged: include_merged,
       includeSnapshots: include_snapshots,
+      includeTotal: include_total,
       sortBy: sort_by,
       sortOrder: sort_order,
       published,
@@ -6452,7 +6454,7 @@ async function runEntitiesQuery(
 
     return res.json({
       entities,
-      total,
+      ...(total === undefined ? {} : { total }),
       limit,
       offset,
       read_contract,
@@ -6518,7 +6520,13 @@ function coerceEntitiesQueryParams(query: express.Request["query"]): Record<stri
     }
   }
 
-  for (const key of ["published", "include_snapshots", "include_merged", "exclude_bookkeeping"]) {
+  for (const key of [
+    "published",
+    "include_snapshots",
+    "include_total",
+    "include_merged",
+    "exclude_bookkeeping",
+  ]) {
     const value = readString(key);
     if (value !== undefined) out[key] = parseBool(value);
   }
