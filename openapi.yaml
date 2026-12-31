@@ -5311,7 +5311,7 @@ paths:
         - in: query
           name: include_total
           required: false
-          description: When false, skip the total count and omit `total` from the response.
+          description: When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates.
           schema: { type: boolean, default: true }
         - in: query
           name: include_merged
@@ -5547,7 +5547,7 @@ paths:
                 include_total:
                   type: boolean
                   default: true
-                  description: When false, skip the total count and omit `total` from the response.
+                  description: When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates.
                 include_merged:
                   type: boolean
                 user_id:

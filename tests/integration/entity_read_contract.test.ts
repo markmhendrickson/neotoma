@@ -1108,6 +1108,20 @@ it("actual unavailable embedding fallback declares its reason and never certifie
   expect(result.read_contract.coverage.scope_exhausted).toBeNull();
   expect(result.read_contract.applied_scope.ordering.field).toBe("search_rank");
 });
+it("search with include_total false omits the count while reporting an unknown total", async () => {
+  const result = await queryEntitiesWithCount({
+    userId,
+    entityType,
+    search: "Synthetic item",
+    limit: 100,
+    includeTotal: false,
+  });
+  expect(result.entities).toHaveLength(3);
+  expect(result).not.toHaveProperty("total");
+  expect(result.read_contract.coverage.total.value).toBeNull();
+  expect(result.read_contract.coverage.total.relation).toBe("unknown");
+  expect(result.read_contract.coherence.collection_and_total).toBe("not_requested");
+});
 it("missing vector backend skips the embedding call and declares its own fallback reason", async () => {
   vectorBackend.reportAvailable = false;
   try {
