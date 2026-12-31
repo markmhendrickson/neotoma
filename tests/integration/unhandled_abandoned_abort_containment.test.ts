@@ -67,6 +67,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -82,34 +83,43 @@ const entries: string[] = [];
 let nextEntry = 0;
 
 describe("persistent crash record", () => {
+  async function crashRun(dataDir: string, source: string, followUp = true) {
+    const followUpPath = path.join(entryDir, `followup-crash-${nextEntry++}.mjs`);
+    entries.push(followUpPath);
+    writeFileSync(followUpPath, source);
+    const proc = spawn(process.execPath, [path.join(repoRoot, "dist/actions.js")], {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        NEOTOMA_ACTIONS_SKIP_HTTP_SERVER_FOR_TEST: "1",
+        ...(followUp ? { NEOTOMA_ACTIONS_TEST_FOLLOWUP_MODULE: followUpPath } : {}),
+        NEOTOMA_DATA_DIR: dataDir,
+        CRASH_TEST_SECRET: "PRIVATE_ENV_VALUE_MARKER",
+      },
+    });
+    let stderr = "";
+    proc.stderr?.on("data", (chunk) => (stderr += String(chunk)));
+    const result = await waitForExitOrTimeout(proc, 5_000);
+    expect(result.timedOut).toBe(false);
+    return { exitCode: result.exitCode, stderr };
+  }
+  const readRecords = (dataDir: string) =>
+    readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  const rejectionSource =
+    'void Promise.reject(new TypeError("PRIVATE_CRASH_MESSAGE_MARKER\\n    at PRIVATE_CRASH_MESSAGE_MARKER"));\n';
+
   it.each([false, true])(
     "keeps the exit code and excludes sensitive text (unwritable=%s)",
     async (unwritable) => {
       const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
       const targetDir = unwritable ? path.join(dataDir, "not-a-directory") : dataDir;
       if (unwritable) writeFileSync(targetDir, "");
-      const followUpPath = path.join(entryDir, `followup-crash-${nextEntry++}.mjs`);
-      entries.push(followUpPath);
-      writeFileSync(
-        followUpPath,
-        'void Promise.reject(new TypeError("PRIVATE_CRASH_MESSAGE_MARKER\\n    at PRIVATE_CRASH_MESSAGE_MARKER"));\n'
-      );
-      const proc = spawn(process.execPath, [path.join(repoRoot, "dist/actions.js")], {
-        cwd: repoRoot,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: {
-          ...process.env,
-          NEOTOMA_ACTIONS_SKIP_HTTP_SERVER_FOR_TEST: "1",
-          NEOTOMA_ACTIONS_TEST_FOLLOWUP_MODULE: followUpPath,
-          NEOTOMA_DATA_DIR: targetDir,
-          CRASH_TEST_SECRET: "PRIVATE_ENV_VALUE_MARKER",
-        },
-      });
-      let stderr = "";
-      proc.stderr?.on("data", (chunk) => (stderr += String(chunk)));
-      const result = await waitForExitOrTimeout(proc, 5_000);
-      expect(result.timedOut).toBe(false);
-      expect(result.exitCode).toBe(1);
+      const { exitCode, stderr } = await crashRun(targetDir, rejectionSource);
+      expect(exitCode).toBe(1);
       expect(stderr).toContain("PRIVATE_CRASH_MESSAGE_MARKER");
       if (!unwritable) {
         const raw = readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8");
@@ -117,20 +127,68 @@ describe("persistent crash record", () => {
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line));
-        expect(
-          lines.some(
-            (line) =>
-              line.kind === "unhandled_rejection" &&
-              line.error_class === "TypeError" &&
-              line.frames.length > 0
-          )
-        ).toBe(true);
+        // The error record is the last line of the process: no exit record follows it.
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatchObject({
+          kind: "unhandled_rejection",
+          exit_code: 1,
+          error_class: "TypeError",
+        });
+        expect(lines[0].frames.length).toBeGreaterThan(0);
+        for (const frame of lines[0].frames) expect(frame).toMatch(/:\d+:\d+$/);
         expect(raw).not.toContain("PRIVATE_CRASH_MESSAGE_MARKER");
         expect(raw).not.toContain("PRIVATE_ENV_VALUE_MARKER");
       }
     },
     15_000
   );
+
+  it("writes an uncaught exception, keeps only source locations, and survives a restart", async () => {
+    const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const first = await crashRun(
+      dataDir,
+      'setTimeout(() => { const error = new RangeError("PRIVATE_CRASH_MESSAGE_MARKER"); error.stack = `${error.name}: ${error.message}\\n    at PRIVATE_FUNCTION_MARKER (/srv/app/dist/a.js:10:5)\\n    at PRIVATE_LINE_MARKER with spaces\\n    at /srv/app/dist/b.js:3:4`; throw error; }, 0);\n'
+    );
+    expect(first.exitCode).toBe(1);
+    // A second process on the same data directory appends after the first one's record.
+    const second = await crashRun(dataDir, "process.exit(3);\n");
+    expect(second.exitCode).toBe(3);
+    const raw = readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8");
+    const lines = readRecords(dataDir);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatchObject({
+      kind: "uncaught_exception",
+      exit_code: 1,
+      error_class: "RangeError",
+      frames: ["/srv/app/dist/a.js:10:5", "/srv/app/dist/b.js:3:4"],
+    });
+    expect(lines[1]).toMatchObject({ kind: "exit", exit_code: 3, error_class: null, frames: [] });
+    for (const line of lines) {
+      expect(line.node_version).toBe(process.version);
+      expect(typeof line.server_version).toBe("string");
+      expect(line.uptime_seconds).toBeGreaterThan(0);
+    }
+    expect(statSync(path.join(dataDir, "crash_log.jsonl")).mode & 0o777).toBe(0o600);
+    for (const marker of [
+      "PRIVATE_CRASH_MESSAGE_MARKER",
+      "PRIVATE_FUNCTION_MARKER",
+      "PRIVATE_LINE_MARKER",
+      "PRIVATE_ENV_VALUE_MARKER",
+    ]) {
+      expect(raw).not.toContain(marker);
+    }
+  }, 30_000);
+
+  it("does not write through a symbolic link at the record path", async () => {
+    const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const target = path.join(dataDir, "elsewhere.txt");
+    writeFileSync(target, "untouched\n", { mode: 0o644 });
+    symlinkSync(target, path.join(dataDir, "crash_log.jsonl"));
+    const { exitCode } = await crashRun(dataDir, rejectionSource);
+    expect(exitCode).toBe(1);
+    expect(readFileSync(target, "utf8")).toBe("untouched\n");
+    expect(statSync(target).mode & 0o777).toBe(0o644);
+  }, 15_000);
 });
 
 afterAll(() => {
