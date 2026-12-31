@@ -12578,7 +12578,13 @@ app.post("/retrieve_related_entities", async (req, res) => {
     } = parsed.data;
     const userId = await getAuthenticatedUserId(req, undefined);
     await enforceRetrieveForEntityIds([entity_id], userId);
-    if (!(await isVisibleEntityForRead(entity_id, userId)))
+    // A read as of an earlier time shows what was visible then, so it is not refused for being
+    // hidden now; the root must still exist and be owned.
+    if (
+      !(await isVisibleEntityForRead(entity_id, userId, {
+        asOf: at !== undefined || at_ingested !== undefined,
+      }))
+    )
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity

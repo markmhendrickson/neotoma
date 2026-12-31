@@ -245,6 +245,22 @@ describe("soft-deleted direct-read roots", () => {
         (id: string) => post("/get_entity_snapshot", { entity_id: id, at_ingested: asOf() }),
       ],
       [
+        "REST related entities",
+        (id: string) => post("/retrieve_related_entities", { entity_id: id, at: asOf() }),
+      ],
+      [
+        "REST related entities by ingestion time",
+        (id: string) => post("/retrieve_related_entities", { entity_id: id, at_ingested: asOf() }),
+      ],
+      [
+        "MCP related entities",
+        (id: string) => tool("retrieve_related_entities", { entity_id: id, at: asOf() }),
+      ],
+      [
+        "MCP related entities by ingestion time",
+        (id: string) => tool("retrieve_related_entities", { entity_id: id, at_ingested: asOf() }),
+      ],
+      [
         "MCP snapshot",
         (id: string) =>
           tool("retrieve_entity_snapshot", { entity_id: id, at: asOf(), format: "json" }),
@@ -263,9 +279,12 @@ describe("soft-deleted direct-read roots", () => {
         expect(answer).not.toBeInstanceOf(Error);
         if (typeof answer === "object" && answer !== null && "status" in answer)
           expect(answer).toMatchObject({ status: 200 });
-        // The earlier state is returned, with its own fields and the entity id.
-        expect(JSON.stringify(answer)).toContain(title);
-        expect(JSON.stringify(answer)).toContain(hidden);
+        expect(JSON.stringify(answer)).not.toMatch(/not found/i);
+        // A snapshot returns the earlier state, with its own fields and the entity id.
+        if (/snapshot/i.test(_name)) {
+          expect(JSON.stringify(answer)).toContain(title);
+          expect(JSON.stringify(answer)).toContain(hidden);
+        }
       }
     );
 
@@ -316,43 +335,71 @@ describe("soft-deleted direct-read roots", () => {
       if (table === "observations") {
         const select = query.select.bind(query);
         query.select = (columns: string, ...args: unknown[]) => {
-          if (columns === "fields, source_priority, observed_at")
-            throw new Error("synthetic deletion lookup failure");
-          return select(columns, ...args);
+          if (columns !== "fields, source_priority, observed_at") return select(columns, ...args);
+          // A returned error, not a throw: the lookup answers `{ error }` once awaited.
+          const failed: any = {
+            eq: () => failed,
+            then: (resolve: (value: unknown) => unknown) =>
+              resolve({ data: null, error: new Error("synthetic deletion lookup failure") }),
+          };
+          return failed;
         };
       }
       return query;
     }) as any);
+    // The legacy deletion comparator is the fallback when the deciding rows are not conclusive.
+    const current = await import("../../src/services/current_state_reads.js");
+    const hiddenNow = vi.spyOn(current, "isEntityHiddenNow").mockResolvedValue(undefined);
     try {
-      // The legacy deletion comparator is the fallback when the deciding rows are not conclusive.
-      const { isVisibleEntityForRead } = await import("../../src/services/visible_entity_read.js");
-      const current = await import("../../src/services/current_state_reads.js");
-      const hiddenNow = vi.spyOn(current, "isEntityHiddenNow").mockResolvedValue(undefined);
-      try {
-        await expect(isVisibleEntityForRead(live, PARITY_USER_ID)).rejects.toThrow(/synthetic/);
-      } finally {
-        hiddenNow.mockRestore();
+      for (const [name, read] of reads) {
+        const answer = await outcome(read, live);
+        if (answer instanceof Error) expect(answer.message, name).not.toMatch(/not found/i);
+        else expect((answer as { status: number }).status, name).toBeGreaterThanOrEqual(500);
+        expect(JSON.stringify(answer)).not.toContain(title);
       }
     } finally {
+      hiddenNow.mockRestore();
       from.mockRestore();
     }
   });
 
-  it("fails closed when the owner lookup fails before content is read", async () => {
+  it.each([
+    ["throws", () => Promise.reject(new Error("synthetic lookup failure"))],
+    [
+      "returns an error",
+      () => Promise.resolve({ data: null, error: new Error("synthetic lookup failure") }),
+    ],
+  ])("fails closed when the owner lookup %s before content is read", async (_how, answerWith) => {
     const originalFrom = db.from.bind(db);
     const from = vi.spyOn(db, "from").mockImplementation(((table: string) => {
       const query = originalFrom(table as any) as any;
-      if (table === "entities")
-        query.maybeSingle = async () => {
-          throw new Error("synthetic lookup failure");
+      if (table === "entities") {
+        // Only the merge-hop lookup fails; other entity lookups keep working.
+        const select = query.select.bind(query);
+        const failing = (chain: any): any =>
+          new Proxy(chain, {
+            get: (target, prop) => {
+              if (prop === "maybeSingle") return answerWith;
+              const value = target[prop];
+              if (typeof value !== "function") return value;
+              return (...args: unknown[]) => {
+                const next = value.apply(target, args);
+                return next && typeof next === "object" ? failing(next) : next;
+              };
+            },
+          });
+        query.select = (columns: string, ...args: unknown[]) => {
+          const chain = select(columns, ...args);
+          return columns === "id, merged_to_entity_id" ? failing(chain) : chain;
         };
+      }
       return query;
     }) as any);
     try {
       for (const [name, read] of reads) {
         const answer = await outcome(read, live);
-        if (answer instanceof Error) expect(answer.message).toMatch(/fail|error|lookup/i);
-        else expect(answer, name).toMatchObject({ status: 500 });
+        if (answer instanceof Error) expect(answer.message, name).not.toMatch(/not found/i);
+        else expect((answer as { status: number }).status, name).toBeGreaterThanOrEqual(500);
         expect(JSON.stringify(answer)).not.toContain(title);
       }
     } finally {

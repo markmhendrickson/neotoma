@@ -5079,7 +5079,13 @@ export class NeotomaServer {
     const parsed = RetrieveRelatedEntitiesSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
-    if (!(await isVisibleEntityForRead(parsed.entity_id, userId)))
+    // A read as of an earlier time shows what was visible then, so it is not refused for being
+    // hidden now; the root must still exist and be owned.
+    if (
+      !(await isVisibleEntityForRead(parsed.entity_id, userId, {
+        asOf: parsed.at !== undefined || parsed.at_ingested !== undefined,
+      }))
+    )
       throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
