@@ -1565,6 +1565,11 @@ export function formatAlreadySignedIn(
 function formatApiError(error: unknown): string {
   if (error && typeof error === "object") {
     const o = error as Record<string, unknown>;
+    // A read the server could not complete must stay recognisable as such, so a
+    // caller can tell "unknown, retry shortly" from a missing record.
+    if (o.error_code === "READ_UNAVAILABLE" && typeof o.message === "string") {
+      return `READ_UNAVAILABLE: ${o.message}`;
+    }
     if (typeof o.message === "string") return o.message;
     if (typeof o.detail === "string") return o.detail;
     if (typeof o.error === "string") return o.error;
