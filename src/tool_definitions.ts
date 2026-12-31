@@ -161,7 +161,7 @@ export function buildToolDefinitions(
       name: "retrieve_entities",
       description: desc(
         "retrieve_entities",
-        "Query entities with filters (type, pagination). Returns entities with their snapshots."
+        "Query entities with filters (type, pagination). Returns entities with their snapshots. READ_UNAVAILABLE means the answer is unknown; retry after a few seconds."
       ),
       inputSchema: {
         type: "object",
