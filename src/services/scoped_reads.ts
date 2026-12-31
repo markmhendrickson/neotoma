@@ -12,6 +12,7 @@
  */
 
 import { db } from "../db.js";
+import { isReadUnavailable } from "./read_unavailable.js";
 
 /**
  * Thrown when an entity id the caller named does not resolve to an entity
@@ -46,6 +47,7 @@ export async function getOwnedSource<T = Record<string, unknown>>(
     .eq("user_id", userId)
     .maybeSingle();
   if (error) {
+    if (isReadUnavailable(error)) throw error;
     throw new Error(`Failed to look up source: ${error.message}`);
   }
   return (data as T | null) ?? null;

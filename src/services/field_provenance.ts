@@ -201,7 +201,7 @@ export async function getFieldProvenance(
     };
   } catch (error) {
     if (isReadUnavailable(error)) throw error;
-    if (error instanceof FieldProvenanceError throw error;
+    if (error instanceof FieldProvenanceError) throw error;
     throw new FieldProvenanceError("DB_QUERY_FAILED", entityId, field);
   }
 }

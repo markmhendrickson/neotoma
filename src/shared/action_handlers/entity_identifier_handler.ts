@@ -264,7 +264,8 @@ async function retrieveEntityByIdentifierUnscoped(
       .maybeSingle();
     if (byIdError) {
       throw Object.assign(new Error(`Failed to look up entity by id: ${byIdError.message}`), {
-        code: byIdError.code, cause: byIdError,
+        code: byIdError.code,
+        cause: byIdError,
       });
     }
     if (byId) {
