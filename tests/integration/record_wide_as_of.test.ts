@@ -33,6 +33,7 @@
 import { createServer } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { recomputeSnapshot } from "../../src/services/snapshot_computation.js";
 import { db } from "../../src/db.js";
 import { app } from "../../src/actions.js";
 import { NeotomaServer } from "../../src/server.js";
@@ -375,7 +376,13 @@ describe("record-wide as-of reads (#2700)", () => {
       userId: OTHER_USER,
     });
 
-    // Materialize the current ("now") snapshot rows, as a real write would.
+    // Materialize entity snapshots as a real write would. The current deletion
+    // selector distinguishes a deleted entity from a snapshot-less fixture.
+    for (const id of [A, B, C, D, F, G, P, H, J, Q, Q2, Q3, S, S2, RE, X, W]) {
+      await recomputeSnapshot(id, USER_ID, true);
+    }
+
+    // Materialize the current ("now") relationship rows, as a real write would.
     for (const [type, s, t] of [
       ["REFERS_TO", A, B],
       ["REFERS_TO", A, D],
