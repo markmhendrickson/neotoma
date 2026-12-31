@@ -136,7 +136,6 @@ describe("persistent crash record", () => {
           exit_code: 1,
           error_class: "TypeError",
         });
-        expect(lines[0].frames.length).toBeGreaterThan(0);
         for (const frame of lines[0].frames) expect(frame).toMatch(/:\d+:\d+$/);
         expect(raw).not.toContain("PRIVATE_CRASH_MESSAGE_MARKER");
         expect(raw).not.toContain("PRIVATE_ENV_VALUE_MARKER");
@@ -147,13 +146,18 @@ describe("persistent crash record", () => {
 
   it("writes an uncaught exception, keeps only source locations, and survives a restart", async () => {
     const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
-    const inside = path.join(repoRoot, "dist", "a.js");
+    const inside = path.join(repoRoot, "dist", "actions.js");
     const outside = "/srv/elsewhere/b.js";
+    const traversal = `${repoRoot}/dist/../dist/actions.js`;
+    const invented = path.join(repoRoot, "dist", "PRIVATE_NO_SUCH_FILE.js");
     const stack = [
       "RangeError: PRIVATE_CRASH_MESSAGE_MARKER",
       `    at PRIVATE_FUNCTION_MARKER (${inside}:10:5)`,
       "    at PRIVATE_LINE_MARKER with spaces",
       `    at ${outside}:3:4`,
+      `    at ${traversal}:5:5`,
+      `    at ${invented}:6:6`,
+      "    at node:PRIVATE_INVENTED_INTERNAL:2:2",
       `    at ${inside}:7:2`,
     ].join("\n");
     const first = await crashRun(
@@ -201,7 +205,7 @@ describe("persistent crash record", () => {
     const dataDir2 = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
     const second = await crashRun(
       dataDir2,
-      'const error = new TypeError("PRIVATE_CRASH_MESSAGE_MARKER"); error.code = "customer 4711 failed"; error.name = "Customer4711Failed"; void Promise.reject(error);\n'
+      'const error = new TypeError("PRIVATE_CRASH_MESSAGE_MARKER"); error.code = "ECUSTOMER4711"; error.name = "Customer4711Failed"; void Promise.reject(error);\n'
     );
     expect(second.exitCode).toBe(1);
     const [objectRecord] = readRecords(dataDir);
@@ -213,6 +217,14 @@ describe("persistent crash record", () => {
     });
     const [errorRecord] = readRecords(dataDir2);
     expect(errorRecord).toMatchObject({ error_class: "TypeError", error_code: null });
+    // A real system code is kept.
+    const dataDir3 = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const third = await crashRun(
+      dataDir3,
+      'const error = new Error("x"); error.code = "ENOENT"; void Promise.reject(error);\n'
+    );
+    expect(third.exitCode).toBe(1);
+    expect(readRecords(dataDir3)[0]).toMatchObject({ error_class: "Error", error_code: "ENOENT" });
     for (const raw of [
       readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8"),
       readFileSync(path.join(dataDir2, "crash_log.jsonl"), "utf8"),
@@ -221,6 +233,20 @@ describe("persistent crash record", () => {
         expect(raw).not.toContain(marker);
       }
     }
+  }, 30_000);
+
+  it("still records a later exit code after an exception that a handler dealt with", async () => {
+    const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const { exitCode } = await crashRun(
+      dataDir,
+      'process.on("uncaughtException", () => { setTimeout(() => process.exit(3), 10); }); setTimeout(() => { throw new RangeError("handled"); }, 0);\n'
+    );
+    expect(exitCode).toBe(3);
+    const records = readRecords(dataDir);
+    expect(records.map((r) => [r.kind, r.exit_code])).toEqual([
+      ["uncaught_exception", 1],
+      ["exit", 3],
+    ]);
   }, 30_000);
 
   it.each([100, 1])(

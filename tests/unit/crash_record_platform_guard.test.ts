@@ -97,3 +97,19 @@ describe("crash record write integrity", () => {
     expect(JSON.parse(lines[1])).toMatchObject({ kind: "unhandled_rejection" });
   });
 });
+
+describe("crash record field reads", () => {
+  it("reads a changing error code once, so what is stored is what was checked", async () => {
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    let reads = 0;
+    const error = new Error("x");
+    Object.defineProperty(error, "code", {
+      get: () => (reads++ === 0 ? "ENOENT" : "PRIVATE_SECOND_READ"),
+    });
+    appendCrashRecord("unhandled_rejection", 1, error, "0.0.0");
+    const raw = readFileSync(recordPath, "utf8");
+    expect(raw).not.toContain("PRIVATE_SECOND_READ");
+    expect(JSON.parse(raw.trim())).toMatchObject({ error_code: "ENOENT" });
+    expect(reads).toBe(1);
+  });
+});

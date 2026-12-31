@@ -1,5 +1,6 @@
 import {
   closeSync,
+  existsSync,
   constants as fsConstants,
   fchmodSync,
   fstatSync,
@@ -7,34 +8,43 @@ import {
   openSync,
   writeSync,
 } from "node:fs";
+import { constants as osConstants } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.js";
 
 type CrashKind = "unhandled_rejection" | "uncaught_exception" | "exit";
 
-/** The file stops growing here; remove it to start recording again. */
+/** The file stops growing here; move it aside to start recording again. */
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_FRAMES = 60;
-/** One stack frame reduced to `<file>:<line>:<column>`; nothing else survives. */
-const FRAME_LOCATION =
-  /^(?:node:[A-Za-z0-9_./-]{1,120}|[A-Za-z0-9_@.+~/\\:-]{1,300}\.(?:[cm]?[jt]s|node)):\d{1,7}:\d{1,7}$/;
-/** Only files under the server's own install directory, or Node's internals, count as locations. */
+/** A stack frame location: `<file>:<line>:<column>`, file spelled with plain path characters. */
+const APP_LOCATION =
+  /^((?:file:\/\/)?[A-Za-z0-9_@.+~/\\:-]{1,300}\.(?:[cm]?[jt]s)):(\d{1,6}):(\d{1,6})$/;
+/** Only files that exist under the server's own install directory count as locations. */
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-/** Error codes Node and the server assign themselves: `ENOENT`, `ERR_INVALID_ARG_TYPE`. */
-const ERROR_CODE = /^(?:E[A-Z0-9]{1,30}|ERR_[A-Z0-9_]{1,60})$/;
+/**
+ * Error codes the operating system defines (`ENOENT`, `EACCES`, ...), plus two name-lookup
+ * codes Node adds. Any other code, however it is spelled, is application-assigned and not kept.
+ */
+const SYSTEM_ERROR_CODES: ReadonlySet<string> = new Set([
+  ...Object.keys(osConstants.errno),
+  "ENOTFOUND",
+  "EAI_AGAIN",
+]);
 const ERROR_CLASS = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** Built-in error types a record may name. Anything else is reported as its nearest built-in ancestor. */
-const BUILT_IN_ERRORS: ReadonlyArray<readonly [string, Function]> = [
-  ["TypeError", TypeError],
-  ["RangeError", RangeError],
-  ["SyntaxError", SyntaxError],
-  ["ReferenceError", ReferenceError],
-  ["EvalError", EvalError],
-  ["URIError", URIError],
-  ["AggregateError", AggregateError],
-  ["Error", Error],
-];
+const BUILT_IN_ERRORS: ReadonlyArray<readonly [string, abstract new (...args: never[]) => Error]> =
+  [
+    ["TypeError", TypeError],
+    ["RangeError", RangeError],
+    ["SyntaxError", SyntaxError],
+    ["ReferenceError", ReferenceError],
+    ["EvalError", EvalError],
+    ["URIError", URIError],
+    ["AggregateError", AggregateError],
+    ["Error", Error],
+  ];
 
 /** The built-in error type this error descends from; never read from a name the code can assign. */
 function builtInErrorClass(error: Error): string {
@@ -59,8 +69,12 @@ function stackParts(stack: string, message: string): { className: string; rest: 
   return { className, rest: newline < 0 ? "" : stack.slice(newline) };
 }
 
-/** Set once an error record was written, so the exit record that follows it is skipped. */
-let errorRecorded = false;
+/**
+ * Exit code of the last error record written. The exit record that repeats the same code
+ * is skipped (it adds nothing); one with a different code is written, because an exception
+ * a handler dealt with leaves an error record while the process goes on to exit another way.
+ */
+let lastErrorExitCode: number | null = null;
 
 /**
  * Reduce one `at ...` stack line to its file location. The function name part is
@@ -72,10 +86,15 @@ function frameLocation(line: string): string | null {
   if (!trimmed.startsWith("at ")) return null;
   const parenthesised = trimmed.match(/\(([^()]*)\)$/);
   const location = (parenthesised ? parenthesised[1] : trimmed.slice(3)).trim();
-  if (!FRAME_LOCATION.test(location)) return null;
-  if (location.startsWith("node:")) return location;
-  const file = location.replace(/^file:\/\//, "").replace(/:\d+:\d+$/, "");
-  return file.startsWith(`${APP_ROOT}${sep}`) ? location : null;
+  const match = APP_LOCATION.exec(location);
+  if (!match) return null;
+  // The stack is text any code can assign, so a location counts only when it names
+  // a file that really exists inside the install directory, spelled without any
+  // `..` or repeated separators. Text cannot be hidden in the name of a real file.
+  const file = match[1].replace(/^file:\/\//, "");
+  if (resolve(file) !== file || !file.startsWith(`${APP_ROOT}${sep}`)) return null;
+  if (!existsSync(file)) return null;
+  return `${file}:${match[2]}:${match[3]}`;
 }
 
 /**
@@ -127,8 +146,8 @@ function writeAll(fd: number, bytes: Buffer): void {
  * The record holds the error class, a plain error code, source locations
  * (`file:line:column`) from the stack, and version and uptime numbers. It never
  * holds the error message, function names, environment values or record data.
- * An error record is the last line a process writes: the generic exit record
- * that would follow it is skipped. The file is never read back and never
+ * An error record is normally the last line a process writes: the exit record that
+ * repeats its exit code is skipped. The file is never read back and never
  * rewritten: it stops growing at 256 KiB.
  */
 export function appendCrashRecord(
@@ -138,13 +157,17 @@ export function appendCrashRecord(
   serverVersion?: string
 ): void {
   try {
-    if (kind === "exit" && errorRecorded) return;
+    if (kind === "exit" && lastErrorExitCode === exitCode) return;
     // Only a real Error counts. A rejection reason can be any value, including
     // an object that carries request or record data under `name`, `code` or
     // `stack`, so nothing is taken from one.
     const candidate = error instanceof Error ? (error as unknown as Record<string, unknown>) : null;
-    const stack = typeof candidate?.stack === "string" ? candidate.stack : "";
-    const message = typeof candidate?.message === "string" ? candidate.message : "";
+    // Each field is read exactly once: a getter can answer differently the second time.
+    const rawStack = candidate?.stack;
+    const rawMessage = candidate?.message;
+    const rawCode = candidate?.code;
+    const stack = typeof rawStack === "string" ? rawStack : "";
+    const message = typeof rawMessage === "string" ? rawMessage : "";
     // The engine writes `<class>: <message>` at the head of the stack. Everything
     // up to the end of the message is dropped, embedded newlines included; a stack
     // that does not have this shape fails closed rather than persisting unknown text.
@@ -158,10 +181,7 @@ export function appendCrashRecord(
       : [];
     // The class comes from the prototype chain, not from `name`, which any code can assign.
     const name = error instanceof Error ? builtInErrorClass(error) : null;
-    const code =
-      typeof candidate?.code === "string" && ERROR_CODE.test(candidate.code)
-        ? candidate.code
-        : null;
+    const code = typeof rawCode === "string" && SYSTEM_ERROR_CODES.has(rawCode) ? rawCode : null;
     const record = {
       timestamp: new Date().toISOString(),
       kind,
@@ -188,7 +208,7 @@ export function appendCrashRecord(
     } finally {
       closeSync(fd);
     }
-    if (kind !== "exit") errorRecorded = true;
+    if (kind !== "exit") lastErrorExitCode = exitCode;
   } catch {
     // A diagnostic must never alter process-exit behavior.
   }
