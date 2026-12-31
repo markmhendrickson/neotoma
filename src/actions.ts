@@ -6642,9 +6642,10 @@ app.get("/entities/:id", async (req, res) => {
       .select("id, user_id")
       .eq("id", entityId)
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
-      .single();
+      .maybeSingle();
 
-    if (entityError || !entity) {
+    if (entityError) throw entityError;
+    if (!entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
     await enforceRetrieveForEntityIds([entityId], userId);
@@ -6686,9 +6687,10 @@ app.get("/entities/:id/markdown", async (req, res) => {
       .select("id, user_id")
       .eq("id", entityId)
       .eq("user_id", userId)
-      .single();
+      .maybeSingle();
 
-    if (entityError || !entity) {
+    if (entityError) throw entityError;
+    if (!entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
     await enforceRetrieveForEntityIds([entityId], userId);
@@ -6928,9 +6930,10 @@ app.get("/entities/:id/observations", async (req, res) => {
       .select("id")
       .eq("id", entityId)
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
-      .single();
+      .maybeSingle();
 
-    if (entityError || !entity) {
+    if (entityError) throw entityError;
+    if (!entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
     await enforceRetrieveForEntityIds([entityId], userId);
@@ -6989,9 +6992,10 @@ app.get("/entities/:id/relationships", async (req, res) => {
       .select("id")
       .eq("id", entityId)
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
-      .single();
+      .maybeSingle();
 
-    if (entityError || !entity) {
+    if (entityError) throw entityError;
+    if (!entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
 
