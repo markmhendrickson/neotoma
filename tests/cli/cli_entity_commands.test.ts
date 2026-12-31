@@ -114,17 +114,24 @@ describe("CLI entity commands", () => {
           })
         );
         let capturedBody: Record<string, unknown> = {};
-        vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | Request, init?: RequestInit) => {
-          const url = typeof input === "string" ? input : (input as Request).url;
-          if (url.includes("/entities/query")) {
-            const body = init?.body ?? (input instanceof Request ? await input.clone().text() : "");
-            capturedBody = JSON.parse(typeof body === "string" ? body : await new Response(body).text());
-            return new Response(JSON.stringify({ entities: [], next_cursor: null }), {
-              status: 200, headers: { "Content-Type": "application/json" },
-            });
-          }
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
-        }));
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (input: RequestInfo | Request, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : (input as Request).url;
+            if (url.includes("/entities/query")) {
+              const body =
+                init?.body ?? (input instanceof Request ? await input.clone().text() : "");
+              capturedBody = JSON.parse(
+                typeof body === "string" ? body : await new Response(body).text()
+              );
+              return new Response(JSON.stringify({ entities: [], next_cursor: null }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          })
+        );
         const { runCli } = await loadCli();
         for (const mode of ["--json", "--pretty"]) {
           const stdout = captureStdout();
