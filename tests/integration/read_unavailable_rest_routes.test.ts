@@ -244,6 +244,11 @@ it.each(errorVariants)("entity fragment read preserves %s", async (_variant, err
   expect(fault).toHaveBeenCalledWith(expect.stringContaining("WITH RECURSIVE page(entity_id)"));
 });
 
+it.each(errorVariants)("lexical schema catalog read preserves %s", async (_variant, error) => {
+  forceQueryFailure("schema_registry", error);
+  await expectRetryable(await request("POST", "/entities/query", { search: "Synthetic" }));
+});
+
 it("returns 503 when the pinned reader pool is unavailable", async () => {
   forceQueryFailure("entities", { code: "DB_QUERY_FAILED", message: "DB pinned reader unavailable" });
   await expectRetryable(await request("GET", `/entities/${entityId}`));
