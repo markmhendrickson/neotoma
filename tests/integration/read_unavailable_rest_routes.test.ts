@@ -231,6 +231,19 @@ it.each(errorVariants)("exact identity pinned read preserves %s", async (_varian
   );
 });
 
+it.each(errorVariants)("entity fragment read preserves %s", async (_variant, error) => {
+  const connection = await getDb();
+  const original = connection.prepare.bind(connection);
+  const fault = vi.spyOn(connection, "prepare").mockImplementation(((sql: string) => {
+    if (sql.includes("WITH RECURSIVE page(entity_id)")) {
+      throw Object.assign(new Error(error.message), "code" in error ? { code: error.code } : {});
+    }
+    return original(sql);
+  }) as typeof connection.prepare);
+  await expectRetryable(await request("POST", "/entities/query", { entity_type: "note" }));
+  expect(fault).toHaveBeenCalledWith(expect.stringContaining("WITH RECURSIVE page(entity_id)"));
+});
+
 it("returns 503 when the pinned reader pool is unavailable", async () => {
   forceQueryFailure("entities", { code: "DB_QUERY_FAILED", message: "DB pinned reader unavailable" });
   await expectRetryable(await request("GET", `/entities/${entityId}`));
