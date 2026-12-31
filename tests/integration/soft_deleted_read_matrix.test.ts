@@ -223,7 +223,48 @@ describe("soft-deleted entity read matrix", () => {
     try { outcome = await read(); } catch (error) { outcome = error; }
     const serialized = JSON.stringify(outcome instanceof Error ? outcome.message : outcome);
     expect(serialized).not.toContain(privateValue);
+    expect(serialized).not.toContain("synthetic-second-value");
     expect(serialized).not.toContain(relationshipKey);
+    expect(serialized).not.toContain(secondKey);
+    expect(serialized).not.toContain(`obs_synthetic_matrix_${suffix}_0`);
+    expect(serialized).not.toContain(`obs_synthetic_matrix_${suffix}_1`);
+  });
+  it("counts and pages only visible relationship and observation rows", async () => {
+    for (const result of [
+      await get(`/relationships?source_entity_id=${child}&limit=1&offset=0`),
+      await post("/list_relationships", { entity_id: child, limit: 1, offset: 0 }),
+    ]) {
+      expect(result.status).toBe(200);
+      const body = JSON.parse(result.text);
+      expect(body.total).toBe(1);
+      expect(body.relationships).toHaveLength(1);
+      expect(body.relationships[0].relationship_key).toBe(historicalKey);
+    }
+    const observations = await get(`/observations?entity_id=${parent}&limit=1&offset=0`);
+    expect(observations.status).toBe(200);
+    expect(JSON.parse(observations.text).total).toBe(1);
+    expect(JSON.parse(observations.text).observations[0].entity_lifecycle_kind).toBe("delete");
+  });
+  it("fails closed when the visibility entity lookup cannot be read", async () => {
+    const originalFrom = db.from.bind(db);
+    const failure = Object.assign(new Error("synthetic lifecycle read unavailable"), {
+      code: "SYNTHETIC_READ_FAILURE",
+    });
+    const from = vi.spyOn(db, "from").mockImplementation(((table: string) => {
+      const query = originalFrom(table as any) as any;
+      if (table === "entities") query.maybeSingle = async () => { throw failure; };
+      return query;
+    }) as any);
+    try {
+      const relationships = await post("/list_relationships", { entity_id: child });
+      expect(relationships.status).toBe(500);
+      expect(relationships.text).not.toContain(historicalKey);
+      const observations = await post("/list_observations", { entity_id: child });
+      expect(observations.status).toBe(500);
+      expect(observations.text).not.toContain(child);
+    } finally {
+      from.mockRestore();
+    }
   });
   it.each([
     ["MCP resource", () => resource(`neotoma://entity/${parent}/observations`)],
