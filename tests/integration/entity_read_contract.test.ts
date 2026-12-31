@@ -814,6 +814,191 @@ it("include_total false omits the total across service, POST, GET, and MCP", asy
   expect(defaultPost.read_contract.coverage.total.value).toBe(3);
 });
 
+async function assertFilteredListingSkipsPrecount(filter: "identity_basis" | "snapshot_filters") {
+  const filteredType = entityType + "_" + filter + "_" + randomUUID().replaceAll("-", "");
+  const filteredIds = Array.from({ length: 4 }, (_, i) => "ent_" + filteredType + "_" + i);
+  const observationIds = filteredIds.map(() => randomUUID());
+  const from = db.from.bind(db);
+  let preCountQueries = 0;
+  const spy = vi.spyOn(db, "from").mockImplementation(((table: string) => {
+    const query = from(table);
+    if (table === "entities" || table === "entity_snapshots") {
+      const range = query.range.bind(query);
+      query.range = ((start: number, end: number) => {
+        // The unpaginated count asks queryEntities for 10000 rows, which scans
+        // in 1000-row chunks; a limit-1 page scans at most 200 at a time.
+        if (start === 0 && end === 999) preCountQueries++;
+        return range(start, end);
+      }) as typeof query.range;
+    }
+    return query;
+  }) as typeof db.from);
+  try {
+    expect(
+      (
+        await db.from("entities").insert(
+          filteredIds.map((id, i) => ({
+            id,
+            user_id: userId,
+            entity_type: filteredType,
+            canonical_name: "Synthetic filtered item " + i,
+          }))
+        )
+      ).error
+    ).toBeNull();
+    expect(
+      (
+        await db.from("entity_snapshots").insert(
+          filteredIds.map((entity_id, i) => ({
+            entity_id,
+            user_id: userId,
+            entity_type: filteredType,
+            schema_version: "1.0",
+            snapshot: { status: i < 3 ? "active" : "closed" },
+            observation_count: 0,
+            provenance: {},
+          }))
+        )
+      ).error
+    ).toBeNull();
+    if (filter === "identity_basis") {
+      expect(
+        (
+          await db.from("observations").insert(
+            filteredIds.map((entity_id, i) => ({
+              id: observationIds[i],
+              entity_id,
+              user_id: userId,
+              entity_type: filteredType,
+              schema_version: "1.0",
+              fields: {},
+              source_priority: 1000,
+              observed_at: "2026-01-01T00:00:00Z",
+              identity_basis: i < 3 ? "schema_rule" : "heuristic_name",
+            }))
+          )
+        ).error
+      ).toBeNull();
+    }
+
+    const serviceFilter =
+      filter === "identity_basis"
+        ? { identityBasis: "schema_rule" as const }
+        : { snapshotFilters: { status: { op: "eq" as const, value: "active" } } };
+    const requestFilter =
+      filter === "identity_basis"
+        ? { identity_basis: "schema_rule" }
+        : { snapshot_filters: { status: { op: "eq", value: "active" } } };
+    const defaultService = await queryEntitiesWithCount({
+      userId,
+      entityType: filteredType,
+      limit: 1,
+      ...serviceFilter,
+    });
+    expect(defaultService.total).toBe(3);
+    expect(preCountQueries).toBeGreaterThan(0);
+    preCountQueries = 0;
+
+    const assertPage = (result: any, id: string) => {
+      expect(result.entities.map((row: any) => row.entity_id)).toEqual([id]);
+      expect(result).not.toHaveProperty("total");
+      expect(result.read_contract.coverage.total.value).toBeNull();
+    };
+    const first = await queryEntitiesWithCount({
+      userId,
+      entityType: filteredType,
+      limit: 1,
+      includeTotal: false,
+      ...serviceFilter,
+    });
+    const next = await queryEntitiesWithCount({
+      userId,
+      entityType: filteredType,
+      limit: 1,
+      includeTotal: false,
+      ...serviceFilter,
+      ...(filter === "identity_basis" ? { cursor: first.next_cursor } : { offset: 1 }),
+    });
+    const third = await queryEntitiesWithCount({
+      userId,
+      entityType: filteredType,
+      limit: 1,
+      includeTotal: false,
+      ...serviceFilter,
+      ...(filter === "identity_basis" ? { cursor: next.next_cursor } : { offset: 2 }),
+    });
+    const end = await queryEntitiesWithCount({
+      userId,
+      entityType: filteredType,
+      limit: 1,
+      includeTotal: false,
+      ...serviceFilter,
+      ...(filter === "identity_basis" ? { cursor: third.next_cursor } : { offset: 3 }),
+    });
+    assertPage(first, filteredIds[0]);
+    assertPage(next, filteredIds[1]);
+    assertPage(third, filteredIds[2]);
+    expect(end.entities).toEqual([]);
+    expect(end).not.toHaveProperty("total");
+    expect(end.read_contract.coverage.total.value).toBeNull();
+    if (filter === "identity_basis") expect(first.next_cursor).toBeTruthy();
+    expect(preCountQueries).toBe(0);
+
+    const request = { entity_type: filteredType, limit: 1, ...requestFilter };
+    const post = async (body: Record<string, unknown>) => {
+      const response = await fetch(base + "/entities/query", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(200);
+      return (await response.json()) as any;
+    };
+    const defaultPost = await post(request);
+    expect(defaultPost.total).toBe(3);
+    expect(preCountQueries).toBeGreaterThan(0);
+    preCountQueries = 0;
+
+    const firstPost = await post({ ...request, include_total: false });
+    const nextPost = await post({
+      ...request,
+      include_total: false,
+      ...(filter === "identity_basis" ? { cursor: firstPost.next_cursor } : { offset: 1 }),
+    });
+    const thirdPost = await post({
+      ...request,
+      include_total: false,
+      ...(filter === "identity_basis" ? { cursor: nextPost.next_cursor } : { offset: 2 }),
+    });
+    const endPost = await post({
+      ...request,
+      include_total: false,
+      ...(filter === "identity_basis" ? { cursor: thirdPost.next_cursor } : { offset: 3 }),
+    });
+    assertPage(firstPost, filteredIds[0]);
+    assertPage(nextPost, filteredIds[1]);
+    assertPage(thirdPost, filteredIds[2]);
+    expect(endPost.entities).toEqual([]);
+    expect(endPost).not.toHaveProperty("total");
+    expect(endPost.read_contract.coverage.total.value).toBeNull();
+    if (filter === "identity_basis") expect(firstPost.next_cursor).toBeTruthy();
+    expect(preCountQueries).toBe(0);
+  } finally {
+    spy.mockRestore();
+    await db.from("observations").delete().in("id", observationIds);
+    await db.from("entity_snapshots").delete().in("entity_id", filteredIds);
+    await db.from("entities").delete().in("id", filteredIds);
+  }
+}
+
+it("identity_basis listing pages by cursor without acquiring a skipped total", async () => {
+  await assertFilteredListingSkipsPrecount("identity_basis");
+});
+
+it("snapshot_filters listing pages by offset without acquiring a skipped total", async () => {
+  await assertFilteredListingSkipsPrecount("snapshot_filters");
+});
+
 it("a later never-observed entity prevents an exact population count even on a positive short page", async () => {
   const bare = ids[2] + "_bare";
   try {
