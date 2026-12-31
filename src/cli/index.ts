@@ -13568,7 +13568,7 @@ entitiesCommand
     "Opaque pagination cursor from a previous response's next_cursor. Pages in constant time regardless of depth. Only valid with the default entity_id sort; cannot be combined with --offset or --search."
   )
   .option("--include-merged", "Include merged entities")
-  .option("--no-total", "Skip the total count for this page")
+  .option("--no-total", "Omit total; skip counting for non-search listings")
   .option(
     "--since <iso>",
     "Return only entities whose updated_at is >= this ISO 8601 timestamp (alias for --updated-since)"
