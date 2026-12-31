@@ -6,7 +6,7 @@ _(Subsystem documentation: soft deletion and proposed hard erasure)_
 
 ## Purpose
 
-Current public entity and relationship deletion adds observations that hide data from snapshot and entity-list reads; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
+Current public entity and relationship deletion adds observations that hide data from the covered current reads below; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
 
 The proposed two-tier approach is:
 
@@ -55,7 +55,8 @@ This is software and owned synthetic migration preparation. Runtime migration, c
 
 - Adds a deletion observation without removing stored facts.
 - Uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
-- Hides a deleted entity from snapshot and entity-list reads. Current entity observation, provenance, relationship, and graph reads also use the snapshot reader's visibility decision. Inspector conversation views remain a separate follow-up under issue #2010.
+- Hides a deleted entity from snapshot and entity-list reads. The covered current reads are MCP and REST `list_observations`, `retrieve_related_entities`, `retrieve_graph_neighborhood`, and `list_relationships`; MCP entity observation and relationship resources and relationship collection resources; REST `GET /observations`, `POST /observations/query`, `GET /relationships`, `GET /entities/:id/relationships`, and `GET /sources/:id/relationships`. Relationship and graph reads omit edges touching a deleted endpoint. `list_observations` returns not found for a deleted owned entity, matching the snapshot reader.
+- Timeline and search reads and Inspector conversation views are not covered by this visibility sweep; follow-up work remains under issue #2010. Soft deletion is not erasure.
 
 **Proposed tier 2: Hard Deletion (not operational)**
 
