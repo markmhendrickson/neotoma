@@ -141,6 +141,39 @@ describe("reader timeouts on REST entity reads", () => {
     }
   });
 
+  it("keeps credential storage timeouts distinct from invalid tokens on REST and MCP", async () => {
+    const timeout = new WorkerDbTimeoutError("DB statement exceeded 100ms", 100);
+    const fakeDb = {
+      prepare: () => ({ get: async () => { throw timeout; } }),
+    } as unknown as DbDatabase;
+    const spy = vi.spyOn(dbConnection, "getDb").mockResolvedValue(fakeDb);
+    try {
+      await expect(mcpAuth.validateOwnerSessionToken("synthetic")).rejects.toMatchObject({
+        name: "WorkerDbTimeoutError",
+      });
+      await expect(mcpOAuth.validateTokenAndGetConnectionId("synthetic")).rejects.toMatchObject({
+        name: "WorkerDbTimeoutError",
+      });
+      const rest = await request(`/entities/${missingId}`, undefined, "Bearer synthetic");
+      expect(rest.status).toBe(503);
+      expect(rest.headers.get("retry-after")).toBe("3");
+      expect(await rest.json()).toMatchObject({ error_code: "READ_UNAVAILABLE" });
+
+      const mcp = await modernPost(
+        baseUrl,
+        { id: 22, method: "tools/call", params: { name: "retrieve_entity_by_identifier", arguments: { identifier: missingId } } },
+        { headers: { Authorization: "Bearer synthetic" } }
+      );
+      expect(mcp.status).toBe(503);
+      expect(mcp.headers.get("retry-after")).toBe("3");
+      expect(mcp.body?.error?.data).toMatchObject({
+        error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("returns a retryable MCP tool error instead of an empty identifier result", async () => {
     const restore = failReadsOf("entities");
     try {
