@@ -259,7 +259,10 @@ describe("correction snapshot refusal across transport entry points", () => {
   ] as const)("refuses a null recompute through %s without changing state", async (surface, id) => {
     await seedTransport(id);
     const before = await snapshot(id, transportOwner);
-    expect(before).not.toBeNull();
+    expect(before?.snapshot).toMatchObject({
+      name: "Before",
+      items: [{ item_id: "one", status: "before" }],
+    });
     const countBefore = await observationCount(id);
     forgetSnapshotCertificates({ userId: transportOwner });
     vi.spyOn(observationReducer, "computeSnapshot").mockResolvedValue(null);
@@ -290,7 +293,9 @@ describe("correction snapshot refusal across transport entry points", () => {
       const server = mcpServer as unknown as {
         patchArrayItem: (args: Record<string, unknown>) => Promise<unknown>;
       };
-      await expect(server.patchArrayItem({ ...patchArgs(id), user_id: transportOwner })).rejects.toMatchObject({
+      await expect(
+        server.patchArrayItem({ ...patchArgs(id), user_id: transportOwner })
+      ).rejects.toMatchObject({
         code: -32602,
         data: { code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT", hint: expect.any(String) },
       });
