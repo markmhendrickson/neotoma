@@ -208,7 +208,10 @@ export async function applyCorrectionTransaction(options: CorrectionTransactionO
           "RESOURCE_NOT_FOUND",
           "Transaction entity not found in the authenticated graph."
         );
-      if (baseline.entity_type !== entity.entity_type)
+      if (
+        baseline.entity_type !== entity.entity_type ||
+        baseline.observation_count !== entity.expected_observation_count
+      )
         throw new CorrectionTransactionError(
           "CONFLICT",
           "Transaction precondition no longer matches the stored entity."
