@@ -22,12 +22,9 @@
  *   `relationship_snapshots` row (which always reflects "now").
  * - An entity exists as of T when its as-of snapshot has at least one visible
  *   observation, exactly the per-entity rule.
- * - ONE rule for both reads: an edge is visible as of T only if the edge AND both
- *   of its endpoints are visible as of T. `listRelationshipsAsOf` applies it, and
- *   the related-entities traversal is built on `listRelationshipsAsOf`, so the two
- *   reads cannot disagree about an edge at the same cutoff. This includes the
- *   anchor entity: asking about an entity that did not exist as of T returns no
- *   edges.
+ * - An edge must exist at the cutoff and both endpoints must still be visible
+ *   under current deletion state. A later entity deletion cannot be bypassed
+ *   with an earlier cutoff.
  * - The cutoff predicate and timestamp validator are the per-entity read's own
  *   (`isObservationVisibleAsOf`, `validateAsOfCutoffs` in
  *   entity_snapshot_at_time.ts); nothing here re-implements them.
@@ -241,6 +238,7 @@ export async function retrieveRelatedEntitiesAsOf(
 
   for (let hop = 0; hop < params.maxHops; hop++) {
     const nextLevel: string[] = [];
+    const hopRows: Array<{ row: RelationshipAsOfRow; side: "outbound" | "inbound" }> = [];
 
     for (const currentId of currentLevel) {
       const sides: Array<"outbound" | "inbound"> =
@@ -259,17 +257,27 @@ export async function retrieveRelatedEntitiesAsOf(
           )
         ).sort((a, b) => (a.relationship_key < b.relationship_key ? -1 : 1));
 
-        for (const rel of rows) {
-          const otherId = side === "outbound" ? rel.target_entity_id : rel.source_entity_id;
-          // Like the live read, an edge reached from both of its ends is listed
-          // once per end it was reached from.
-          relationships.push(rel);
-          if (!visited.has(otherId)) {
-            visited.add(otherId);
-            relatedIds.add(otherId);
-            nextLevel.push(otherId);
-          }
-        }
+        for (const row of rows) hopRows.push({ row, side });
+      }
+    }
+
+    const { filterVisibleRelationshipRows } = await import("./visible_entity_read.js");
+    const visible = new Set(
+      (
+        await filterVisibleRelationshipRows(
+          hopRows.map(({ row }) => row),
+          params.userId
+        )
+      ).map((row) => row.relationship_key)
+    );
+    for (const { row, side } of hopRows) {
+      if (!visible.has(row.relationship_key)) continue;
+      const otherId = side === "outbound" ? row.target_entity_id : row.source_entity_id;
+      relationships.push(row);
+      if (!visited.has(otherId)) {
+        visited.add(otherId);
+        relatedIds.add(otherId);
+        nextLevel.push(otherId);
       }
     }
 

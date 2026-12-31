@@ -91,7 +91,7 @@ export function buildToolDefinitions(
       name: "list_observations",
       description: desc(
         "list_observations",
-        "List observations currently associated with a given entity"
+        "List observations currently associated with a given entity. A currently deleted owned entity returns not found."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("list_observations"),
     },
@@ -120,7 +120,7 @@ export function buildToolDefinitions(
       name: "list_relationships",
       description: desc(
         "list_relationships",
-        "List relationships for an entity, or discover the relationship type(s) between two specific entities. Filter by entity_id (with direction), or by source_entity_id and/or target_entity_id, and optionally relationship_type. To discover the type before delete_relationship, pass both source_entity_id and target_entity_id: each returned relationship carries its relationship_type. Soft-deleted relationships are excluded by default, so a deleted edge will not be re-offered for deletion; pass include_deleted: true to include them for audit. Paginated via limit/offset. Pass at (cutoff on observed_at) and/or at_ingested (cutoff on created_at) to filter observations currently stored and associated with each entity by T, not event (valid) time. Both bounds apply when both are given; at_ingested also excludes backfills, observations written after T even if their observed time is earlier. As of T an edge is listed only if the edge and both of its endpoint entities exist as of T. Liveness is decided from the observations visible at T, so soft-deleted edges are excluded unless include_deleted is true. It replays observations in memory, so it costs more than a current read. The response carries an as_of echo."
+        "List relationships for an entity, or discover the relationship type(s) between two specific entities. Filter by entity_id (with direction), or by source_entity_id and/or target_entity_id, and optionally relationship_type. To discover the type before delete_relationship, pass both source_entity_id and target_entity_id: each returned relationship carries its relationship_type. Soft-deleted relationships are excluded by default, so a deleted edge will not be re-offered for deletion; pass include_deleted: true to include them for audit. Paginated via limit/offset. Pass at (cutoff on observed_at) and/or at_ingested (cutoff on created_at) to filter observations currently stored and associated with each entity by T, not event (valid) time. Both bounds apply when both are given; at_ingested also excludes backfills, observations written after T even if their observed time is earlier. As of T an edge is listed only if the edge and both of its endpoint entities exist as of T. Liveness is decided from the observations visible at T, so soft-deleted edges are excluded unless include_deleted is true. It replays observations in memory, so it costs more than a current read. Current entity deletion visibility also applies, even for an earlier cutoff. The response carries an as_of echo."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("list_relationships"),
     },
@@ -392,7 +392,7 @@ export function buildToolDefinitions(
       name: "retrieve_related_entities",
       description: desc(
         "retrieve_related_entities",
-        "Retrieve entities connected to a given entity via relationships. Supports n-hop traversal. Pass at and/or at_ingested to filter observations currently stored and associated with each entity by T, not event (valid) time; same meaning as on retrieve_entity_snapshot, and at_ingested also excludes backfills. An edge is returned only if the edge and both endpoint entities exist as of T, entity snapshots are replayed as of T, and edges soft-deleted as of T are excluded (the current read does not filter soft-deleted edges). It replays observations in memory, so it costs more than a current read; max_hops is not capped, so keep it small."
+        "Retrieve entities connected to a given entity via relationships. Supports n-hop traversal. Pass at and/or at_ingested to filter observations currently stored and associated with each entity by T, not event (valid) time; same meaning as on retrieve_entity_snapshot, and at_ingested also excludes backfills. An edge is returned only if the edge and both endpoint entities exist as of T, entity snapshots are replayed as of T, and edges soft-deleted as of T are excluded (the current read does not filter soft-deleted edges). Current deletion visibility takes precedence over at and at_ingested: an entity deleted later stays hidden from historical traversal. It replays observations in memory, so it costs more than a current read; max_hops is not capped, so keep it small."
       ),
       inputSchema: {
         type: "object",
@@ -441,7 +441,7 @@ export function buildToolDefinitions(
       name: "retrieve_graph_neighborhood",
       description: desc(
         "retrieve_graph_neighborhood",
-        "Retrieve complete graph neighborhood around a node (entity or source): related entities, relationships, sources, and events."
+        "Retrieve complete graph neighborhood around a node (entity or source): related entities, relationships, sources, and events. Currently deleted entities are hidden; this tool has no as_of cutoff parameter."
       ),
       inputSchema: {
         type: "object",

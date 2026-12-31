@@ -6,7 +6,7 @@ _(Subsystem documentation: soft deletion and proposed hard erasure)_
 
 ## Purpose
 
-Current public entity and relationship deletion adds observations that hide data from snapshot and entity-list reads; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
+Current public entity and relationship deletion adds observations that hide data from the covered current reads below; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
 
 The proposed two-tier approach is:
 
@@ -43,6 +43,10 @@ The migration records a sequence-zero compatibility baseline, an immutable cutov
 
 Historical reads keep the existing independent `at` observation-time (`observed_at`) and `at_ingested` recorded-ingestion bounds; both use AND. The latest eligible authority sequence decides visibility. When no authority is eligible, only time-filtered captured legacy members supply the legacy fallback. A backdated ordinary row can supply facts but cannot invent captured lifecycle history. Incomplete acquisition or corrupted metadata refuses the read.
 
+For a deleted entity, the owner-scoped observation audit through `POST /observations/query`, entity-filtered `GET /observations`, and the MCP entity-observations resource returns only lifecycle receipts (delete and restore observations with `entity_lifecycle_kind` set). Earlier field-value observations are hidden, and `total` counts only the returned lifecycle rows. Live entities retain their full audit; REST and MCP `list_observations` return not found for a deleted entity.
+
+For `retrieve_related_entities`, current deletion visibility is checked before either historical cutoff. A record deleted after the requested cutoff remains hidden from `at` and `at_ingested` traversal, including as a relationship endpoint; the cutoff cannot restore access to its content. `retrieve_graph_neighborhood` currently has no historical cutoff parameter and uses current visibility.
+
 The existing HTTP, MCP and CLI arguments are preserved. Public entity actions do not acquire a timestamp, idempotency key or conditional rollback parameter from this implementation. The native service's existing timestamp remains an internal argument. Each accepted absent-key action is a separate request; restoration exposes current facts rather than reconstructing a past beforeimage. Raw-row ingestion refuses caller authority, while field lookalikes remain ordinary data.
 
 This is software and owned synthetic migration preparation. Runtime migration, complete backup adoption, prepared hidden rollback, writer exclusion, grants and physical legal erasure require their separate established controls. Hiding current data is not physical erasure.
@@ -55,7 +59,8 @@ This is software and owned synthetic migration preparation. Runtime migration, c
 
 - Adds a deletion observation without removing stored facts.
 - Uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
-- Hides a deleted entity from snapshot and entity-list reads. Not every read applies the deletion yet: `list_observations` still returns a deleted entity's observations, `retrieve_related_entities` can still return related records, and the Inspector has been reported to show them too ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
+- Hides a deleted entity from snapshot and entity-list reads. The covered current reads are MCP and REST `list_observations`, `retrieve_related_entities`, `retrieve_graph_neighborhood`, and `list_relationships`; MCP entity observation and relationship resources and relationship collection resources; REST `GET /observations`, `POST /observations/query`, `GET /relationships`, `GET /entities/:id/relationships`, and `GET /sources/:id/relationships`. Relationship and graph reads omit edges touching a deleted endpoint. `list_observations` returns not found for a deleted owned entity, matching the snapshot reader.
+- Timeline and search reads and Inspector conversation views are not covered by this visibility sweep; follow-up work remains under issue #2010. Soft deletion is not erasure.
 
 **Proposed tier 2: Hard Deletion (not operational)**
 

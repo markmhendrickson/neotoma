@@ -20,9 +20,9 @@
  *   A -> F     edge written at OLD, but F itself first appears at NEW
  *   A -> G     edge observed at OLD but only ingested at NEW (backfill)
  *
- * One rule for both reads: an edge is visible as of T only if the edge and both
- * of its endpoints are. So A -> F is absent from list_relationships AND from
- * retrieve_related_entities at T.
+ * An edge must exist at T and both endpoints must still be visible under
+ * current deletion state. So A -> F is absent at T, and an endpoint deleted
+ * later cannot be recovered through a historical read.
  *
  * A second graph, anchored at P, covers the entity-lifecycle cases (deleted
  * before / after T, merged-away ids, an anchor that appears after T, hop 2, an
@@ -33,6 +33,7 @@
 import { createServer } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { recomputeSnapshot } from "../../src/services/snapshot_computation.js";
 import { db } from "../../src/db.js";
 import { app } from "../../src/actions.js";
 import { NeotomaServer } from "../../src/server.js";
@@ -375,7 +376,13 @@ describe("record-wide as-of reads (#2700)", () => {
       userId: OTHER_USER,
     });
 
-    // Materialize the current ("now") snapshot rows, as a real write would.
+    // Materialize entity snapshots as a real write would. The current deletion
+    // selector distinguishes a deleted entity from a snapshot-less fixture.
+    for (const id of [A, B, C, D, F, G, P, H, J, Q, Q2, Q3, S, S2, RE, X, W]) {
+      await recomputeSnapshot(id, USER_ID, true);
+    }
+
+    // Materialize the current ("now") relationship rows, as a real write would.
     for (const [type, s, t] of [
       ["REFERS_TO", A, B],
       ["REFERS_TO", A, D],
@@ -603,7 +610,7 @@ describe("record-wide as-of reads (#2700)", () => {
       at_ingested: T,
       max_hops: 1,
     });
-    expect(idsOf(hop1.entities)).toEqual([H, M, Q, RE].sort());
+    expect(idsOf(hop1.entities)).toEqual([M, Q, RE].sort());
 
     const hop2 = await callMcp(mcp, "retrieve_related_entities", {
       entity_id: P,
@@ -613,7 +620,7 @@ describe("record-wide as-of reads (#2700)", () => {
     });
     // Q2 exists as of T and is reached at hop 2; Q3 is a hop-2 endpoint that first
     // appears after T, so neither it nor the Q -> Q3 edge is returned.
-    expect(idsOf(hop2.entities)).toEqual([H, M, Q, Q2, RE].sort());
+    expect(idsOf(hop2.entities)).toEqual([M, Q, Q2, RE].sort());
     expect(keysOf(hop2.relationships)).toContain(K_QQ2);
     expect(keysOf(hop2.relationships)).not.toContain(K_QQ3);
     expect(hop2.hops_traversed).toBe(2);
@@ -621,12 +628,12 @@ describe("record-wide as-of reads (#2700)", () => {
 
   // ------------------------------------------------------ entity lifecycle
 
-  it("an entity deleted after T is present as of T; deleted at or before T it is absent", async () => {
+  it("a currently deleted endpoint stays hidden even before its deletion time", async () => {
     const atT = await callMcp(mcp, "list_relationships", {
       source_entity_id: P,
       at_ingested: T,
     });
-    expect(keysOf(atT.relationships)).toContain(K_PH); // H deleted at T+4d
+    expect(keysOf(atT.relationships)).not.toContain(K_PH); // H deleted at T+4d
     expect(keysOf(atT.relationships)).not.toContain(K_PJ); // J deleted at T-2d
 
     // After H's deletion the same edge is gone: the endpoint no longer exists.
@@ -766,7 +773,7 @@ describe("record-wide as-of reads (#2700)", () => {
       direction: "both",
       at_ingested: T,
     });
-    expect(idsOf(res.entities)).toEqual([H, M, Q, RE, X].sort());
+    expect(idsOf(res.entities)).toEqual([M, Q, RE, X].sort());
     expect(keysOf(res.relationships)).toContain(K_XP);
 
     const inbound = await callMcp(mcp, "list_relationships", {
@@ -781,7 +788,7 @@ describe("record-wide as-of reads (#2700)", () => {
   // ------------------------------------------------------------ pagination
 
   it("MCP pagination under a cutoff pages the as-of set", async () => {
-    // As of T, P has four outbound edges: H, Q, M, RE.
+    // As of T, P has three visible outbound edges: Q, M, RE.
     const first = await callMcp(mcp, "list_relationships", {
       source_entity_id: P,
       at_ingested: T,
@@ -794,12 +801,12 @@ describe("record-wide as-of reads (#2700)", () => {
       limit: 3,
       offset: 3,
     });
-    expect(first.total).toBe(4);
-    expect(second.total).toBe(4);
+    expect(first.total).toBe(3);
+    expect(second.total).toBe(3);
     expect(first.relationships).toHaveLength(3);
-    expect(second.relationships).toHaveLength(1);
+    expect(second.relationships).toHaveLength(0);
     expect(keysOf([...first.relationships, ...second.relationships])).toEqual(
-      [K_PH, K_PQ, K_PM, K_PRE].sort()
+      [K_PQ, K_PM, K_PRE].sort()
     );
     expect(first.limit).toBe(3);
     expect(second.offset).toBe(3);

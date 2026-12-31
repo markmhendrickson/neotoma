@@ -1,4 +1,11 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import {
+  filterVisibleObservationRows,
+  filterVisibleRelationshipRows,
+  readAllRowsInBatches,
+  isHiddenOwnedEntityForRead,
+  isVisibleEntityForRead,
+} from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import {
   OrdinaryConnectionNotFoundError,
@@ -6929,6 +6936,8 @@ app.get("/entities/:id/observations", async (req, res) => {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
     await enforceRetrieveForEntityIds([entityId], userId);
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     const limit = parseInt(req.query.limit as string) || 100;
     const offset = parseInt(req.query.offset as string) || 0;
@@ -6995,37 +7004,39 @@ app.get("/entities/:id/relationships", async (req, res) => {
       (await enforceRetrieveForEntityIds([entityId], userId, {
         refusalLogged: bindingRefusalLogged,
       })) || bindingRefusalLogged;
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     // Audit mode: a read enforce would refuse has no `would_narrow` to log.
     const retrieveScope = narrowingScopeForList(undefined, { skipAuditLog: rootWouldBeRefused });
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
     // Get relationships where this entity is the source - filter by user_id
-    const { data: outgoing, error: outgoingError } = await narrowQueryToScope(
-      db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("source_entity_id", entityId)
-        .eq("user_id", userId), // SECURITY: Only return relationships for authenticated user
-      retrieveScope,
-      relationshipColumns,
-      userId
+    const outgoing = await readAllRowsInBatches(
+      narrowQueryToScope(
+        db
+          .from("relationship_snapshots")
+          .select("*")
+          .eq("source_entity_id", entityId)
+          .eq("user_id", userId),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      ).order("relationship_key", { ascending: true })
     );
-
-    if (outgoingError) throw outgoingError;
 
     // Get relationships where this entity is the target - filter by user_id
-    const { data: incoming, error: incomingError } = await narrowQueryToScope(
-      db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("target_entity_id", entityId)
-        .eq("user_id", userId), // SECURITY: Only return relationships for authenticated user
-      retrieveScope,
-      relationshipColumns,
-      userId
+    const incoming = await readAllRowsInBatches(
+      narrowQueryToScope(
+        db
+          .from("relationship_snapshots")
+          .select("*")
+          .eq("target_entity_id", entityId)
+          .eq("user_id", userId),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      ).order("relationship_key", { ascending: true })
     );
-
-    if (incomingError) throw incomingError;
 
     // Add id field for frontend compatibility (use relationship_key)
     const formatRelationships = (rels: any[]) =>
@@ -7034,15 +7045,23 @@ app.get("/entities/:id/relationships", async (req, res) => {
         id: rel.relationship_key,
       }));
 
-    const formattedOutgoing = formatRelationships(outgoing);
-    const formattedIncoming = formatRelationships(incoming);
+    const visibleEdges = await filterVisibleRelationshipRows(
+      [...(outgoing || []), ...(incoming || [])],
+      userId
+    );
+    const formattedOutgoing = formatRelationships(
+      visibleEdges.filter((rel) => rel.source_entity_id === entityId)
+    );
+    const formattedIncoming = formatRelationships(
+      visibleEdges.filter((rel) => rel.target_entity_id === entityId)
+    );
 
     const expandEntities = req.query.expand_entities === "true";
     let relatedEntities: Record<string, any> | undefined;
 
     if (expandEntities) {
       const relatedIds = new Set<string>();
-      for (const rel of [...(outgoing || []), ...(incoming || [])]) {
+      for (const rel of visibleEdges) {
         if (rel.source_entity_id && rel.source_entity_id !== entityId)
           relatedIds.add(rel.source_entity_id);
         if (rel.target_entity_id && rel.target_entity_id !== entityId)
@@ -7514,16 +7533,17 @@ app.get("/relationships", async (req, res) => {
     // sharing a `last_observation_at` value (batch upserts) keep a fixed order
     // across paginated calls (docs/architecture/determinism.md). Same defect
     // class as issue #368 on /list_relationships and /retrieve_graph_neighborhood.
-    const { data, error, count } = await query
-      .order("last_observation_at", { ascending: false })
-      .order("relationship_key", { ascending: true })
-      .range(offset, offset + limit - 1);
+    const data = await readAllRowsInBatches(
+      query
+        .order("last_observation_at", { ascending: false })
+        .order("relationship_key", { ascending: true })
+    );
 
-    if (error) throw error;
-
+    const visible = await filterVisibleRelationshipRows(data, userId);
+    const page = visible.slice(offset, offset + limit);
     // Get unique entity IDs to fetch entity details
     const entityIds = new Set<string>();
-    (data || []).forEach((rel: any) => {
+    page.forEach((rel: any) => {
       entityIds.add(rel.source_entity_id);
       entityIds.add(rel.target_entity_id);
     });
@@ -7552,12 +7572,12 @@ app.get("/relationships", async (req, res) => {
     // field is reducer provenance (field → observation_id), not AAuth /
     // clientInfo attribution, so we surface agent attribution separately.
     const attributionByKey = await fetchLatestRelationshipAttribution(
-      (data || []).map((rel: any) => rel.relationship_key),
+      page.map((rel: any) => rel.relationship_key),
       userId
     );
 
     // Add id field and entity information for frontend compatibility
-    const relationships = (data || []).map((rel: any) => {
+    const relationships = page.map((rel: any) => {
       const sourceEntity = entityMap.get(rel.source_entity_id);
       const targetEntity = entityMap.get(rel.target_entity_id);
       const agentAttribution = attributionByKey[rel.relationship_key] ?? null;
@@ -7575,7 +7595,7 @@ app.get("/relationships", async (req, res) => {
 
     return res.json({
       relationships,
-      total: count || 0,
+      total: visible.length,
       limit,
       offset,
       ...(retrieveScope ? { narrowed_by_capability: true } : {}),
@@ -7620,6 +7640,12 @@ app.get("/relationships/:id", async (req, res) => {
         );
       }
       throw error;
+    }
+    if (
+      !(await isVisibleEntityForRead(data.source_entity_id, userId)) ||
+      !(await isVisibleEntityForRead(data.target_entity_id, userId))
+    ) {
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Relationship not found");
     }
 
     // Fetch entity details - filter by user_id for security
@@ -7678,6 +7704,17 @@ app.post("/relationships/snapshot", async (req, res) => {
     const { relationship_type, source_entity_id, target_entity_id, user_id } = parsed.data;
     const userId = await getAuthenticatedUserId(req, user_id);
     const relationshipKey = `${relationship_type}:${source_entity_id}:${target_entity_id}`;
+    if (
+      !(await isVisibleEntityForRead(source_entity_id, userId)) ||
+      !(await isVisibleEntityForRead(target_entity_id, userId))
+    ) {
+      return sendError(
+        res,
+        404,
+        "RESOURCE_NOT_FOUND",
+        `Relationship not found: ${relationshipKey}`
+      );
+    }
 
     const { data: snapshot, error: snapshotError } = await db
       .from("relationship_snapshots")
@@ -8468,13 +8505,14 @@ app.get("/sources/:id/relationships", async (req, res) => {
 
     const snapByKey = new Map<string, Record<string, unknown>>();
 
-    const { data: relObsRows, error: relObsErr } = await db
-      .from("relationship_observations")
-      .select("relationship_key")
-      .eq("source_id", sourceId)
-      .eq("user_id", userId);
-
-    if (relObsErr) throw relObsErr;
+    const relObsRows = await readAllRowsInBatches(
+      db
+        .from("relationship_observations")
+        .select("relationship_key")
+        .eq("source_id", sourceId)
+        .eq("user_id", userId)
+        .order("id", { ascending: true })
+    );
 
     const keysFromRelObs = [
       ...new Set(
@@ -8485,28 +8523,32 @@ app.get("/sources/:id/relationships", async (req, res) => {
     ];
 
     if (keysFromRelObs.length > 0) {
-      const { data: snapsFromKeys, error: snapsErr } = await db
-        .from("relationship_snapshots")
-        .select("*")
-        .in("relationship_key", keysFromRelObs)
-        .eq("user_id", userId);
-
-      if (snapsErr) throw snapsErr;
-      for (const row of snapsFromKeys || []) {
-        snapByKey.set(
-          (row as { relationship_key: string }).relationship_key,
-          row as Record<string, unknown>
+      for (let offset = 0; offset < keysFromRelObs.length; offset += 400) {
+        const snapsFromKeys = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .in("relationship_key", keysFromRelObs.slice(offset, offset + 400))
+            .eq("user_id", userId)
+            .order("relationship_key", { ascending: true })
         );
+        for (const row of snapsFromKeys) {
+          snapByKey.set(
+            (row as { relationship_key: string }).relationship_key,
+            row as Record<string, unknown>
+          );
+        }
       }
     }
 
-    const { data: obsRows, error: obsErr } = await db
-      .from("observations")
-      .select("entity_id")
-      .eq("source_id", sourceId)
-      .eq("user_id", userId);
-
-    if (obsErr) throw obsErr;
+    const obsRows = await readAllRowsInBatches(
+      db
+        .from("observations")
+        .select("entity_id")
+        .eq("source_id", sourceId)
+        .eq("user_id", userId)
+        .order("id", { ascending: true })
+    );
 
     const entityIds = [
       ...new Set(
@@ -8516,29 +8558,21 @@ app.get("/sources/:id/relationships", async (req, res) => {
       ),
     ];
 
-    if (entityIds.length > 0) {
-      const { data: outSnaps, error: outErr } = await db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("user_id", userId)
-        .in("source_entity_id", entityIds);
-
-      if (outErr) throw outErr;
-      for (const row of outSnaps || []) {
-        const rel = row as { relationship_key: string };
-        snapByKey.set(rel.relationship_key, row as Record<string, unknown>);
-      }
-
-      const { data: inSnaps, error: inErr } = await db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("user_id", userId)
-        .in("target_entity_id", entityIds);
-
-      if (inErr) throw inErr;
-      for (const row of inSnaps || []) {
-        const rel = row as { relationship_key: string };
-        snapByKey.set(rel.relationship_key, row as Record<string, unknown>);
+    for (let offset = 0; offset < entityIds.length; offset += 400) {
+      const ids = entityIds.slice(offset, offset + 400);
+      for (const column of ["source_entity_id", "target_entity_id"]) {
+        const snapshots = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .eq("user_id", userId)
+            .in(column, ids)
+            .order("relationship_key", { ascending: true })
+        );
+        for (const row of snapshots) {
+          const rel = row as { relationship_key: string };
+          snapByKey.set(rel.relationship_key, row as Record<string, unknown>);
+        }
       }
     }
 
@@ -8546,9 +8580,17 @@ app.get("/sources/:id/relationships", async (req, res) => {
       ...rel,
       id: rel.relationship_key,
     })) as Array<Record<string, unknown>>;
+    relationships = await filterVisibleRelationshipRows(
+      relationships as Array<
+        Record<string, unknown> & { source_entity_id: string; target_entity_id: string }
+      >,
+      userId
+    );
 
-    relationships.sort((a, b) =>
-      String(b.last_observation_at ?? "").localeCompare(String(a.last_observation_at ?? ""))
+    relationships.sort(
+      (a, b) =>
+        String(b.last_observation_at ?? "").localeCompare(String(a.last_observation_at ?? "")) ||
+        String(a.relationship_key).localeCompare(String(b.relationship_key))
     );
 
     let relatedEntities: Record<string, unknown> | undefined;
@@ -9002,19 +9044,16 @@ app.get("/observations", async (req, res) => {
       query = query.in("entity_type", retrieveScope.types);
     }
 
-    query = query.order("observed_at", { ascending: false });
-    query = query.range(offset, offset + limit - 1);
+    query = query.order("observed_at", { ascending: false }).order("id", { ascending: true });
+    const data = await readAllRowsInBatches(query);
 
-    const { data, error, count } = await query;
-
-    if (error) throw error;
-
-    const rows = (data || []) as Record<string, unknown>[];
+    const visible = await filterVisibleObservationRows(data, userId, Boolean(entityId));
+    const rows = visible.slice(offset, offset + limit) as Record<string, unknown>[];
     const enriched = await attachSourceLabelsToObservations(userId, rows);
 
     return res.json({
       observations: enriched,
-      total: count || 0,
+      total: visible.length,
       limit,
       offset,
       ...(narrowedByCapability ? { narrowed_by_capability: true } : {}),
@@ -11763,15 +11802,14 @@ app.post("/observations/query", async (req, res) => {
       query = query.gte("observed_at", created_since);
     }
 
-    query = query.order("observed_at", { ascending: false }).range(offset, offset + limit - 1);
+    query = query.order("observed_at", { ascending: false }).order("id", { ascending: true });
 
-    const { data, error, count } = await query;
+    const data = await readAllRowsInBatches(query);
 
-    if (error) throw error;
-
+    const visible = await filterVisibleObservationRows(data, userId, Boolean(entity_id));
     return res.json({
-      observations: data || [],
-      total: count || 0,
+      observations: visible.slice(offset, offset + limit),
+      total: visible.length,
       limit,
       offset,
       ...(narrowedByCapability ? { narrowed_by_capability: true } : {}),
@@ -12059,6 +12097,12 @@ app.post("/list_observations", async (req, res) => {
   } catch (err) {
     return handleApiError(req, res, err, "Failed to read entity");
   }
+  try {
+    if (await isHiddenOwnedEntityForRead(entity_id, userId))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
+  } catch (err) {
+    return handleApiError(req, res, err, "Failed to read entity");
+  }
 
   let query = db.from("observations").select("*").eq("entity_id", entity_id).eq("user_id", userId);
 
@@ -12283,6 +12327,8 @@ app.post("/list_relationships", async (req, res) => {
     // their records. See docs/security/advisories/2026-05-21-relationship-
     // endpoint-tenant-isolation.md for context.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
+    if (entity_id && (await isHiddenOwnedEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
     // allowed type, applied before the count and the page.
@@ -12306,7 +12352,10 @@ app.post("/list_relationships", async (req, res) => {
         { at, at_ingested }
       );
       // The replay is held in memory, so it is narrowed before `total` and the page.
-      const all = await filterRelationshipRowsToScope(replayed, retrieveScope, userId);
+      const all = await filterVisibleRelationshipRows(
+        await filterRelationshipRowsToScope(replayed, retrieveScope, userId),
+        userId
+      );
       const page = all.slice(offset, offset + limit);
       return res.json({
         relationships: page,
@@ -12322,16 +12371,8 @@ app.post("/list_relationships", async (req, res) => {
     // Flexible query supporting source_entity_id / target_entity_id in addition
     // to the legacy entity_id + direction pattern.
     //
-    // Both the default and audit paths now paginate at the DB, keeping memory
-    // O(limit) (issues #277 + #367/#369 + #1570):
-    //   - include_deleted=false (default): soft-deleted edges are excluded via
-    //     the materialized `is_live` column (#1570), so the live-edge filter is
-    //     a DB predicate (`is_live = 1`). The DB applies the filter, exact
-    //     count, and `.range()` pagination together — no load-then-filter in
-    //     process. `is_live` is kept in sync with the highest-priority deletion
-    //     observation by computeRelationshipSnapshot / softDeleteRelationship.
-    //   - include_deleted=true (audit/history): no liveness filter; all rows
-    //     (deleted included) are counted and paginated at the DB.
+    // The edge liveness predicate is applied by the database. Endpoint
+    // visibility is resolved in one bulk lookup before count and pagination.
     let query = db
       .from("relationship_snapshots")
       .select("*", { count: "exact" })
@@ -12387,23 +12428,14 @@ app.post("/list_relationships", async (req, res) => {
       userId
     );
 
-    // Both paths paginate at the DB now that liveness is a column (#1570): the
-    // `is_live` predicate above already excludes soft-deleted edges on the
-    // default path, so the exact count and the page slice both reflect the
-    // correct (live, or all-when-include_deleted) set without loading the full
-    // match into memory.
-    query = query.range(offset, offset + limit - 1);
+    // Fetch matching rows before paging so a hidden endpoint cannot leave a
+    // short page or an inflated total.
+    const data = await readAllRowsInBatches(query);
 
-    const { data, error, count } = await query;
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    // `count` is the exact total of rows matching the (filtered) query — live
-    // edges only on the default path (#277/#1570), all rows on the audit path
-    // (#367/#369).
-    const paginated = data || [];
-    const total = count ?? paginated.length;
+    // Endpoint visibility applies even when include_deleted requests edge history.
+    const visible = await filterVisibleRelationshipRows(data, userId);
+    const paginated = visible.slice(offset, offset + limit);
+    const total = visible.length;
 
     logDebug("Success:list_relationships", req, {
       entity_id,
@@ -12553,6 +12585,8 @@ app.post("/retrieve_related_entities", async (req, res) => {
     } = parsed.data;
     const userId = await getAuthenticatedUserId(req, undefined);
     await enforceRetrieveForEntityIds([entity_id], userId);
+    if (await isHiddenOwnedEntityForRead(entity_id, userId))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
     // snapshots are all answered as recorded by the cutoff.
@@ -12587,6 +12621,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
 
     for (let hop = 0; hop < max_hops; hop++) {
       const nextLevel: string[] = [];
+      const hopRelationships: any[] = [];
 
       for (const currentId of currentLevel) {
         // Get outbound relationships
@@ -12604,14 +12639,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
 
           const { data, error } = await query;
           if (!error && data) {
-            relationships.push(...data);
-            for (const rel of data) {
-              if (!visited.has(rel.target_entity_id)) {
-                visited.add(rel.target_entity_id);
-                relatedIds.add(rel.target_entity_id);
-                nextLevel.push(rel.target_entity_id);
-              }
-            }
+            hopRelationships.push(...data);
           }
         }
 
@@ -12630,15 +12658,20 @@ app.post("/retrieve_related_entities", async (req, res) => {
 
           const { data, error } = await query;
           if (!error && data) {
-            relationships.push(...data);
-            for (const rel of data) {
-              if (!visited.has(rel.source_entity_id)) {
-                visited.add(rel.source_entity_id);
-                relatedIds.add(rel.source_entity_id);
-                nextLevel.push(rel.source_entity_id);
-              }
-            }
+            hopRelationships.push(...data);
           }
+        }
+      }
+
+      for (const rel of await filterVisibleRelationshipRows(hopRelationships, userId)) {
+        relationships.push(rel);
+        const other = currentLevel.includes(rel.source_entity_id)
+          ? rel.target_entity_id
+          : rel.source_entity_id;
+        if (!visited.has(other)) {
+          visited.add(other);
+          relatedIds.add(other);
+          nextLevel.push(other);
         }
       }
 
@@ -12726,6 +12759,8 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
     // node returns observations of any type, so it needs a "*" grant.
     if (node_type === "entity") await enforceRetrieveForEntityIds([node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
+    if (node_type === "entity" && (await isHiddenOwnedEntityForRead(node_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     // Consult the scope (which logs `would_narrow` in audit mode) only when the
     // edge branch will run, so a read that returns no edges logs nothing.
     const narrowEdges =
@@ -12748,15 +12783,17 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
       if (include_relationships && narrowEdges) {
         // Narrow to edges whose endpoints the grant may read BEFORE counting
         // and paging, so total_count agrees with the rows.
-        const { data: allEdges, error: allError } = await db
-          .from("relationship_snapshots")
-          .select("*")
-          .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
-          .eq("user_id", userId)
-          .order("last_observation_at", { ascending: false })
-          .order("relationship_key", { ascending: true });
-        if (allError) throw allError;
-        const kept = (await filterEdgesToScope((allEdges || []) as any[], userId)) ?? [];
+        const allEdges = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
+            .eq("user_id", userId)
+            .order("last_observation_at", { ascending: false })
+            .order("relationship_key", { ascending: true })
+        );
+        const visibleEdges = await filterVisibleRelationshipRows(allEdges || [], userId);
+        const kept = (await filterEdgesToScope(visibleEdges as any[], userId)) ?? [];
         result.total_count = kept.length;
         result.has_more = offset + limit < kept.length;
         const page = kept.slice(offset, offset + limit);
@@ -12784,14 +12821,19 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           }
         }
       } else if (include_relationships) {
-        // Count total relationships for pagination metadata
-        const { count: totalCount, error: countError } = await db
-          .from("relationship_snapshots")
-          .select("*", { count: "exact", head: true })
-          .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
-          .eq("user_id", userId);
+        // Filter endpoints before counting and paging.
+        const allEdges = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
+            .eq("user_id", userId)
+            .order("last_observation_at", { ascending: false })
+            .order("relationship_key", { ascending: true })
+        );
 
-        const total = countError ? 0 : (totalCount ?? 0);
+        const visibleEdges = await filterVisibleRelationshipRows(allEdges || [], userId);
+        const total = visibleEdges.length;
         result.total_count = total;
         result.has_more = offset + limit < total;
 
@@ -12801,64 +12843,54 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
         // mutable `last_observation_at` first, then by the primary key
         // `relationship_key` as a stable, unique tiebreaker so pagination is
         // reproducible (docs/architecture/determinism.md). See issue #368.
-        const { data: relationships, error: relError } = await db
-          .from("relationship_snapshots")
-          .select("*")
-          .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
-          .eq("user_id", userId)
-          .order("last_observation_at", { ascending: false })
-          .order("relationship_key", { ascending: true })
-          .range(offset, offset + limit - 1);
+        const relationships = visibleEdges.slice(offset, offset + limit);
+        result.relationships = relationships || [];
+        const relatedEntityIds = Array.from(
+          new Set(
+            (relationships || [])
+              .flatMap((relationship: any) => [
+                relationship.source_entity_id,
+                relationship.target_entity_id,
+              ])
+              .filter(
+                (entityId: string | undefined): entityId is string =>
+                  typeof entityId === "string" && entityId.length > 0 && entityId !== node_id
+              )
+          )
+        );
+        if (relatedEntityIds.length > 0) {
+          const { data: relatedEntities, error: relatedEntitiesError } = await db
+            .from("entities")
+            .select("*")
+            .in("id", relatedEntityIds)
+            .eq("user_id", userId);
 
-        if (!relError) {
-          result.relationships = relationships || [];
-          const relatedEntityIds = Array.from(
-            new Set(
-              (relationships || [])
-                .flatMap((relationship: any) => [
-                  relationship.source_entity_id,
-                  relationship.target_entity_id,
-                ])
-                .filter(
-                  (entityId: string | undefined): entityId is string =>
-                    typeof entityId === "string" && entityId.length > 0 && entityId !== node_id
-                )
-            )
-          );
-          if (relatedEntityIds.length > 0) {
-            const { data: relatedEntities, error: relatedEntitiesError } = await db
-              .from("entities")
-              .select("*")
-              .in("id", relatedEntityIds)
-              .eq("user_id", userId);
-
-            if (!relatedEntitiesError) {
-              // Expose the canonical `entity_id` (issue #276) so callers can
-              // correlate against relationships[].source_entity_id /
-              // target_entity_id. Keep `id` as a deprecated alias with the same
-              // value for one minor release to avoid breaking callers that read
-              // the legacy field. Prefer `entity_id`; `id` will be removed later.
-              result.related_entities = (relatedEntities || []).map(({ id, ...rest }: any) => ({
-                entity_id: id,
-                id,
-                ...rest,
-              }));
-            }
+          if (!relatedEntitiesError) {
+            // Expose the canonical `entity_id` (issue #276) so callers can
+            // correlate against relationships[].source_entity_id /
+            // target_entity_id. Keep `id` as a deprecated alias with the same
+            // value for one minor release to avoid breaking callers that read
+            // the legacy field. Prefer `entity_id`; `id` will be removed later.
+            result.related_entities = (relatedEntities || []).map(({ id, ...rest }: any) => ({
+              entity_id: id,
+              id,
+              ...rest,
+            }));
           }
         }
       }
 
       // Get observations if requested
       if (include_observations) {
-        const { data: observations, error: obsError } = await db
-          .from("observations")
-          .select("*")
-          .eq("entity_id", node_id)
-          .eq("user_id", userId);
-
-        if (!obsError) {
-          result.observations = observations || [];
-        }
+        const observations = await readAllRowsInBatches(
+          db
+            .from("observations")
+            .select("*")
+            .eq("entity_id", node_id)
+            .eq("user_id", userId)
+            .order("id", { ascending: true })
+        );
+        result.observations = await filterVisibleObservationRows(observations, userId);
       }
 
       // Get sources if requested
@@ -12897,15 +12929,15 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
 
       // Get observations from this source
       if (include_observations) {
-        const { data: observations, error: obsError } = await db
-          .from("observations")
-          .select("*")
-          .eq("source_id", node_id)
-          .eq("user_id", userId);
-
-        if (!obsError) {
-          result.observations = observations || [];
-        }
+        const observations = await readAllRowsInBatches(
+          db
+            .from("observations")
+            .select("*")
+            .eq("source_id", node_id)
+            .eq("user_id", userId)
+            .order("id", { ascending: true })
+        );
+        result.observations = await filterVisibleObservationRows(observations, userId);
       }
     }
 

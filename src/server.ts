@@ -6,6 +6,13 @@ import {
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import {
+  filterVisibleObservationRows,
+  filterVisibleRelationshipRows,
+  readAllRowsInBatches,
+  isHiddenOwnedEntityForRead,
+  isVisibleEntityForRead,
+} from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -4271,6 +4278,8 @@ export class NeotomaServer {
     const parsed = ListObservationsRequestSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
+    if (await isHiddenOwnedEntityForRead(parsed.entity_id, userId))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     let obsQuery = db
       .from("observations")
@@ -4450,6 +4459,8 @@ export class NeotomaServer {
     // See docs/security/advisories/2026-05-21-relationship-endpoint-
     // tenant-isolation.md for context.
     const userId = this.getAuthenticatedUserId(parsed.user_id);
+    if (parsed.entity_id && (await isHiddenOwnedEntityForRead(parsed.entity_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     const normalizedDirection =
       parsed.direction === "incoming" || parsed.direction === "inbound"
@@ -4533,7 +4544,10 @@ export class NeotomaServer {
         },
         asOf
       );
-      const rows = await filterRelationshipRowsToScope(replayed, retrieveScope, userId);
+      const rows = await filterVisibleRelationshipRows(
+        await filterRelationshipRowsToScope(replayed, retrieveScope, userId),
+        userId
+      );
       if (useDirectionalEntityIdPath) {
         // Tag each row with the side it was matched on, as the live path does
         // (a self-edge matches both sides under direction "both").
@@ -4573,15 +4587,13 @@ export class NeotomaServer {
         query = query.eq("relationship_type", parsed.relationship_type);
       }
 
-      const { data, error } = await narrowQueryToScope(
-        query,
-        retrieveScope,
-        relationshipColumns,
-        userId
+      const data = await readAllRowsInBatches(
+        narrowQueryToScope(query, retrieveScope, relationshipColumns, userId).order(
+          "relationship_key",
+          { ascending: true }
+        )
       );
-      if (!error && data) {
-        relationships.push(...data.map((r: any) => decorate(r)));
-      }
+      relationships.push(...data.map((r: any) => decorate(r)));
     } else {
       if (normalizedDirection === "outbound" || normalizedDirection === "both") {
         let outboundQuery = db
@@ -4601,16 +4613,13 @@ export class NeotomaServer {
           outboundQuery = outboundQuery.eq("relationship_type", parsed.relationship_type);
         }
 
-        const { data: outbound, error: outboundError } = await narrowQueryToScope(
-          outboundQuery,
-          retrieveScope,
-          relationshipColumns,
-          userId
+        const outbound = await readAllRowsInBatches(
+          narrowQueryToScope(outboundQuery, retrieveScope, relationshipColumns, userId).order(
+            "relationship_key",
+            { ascending: true }
+          )
         );
-
-        if (!outboundError && outbound) {
-          relationships.push(...outbound.map((r: any) => decorate(r, "outbound")));
-        }
+        relationships.push(...outbound.map((r: any) => decorate(r, "outbound")));
       }
 
       if (normalizedDirection === "inbound" || normalizedDirection === "both") {
@@ -4629,18 +4638,21 @@ export class NeotomaServer {
           inboundQuery = inboundQuery.eq("relationship_type", parsed.relationship_type);
         }
 
-        const { data: inbound, error: inboundError } = await narrowQueryToScope(
-          inboundQuery,
-          retrieveScope,
-          relationshipColumns,
-          userId
+        const inbound = await readAllRowsInBatches(
+          narrowQueryToScope(inboundQuery, retrieveScope, relationshipColumns, userId).order(
+            "relationship_key",
+            { ascending: true }
+          )
         );
-
-        if (!inboundError && inbound) {
-          relationships.push(...inbound.map((r: any) => decorate(r, "inbound")));
-        }
+        relationships.push(...inbound.map((r: any) => decorate(r, "inbound")));
       }
     }
+
+    relationships.splice(
+      0,
+      relationships.length,
+      ...(await filterVisibleRelationshipRows(relationships, userId))
+    );
 
     // Sort by last_observation_at DESC, tiebroken by relationship_key ASC
     // (#1571). last_observation_at is mutable and ties for rows upserted in the
@@ -4720,6 +4732,12 @@ export class NeotomaServer {
     const parsed = RelationshipSnapshotRequestSchema.parse(args ?? {});
 
     const userId = this.getAuthenticatedUserId();
+    if (
+      !(await isVisibleEntityForRead(parsed.source_entity_id, userId)) ||
+      !(await isVisibleEntityForRead(parsed.target_entity_id, userId))
+    ) {
+      throw new McpError(ErrorCode.InvalidParams, "Relationship not found");
+    }
 
     // Get relationship snapshot
     const relationshipKey = `${parsed.relationship_type}:${parsed.source_entity_id}:${parsed.target_entity_id}`;
@@ -5066,6 +5084,8 @@ export class NeotomaServer {
     const parsed = RetrieveRelatedEntitiesSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
+    if (await isHiddenOwnedEntityForRead(parsed.entity_id, userId))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
     // snapshots are all answered as recorded by the cutoff.
@@ -5102,6 +5122,7 @@ export class NeotomaServer {
     // Traverse relationships up to max_hops
     for (let hop = 0; hop < parsed.max_hops; hop++) {
       const nextLevel: string[] = [];
+      const hopRelationships: any[] = [];
 
       for (const entityId of currentLevel) {
         // Get outbound relationships
@@ -5117,18 +5138,8 @@ export class NeotomaServer {
             outboundQuery = outboundQuery.in("relationship_type", parsed.relationship_types);
           }
 
-          const { data: outbound, error: outError } = await outboundQuery;
-
-          if (!outError && outbound) {
-            allRelationships.push(...outbound);
-            for (const rel of outbound) {
-              if (!visited.has(rel.target_entity_id)) {
-                visited.add(rel.target_entity_id);
-                relatedEntityIds.add(rel.target_entity_id);
-                nextLevel.push(rel.target_entity_id);
-              }
-            }
-          }
+          const outbound = await readAllRowsInBatches(outboundQuery);
+          hopRelationships.push(...outbound);
         }
 
         // Get inbound relationships
@@ -5144,18 +5155,20 @@ export class NeotomaServer {
             inboundQuery = inboundQuery.in("relationship_type", parsed.relationship_types);
           }
 
-          const { data: inbound, error: inError } = await inboundQuery;
+          const inbound = await readAllRowsInBatches(inboundQuery);
+          hopRelationships.push(...inbound);
+        }
+      }
 
-          if (!inError && inbound) {
-            allRelationships.push(...inbound);
-            for (const rel of inbound) {
-              if (!visited.has(rel.source_entity_id)) {
-                visited.add(rel.source_entity_id);
-                relatedEntityIds.add(rel.source_entity_id);
-                nextLevel.push(rel.source_entity_id);
-              }
-            }
-          }
+      for (const rel of await filterVisibleRelationshipRows(hopRelationships, userId)) {
+        allRelationships.push(rel);
+        const other = currentLevel.includes(rel.source_entity_id)
+          ? rel.target_entity_id
+          : rel.source_entity_id;
+        if (!visited.has(other)) {
+          visited.add(other);
+          relatedEntityIds.add(other);
+          nextLevel.push(other);
         }
       }
 
@@ -5239,6 +5252,8 @@ export class NeotomaServer {
     // node returns observations of any type, so it needs a "*" grant.
     if (parsed.node_type === "entity") await enforceRetrieveForEntityIds([parsed.node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
+    if (parsed.node_type === "entity" && !(await isVisibleEntityForRead(parsed.node_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.node_id}`);
 
     if (parsed.node_type === "entity") {
       // Get entity
@@ -5269,13 +5284,21 @@ export class NeotomaServer {
 
       // Get relationships
       if (parsed.include_relationships) {
-        const { data: relationships, error: relError } = await db
-          .from("relationship_snapshots")
-          .select("*")
-          .or(`source_entity_id.eq.${parsed.node_id},target_entity_id.eq.${parsed.node_id}`)
-          .eq("user_id", userId);
+        const relationships = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .or(`source_entity_id.eq.${parsed.node_id},target_entity_id.eq.${parsed.node_id}`)
+            .eq("user_id", userId)
+            .order("relationship_key", { ascending: true })
+        );
 
-        if (!relError && relationships) {
+        {
+          relationships.splice(
+            0,
+            relationships.length,
+            ...(await filterVisibleRelationshipRows(relationships, userId))
+          );
           const narrowedEdges = await filterEdgesToScope(relationships as any[], userId);
           if (narrowedEdges) {
             relationships.splice(0, relationships.length, ...narrowedEdges);
@@ -5402,18 +5425,22 @@ export class NeotomaServer {
       }
 
       // Get observations from this source
-      const { data: observations, error: obsError } = await db
-        .from("observations")
-        .select("*")
-        .eq("source_id", parsed.node_id)
-        .eq("user_id", userId);
+      const observations = await readAllRowsInBatches(
+        db
+          .from("observations")
+          .select("*")
+          .eq("source_id", parsed.node_id)
+          .eq("user_id", userId)
+          .order("id", { ascending: true })
+      );
 
-      if (!obsError && observations) {
-        result.observations = observations;
+      {
+        const visibleObservations = await filterVisibleObservationRows(observations, userId);
+        result.observations = visibleObservations;
 
         // Get entities mentioned in observations
-        if (observations.length > 0) {
-          const entityIds = observations
+        if (visibleObservations.length > 0) {
+          const entityIds = visibleObservations
             .map((obs: any) => obs.entity_id)
             .filter((id: string) => id);
           if (entityIds.length > 0) {
@@ -5440,7 +5467,7 @@ export class NeotomaServer {
                   .limit(1000);
 
                 if (!relError && relationships) {
-                  result.relationships = relationships;
+                  result.relationships = await filterVisibleRelationshipRows(relationships, userId);
                 }
               }
             }
@@ -10219,12 +10246,16 @@ export class NeotomaServer {
    */
   private async handleEntityObservations(entityId: string): Promise<any> {
     const userId = this.getAuthenticatedUserId();
+    const deleted = await isHiddenOwnedEntityForRead(entityId, userId);
 
-    const { data: observations, error } = await db
+    let observationQuery = db
       .from("observations")
       .select("*")
       .eq("entity_id", entityId)
-      .eq("user_id", userId)
+      .eq("user_id", userId);
+    if (deleted)
+      observationQuery = observationQuery.in("entity_lifecycle_kind", ["delete", "restore"]);
+    const { data: observations, error } = await observationQuery
       .order("observed_at", { ascending: false })
       .limit(100);
 
@@ -10233,11 +10264,13 @@ export class NeotomaServer {
     }
 
     // Get total count
-    const { count, error: countError } = await db
+    let countQuery = db
       .from("observations")
       .select("*", { count: "exact", head: true })
       .eq("entity_id", entityId)
       .eq("user_id", userId);
+    if (deleted) countQuery = countQuery.in("entity_lifecycle_kind", ["delete", "restore"]);
+    const { count, error: countError } = await countQuery;
 
     if (countError) {
       throw new McpError(
@@ -10249,7 +10282,7 @@ export class NeotomaServer {
     return {
       type: "entity_observations",
       entity_id: entityId,
-      observations: observations || [],
+      observations: await filterVisibleObservationRows(observations || [], userId, true),
       total: count || 0,
       uri: `neotoma://entity/${entityId}/observations`,
     };
@@ -10263,6 +10296,8 @@ export class NeotomaServer {
     auditRootWouldBeRefused = false
   ): Promise<any> {
     const userId = this.getAuthenticatedUserId();
+    if (await isHiddenOwnedEntityForRead(entityId, userId))
+      throw new McpError(ErrorCode.InvalidRequest, `Entity not found: ${entityId}`);
     const retrieveScope = narrowingScopeForList("resources/read", {
       refusalLogged: true,
       skipAuditLog: auditRootWouldBeRefused,
@@ -10270,50 +10305,46 @@ export class NeotomaServer {
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
     // Get outbound relationships
-    const { data: outbound, error: outError } = await narrowQueryToScope(
-      db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("source_entity_id", entityId)
-        .eq("user_id", userId),
-      retrieveScope,
-      relationshipColumns,
-      userId
+    const outbound = await readAllRowsInBatches(
+      narrowQueryToScope(
+        db
+          .from("relationship_snapshots")
+          .select("*")
+          .eq("source_entity_id", entityId)
+          .eq("user_id", userId),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      ).order("relationship_key", { ascending: true })
     );
-
-    if (outError) {
-      throw new McpError(
-        ErrorCode.InternalError,
-        `Failed to get outbound relationships: ${outError.message}`
-      );
-    }
 
     // Get inbound relationships
-    const { data: inbound, error: inError } = await narrowQueryToScope(
-      db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("target_entity_id", entityId)
-        .eq("user_id", userId),
-      retrieveScope,
-      relationshipColumns,
-      userId
+    const inbound = await readAllRowsInBatches(
+      narrowQueryToScope(
+        db
+          .from("relationship_snapshots")
+          .select("*")
+          .eq("target_entity_id", entityId)
+          .eq("user_id", userId),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      ).order("relationship_key", { ascending: true })
     );
 
-    if (inError) {
-      throw new McpError(
-        ErrorCode.InternalError,
-        `Failed to get inbound relationships: ${inError.message}`
-      );
-    }
-
+    const visible = await filterVisibleRelationshipRows(
+      [...(outbound || []), ...(inbound || [])],
+      userId
+    );
+    const visibleOutbound = visible.filter((row) => row.source_entity_id === entityId);
+    const visibleInbound = visible.filter((row) => row.target_entity_id === entityId);
     return {
       type: "entity_relationships",
       entity_id: entityId,
-      outbound_relationships: outbound || [],
-      inbound_relationships: inbound || [],
-      total_outbound: outbound?.length || 0,
-      total_inbound: inbound?.length || 0,
+      outbound_relationships: visibleOutbound,
+      inbound_relationships: visibleInbound,
+      total_outbound: visibleOutbound.length,
+      total_inbound: visibleInbound.length,
       ...(retrieveScope ? { narrowed_by_capability: true } : {}),
       uri: `neotoma://entity/${entityId}/relationships`,
     };
@@ -10669,44 +10700,21 @@ export class NeotomaServer {
       query = narrowQueryToScope(query, retrieveScope, relationshipColumns, userId);
 
       query = query.order(sortField, { ascending: sortOrder });
+      if (sortField !== "relationship_key")
+        query = query.order("relationship_key", { ascending: true });
 
-      if (offset > 0) {
-        query = query.range(offset, offset + limit - 1);
-      } else {
-        query = query.limit(limit);
-      }
+      const relationships = await readAllRowsInBatches(query);
 
-      const { data: relationships, error } = await query;
-
-      if (error) {
-        logger.warn("Failed to get relationships:", error);
-      }
-
-      // Get total count
-      let countQuery = db
-        .from("relationship_snapshots")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", userId);
-
-      if (relationshipTypeFilter) {
-        countQuery = countQuery.eq("relationship_type", relationshipTypeFilter);
-      }
-      countQuery = narrowQueryToScope(countQuery, retrieveScope, relationshipColumns, userId);
-
-      const { count, error: countError } = await countQuery;
-
-      if (countError) {
-        logger.warn("Failed to count relationships:", countError);
-      }
-
+      const visible = await filterVisibleRelationshipRows(relationships, userId);
+      const page = visible.slice(offset, offset + limit);
       return {
         type: "relationship_collection_all",
         category: "relationships",
-        relationships: relationships || [],
-        total: count || 0,
-        returned: (relationships || []).length,
+        relationships: page,
+        total: visible.length,
+        returned: page.length,
         ...(retrieveScope ? { narrowed_by_capability: true } : {}),
-        has_more: (count || 0) > (relationships || []).length,
+        has_more: offset + limit < visible.length,
         last_updated:
           relationships && relationships.length > 0
             ? relationships[0].computed_at
@@ -10715,16 +10723,7 @@ export class NeotomaServer {
       };
     } catch (error) {
       logger.warn("Failed to get relationships:", error);
-      return {
-        type: "relationship_collection_all",
-        category: "relationships",
-        relationships: [],
-        total: 0,
-        returned: 0,
-        has_more: false,
-        uri: "neotoma://relationships",
-        error: error instanceof Error ? error.message : "Failed to retrieve relationships",
-      };
+      throw new McpError(ErrorCode.InternalError, "Relationship visibility is unknown");
     }
   }
 
@@ -10766,46 +10765,22 @@ export class NeotomaServer {
       );
 
       query = query.order(sortField, { ascending: sortOrder });
+      if (sortField !== "relationship_key")
+        query = query.order("relationship_key", { ascending: true });
 
-      if (offset > 0) {
-        query = query.range(offset, offset + limit - 1);
-      } else {
-        query = query.limit(limit);
-      }
+      const relationships = await readAllRowsInBatches(query);
 
-      const { data: relationships, error } = await query;
-
-      if (error) {
-        logger.warn("Failed to get relationships:", error);
-      }
-
-      // Get total count for this type
-      const countQuery = narrowQueryToScope(
-        db
-          .from("relationship_snapshots")
-          .select("*", { count: "exact", head: true })
-          .eq("user_id", userId)
-          .eq("relationship_type", relationshipType),
-        retrieveScope,
-        relationshipColumns,
-        userId
-      );
-
-      const { count, error: countError } = await countQuery;
-
-      if (countError) {
-        logger.warn("Failed to count relationships:", countError);
-      }
-
+      const visible = await filterVisibleRelationshipRows(relationships, userId);
+      const page = visible.slice(offset, offset + limit);
       return {
         type: "relationship_collection",
         category: "relationships",
         relationship_type: relationshipType,
-        relationships: relationships || [],
-        total: count || 0,
-        returned: (relationships || []).length,
+        relationships: page,
+        total: visible.length,
+        returned: page.length,
         ...(retrieveScope ? { narrowed_by_capability: true } : {}),
-        has_more: (count || 0) > (relationships || []).length,
+        has_more: offset + limit < visible.length,
         last_updated:
           relationships && relationships.length > 0
             ? relationships[0].computed_at
@@ -10814,20 +10789,7 @@ export class NeotomaServer {
       };
     } catch (error) {
       logger.warn(`Failed to get relationships of type ${relationshipType}:`, error);
-      return {
-        type: "relationship_collection",
-        category: "relationships",
-        relationship_type: relationshipType,
-        relationships: [],
-        total: 0,
-        returned: 0,
-        has_more: false,
-        uri: `neotoma://relationships/${relationshipType}`,
-        error:
-          error instanceof Error
-            ? error.message
-            : `Failed to retrieve ${relationshipType} relationships`,
-      };
+      throw new McpError(ErrorCode.InternalError, "Relationship visibility is unknown");
     }
   }
 

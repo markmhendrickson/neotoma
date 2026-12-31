@@ -612,10 +612,26 @@ describe("agent grant retrieve capability on entity reads", () => {
           expectDenied(
             await capture(() => tool("listObservations", { entity_id: a }, "retrieve-task"))
           );
-          // The observations read does not follow merge links, so it is the one
-          // read that terminates on a cycle; it shows the check lets * through.
-          expect((await get(`/entities/${a}/observations`, "retrieve-star")).status).toBe(200);
-          await tool("listObservations", { entity_id: a }, "retrieve-star");
+          // A cycle has no visible end, so an unrestricted read answers not found
+          // rather than reaching rows through a hidden merge alias. It must still
+          // terminate: the check lets * through the grant and the read then fails
+          // closed on the unresolvable chain.
+          expect((await get(`/entities/${a}/observations`, "retrieve-star")).status).toBe(404);
+        } finally {
+          await link(a, null);
+          await link(b, null);
+        }
+      });
+
+      it("a cyclic merge refuses a typed relationship read without stalling an unrestricted observation read", async () => {
+        const tag = randomBytes(5).toString("hex");
+        const a = await seed({ entity_type: "task", title: `retrcap-cyc-rel-a-${tag}` });
+        const b = await seed({ entity_type: "task", title: `retrcap-cyc-rel-b-${tag}` });
+        await link(a, b);
+        await link(b, a);
+        try {
+          expectRest403(await get(`/entities/${a}/relationships`, "retrieve-task"));
+          expect((await get(`/entities/${a}/observations`, "retrieve-star")).status).toBe(404);
         } finally {
           await link(a, null);
           await link(b, null);
