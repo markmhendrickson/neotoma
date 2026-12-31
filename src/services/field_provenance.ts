@@ -4,6 +4,7 @@ import type { components } from "../shared/openapi_types.js";
 import type { AttributionProvenance } from "../crypto/agent_identity.js";
 import { getOwnedSource } from "./scoped_reads.js";
 import { readDataOriginFromProvenance } from "./provenance_data_origin.js";
+import { isVisibleEntityForRead } from "./visible_entity_read.js";
 
 export type FieldProvenanceResponse = components["schemas"]["FieldProvenanceResponse"];
 type ProjectedObservation = components["schemas"]["FieldProvenanceObservation"];
@@ -79,6 +80,8 @@ export async function getFieldProvenance(
   const integrity = (kind: "observation" | "source", id: string) =>
     new FieldProvenanceError("PROVENANCE_INTEGRITY_ERROR", entityId, field, { kind, id });
   try {
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      throw new FieldProvenanceError("RESOURCE_NOT_FOUND", entityId, field);
     const { data: snapshot, error: snapshotError } = await db
       .from("entity_snapshots")
       .select("snapshot, provenance")

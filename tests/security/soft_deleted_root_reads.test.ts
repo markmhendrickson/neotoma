@@ -1,0 +1,183 @@
+import { createHash } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { db } from "../../src/db.js";
+import { softDeleteEntity } from "../../src/services/deletion.js";
+import { recomputeSnapshot } from "../../src/services/snapshot_computation.js";
+import {
+  makeMcpServer,
+  PARITY_USER_ID,
+  startOfflineServer,
+  stopServer,
+} from "../helpers/transport_parity_matrix.js";
+
+vi.mock("../../src/embeddings.js", async (original) => ({
+  ...(await original<typeof import("../../src/embeddings.js")>()),
+  generateEmbedding: vi.fn().mockResolvedValue(null),
+}));
+
+const suffix = createHash("sha256").update(import.meta.url).digest("hex").slice(0, 16);
+const live = `ent_root_live_${suffix}`;
+const hidden = `ent_root_hidden_${suffix}`;
+const foreign = `ent_root_foreign_${suffix}`;
+const missing = `ent_root_missing_${suffix}`;
+const alias = `ent_root_alias_${suffix}`;
+const type = "synthetic_root_read";
+const title = "synthetic live record";
+const mcp = makeMcpServer() as any;
+let offline: Awaited<ReturnType<typeof startOfflineServer>>;
+
+async function get(path: string) {
+  const response = await fetch(offline.base + path);
+  return { status: response.status, text: await response.text() };
+}
+async function post(path: string, body: Record<string, unknown>) {
+  const response = await fetch(offline.base + path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, text: await response.text() };
+}
+async function tool(name: string, body: Record<string, unknown>) {
+  const handler = mcp.mcpServer.server._requestHandlers.get("tools/call");
+  const response = await handler({ method: "tools/call", params: { name, arguments: body } }, {});
+  if (response.isError) throw new Error(response.content[0]?.text ?? "Tool failed");
+  return JSON.parse(response.content[0].text);
+}
+async function resource(uri: string) {
+  const handler = mcp.mcpServer.server._requestHandlers.get("resources/read");
+  const response = await handler({ method: "resources/read", params: { uri } });
+  return JSON.parse(response.contents[0].text);
+}
+
+const reads: Array<[string, (id: string) => Promise<unknown>]> = [
+  ["REST entity", (id) => get(`/entities/${id}`)],
+  ["REST snapshot", (id) => post("/get_entity_snapshot", { entity_id: id })],
+  ["REST provenance", (id) => post("/get_field_provenance", { entity_id: id, field: "title" })],
+  ["REST observations", (id) => get(`/entities/${id}/observations`)],
+  ["REST observations tool", (id) => post("/list_observations", { entity_id: id })],
+  ["REST relationships", (id) => get(`/entities/${id}/relationships`)],
+  ["REST relationships tool", (id) => post("/list_relationships", { entity_id: id })],
+  ["REST related", (id) => post("/retrieve_related_entities", { entity_id: id })],
+  ["REST graph", (id) => post("/retrieve_graph_neighborhood", { node_id: id, node_type: "entity" })],
+  ["MCP snapshot", (id) => tool("retrieve_entity_snapshot", { entity_id: id })],
+  ["MCP provenance", (id) => tool("retrieve_field_provenance", { entity_id: id, field: "title" })],
+  ["MCP observations", (id) => tool("list_observations", { entity_id: id })],
+  ["MCP relationships", (id) => tool("list_relationships", { entity_id: id })],
+  ["MCP related", (id) => tool("retrieve_related_entities", { entity_id: id })],
+  ["MCP graph", (id) => tool("retrieve_graph_neighborhood", { node_id: id, node_type: "entity" })],
+  ["MCP entity resource", (id) => resource(`neotoma://entity/${id}`)],
+  ["MCP observations resource", (id) => resource(`neotoma://entity/${id}/observations`)],
+  ["MCP relationships resource", (id) => resource(`neotoma://entity/${id}/relationships`)],
+];
+
+async function createEntity(id: string, userId: string) {
+  expect((await db.from("entities").insert({ id, user_id: userId, entity_type: type, canonical_name: title })).error).toBeNull();
+  expect((await db.from("observations").insert({
+    id: `obs_${id}`,
+    entity_id: id,
+    user_id: userId,
+    entity_type: type,
+    schema_version: "1.0",
+    fields: { title },
+    observed_at: "2025-01-01T00:00:00Z",
+    source_priority: 10,
+  })).error).toBeNull();
+  await recomputeSnapshot(id, userId, true);
+}
+
+async function outcome(read: (id: string) => Promise<unknown>, id: string) {
+  try { return await read(id); } catch (error) { return error; }
+}
+
+describe("soft-deleted direct-read roots", () => {
+  beforeAll(async () => {
+    offline = await startOfflineServer();
+    await createEntity(live, PARITY_USER_ID);
+    await createEntity(hidden, PARITY_USER_ID);
+    await createEntity(alias, PARITY_USER_ID);
+    await createEntity(foreign, `other_${suffix}`);
+    expect((await softDeleteEntity(hidden, type, PARITY_USER_ID)).success).toBe(true);
+    expect((await db.from("entities").update({ merged_to_entity_id: hidden }).eq("id", alias)).error).toBeNull();
+  });
+  afterAll(async () => {
+    for (const id of [live, hidden, alias, foreign]) {
+      await db.from("entity_snapshots").delete().eq("entity_id", id);
+      await db.from("observations").delete().eq("entity_id", id);
+      await db.from("entities").delete().eq("id", id);
+    }
+    await stopServer(offline.server);
+  });
+
+  it.each(reads)("%s distinguishes hidden, absent, foreign and visible roots", async (_name, read) => {
+    for (const id of [hidden, missing, foreign, alias]) {
+      const answer = await outcome(read, id);
+      if (answer instanceof Error) expect(answer.message).toMatch(/not found/i);
+      else expect(answer).toMatchObject({ status: 404 });
+      expect(JSON.stringify(answer)).not.toContain(title);
+    }
+    const answer = await outcome(read, live);
+    expect(answer).not.toBeInstanceOf(Error);
+    if (typeof answer === "object" && answer !== null && "status" in answer)
+      expect(answer).toMatchObject({ status: 200 });
+    if (!/related|relationships/i.test(_name))
+      expect(JSON.stringify(answer)).toContain(live);
+    if (/entity$|snapshot|provenance|observations/i.test(_name))
+      expect(JSON.stringify(answer)).toContain(title);
+  });
+
+  it.each(reads)("%s avoids content queries for absent and foreign roots", async (_name, read) => {
+    const originalFrom = db.from.bind(db);
+    const contentTables: string[] = [];
+    const from = vi.spyOn(db, "from").mockImplementation(((table: string) => {
+      if (["observations", "relationship_snapshots", "entity_snapshots"].includes(table))
+        contentTables.push(table);
+      return originalFrom(table as any);
+    }) as any);
+    try {
+      for (const id of [missing, foreign]) {
+        await outcome(read, id);
+        expect(contentTables, `${_name} queried content for ${id}`).toEqual([]);
+      }
+    } finally { from.mockRestore(); }
+  });
+
+  it.each(reads)("%s avoids content queries for hidden roots and merge aliases", async (_name, read) => {
+    const originalFrom = db.from.bind(db);
+    const contentQueries: string[] = [];
+    const from = vi.spyOn(db, "from").mockImplementation(((table: string) => {
+      const query = originalFrom(table as any) as any;
+      if (["observations", "relationship_snapshots", "entity_snapshots"].includes(table)) {
+        const select = query.select.bind(query);
+        query.select = (columns: string, ...args: unknown[]) => {
+          if (columns === "*") contentQueries.push(table);
+          return select(columns, ...args);
+        };
+      }
+      return query;
+    }) as any);
+    try {
+      for (const id of [hidden, alias]) {
+        await outcome(read, id);
+        expect(contentQueries, `${_name} queried content for ${id}`).toEqual([]);
+      }
+    } finally { from.mockRestore(); }
+  });
+
+  it("fails closed when the owner lookup fails before content is read", async () => {
+    const originalFrom = db.from.bind(db);
+    const from = vi.spyOn(db, "from").mockImplementation(((table: string) => {
+      const query = originalFrom(table as any) as any;
+      if (table === "entities") query.maybeSingle = async () => { throw new Error("synthetic lookup failure"); };
+      return query;
+    }) as any);
+    try {
+      for (const [name, read] of reads) {
+        const answer = await outcome(read, live);
+        if (answer instanceof Error) expect(answer.message).toMatch(/fail|error|lookup/i);
+        else expect(answer, name).toMatchObject({ status: 500 });
+        expect(JSON.stringify(answer)).not.toContain(title);
+      }
+    } finally { from.mockRestore(); }
+  });
+});

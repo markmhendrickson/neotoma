@@ -1,4 +1,5 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { isVisibleEntityForRead } from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import {
   OrdinaryConnectionNotFoundError,
@@ -6647,6 +6648,8 @@ app.get("/entities/:id", async (req, res) => {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
     await enforceRetrieveForEntityIds([entityId], userId);
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     const { getEntityWithProvenance } = await import("./services/entity_queries.js");
     const entityWithProvenance = await getEntityWithProvenance(entityId, false);
@@ -6689,6 +6692,8 @@ app.get("/entities/:id/markdown", async (req, res) => {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
     await enforceRetrieveForEntityIds([entityId], userId);
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     const { getEntityWithProvenance } = await import("./services/entity_queries.js");
     const current = await getEntityWithProvenance(entityId);
@@ -6929,6 +6934,8 @@ app.get("/entities/:id/observations", async (req, res) => {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
     await enforceRetrieveForEntityIds([entityId], userId);
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     const limit = parseInt(req.query.limit as string) || 100;
     const offset = parseInt(req.query.offset as string) || 0;
@@ -6995,6 +7002,8 @@ app.get("/entities/:id/relationships", async (req, res) => {
       (await enforceRetrieveForEntityIds([entityId], userId, {
         refusalLogged: bindingRefusalLogged,
       })) || bindingRefusalLogged;
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     // Audit mode: a read enforce would refuse has no `would_narrow` to log.
     const retrieveScope = narrowingScopeForList(undefined, { skipAuditLog: rootWouldBeRefused });
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
@@ -11950,6 +11959,8 @@ app.post("/get_entity_snapshot", async (req, res) => {
 
   try {
     await enforceRetrieveForEntityIds([entity_id], userId);
+    if (!(await isVisibleEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
   } catch (err) {
     return handleApiError(req, res, err, "Failed to read entity");
   }
@@ -12056,6 +12067,8 @@ app.post("/list_observations", async (req, res) => {
 
   try {
     await enforceRetrieveForEntityIds([entity_id], userId);
+    if (!(await isVisibleEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
   } catch (err) {
     return handleApiError(req, res, err, "Failed to read entity");
   }
@@ -12283,6 +12296,8 @@ app.post("/list_relationships", async (req, res) => {
     // their records. See docs/security/advisories/2026-05-21-relationship-
     // endpoint-tenant-isolation.md for context.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
+    if (entity_id && !(await isVisibleEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
     // allowed type, applied before the count and the page.
@@ -12553,6 +12568,8 @@ app.post("/retrieve_related_entities", async (req, res) => {
     } = parsed.data;
     const userId = await getAuthenticatedUserId(req, undefined);
     await enforceRetrieveForEntityIds([entity_id], userId);
+    if (!(await isVisibleEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
     // snapshots are all answered as recorded by the cutoff.
@@ -12719,13 +12736,14 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
     // See docs/security/advisories/2026-05-21-relationship-endpoint-
     // tenant-isolation.md for context.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
-
     const result: any = { node_id, node_type };
 
     // Agent-grant retrieve scope: the root entity must be readable; a source
     // node returns observations of any type, so it needs a "*" grant.
     if (node_type === "entity") await enforceRetrieveForEntityIds([node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
+    if (node_type === "entity" && !(await isVisibleEntityForRead(node_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     // Consult the scope (which logs `would_narrow` in audit mode) only when the
     // edge branch will run, so a read that returns no edges logs nothing.
     const narrowEdges =
