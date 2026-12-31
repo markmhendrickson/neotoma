@@ -5548,6 +5548,26 @@ export interface components {
         };
   };
   responses: {
+    /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
+    ReadUnavailable: {
+      headers: {
+        /** @description Seconds to wait before retrying. */
+        "Retry-After": 3;
+        [name: string]: unknown;
+      };
+      content: {
+        /**
+         * @example {
+         *       "error_code": "READ_UNAVAILABLE",
+         *       "message": "The database read was not completed; retry the request.",
+         *       "details": {
+         *         "retry_after_seconds": 3
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["ErrorEnvelope"];
+      };
+    };
     /** @description Not found, in the standard error envelope (wrapped as `{ error: {...} }`). For a read-only scoped sign-in every named lookup (entity, snapshot, observations, rendered forms, field provenance, exact-id identifier lookup) answers the same envelope, `error_code` RESOURCE_NOT_FOUND with the fixed message "Not found or not available to this sign-in" and no other field (no timestamp), whether the record is missing, outside the sign-in's allowed types, in a mixed merge chain, or in an undecidable (unavailable) chain. An explicit entity_type filter or a schema read naming an unregistered or excluded type answers it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1. */
     ScopedReadNotFound: {
       headers: {
@@ -5896,7 +5916,9 @@ export interface operations {
        *     with a `Retry-After` header; retry the request unchanged. A JSON-RPC POST gets
        *     a JSON-RPC error `-32001` with `error.data.error_code` `ADMISSION_UNAVAILABLE`;
        *     any other request gets the `ErrorEnvelope` with `error_code`
-       *     `ADMISSION_UNAVAILABLE`.
+       *     `ADMISSION_UNAVAILABLE`. A database read timeout during authentication
+       *     returns `READ_UNAVAILABLE` with `error.data.retryable: true` and
+       *     `error.data.retry_after_seconds: 3`; this is not invalid credentials.
        */
       503: {
         headers: {
@@ -6984,6 +7006,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   queryEntities: {
@@ -7245,6 +7268,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityById: {
@@ -7275,6 +7299,7 @@ export interface operations {
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityHtml: {
@@ -7345,6 +7370,7 @@ export interface operations {
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityRelationships: {
@@ -7405,6 +7431,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   listPotentialDuplicates: {
@@ -7741,6 +7768,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   queryObservations: {
@@ -7795,6 +7823,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getRecordActivity: {
@@ -8381,6 +8410,7 @@ export interface operations {
           "application/json": components["schemas"]["GetRelationshipSnapshotResponse"];
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   listTimeline: {
@@ -8899,6 +8929,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   listObservationsForEntity: {
@@ -8940,6 +8971,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getFieldProvenance: {
@@ -8977,6 +9009,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   createRelationship: {
@@ -9193,6 +9226,7 @@ export interface operations {
           };
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   queryContactsAtCompany: {
@@ -9404,6 +9438,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   identifyEntityBySignals: {
@@ -9570,6 +9605,7 @@ export interface operations {
           };
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   retrieveGraphNeighborhood: {
@@ -9660,6 +9696,7 @@ export interface operations {
           };
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   bulkCloseIssues: {

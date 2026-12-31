@@ -5,6 +5,11 @@ import {
   assertFilterablePreconditions,
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
+import {
+  isReadUnavailable,
+  readUnavailableRetryData,
+  READ_UNAVAILABLE_MESSAGE,
+} from "./services/read_unavailable.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -2847,6 +2852,13 @@ export class NeotomaServer {
         }
         return resultWithNotice;
       } catch (error) {
+        if (READ_TOOL_NAMES.has(request.params.name) && isReadUnavailable(error)) {
+          throw new McpError(
+            ErrorCode.InternalError,
+            READ_UNAVAILABLE_MESSAGE,
+            readUnavailableRetryData()
+          );
+        }
         if (error instanceof McpError) {
           throw error;
         }
@@ -3083,6 +3095,13 @@ export class NeotomaServer {
         try {
           return await withholdStoredResultNames(await this.executeToolUnlabeled(name, args));
         } catch (error) {
+          if (READ_TOOL_NAMES.has(name) && isReadUnavailable(error)) {
+            throw new McpError(
+              ErrorCode.InternalError,
+              READ_UNAVAILABLE_MESSAGE,
+              readUnavailableRetryData()
+            );
+          }
           if (error instanceof SecretFieldQueryError) {
             throw new McpError(ErrorCode.InvalidParams, error.message, {
               code: "INVALID_QUERY_FIELD",
@@ -4293,6 +4312,7 @@ export class NeotomaServer {
       .order("observed_at", { ascending: false })
       .range(parsed.offset, parsed.offset + parsed.limit - 1);
 
+    if (isReadUnavailable(error)) throw error;
     if (error) {
       throw new McpError(ErrorCode.InternalError, `Failed to list observations: ${error.message}`);
     }
@@ -4579,6 +4599,7 @@ export class NeotomaServer {
         relationshipColumns,
         userId
       );
+      if (isReadUnavailable(error)) throw error;
       if (!error && data) {
         relationships.push(...data.map((r: any) => decorate(r)));
       }
@@ -4608,6 +4629,7 @@ export class NeotomaServer {
           userId
         );
 
+        if (isReadUnavailable(outboundError)) throw outboundError;
         if (!outboundError && outbound) {
           relationships.push(...outbound.map((r: any) => decorate(r, "outbound")));
         }
@@ -4636,6 +4658,7 @@ export class NeotomaServer {
           userId
         );
 
+        if (isReadUnavailable(inboundError)) throw inboundError;
         if (!inboundError && inbound) {
           relationships.push(...inbound.map((r: any) => decorate(r, "inbound")));
         }
@@ -4730,6 +4753,7 @@ export class NeotomaServer {
       .eq("user_id", userId)
       .maybeSingle();
 
+    if (isReadUnavailable(error)) throw error;
     if (error) {
       throw new McpError(
         ErrorCode.InternalError,
@@ -4742,13 +4766,14 @@ export class NeotomaServer {
     }
 
     // Also get the observations for this relationship to show provenance
-    const { data: observations } = await db
+    const { data: observations, error: observationsError } = await db
       .from("relationship_observations")
       .select("id, source_id, observed_at, specificity_score, source_priority, metadata")
       .eq("relationship_key", relationshipKey)
       .eq("user_id", userId)
       .order("observed_at", { ascending: false });
 
+    if (isReadUnavailable(observationsError)) throw observationsError;
     return this.buildTextResponse({
       snapshot,
       observations: observations || [],
@@ -5118,6 +5143,7 @@ export class NeotomaServer {
 
           const { data: outbound, error: outError } = await outboundQuery;
 
+          if (isReadUnavailable(outError)) throw outError;
           if (!outError && outbound) {
             allRelationships.push(...outbound);
             for (const rel of outbound) {
@@ -5145,6 +5171,7 @@ export class NeotomaServer {
 
           const { data: inbound, error: inError } = await inboundQuery;
 
+          if (isReadUnavailable(inError)) throw inError;
           if (!inError && inbound) {
             allRelationships.push(...inbound);
             for (const rel of inbound) {
@@ -5185,6 +5212,7 @@ export class NeotomaServer {
         .order("id", { ascending: true })
         .in("id", Array.from(relatedEntityIds));
 
+      if (isReadUnavailable(entityError)) throw entityError;
       if (!entityError && entityData) {
         entities = entityData;
 
@@ -5195,6 +5223,7 @@ export class NeotomaServer {
           .eq("user_id", userId)
           .in("entity_id", Array.from(relatedEntityIds));
 
+        if (isReadUnavailable(snapError)) throw snapError;
         if (!snapError && snapshots) {
           const snapshotMap = new Map(
             snapshots.map((s: { entity_id: string }) => [s.entity_id, s])
@@ -5248,6 +5277,7 @@ export class NeotomaServer {
         .eq("user_id", userId)
         .single();
 
+      if (isReadUnavailable(entityError)) throw entityError;
       if (entityError || !entity) {
         throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.node_id}`);
       }
@@ -5262,6 +5292,7 @@ export class NeotomaServer {
         .eq("user_id", userId)
         .single();
 
+      if (isReadUnavailable(snapError)) throw snapError;
       if (!snapError && snapshot) {
         result.entity_snapshot = snapshot;
       }
@@ -5274,6 +5305,7 @@ export class NeotomaServer {
           .or(`source_entity_id.eq.${parsed.node_id},target_entity_id.eq.${parsed.node_id}`)
           .eq("user_id", userId);
 
+        if (isReadUnavailable(relError)) throw relError;
         if (!relError && relationships) {
           const narrowedEdges = await filterEdgesToScope(relationships as any[], userId);
           if (narrowedEdges) {
@@ -5299,6 +5331,7 @@ export class NeotomaServer {
               .in("id", Array.from(relatedEntityIds))
               .eq("user_id", userId);
 
+            if (isReadUnavailable(relEntError)) throw relEntError;
             if (!relEntError && relatedEntities) {
               result.related_entities = relatedEntities;
             }
@@ -5316,6 +5349,7 @@ export class NeotomaServer {
           .order("observed_at", { ascending: false })
           .limit(100);
 
+        if (isReadUnavailable(obsError)) throw obsError;
         if (!obsError && observations) {
           result.observations = observations;
 
@@ -5338,6 +5372,7 @@ export class NeotomaServer {
                       .eq("user_id", userId)
                   : { data: [], error: null };
 
+              if (isReadUnavailable(sourceError)) throw sourceError;
               if (!sourceError && sources) {
                 result.related_sources = sources;
                 if (scope?.kind === "types") result.narrowed_by_capability = true;
@@ -5350,6 +5385,7 @@ export class NeotomaServer {
                     .in("source_id", sourceIds)
                     .eq("user_id", userId);
 
+                  if (isReadUnavailable(evtError)) throw evtError;
                   if (!evtError && events) {
                     const eventTypes =
                       scope?.kind === "types"
@@ -5381,6 +5417,7 @@ export class NeotomaServer {
         .eq("user_id", userId)
         .single();
 
+      if (isReadUnavailable(sourceError)) throw sourceError;
       if (sourceError || !source) {
         throw new McpError(ErrorCode.InvalidParams, `Source not found: ${parsed.node_id}`);
       }
@@ -5395,6 +5432,7 @@ export class NeotomaServer {
           .eq("source_id", parsed.node_id)
           .eq("user_id", userId);
 
+        if (isReadUnavailable(evtError)) throw evtError;
         if (!evtError && events) {
           result.timeline_events = events;
         }
@@ -5407,6 +5445,7 @@ export class NeotomaServer {
         .eq("source_id", parsed.node_id)
         .eq("user_id", userId);
 
+      if (isReadUnavailable(obsError)) throw obsError;
       if (!obsError && observations) {
         result.observations = observations;
 
@@ -5422,6 +5461,7 @@ export class NeotomaServer {
               .in("id", entityIds)
               .eq("user_id", userId);
 
+            if (isReadUnavailable(entError)) throw entError;
             if (!entError && entities) {
               result.related_entities = entities;
 
@@ -5438,6 +5478,7 @@ export class NeotomaServer {
                   .eq("user_id", userId)
                   .limit(1000);
 
+                if (isReadUnavailable(relError)) throw relError;
                 if (!relError && relationships) {
                   result.relationships = relationships;
                 }

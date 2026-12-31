@@ -46,7 +46,11 @@ export async function loadWithheldValues(
         );
   const run = async (query: PromiseLike<{ data: unknown; error: unknown }>) => {
     const { data, error } = await query;
-    if (error) throw new Error("Failed to read stored fields for entity names");
+    if (error) {
+      throw Object.assign(new Error("Failed to read stored fields for entity names"), {
+        cause: error,
+      });
+    }
     return (data ?? []) as Array<Record<string, unknown>>;
   };
 

@@ -1,4 +1,5 @@
 import { db } from "../../db.js";
+import { isReadUnavailable } from "../../services/read_unavailable.js";
 import { getDb } from "../../repositories/db/connection.js";
 import { certifySnapshotPopulation } from "../../services/entity_population_certificate.js";
 import {
@@ -316,6 +317,7 @@ async function loadKnownEntityTypes(
 
   const { data, error } = await db.from("schema_registry").select("entity_type").eq("active", true);
   if (error) {
+    if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     logger.warn(`[lexicalSearch] Failed to load schema entity types: ${error.message}`);
     return known;
@@ -342,6 +344,7 @@ async function resolveEntityTypesForTypeFilters(
 
   const { data, error } = await db.from("schema_registry").select("entity_type").eq("active", true);
   if (error) {
+    if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     // Degrade gracefully: a transient schema_registry hiccup should not 500
     // the entire search request. Returning an empty set falls back to the

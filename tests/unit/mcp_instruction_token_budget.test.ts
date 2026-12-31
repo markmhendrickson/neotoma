@@ -106,7 +106,10 @@ import {
 // Read refusals: one short section telling agents what to do after
 // `SOURCE_CONTENT_WITHHELD` and `INVALID_QUERY_FIELD` (+216 chars). Raised 200 chars
 // to 154,000.
-const FULL_BLOCK_MAX_CHARS = 154_000;
+// Read-unavailable retry rule: one sentence telling agents to retry the same request
+// after `READ_UNAVAILABLE` instead of treating it as not found (+247 chars). Raised 300 chars
+// to 154,300.
+const FULL_BLOCK_MAX_CHARS = 154_300;
 
 /**
  * Ceiling for the compact payload served when NEOTOMA_MCP_COMPACT_INSTRUCTIONS=1.

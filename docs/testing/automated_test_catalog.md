@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **961**
-- Backend and repo Vitest files: **907**
+- Total automated test files: **962**
+- Backend and repo Vitest files: **908**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -72,7 +72,7 @@ flowchart TD
 | Vitest unit tests | 278 |
 | Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 290 |
+| Vitest integration tests | 291 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 35 |
 | Vitest security tests | 39 |
@@ -554,7 +554,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (290):**
+**Files (291):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -748,6 +748,7 @@ flowchart TD
 - `tests/integration/plan_body_raw_fragment_backfill.test.ts`
 - `tests/integration/process_issues_skill.test.ts`
 - `tests/integration/public_key_registry.test.ts`
+- `tests/integration/read_unavailable_routes.test.ts`
 - `tests/integration/readiness_route.test.ts`
 - `tests/integration/record_activity_attribution.test.ts`
 - `tests/integration/record_wide_as_of.test.ts`
