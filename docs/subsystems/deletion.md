@@ -376,7 +376,7 @@ async queryEntities(
 - Data must be "erased" (removed from active processing)
 - Data must be "irretrievable" (cannot be recovered)
 
-**Current implementation:** Soft deletion hides entities from snapshot and entity-list reads but not yet from every read ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)), and stored observations remain. It is not permanent erasure and does not by itself satisfy an erasure request. The hard-delete and deadline functions are incomplete and unavailable through the public surfaces; no GDPR compliance or completed erasure follows from invoking soft deletion.
+**Current implementation:** Soft deletion hides entities from entity-list and the covered direct-root reads, but not yet from every read ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)), and stored observations remain. It is not permanent erasure and does not by itself satisfy an erasure request. The hard-delete and deadline functions are incomplete and unavailable through the public surfaces; no GDPR compliance or completed erasure follows from invoking soft deletion.
 
 **Proposed implementation:** Add a supported, verifiable hard-erasure workflow with request tracking and retention handling. Until then, handle erasure obligations outside this software path.
 
