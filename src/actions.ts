@@ -12367,16 +12367,8 @@ app.post("/list_relationships", async (req, res) => {
     // Flexible query supporting source_entity_id / target_entity_id in addition
     // to the legacy entity_id + direction pattern.
     //
-    // Both the default and audit paths now paginate at the DB, keeping memory
-    // O(limit) (issues #277 + #367/#369 + #1570):
-    //   - include_deleted=false (default): soft-deleted edges are excluded via
-    //     the materialized `is_live` column (#1570), so the live-edge filter is
-    //     a DB predicate (`is_live = 1`). The DB applies the filter, exact
-    //     count, and `.range()` pagination together — no load-then-filter in
-    //     process. `is_live` is kept in sync with the highest-priority deletion
-    //     observation by computeRelationshipSnapshot / softDeleteRelationship.
-    //   - include_deleted=true (audit/history): no liveness filter; all rows
-    //     (deleted included) are counted and paginated at the DB.
+    // The edge liveness predicate is applied by the database. Endpoint
+    // visibility is resolved in one bulk lookup before count and pagination.
     let query = db
       .from("relationship_snapshots")
       .select("*", { count: "exact" })
@@ -12432,19 +12424,14 @@ app.post("/list_relationships", async (req, res) => {
       userId
     );
 
-    // Both paths paginate at the DB now that liveness is a column (#1570): the
-    // `is_live` predicate above already excludes soft-deleted edges on the
-    // default path, so the exact count and the page slice both reflect the
-    // correct (live, or all-when-include_deleted) set without loading the full
-    // match into memory.
+    // Fetch matching rows before paging so a hidden endpoint cannot leave a
+    // short page or an inflated total.
     const { data, error } = await query;
     if (error) {
       throw new Error(error.message);
     }
 
-    // `count` is the exact total of rows matching the (filtered) query — live
-    // edges only on the default path (#277/#1570), all rows on the audit path
-    // (#367/#369).
+    // Endpoint visibility applies even when include_deleted requests edge history.
     const visible = await filterVisibleRelationshipRows(data || [], userId);
     const paginated = visible.slice(offset, offset + limit);
     const total = visible.length;

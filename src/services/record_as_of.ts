@@ -22,12 +22,9 @@
  *   `relationship_snapshots` row (which always reflects "now").
  * - An entity exists as of T when its as-of snapshot has at least one visible
  *   observation, exactly the per-entity rule.
- * - ONE rule for both reads: an edge is visible as of T only if the edge AND both
- *   of its endpoints are visible as of T. `listRelationshipsAsOf` applies it, and
- *   the related-entities traversal is built on `listRelationshipsAsOf`, so the two
- *   reads cannot disagree about an edge at the same cutoff. This includes the
- *   anchor entity: asking about an entity that did not exist as of T returns no
- *   edges.
+ * - An edge must exist at the cutoff and both endpoints must still be visible
+ *   under current deletion state. A later entity deletion cannot be bypassed
+ *   with an earlier cutoff.
  * - The cutoff predicate and timestamp validator are the per-entity read's own
  *   (`isObservationVisibleAsOf`, `validateAsOfCutoffs` in
  *   entity_snapshot_at_time.ts); nothing here re-implements them.

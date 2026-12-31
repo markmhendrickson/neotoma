@@ -179,6 +179,8 @@ describe("soft-deleted entity read matrix", () => {
   });
 
   const visibilityRows: Array<[string, () => Promise<unknown>]> = [
+    ["list observations MCP", () => tool("list_observations", { entity_id: parent })],
+    ["list observations REST", () => post("/list_observations", { entity_id: parent })],
     ["related entities MCP", () => tool("retrieve_related_entities", { entity_id: child, max_hops: 2 })],
     ["related entities REST", () => post("/retrieve_related_entities", { entity_id: child, max_hops: 2 })],
     ["graph MCP", () => tool("retrieve_graph_neighborhood", { node_id: child, node_type: "entity" })],
@@ -194,8 +196,11 @@ describe("soft-deleted entity read matrix", () => {
     ["entity observations resource", () => resource(`neotoma://entity/${parent}/observations`)],
     ["observations GET entity", () => get(`/observations?entity_id=${parent}`)],
     ["observations GET source", () => get(`/observations?source_id=${source}`)],
+    ["observations GET owner", () => get("/observations?limit=10000")],
     ["observations query entity", () => post("/observations/query", { entity_id: parent })],
     ["observations query observation", () => post("/observations/query", { observation_id: `obs_synthetic_matrix_${suffix}_0` })],
+    ["observations query source", () => post("/observations/query", { source_id: source })],
+    ["observations query type", () => post("/observations/query", { entity_type: type })],
     ["graph source MCP", () => tool("retrieve_graph_neighborhood", { node_id: source, node_type: "source" })],
     ["graph source REST", () => post("/retrieve_graph_neighborhood", { node_id: source, node_type: "source", include_observations: true })],
   ];

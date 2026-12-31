@@ -5172,7 +5172,7 @@ export class NeotomaServer {
 
       for (const rel of await filterVisibleRelationshipRows(hopRelationships, userId)) {
         allRelationships.push(rel);
-        const other = rel.source_entity_id === parsed.entity_id || currentLevel.includes(rel.source_entity_id)
+        const other = currentLevel.includes(rel.source_entity_id)
           ? rel.target_entity_id
           : rel.source_entity_id;
         if (!visited.has(other)) {
@@ -10712,24 +10712,7 @@ export class NeotomaServer {
       const { data: relationships, error } = await query;
 
       if (error) {
-        logger.warn("Failed to get relationships:", error);
-      }
-
-      // Get total count
-      let countQuery = db
-        .from("relationship_snapshots")
-        .select("*", { count: "exact", head: true })
-        .eq("user_id", userId);
-
-      if (relationshipTypeFilter) {
-        countQuery = countQuery.eq("relationship_type", relationshipTypeFilter);
-      }
-      countQuery = narrowQueryToScope(countQuery, retrieveScope, relationshipColumns, userId);
-
-      const { count, error: countError } = await countQuery;
-
-      if (countError) {
-        logger.warn("Failed to count relationships:", countError);
+        throw error;
       }
 
       const visible = await filterVisibleRelationshipRows(relationships || [], userId);
@@ -10750,16 +10733,7 @@ export class NeotomaServer {
       };
     } catch (error) {
       logger.warn("Failed to get relationships:", error);
-      return {
-        type: "relationship_collection_all",
-        category: "relationships",
-        relationships: [],
-        total: 0,
-        returned: 0,
-        has_more: false,
-        uri: "neotoma://relationships",
-        error: error instanceof Error ? error.message : "Failed to retrieve relationships",
-      };
+      throw new McpError(ErrorCode.InternalError, "Relationship visibility is unknown");
     }
   }
 
@@ -10805,25 +10779,7 @@ export class NeotomaServer {
       const { data: relationships, error } = await query;
 
       if (error) {
-        logger.warn("Failed to get relationships:", error);
-      }
-
-      // Get total count for this type
-      const countQuery = narrowQueryToScope(
-        db
-          .from("relationship_snapshots")
-          .select("*", { count: "exact", head: true })
-          .eq("user_id", userId)
-          .eq("relationship_type", relationshipType),
-        retrieveScope,
-        relationshipColumns,
-        userId
-      );
-
-      const { count, error: countError } = await countQuery;
-
-      if (countError) {
-        logger.warn("Failed to count relationships:", countError);
+        throw error;
       }
 
       const visible = await filterVisibleRelationshipRows(relationships || [], userId);
@@ -10845,20 +10801,7 @@ export class NeotomaServer {
       };
     } catch (error) {
       logger.warn(`Failed to get relationships of type ${relationshipType}:`, error);
-      return {
-        type: "relationship_collection",
-        category: "relationships",
-        relationship_type: relationshipType,
-        relationships: [],
-        total: 0,
-        returned: 0,
-        has_more: false,
-        uri: `neotoma://relationships/${relationshipType}`,
-        error:
-          error instanceof Error
-            ? error.message
-            : `Failed to retrieve ${relationshipType} relationships`,
-      };
+      throw new McpError(ErrorCode.InternalError, "Relationship visibility is unknown");
     }
   }
 
