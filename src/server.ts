@@ -5351,7 +5351,7 @@ export class NeotomaServer {
           .limit(100);
 
         if (isReadUnavailable(obsError)) throw obsError;
-      if (!obsError && observations) {
+        if (!obsError && observations) {
           result.observations = observations;
 
           // Get sources for observations
@@ -5387,7 +5387,7 @@ export class NeotomaServer {
                     .eq("user_id", userId);
 
                   if (isReadUnavailable(evtError)) throw evtError;
-        if (!evtError && events) {
+                  if (!evtError && events) {
                     const eventTypes =
                       scope?.kind === "types"
                         ? await entityTypesById(
