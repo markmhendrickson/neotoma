@@ -21,7 +21,7 @@ wording must also retain it.
 | `src/actions.ts` | snapshot, observations, provenance and related entity POST routes | 11962–12137 | response, re-throw |
 | `src/shared/action_handlers/entity_identifier_handler.ts` | identifier lookup | 201, 266, 278, 380, 393 | re-throw, wrap |
 | `src/shared/action_handlers/entity_handlers.ts` | lexical query, count, diagnostics | 320, 347, 634, 956–1105, 1580 | re-throw, wrap, swallow |
-| `src/shared/action_handlers/exact_identity_read.ts` | `readExactIdentity` | 85 | swallow |
+| `src/shared/action_handlers/exact_identity_read.ts` | `readExactIdentity` | 85 | swallow (intentional: answers `unproved`) |
 | `src/services/entity_queries.ts` | `queryEntities` and deleted-candidate helper | 233, 271, 317, 437, 575, 673, 724, 759, 819, 849, 855 | re-throw, wrap, swallow |
 | `src/services/entity_queries.ts` | `getEntityWithProvenance` | 1095, 1126, 1207 | re-throw, swallow |
 | `src/services/field_provenance.ts` | `getFieldProvenance` | 85, 111, 203 | re-throw |
@@ -30,9 +30,13 @@ wording must also retain it.
 | `src/services/mcp_oauth.ts` | `validateTokenAndGetConnectionId` | 2462 | re-throw |
 
 The identifier search wrap at line 380 loses the code when the error message is
-unrelated to timeout wording. The fragment, relationship decoration, and
-exact-identity catches must check read-unavailable errors before using their
-fallback paths. The relationship attribution helper must not turn a failed
+unrelated to timeout wording. The fragment and relationship decoration
+catches must check read-unavailable errors before using their fallback paths.
+The exact-identity read is the deliberate exception: its contract is to answer
+`unproved` (HTTP 200, no uniqueness proof) whenever the pinned read view is not
+available, and `tests/security/exact_identity_transport.test.ts` pins that
+behaviour while a read view is held. `unproved` is the restrictive answer, not
+a false not-found, so it is left as on main. The relationship attribution helper must not turn a failed
 read into an empty attribution map.
 
 `getOwnedSource` is used by the MCP server, not a REST route. Its former direct
