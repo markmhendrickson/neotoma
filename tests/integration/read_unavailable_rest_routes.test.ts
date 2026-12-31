@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { db } from "../../src/db.js";
 import { getDb } from "../../src/repositories/db/connection.js";
+import { WorkerFileDatabase } from "../../src/repositories/worker/worker_file_database.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { startOfflineServer, stopServer } from "../helpers/transport_parity_matrix.js";
 
@@ -215,6 +216,19 @@ it.each(routeCases.flatMap(([name, method, path, body, table]) =>
 it.each(errorVariants)("preserves entity total count failure with %s", async (_variant, error) => {
   forceCountFailure(error);
   await expectRetryable(await request("POST", "/entities/query", { entity_type: "note" }));
+});
+
+it.each(errorVariants)("exact identity pinned read preserves %s", async (_variant, error) => {
+  vi.spyOn(WorkerFileDatabase.prototype, "withPinnedReadView").mockRejectedValue(
+    Object.assign(new Error(error.message), "code" in error ? { code: error.code } : {})
+  );
+  await expectRetryable(
+    await request("POST", "/entities/query", {
+      read_mode: "exact_identity",
+      entity_type: "note",
+      snapshot_filters: { name: { op: "eq", value: "Synthetic read probe" } },
+    })
+  );
 });
 
 it("returns 503 when the pinned reader pool is unavailable", async () => {
