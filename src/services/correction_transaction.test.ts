@@ -136,7 +136,7 @@ describe("scoped atomic correction transaction", () => {
     expect(before.data).toHaveLength(2);
 
     await expect(applyCorrectionTransaction(input)).rejects.toMatchObject({
-      code: "SNAPSHOT_MISMATCH",
+      code: "CONFLICT",
     });
 
     const after = await db.from("observations").select("id").eq("user_id", user);
@@ -203,7 +203,7 @@ describe("scoped atomic correction transaction", () => {
     await recomputeSnapshot("ent_atomic_source", user);
     events.length = 0;
     await expect(applyCorrectionTransaction(input)).rejects.toMatchObject({
-      code: "SNAPSHOT_MISMATCH",
+      code: "CONFLICT",
     });
     expect(await snapshot("ent_atomic_draft")).toMatchObject({ status: "ready" });
     expect(events).toHaveLength(0);
