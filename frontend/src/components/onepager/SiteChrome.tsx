@@ -84,7 +84,11 @@ export function SiteHeader({
   );
 }
 
-export function SiteFooter({ routePath, pageLocale }: { routePath?: string; pageLocale?: "en" | "es" } = {}) {
+/**
+ * `spanishAvailable={false}` is for an English-only page: the Spanish choice is then stated as
+ * unavailable here instead of linking to the Spanish home page, which would swap in unrelated content.
+ */
+export function SiteFooter({ routePath, pageLocale, spanishAvailable = true }: { routePath?: string; pageLocale?: "en" | "es"; spanishAvailable?: boolean } = {}) {
   const context = useOptionalLocale();
   const browserPath = typeof window === "undefined" ? undefined : window.location.pathname;
   const basename = getSpaBasename();
@@ -138,8 +142,16 @@ export function SiteFooter({ routePath, pageLocale }: { routePath?: string; page
           <SolidLockup />
           <nav className="plan-language-choice" aria-label={locale === "es" ? "Idioma" : "Language"}>
             <span>{locale === "es" ? "Idioma" : "Language"}</span>
-            <a href={counterpart("en")} data-locale-choice="en" aria-current={locale === "en" ? "page" : undefined} onClick={choose("en")}>English</a>
-            <a href={counterpart("es")} data-locale-choice="es" aria-current={locale === "es" ? "page" : undefined} onClick={choose("es")}>Español</a>
+            {spanishAvailable ? (
+              <a href={counterpart("en")} data-locale-choice="en" aria-current={locale === "en" ? "page" : undefined} onClick={choose("en")}>English</a>
+            ) : (
+              <span data-locale-choice="en" aria-current="page">English</span>
+            )}
+            {spanishAvailable ? (
+              <a href={counterpart("es")} data-locale-choice="es" aria-current={locale === "es" ? "page" : undefined} onClick={choose("es")}>Español</a>
+            ) : (
+              <span data-locale-choice="es" data-unavailable="true">Español (not available for this page)</span>
+            )}
           </nav>
         </div>
       </div>

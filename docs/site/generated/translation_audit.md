@@ -5,6 +5,7 @@
 | `/` | en, es | 2026-05-07 | canonical, machine_draft |
 | `/agent-auth` | en, es | 2026-05-07 | canonical, machine_draft |
 | `/api` | en | 2026-05-07 | canonical |
+| `/ateles` | en | 2026-12-22 | canonical |
 | `/auditable-change-log` | en | 2026-05-07 | canonical |
 | `/build-vs-buy` | en, es | 2026-05-07 | canonical, machine_draft |
 | `/building-pipelines` | en, es | 2026-05-07 | canonical, machine_draft |

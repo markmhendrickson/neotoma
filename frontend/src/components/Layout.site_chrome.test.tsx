@@ -131,7 +131,7 @@ describe("public reader page chrome", () => {
     expect(document.querySelector(`main a[href="${SANDBOX_TERMS_JSON_URL}"]`)).toBeTruthy();
   });
 
-  it.each(["/", "/install", "/compare"])(
+  it.each(["/", "/install", "/compare", "/ateles"])(
     "keeps one header and footer on %s when its page already owns them",
     (path) => {
       visit(
