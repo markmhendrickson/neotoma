@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -48,10 +48,13 @@ describe("crash record platform guard", () => {
 });
 
 describe("crash record write integrity", () => {
-  it("finishes the line after a short write, and the next record starts on its own line", async () => {
+  it("makes a single append attempt: a short write leaves an incomplete record and the next one starts on its own line", async () => {
     const actual = await vi.importActual<RealFs>("node:fs");
-    const shortWrite = ((fd: number, buffer: Buffer, offset: number, length: number) =>
-      actual.writeSync(fd, buffer, offset, Math.min(length, 7))) as RealFs["writeSync"];
+    let calls = 0;
+    const shortWrite = ((fd: number, buffer: Buffer) => {
+      calls += 1;
+      return actual.writeSync(fd, buffer, 0, Math.min(buffer.length, 7));
+    }) as RealFs["writeSync"];
     vi.doMock("node:fs", () => ({
       ...actual,
       writeSync: shortWrite,
@@ -59,14 +62,14 @@ describe("crash record write integrity", () => {
     }));
     const { appendCrashRecord } = await import("../../src/services/crash_record.js");
     appendCrashRecord("exit", 4, new RangeError("x"), "0.0.0");
-    appendCrashRecord("exit", 3, undefined, "0.0.0");
+    expect(calls).toBe(1);
+    vi.doUnmock("node:fs");
+    vi.resetModules();
+    const { appendCrashRecord: again } = await import("../../src/services/crash_record.js");
+    again("exit", 3, undefined, "0.0.0");
     const lines = readFileSync(recordPath, "utf8").split("\n").filter(Boolean);
     expect(lines).toHaveLength(2);
-    expect(JSON.parse(lines[0])).toMatchObject({
-      kind: "exit",
-      exit_code: 4,
-      error_class: "RangeError",
-    });
+    expect(() => JSON.parse(lines[0])).toThrow();
     expect(JSON.parse(lines[1])).toMatchObject({ kind: "exit", exit_code: 3 });
   });
 
@@ -110,5 +113,25 @@ describe("crash record field reads", () => {
     expect(raw).not.toContain("PRIVATE_SECOND_READ");
     expect(JSON.parse(raw.trim())).toMatchObject({ error_code: "ENOENT" });
     expect(reads).toBe(1);
+  });
+});
+
+describe("crash record locations", () => {
+  it("keeps a location inside an install directory whose path contains a space, relative to it", async () => {
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    const root = path.resolve(__dirname, "..", "..");
+    const dir = path.join(root, ".crash record space test");
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "frame file.js");
+    writeFileSync(file, "");
+    try {
+      const error = new TypeError("PRIVATE_MESSAGE");
+      error.stack = `TypeError: PRIVATE_MESSAGE\n    at fn (${file}:12:3)\n    at ${root}/no such file.js:1:1`;
+      appendCrashRecord("unhandled_rejection", 1, error, "0.0.0");
+      const record = JSON.parse(readFileSync(recordPath, "utf8").trim());
+      expect(record.frames).toEqual([".crash record space test/frame file.js:12:3"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

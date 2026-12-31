@@ -126,11 +126,12 @@ describe("persistent crash record", () => {
       if (!unwritable) {
         const raw = readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8");
         const lines = raw
-          .trim()
           .split("\n")
+          .filter(Boolean)
           .map((line) => JSON.parse(line));
-        // The error record is the last line of the process: no exit record follows it.
-        expect(lines).toHaveLength(1);
+        // The process really ended: the error record is followed by its exit record.
+        expect(lines).toHaveLength(2);
+        expect(lines[1]).toMatchObject({ kind: "exit", exit_code: 1, after_error: true });
         expect(lines[0]).toMatchObject({
           kind: "unhandled_rejection",
           exit_code: 1,
@@ -170,14 +171,21 @@ describe("persistent crash record", () => {
     expect(second.exitCode).toBe(3);
     const raw = readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8");
     const lines = readRecords(dataDir);
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(3);
     expect(lines[0]).toMatchObject({
       kind: "uncaught_exception",
       exit_code: 1,
       error_class: "RangeError",
       frames: ["dist/actions.js:10:5", "dist/actions.js:7:2"],
     });
-    expect(lines[1]).toMatchObject({ kind: "exit", exit_code: 3, error_class: null, frames: [] });
+    expect(lines[1]).toMatchObject({ kind: "exit", exit_code: 1, after_error: true, frames: [] });
+    expect(lines[2]).toMatchObject({
+      kind: "exit",
+      exit_code: 3,
+      after_error: false,
+      error_class: null,
+      frames: [],
+    });
     for (const line of lines) {
       expect(line.node_version).toBe(process.version);
       expect(typeof line.server_version).toBe("string");
@@ -257,11 +265,25 @@ describe("persistent crash record", () => {
     for (const run of runs) expect(run.exitCode).toBe(1);
     const raw = readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8");
     const lines = raw.split("\n").filter(Boolean);
-    expect(lines).toHaveLength(6);
-    for (const line of lines)
-      expect(JSON.parse(line)).toMatchObject({ kind: "unhandled_rejection" });
+    expect(lines).toHaveLength(12);
+    const records = lines.map((line) => JSON.parse(line));
+    expect(records.filter((r) => r.kind === "unhandled_rejection")).toHaveLength(6);
+    expect(records.filter((r) => r.kind === "exit")).toHaveLength(6);
     expect(statSync(path.join(dataDir, "crash_log.jsonl")).size).toBeLessThanOrEqual(256 * 1024);
   }, 60_000);
+
+  it("marks the exit line after_error only when the process really ends with the error's code", async () => {
+    const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const { exitCode } = await crashRun(
+      dataDir,
+      'process.on("uncaughtException", () => { setTimeout(() => process.exit(1), 10); }); setTimeout(() => { throw new RangeError("handled"); }, 0);\n'
+    );
+    expect(exitCode).toBe(1);
+    expect(readRecords(dataDir).map((r) => [r.kind, r.exit_code, r.after_error])).toEqual([
+      ["uncaught_exception", 1, null],
+      ["exit", 1, true],
+    ]);
+  }, 30_000);
 
   it.each([100, 1])(
     "stops growing at the size limit and leaves the file as it was (%s bytes of room: record needs more)",

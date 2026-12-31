@@ -17,9 +17,9 @@ type CrashKind = "unhandled_rejection" | "uncaught_exception" | "exit";
 /** The file stops growing here; move it aside to start recording again. */
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_FRAMES = 60;
-/** A stack frame location: `<file>:<line>:<column>`, file spelled with plain path characters. */
+/** A stack frame location: `<file>:<line>:<column>`, file spelled with plain path characters (spaces allowed). */
 const APP_LOCATION =
-  /^((?:file:\/\/)?[A-Za-z0-9_@.+~/\\:-]{1,300}\.(?:[cm]?[jt]s)):(\d{1,6}):(\d{1,6})$/;
+  /^((?:file:\/\/)?[A-Za-z0-9_@.+~/\\: -]{1,300}\.(?:[cm]?[jt]s)):(\d{1,6}):(\d{1,6})$/;
 /** Only files that exist under the server's own install directory count as locations. */
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /**
@@ -69,9 +69,9 @@ function stackParts(stack: string, message: string): { className: string; rest: 
 }
 
 /**
- * Exit code of the last error record written. The exit record that repeats the same code
- * is skipped (it adds nothing); one with a different code is written, because an exception
- * a handler dealt with leaves an error record while the process goes on to exit another way.
+ * Exit code of the last error record this process wrote. The exit record that follows with
+ * the same code is marked `after_error`, so a reader can tell the process really ended
+ * because of that error; an exit record without the mark has no error record behind it.
  */
 let lastErrorExitCode: number | null = null;
 
@@ -129,24 +129,14 @@ function openAppend(file: string, incomingBytes: number): number {
   }
 }
 
-/** Write every byte, continuing after a short write (rare for a record this small). */
-function writeAll(fd: number, bytes: Buffer): void {
-  let offset = 0;
-  while (offset < bytes.length) {
-    const written = writeSync(fd, bytes, offset, bytes.length - offset);
-    if (written <= 0) throw new Error("crash record write made no progress");
-    offset += written;
-  }
-}
-
 /**
  * Best-effort, local-only evidence for a JavaScript process exit. Never throws.
  *
  * The record holds the error class, a plain error code, source locations
  * (`file:line:column`, relative to the install directory) from the stack, and version and uptime numbers. It never
  * holds the error message, function names, environment values or record data.
- * An error record is normally the last line a process writes: the exit record that
- * repeats its exit code is skipped. The file is never read back and never
+ * An error record is followed by the process's exit record (`after_error: true`) when the
+ * process really ends with the same exit code. The file is never read back and never
  * rewritten: it stops growing at about 256 KiB (processes that crash at the same moment can each add one record past it).
  */
 export function appendCrashRecord(
@@ -156,7 +146,6 @@ export function appendCrashRecord(
   serverVersion?: string
 ): void {
   try {
-    if (kind === "exit" && lastErrorExitCode === exitCode) return;
     // Only a real Error counts. A rejection reason can be any value, including
     // an object that carries request or record data under `name`, `code` or
     // `stack`, so nothing is taken from one.
@@ -185,6 +174,7 @@ export function appendCrashRecord(
       timestamp: new Date().toISOString(),
       kind,
       exit_code: exitCode,
+      after_error: kind === "exit" ? lastErrorExitCode === exitCode : null,
       error_class: name,
       error_code: code,
       frames,
@@ -199,7 +189,9 @@ export function appendCrashRecord(
     const bytes = Buffer.from(`\n${JSON.stringify(record)}\n`);
     const fd = openAppend(join(config.dataDir, "crash_log.jsonl"), bytes.length);
     try {
-      writeAll(fd, bytes);
+      // One append attempt, never retried: a retry after a short write could land after
+      // another process's record. An incomplete record is left for readers to skip.
+      writeSync(fd, bytes);
     } finally {
       closeSync(fd);
     }
