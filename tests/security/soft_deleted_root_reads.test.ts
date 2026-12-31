@@ -195,6 +195,49 @@ describe("soft-deleted direct-read roots", () => {
     }
   );
 
+  describe("a read as of an earlier time", () => {
+    const asOf = "2030-01-01T00:00:00Z";
+    const historical = [
+      ["REST snapshot", (id: string) => post("/get_entity_snapshot", { entity_id: id, at: asOf })],
+      [
+        "REST snapshot by ingestion time",
+        (id: string) => post("/get_entity_snapshot", { entity_id: id, at_ingested: asOf }),
+      ],
+      [
+        "MCP snapshot",
+        (id: string) =>
+          tool("retrieve_entity_snapshot", { entity_id: id, at: asOf, format: "json" }),
+      ],
+      [
+        "MCP snapshot by ingestion time",
+        (id: string) =>
+          tool("retrieve_entity_snapshot", { entity_id: id, at_ingested: asOf, format: "json" }),
+      ],
+    ] as const;
+
+    it.each(historical)(
+      "%s still shows what was visible then for an owned entity that is hidden now",
+      async (_name, read) => {
+        const answer = await outcome(read, hidden);
+        expect(answer).not.toBeInstanceOf(Error);
+        if (typeof answer === "object" && answer !== null && "status" in answer)
+          expect(answer).toMatchObject({ status: 200 });
+      }
+    );
+
+    it.each(historical)(
+      "%s answers not found for a missing or foreign entity",
+      async (_name, read) => {
+        for (const id of [missing, foreign]) {
+          const answer = await outcome(read, id);
+          if (answer instanceof Error) expect(answer.message).toMatch(/not found/i);
+          else expect(answer).toMatchObject({ status: 404 });
+          expect(JSON.stringify(answer)).not.toContain(title);
+        }
+      }
+    );
+  });
+
   it("fails closed when the owner lookup fails before content is read", async () => {
     const originalFrom = db.from.bind(db);
     const from = vi.spyOn(db, "from").mockImplementation(((table: string) => {

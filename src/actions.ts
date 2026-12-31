@@ -11963,11 +11963,12 @@ app.post("/get_entity_snapshot", async (req, res) => {
 
   try {
     await enforceRetrieveForEntityIds([entity_id], userId);
-    // A read as of an earlier time shows what was visible then; only a current read is checked.
+    // A read as of an earlier time shows what was visible then, so it is not refused for being
+    // hidden now; the root must still exist and be owned.
     if (
-      at === undefined &&
-      at_ingested === undefined &&
-      !(await isVisibleEntityForRead(entity_id, userId))
+      !(await isVisibleEntityForRead(entity_id, userId, {
+        asOf: at !== undefined || at_ingested !== undefined,
+      }))
     )
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
   } catch (err) {
