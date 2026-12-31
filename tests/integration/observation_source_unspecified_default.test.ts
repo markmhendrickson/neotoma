@@ -293,8 +293,10 @@ describe("observation_source omission is recorded as unspecified (#2241)", () =>
         entity_id: entityId,
       });
 
-      // Tenant isolation: the same entity is invisible to a different user.
-      expect(await mcpObservations(server, entityId, OTHER_USER_ID)).toEqual([]);
+      // Tenant isolation: the same entity is not found by a different user.
+      await expect(mcpObservations(server, entityId, OTHER_USER_ID)).rejects.toThrow(
+        /Entity not found/
+      );
     });
 
     it.each(["llm_summary", "sensor"])(
