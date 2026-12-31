@@ -26,10 +26,11 @@ describe("entity_cursor", () => {
     expect(decoded).toEqual(base);
   });
 
-  it("carries a measured total and rejects an invalid total", () => {
-    expect(decodeCursor(encodeCursor({ ...base, total: 3 }), { sortOrder: "asc" }).total).toBe(3);
-    const invalid = Buffer.from(JSON.stringify({ ...base, total: -1 })).toString("base64url");
-    expect(() => decodeCursor(invalid, { sortOrder: "asc" })).toThrow(/total/);
+  it("decodes older cursors without carrying count metadata forward", () => {
+    const oldToken = Buffer.from(
+      JSON.stringify({ ...base, total: 3, count_exact: true, count_capped: false })
+    ).toString("base64url");
+    expect(decodeCursor(oldToken, { sortOrder: "asc" })).toEqual(base);
   });
 
   it("preserves descending order through a round-trip", () => {

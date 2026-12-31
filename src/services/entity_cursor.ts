@@ -42,10 +42,6 @@ export interface CursorPayload {
   sort_order: "asc" | "desc";
   /** The last row of the page this cursor advances past (the unique seek key). */
   entity_id: string;
-  /** Legacy count metadata is accepted for cursor compatibility but never reused. */
-  total?: number;
-  count_exact?: boolean;
-  count_capped?: boolean;
 }
 
 /**
@@ -128,19 +124,6 @@ export function decodeCursor(
   if (typeof p.entity_id !== "string" || p.entity_id.length === 0) {
     throw new CursorError("cursor is malformed (missing entity_id)");
   }
-  if (
-    p.total !== undefined &&
-    (typeof p.total !== "number" || !Number.isSafeInteger(p.total) || p.total < 0)
-  ) {
-    throw new CursorError("cursor is malformed (invalid total)");
-  }
-  if (p.count_exact !== undefined && typeof p.count_exact !== "boolean") {
-    throw new CursorError("cursor is malformed (invalid count_exact)");
-  }
-  if (p.count_capped !== undefined && typeof p.count_capped !== "boolean") {
-    throw new CursorError("cursor is malformed (invalid count_capped)");
-  }
-
   // A cursor is only valid for the exact ordering it was minted under. Replaying
   // it against the opposite order would seek the wrong direction and skip rows.
   if (p.sort_order !== expected.sortOrder) {
@@ -154,8 +137,5 @@ export function decodeCursor(
     sort_by: "entity_id",
     sort_order: p.sort_order,
     entity_id: p.entity_id,
-    ...(p.total === undefined ? {} : { total: p.total as number }),
-    ...(p.count_exact === undefined ? {} : { count_exact: p.count_exact as boolean }),
-    ...(p.count_capped === undefined ? {} : { count_capped: p.count_capped as boolean }),
   };
 }
