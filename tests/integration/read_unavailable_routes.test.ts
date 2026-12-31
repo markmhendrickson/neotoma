@@ -145,7 +145,11 @@ describe("reader timeouts on REST entity reads", () => {
   it("keeps credential storage timeouts distinct from invalid tokens on REST and MCP", async () => {
     const timeout = new WorkerDbTimeoutError("DB statement exceeded 100ms", 100);
     const fakeDb = {
-      prepare: () => ({ get: async () => { throw timeout; } }),
+      prepare: () => ({
+        get: async () => {
+          throw timeout;
+        },
+      }),
     } as unknown as DbDatabase;
     const spy = vi.spyOn(dbConnection, "getDb").mockResolvedValue(fakeDb);
     try {
@@ -162,13 +166,22 @@ describe("reader timeouts on REST entity reads", () => {
 
       const mcp = await modernPost(
         baseUrl,
-        { id: 22, method: "tools/call", params: { name: "retrieve_entity_by_identifier", arguments: { identifier: missingId } } },
+        {
+          id: 22,
+          method: "tools/call",
+          params: {
+            name: "retrieve_entity_by_identifier",
+            arguments: { identifier: missingId },
+          },
+        },
         { headers: { Authorization: "Bearer synthetic" } }
       );
       expect(mcp.status).toBe(503);
       expect(mcp.headers.get("retry-after")).toBe("3");
       expect(mcp.body?.error?.data).toMatchObject({
-        error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3,
+        error_code: "READ_UNAVAILABLE",
+        retryable: true,
+        retry_after_seconds: 3,
       });
     } finally {
       spy.mockRestore();
@@ -358,7 +371,9 @@ describe("read unavailable parity across REST and MCP", () => {
         expect(await response.json()).toMatchObject({ error_code: "READ_UNAVAILABLE" });
         await expect(
           new NeotomaServer().executeToolForCli(tool, args, userId)
-        ).rejects.toMatchObject({ data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 } });
+        ).rejects.toMatchObject({
+          data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 },
+        });
       }
     } finally {
       restore();
@@ -389,7 +404,9 @@ describe("read unavailable parity across REST and MCP", () => {
       expect(await response.json()).toMatchObject({ error_code: "READ_UNAVAILABLE" });
       await expect(
         new NeotomaServer().executeToolForCli("retrieve_graph_neighborhood", args, userId)
-      ).rejects.toMatchObject({ data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 } });
+      ).rejects.toMatchObject({
+        data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 },
+      });
     } finally {
       restore();
       await db.from("entities").delete().eq("id", id);
