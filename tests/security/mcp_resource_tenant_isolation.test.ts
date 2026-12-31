@@ -44,7 +44,12 @@ async function seed(label: string): Promise<Fixture> {
 
   await db.from("entities").insert([
     { id: entityId, user_id: userId, entity_type: "test", canonical_name: `${label} primary` },
-    { id: otherEntityId, user_id: userId, entity_type: "test", canonical_name: `${label} secondary` },
+    {
+      id: otherEntityId,
+      user_id: userId,
+      entity_type: "test",
+      canonical_name: `${label} secondary`,
+    },
   ]);
 
   await db.from("entity_snapshots").insert({
@@ -108,10 +113,10 @@ describe("MCP resource handlers — tenant isolation (#2093)", () => {
 
   afterAll(async () => {
     const ids = [userA.entityId, userA.otherEntityId, userB.entityId, userB.otherEntityId];
-    await db.from("relationship_snapshots").delete().in("relationship_key", [
-      userA.relationshipKey,
-      userB.relationshipKey,
-    ]);
+    await db
+      .from("relationship_snapshots")
+      .delete()
+      .in("relationship_key", [userA.relationshipKey, userB.relationshipKey]);
     await db.from("observations").delete().in("entity_id", ids);
     await db.from("sources").delete().in("id", [userA.sourceId, userB.sourceId]);
     await db.from("entity_snapshots").delete().in("entity_id", ids);
@@ -126,7 +131,8 @@ describe("MCP resource handlers — tenant isolation (#2093)", () => {
       // The snapshot is recomputed from this user's observations, so assert on
       // the owner's marker rather than on a seeded literal the pipeline
       // legitimately overwrites.
-      const snap = typeof result.snapshot === "string" ? JSON.parse(result.snapshot) : result.snapshot;
+      const snap =
+        typeof result.snapshot === "string" ? JSON.parse(result.snapshot) : result.snapshot;
       expect(snap.secret).toBe("a-observation");
     });
 
@@ -147,9 +153,10 @@ describe("MCP resource handlers — tenant isolation (#2093)", () => {
 
     it("another authenticated user reads none of them", async () => {
       actAs(userB.userId);
-      const result = await (server as any).handleEntityObservations(userA.entityId);
-      expect(result.observations).toEqual([]);
-      expect(result.total).toBe(0);
+      // A foreign entity answers not found, so none of its observations come back.
+      await expect((server as any).handleEntityObservations(userA.entityId)).rejects.toThrow(
+        /Entity not found/
+      );
     });
   });
 
@@ -163,9 +170,9 @@ describe("MCP resource handlers — tenant isolation (#2093)", () => {
 
     it("another authenticated user reads neither direction", async () => {
       actAs(userB.userId);
-      const result = await (server as any).handleEntityRelationships(userA.entityId);
-      expect(result.outbound_relationships).toEqual([]);
-      expect(result.inbound_relationships).toEqual([]);
+      await expect((server as any).handleEntityRelationships(userA.entityId)).rejects.toThrow(
+        /Entity not found/
+      );
     });
 
     it("the inbound direction is scoped too, not only the outbound one", async () => {
@@ -173,8 +180,9 @@ describe("MCP resource handlers — tenant isolation (#2093)", () => {
       // must return nothing — the pre-fix code scoped neither direction, and a
       // fix applied to only the outbound query would pass every case above.
       actAs(userB.userId);
-      const result = await (server as any).handleEntityRelationships(userA.otherEntityId);
-      expect(result.inbound_relationships).toEqual([]);
+      await expect((server as any).handleEntityRelationships(userA.otherEntityId)).rejects.toThrow(
+        /Entity not found/
+      );
     });
   });
 
