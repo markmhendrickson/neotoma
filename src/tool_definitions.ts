@@ -91,7 +91,7 @@ export function buildToolDefinitions(
       name: "list_observations",
       description: desc(
         "list_observations",
-        "List observations currently associated with a given entity"
+        "List observations currently associated with a given entity. A currently deleted owned entity returns not found."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("list_observations"),
     },
