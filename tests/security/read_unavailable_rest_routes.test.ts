@@ -310,7 +310,10 @@ it.each(errorVariants)(
   async (_variant, error) => {
     const reached = forceQueryFailureOnCall("relationship_snapshots", 2, error);
     await expectRetryable(
-      await request("POST", "/retrieve_related_entities", { entity_id: entityId, direction: "both" })
+      await request("POST", "/retrieve_related_entities", {
+        entity_id: entityId,
+        direction: "both",
+      })
     );
     reached();
   }
@@ -506,3 +509,81 @@ it.each(
   expect(JSON.stringify(reply.body?.error)).toContain("READ_UNAVAILABLE");
   expect(reply.body?.result).toBeUndefined();
 });
+
+const mcpLaterReadCases = [
+  [
+    "get_relationship_snapshot observation lookup",
+    "relationship_observations",
+    1,
+    "get_relationship_snapshot",
+    {
+      relationship_type: "REFERS_TO",
+      source_entity_id: entityId,
+      target_entity_id: relatedEntityId,
+    },
+  ],
+  [
+    "retrieve_related_entities second relationship lookup",
+    "relationship_snapshots",
+    2,
+    "retrieve_related_entities",
+    { entity_id: entityId, direction: "both" },
+  ],
+  [
+    "retrieve_related_entities entity lookup",
+    "entities",
+    1,
+    "retrieve_related_entities",
+    { entity_id: entityId, include_entities: true },
+  ],
+  [
+    "retrieve_related_entities snapshot lookup",
+    "entity_snapshots",
+    1,
+    "retrieve_related_entities",
+    { entity_id: entityId, include_entities: true },
+  ],
+  [
+    "retrieve_graph_neighborhood relationship lookup",
+    "relationship_snapshots",
+    1,
+    "retrieve_graph_neighborhood",
+    { node_id: entityId, node_type: "entity" },
+  ],
+  [
+    "retrieve_graph_neighborhood observation lookup",
+    "observations",
+    1,
+    "retrieve_graph_neighborhood",
+    { node_id: entityId, node_type: "entity", include_observations: true },
+  ],
+  [
+    "retrieve_graph_neighborhood related entity lookup",
+    "entities",
+    2,
+    "retrieve_graph_neighborhood",
+    { node_id: entityId, node_type: "entity" },
+  ],
+] as const;
+
+it.each(
+  mcpLaterReadCases.flatMap(([name, table, callNumber, tool, args]) =>
+    errorVariants.map(
+      ([variant, error]) => [name, table, callNumber, tool, args, variant, error] as const
+    )
+  )
+)(
+  "MCP %s returns a coded error for %s",
+  async (_name, table, callNumber, tool, args, _variant, error) => {
+    const reached = forceQueryFailureOnCall(table, callNumber, error);
+    const reply = await modernPost(offline.base, {
+      id: 1,
+      method: "tools/call",
+      params: { name: tool, arguments: args },
+    });
+    reached();
+    expect(reply.body?.error).toBeDefined();
+    expect(JSON.stringify(reply.body?.error)).toContain("READ_UNAVAILABLE");
+    expect(reply.body?.result).toBeUndefined();
+  }
+);
