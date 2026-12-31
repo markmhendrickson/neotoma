@@ -395,9 +395,20 @@ it("maps a worker read timeout, but not another worker error, to READ_UNAVAILABL
 });
 
 const mcpReadCases = [
+  ["retrieve_entity_snapshot", { entity_id: entityId }, "entity_snapshots"],
+  ["list_observations", { entity_id: entityId }, "observations"],
   ["retrieve_field_provenance", { entity_id: entityId, field: "name" }, "entity_snapshots"],
+  ["list_relationships", { source_entity_id: entityId }, "relationship_snapshots"],
+  [
+    "get_relationship_snapshot",
+    { relationship_type: "REFERS_TO", source_entity_id: entityId, target_entity_id: relatedEntityId },
+    "relationship_snapshots",
+  ],
   ["retrieve_entities", { entity_type: "note" }, "entities"],
   ["retrieve_entity_by_identifier", { identifier: entityId }, "entities"],
+  ["identify_entity_by_signals", { signals: { name: "Synthetic read probe" }, entity_type: "note" }, "entities"],
+  ["retrieve_related_entities", { entity_id: entityId }, "relationship_snapshots"],
+  ["retrieve_graph_neighborhood", { node_id: entityId, node_type: "entity" }, "entities"],
 ] as const;
 
 it.each(

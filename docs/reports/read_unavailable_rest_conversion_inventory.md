@@ -29,6 +29,21 @@ wording must also retain it.
 | `src/services/mcp_auth.ts` | scoped credential checks | 117, 176, 213 | re-throw |
 | `src/services/mcp_oauth.ts` | `validateTokenAndGetConnectionId` | 2462 | re-throw |
 
+MCP tools sharing these reads (a failed read must produce an MCP error carrying
+`READ_UNAVAILABLE`, not an empty or not-found result):
+
+| Shared read | MCP tools |
+| --- | --- |
+| Entity snapshot and provenance | `retrieve_entity_snapshot`, `retrieve_field_provenance` |
+| Entity query and identifier lookup | `retrieve_entities`, `retrieve_entity_by_identifier`, `identify_entity_by_signals` |
+| Observation list | `list_observations`, `retrieve_graph_neighborhood` |
+| Relationship list and related entities | `list_relationships`, `get_relationship_snapshot`, `retrieve_related_entities`, `retrieve_graph_neighborhood` |
+| Entity lookup for graph expansion | `retrieve_related_entities`, `retrieve_graph_neighborhood` |
+
+REST bearer admission has no corresponding MCP tool call: it runs before tool
+dispatch. The exact-identity mode of `retrieve_entities` retains its separate
+`unproved` contract.
+
 The identifier search wrap at line 380 loses the code when the error message is
 unrelated to timeout wording. The fragment and relationship decoration
 catches must check read-unavailable errors before using their fallback paths.

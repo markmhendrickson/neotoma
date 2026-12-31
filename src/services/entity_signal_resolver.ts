@@ -48,6 +48,7 @@ import { stringSimilarity } from "./duplicate_detection.js";
 import { loadConceptTypeSynonyms, normalizeEntityTypeForSchema } from "./schema_registry.js";
 import { logger } from "../utils/logger.js";
 import { assertFilterableFields } from "./secret_fields.js";
+import { isReadUnavailable } from "./read_unavailable.js";
 import { searchableName } from "../shared/entity_search_text.js";
 
 // ---------------------------------------------------------------------------
@@ -257,6 +258,7 @@ export async function identifyEntityBySignals(
           observationsLimit: 20,
         });
       } catch (err) {
+        if (isReadUnavailable(err)) throw err;
         logger.warn(
           `[entity_signal_resolver] lookup failed for signal=${key} value=${value} etype=${etype ?? "all"}: ${String(err)}`
         );
