@@ -44,7 +44,7 @@ const comparisons = [
   {
     title: "Neotoma",
     strength:
-      "Typed, connected records provide an inspectable current and prior basis outside one model vendor.",
+      "Typed, connected records provide inspectable current values outside one model vendor.",
     question:
       "A running service, deliberate writes and configured readers are necessary. Evidence supports review, not automatic correctness.",
     href: neotomaGithubBlobUrl("docs/foundation/core_identity.md"),
@@ -57,7 +57,7 @@ const comparisonsEs = [
   { title: "Recuperación de archivos y documentos", strength: "El material original sigue disponible, con pasajes pertinentes, historial de archivos y citas cuando está configurado.", question: "¿Cómo pasan las afirmaciones cambiantes o contradictorias a ser un estado actual explícito en vez de otro pasaje que reconciliar?" },
   { title: "Servicios de memoria", strength: "La memoria persistente para agentes puede ofrecer instalación propia y recuperación configurable.", question: "¿El servicio configurado ofrece el contrato de pruebas por campo, correcciones y tiempo que exige tu trabajo?", href: comparisons[2].href, link: "Introducción a Mem0 de código abierto" },
   { title: "Estado de flujo o a medida", strength: "Los puntos de control y los datos de aplicación entre hilos pueden persistir bajo un modelo de estado que defines.", question: "¿Quién define y mantiene la identidad de entidades, la atribución de fuentes, las correcciones y el estado resuelto?", href: comparisons[3].href, link: "Persistencia de LangGraph" },
-  { title: "Neotoma", strength: "Los registros tipados y conectados ofrecen una base actual y anterior inspeccionable fuera de un solo proveedor de modelos.", question: "Necesitas un servicio en marcha, escrituras deliberadas y lectores configurados. Las pruebas permiten revisar, pero no garantizan corrección automática.", href: comparisons[4].href, link: "Alcance del sistema de registro (en inglés)" },
+  { title: "Neotoma", strength: "Los registros tipados y conectados ofrecen valores actuales inspeccionables fuera de un solo proveedor de modelos.", question: "Necesitas un servicio en marcha, escrituras deliberadas y lectores configurados. Las pruebas permiten revisar, pero no garantizan corrección automática.", href: comparisons[4].href, link: "Alcance del sistema de registro (en inglés)" },
 ] as const;
 
 export function CompareApproaches() {
