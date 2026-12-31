@@ -459,7 +459,7 @@ app.use(async (req, res, next) => {
     await assertNoScopedCredentialInRequest(req);
     return next();
   } catch (error) {
-    if (isReadUnavailable(error)) return sendReadUnavailable(res);
+    if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -2603,6 +2603,7 @@ app.all("/mcp", async (req, res) => {
       ) {
         return res.status(401).json({ error: "invalid_token" });
       }
+      if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
       throw error;
     }
 
@@ -3047,7 +3048,7 @@ app.all("/mcp", async (req, res) => {
   } catch (error: any) {
     logger.error("[MCP HTTP] Request error:", error);
     if (!res.headersSent) {
-      if (isReadUnavailable(error)) return sendReadUnavailable(res);
+      if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
       res.status(500).json({
         jsonrpc: "2.0",
         error: { code: -32603, message: "Internal server error" },
@@ -3233,8 +3234,30 @@ function sendError(
 
 /** Seconds a caller should wait before retrying after `ADMISSION_UNAVAILABLE`. */
 const ADMISSION_UNAVAILABLE_RETRY_AFTER_SECONDS = 3;
-function sendReadUnavailable(res: express.Response): express.Response {
+function sendReadUnavailable(res: express.Response, req?: express.Request): express.Response {
   res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+  // `/mcp` answers in JSON-RPC, as the other admission refusals on that route do. Some gates run
+  // before the body is parsed, so the request id is echoed only when it is known.
+  if (
+    req &&
+    req.method === "POST" &&
+    (req.originalUrl ?? req.path).split("?")[0].startsWith("/mcp")
+  ) {
+    const id =
+      req.body && typeof req.body === "object" ? (req.body as { id?: unknown }).id : undefined;
+    return res.status(503).json({
+      jsonrpc: "2.0",
+      error: {
+        code: -32001,
+        message: READ_UNAVAILABLE_MESSAGE,
+        data: {
+          error_code: READ_UNAVAILABLE_CODE,
+          retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+        },
+      },
+      id: id ?? null,
+    });
+  }
   return sendError(res, 503, READ_UNAVAILABLE_CODE, READ_UNAVAILABLE_MESSAGE, {
     retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
   });
@@ -5574,7 +5597,7 @@ export async function restAuthMiddleware(
   try {
     await assertNoScopedCredentialInRequest(req);
   } catch (error) {
-    if (isReadUnavailable(error)) return sendReadUnavailable(res);
+    if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -5934,7 +5957,7 @@ export async function restAuthMiddleware(
         `[Auth] ${req.method} ${req.path} auth_method=session_bearer user_id=${validated.userId}`
       );
     } catch (authError) {
-      if (isReadUnavailable(authError)) return sendReadUnavailable(res);
+      if (isReadUnavailable(authError)) return sendReadUnavailable(res, req);
       // A scoped credential whose row is invalid, expired or revoked (or whose
       // lookup failed) is refused outright: no guest-token or sandbox fallback.
       if (authError instanceof ScopedReadNotPermittedError) {

@@ -161,6 +161,18 @@ async function expectRetryable(response: Response) {
   expect(body.details?.retry_after_seconds).toBe(3);
 }
 
+async function expectRetryableJsonRpc(response: Response, id: number | null) {
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Retry-After")).toBe("3");
+  const body = await response.json();
+  expect(body.jsonrpc).toBe("2.0");
+  expect(body.id).toBe(id);
+  expect(body.error.code).toBe(-32001);
+  expect(body.error.data.error_code).toBe("READ_UNAVAILABLE");
+  expect(body.error.data.retry_after_seconds).toBe(3);
+  expect(body.error_code).toBeUndefined();
+}
+
 const routeCases = [
   ["entity detail lookup", "GET", `/entities/${entityId}`, undefined, "entities"],
   ["entity GET query", "GET", "/entities?entity_type=note", undefined, "entities"],
@@ -218,6 +230,13 @@ const routeCases = [
     { entity_id: entityId },
     "relationship_snapshots",
   ],
+  [
+    "entity relationships primary read",
+    "GET",
+    `/entities/${entityId}/relationships`,
+    undefined,
+    "relationship_snapshots",
+  ],
 ] as const;
 
 it.each(
@@ -260,6 +279,30 @@ it.each(errorVariants)(
         direction: "both",
       })
     );
+    reached();
+  }
+);
+
+it.each(errorVariants)(
+  "related entity lookup after both relationship reads preserves %s",
+  async (_variant, error) => {
+    // Both relationship reads succeed; only the later entities lookup fails.
+    const reached = forceQueryFailureOnCall("entities", 1, error);
+    const response = await request("POST", "/retrieve_related_entities", {
+      entity_id: entityId,
+      direction: "both",
+    });
+    await expectRetryable(response.clone());
+    expect(JSON.stringify(await response.json())).not.toContain("Related read probe");
+    reached();
+  }
+);
+
+it.each([1, 2])(
+  "entity relationships preserves a failure of relationship read %i",
+  async (callNumber) => {
+    const reached = forceQueryFailureOnCall("relationship_snapshots", callNumber, codeOnly);
+    await expectRetryable(await request("GET", `/entities/${entityId}/relationships`));
     reached();
   }
 );
@@ -338,6 +381,7 @@ const bearerLookupCases = [
     "/entities",
   ],
   ["OAuth access token", "WHERE access_token = ? AND revoked_at IS NULL", false, "POST", "/mcp"],
+  ["scoped digest existence on /mcp", "SELECT 1 AS hit", false, "POST", "/mcp"],
   [
     "session access token on a write route",
     "SELECT user_id, access_token_expires_at, authenticated_user_id",
@@ -396,7 +440,14 @@ it.each(
                 },
               }
             : undefined;
-      await expectRetryable(await request(method, path, body, "synthetic-invalid-token"));
+      const refused = await request(method, path, body, "synthetic-invalid-token");
+      // A gate that runs before the body is parsed cannot echo the request id.
+      if (path === "/mcp")
+        await expectRetryableJsonRpc(
+          refused,
+          name === "scoped digest existence on /mcp" ? null : 1
+        );
+      else await expectRetryable(refused);
       expect(faulted).toBeGreaterThan(0);
       vi.restoreAllMocks();
       const missing = await request(method, path, body, "synthetic-invalid-token");

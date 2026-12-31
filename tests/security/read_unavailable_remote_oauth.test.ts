@@ -86,7 +86,13 @@ it("returns retryable 503 when the remote OAuth access-token lookup is unavailab
   expect(lookup.calls).toBeGreaterThan(0);
   expect(response.status).toBe(503);
   expect(response.headers.get("Retry-After")).toBe("3");
-  expect((await response.json()).error_code).toBe("READ_UNAVAILABLE");
+  const body = await response.json();
+  expect(body.jsonrpc).toBe("2.0");
+  expect(body.id).toBe(1);
+  expect(body.error.code).toBe(-32001);
+  expect(body.error.data.error_code).toBe("READ_UNAVAILABLE");
+  expect(body.error.data.retry_after_seconds).toBe(3);
+  expect(body.error_code).toBeUndefined();
 });
 
 it("returns retryable 503 when the remote OAuth access-token lookup times out without a code", async () => {
@@ -95,7 +101,13 @@ it("returns retryable 503 when the remote OAuth access-token lookup times out wi
   expect(lookup.calls).toBeGreaterThan(0);
   expect(response.status).toBe(503);
   expect(response.headers.get("Retry-After")).toBe("3");
-  expect((await response.json()).error_code).toBe("READ_UNAVAILABLE");
+  const body = await response.json();
+  expect(body.jsonrpc).toBe("2.0");
+  expect(body.id).toBe(1);
+  expect(body.error.code).toBe(-32001);
+  expect(body.error.data.error_code).toBe("READ_UNAVAILABLE");
+  expect(body.error.data.retry_after_seconds).toBe(3);
+  expect(body.error_code).toBeUndefined();
 });
 
 it("returns 401 when the remote OAuth access-token lookup confirms no bearer", async () => {
