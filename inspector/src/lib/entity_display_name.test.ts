@@ -6,33 +6,33 @@ describe("entityDisplayName", () => {
     expect(
       entityDisplayName({
         entity_type: "contact",
-        canonical_name: "contact:https://www.linkedin.com/in/ranisweis",
-        snapshot: { name: "Rani Sweis", title: "Chief Creative" },
+        canonical_name: "contact:https://profiles.example.com/in/rowan-example",
+        snapshot: { name: "Rowan Example", title: "Design Lead" },
       })
-    ).toBe("Rani Sweis");
+    ).toBe("Rowan Example");
   });
 
   it("never surfaces a URL-keyed canonical when a name exists", () => {
     const label = entityDisplayName({
       entity_type: "contact",
-      canonical_name: "contact:https://www.linkedin.com/in/diptishrivastav",
-      snapshot: { name: "Dipti Srivastava" },
+      canonical_name: "contact:https://profiles.example.com/in/devon-sample",
+      snapshot: { name: "Devon Sample" },
     });
-    expect(label).toBe("Dipti Srivastava");
+    expect(label).toBe("Devon Sample");
     expect(label).not.toContain("linkedin.com");
     expect(label).not.toContain("contact:");
   });
 
   it("strips no emoji itself but is bypassed once name is clean", () => {
-    // The canonical may still carry an emoji ("🦄 Rani Sweis"); the display
+    // The canonical may still carry an emoji ("🦄 Rowan Example"); the display
     // helper simply never reads it when a clean name is present.
     expect(
       entityDisplayName({
         entity_type: "contact",
-        canonical_name: "🦄 Rani Sweis",
-        snapshot: { name: "Rani Sweis" },
+        canonical_name: "🦄 Rowan Example",
+        snapshot: { name: "Rowan Example" },
       })
-    ).toBe("Rani Sweis");
+    ).toBe("Rowan Example");
   });
 
   it("applies to person and lead types too", () => {

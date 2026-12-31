@@ -3,7 +3,7 @@
  *
  * Uses @libsql/client, whose native binding executes statements off the Node
  * event loop — a slow query no longer freezes health checks, the web UI, or
- * concurrent MCP requests (the bottega8 failure mode). Supports:
+ * concurrent MCP requests (a failure mode seen on a hosted instance). Supports:
  *   - `file:` URLs — embedded local database, same file format and SQL dialect
  *     as the SQLite backend, preserving the zero-config local-first default.
  *   - `http(s):`/`ws(s):`/`libsql:` URLs — remote sqld / Turso, for hosted
