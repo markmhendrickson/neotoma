@@ -205,8 +205,6 @@ while :; do
 done
 ```
 
-A `READ_UNAVAILABLE` result means the answer is unknown, not that the record is absent; retry after a few seconds.
-
 **Stream discipline:** with `--json`, a successful response is written to **stdout** and an error envelope to **stderr**. Any capture that reads stdout only (`out=$(cmd)`) will see an empty string on a rejection and — if it branches on `.hint.code` — mistake it for success. Always capture both (`2>&1`), as the loop above does, or check the exit status before parsing.
 
 Treat the cursor as opaque and pass it back verbatim. It is absent from the response once the listing is exhausted — that absence is the terminator, so stop rather than re-sending the last cursor. Only valid with the default `entity_id` sort; cannot be combined with `--offset` or `--search`. On `INVALID_CURSOR` (stale token, or the sort changed mid-walk) drop the cursor and restart from the first page — never hand-edit the token. If you pass `--sort-order` explicitly on the first call, pass the same value on every page; omitting it after having set it explicitly counts as changing the sort and will be rejected. (The loop above sidesteps this by never passing `--sort-order`, relying on the default.) Same `cursor` / `next_cursor` contract as MCP `retrieve_entities` and the HTTP API — see `docs/developer/mcp/instructions.md` (search "Deep pagination").
