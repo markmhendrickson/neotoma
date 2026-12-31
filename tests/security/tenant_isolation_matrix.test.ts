@@ -24,6 +24,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { db } from "../../src/db.js";
 import { randomUUID } from "node:crypto";
+import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 
 const TEST_PREFIX = "tenant_iso_matrix_test";
 const PORT = process.env.NEOTOMA_SESSION_DEV_PORT ?? "18099";
@@ -154,15 +155,25 @@ async function callGet(
 describe("Tenant isolation matrix (GHSA-wrr4-782v-jhwh)", () => {
   let userA: FixtureUserData;
   let userB: FixtureUserData;
+  // /retrieve_related_entities resolves the authenticated user and ignores a body user_id, so its
+  // "own entity" cases need an entity owned by the user the test server authenticates as.
+  const callerEntityId = `${TEST_PREFIX}_ent_caller_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
   beforeAll(async () => {
     userA = await seedUserData("alice");
     userB = await seedUserData("bob");
+    await db.from("entities").insert({
+      id: callerEntityId,
+      user_id: LOCAL_DEV_USER_ID,
+      entity_type: "test",
+      canonical_name: "caller entity",
+    });
   });
 
   afterAll(async () => {
     await cleanupUserData(userA);
     await cleanupUserData(userB);
+    await db.from("entities").delete().eq("id", callerEntityId);
   });
 
   describe("/corrections/transaction", () => {
@@ -248,11 +259,9 @@ describe("Tenant isolation matrix (GHSA-wrr4-782v-jhwh)", () => {
         entity_id: userB.entityId,
         user_id: userA.userId,
       });
-      expect(status).toBe(200);
-      // user_id scoping blocks user B's relationship_snapshots row; relationship_key must not appear
-      const keys = (json.relationships ?? []).map((r: any) => r.relationship_key);
-      expect(keys).not.toContain(userB.relationshipKey);
-      expect(json.relationships).toEqual([]);
+      // A foreign entity answers not found, so none of its relationships come back.
+      expect(status).toBe(404);
+      expect(JSON.stringify(json)).not.toContain(userB.relationshipKey);
     });
   });
 
@@ -274,8 +283,8 @@ describe("Tenant isolation matrix (GHSA-wrr4-782v-jhwh)", () => {
         node_type: "entity",
         user_id: userA.userId,
       });
-      expect(status).toBe(200);
-      // Scoped query .single() finds no row for user A
+      // A foreign entity answers not found.
+      expect(status).toBe(404);
       expect(json.entity).toBeUndefined();
     });
 
@@ -298,7 +307,7 @@ describe("Tenant isolation matrix (GHSA-wrr4-782v-jhwh)", () => {
         user_id: userA.userId,
         include_observations: true,
       });
-      expect(status).toBe(200);
+      expect(status).toBe(404);
       expect(json.entity).toBeUndefined();
       const obsIds = (json.observations ?? []).map((o: any) => o.id);
       expect(obsIds).not.toContain(userB.observationId);
@@ -349,20 +358,20 @@ describe("Tenant isolation matrix (GHSA-wrr4-782v-jhwh)", () => {
   describe("/retrieve_related_entities", () => {
     it("user A querying their own entity_id returns scoped result", async () => {
       const { status, json } = await callEndpoint("/retrieve_related_entities", {
-        entity_id: userA.entityId,
-        user_id: userA.userId,
+        entity_id: callerEntityId,
+        user_id: LOCAL_DEV_USER_ID,
       });
       expect(status).toBe(200);
       expect(Array.isArray(json.relationships)).toBe(true);
     });
 
-    it("user A querying user B's entity_id returns empty (scoped to user A)", async () => {
+    it("user A querying user B's entity_id answers not found (scoped to the caller)", async () => {
       const { status, json } = await callEndpoint("/retrieve_related_entities", {
         entity_id: userB.entityId,
         user_id: userA.userId,
       });
-      expect(status).toBe(200);
-      expect(json.relationships).toEqual([]);
+      expect(status).toBe(404);
+      expect(JSON.stringify(json)).not.toContain(userB.relationshipKey);
       expect(json.entities ?? []).toEqual([]);
     });
 
@@ -394,18 +403,18 @@ describe("Tenant isolation matrix (GHSA-wrr4-782v-jhwh)", () => {
         await db.from("relationship_snapshots").insert({
           relationship_key: plantedKey,
           relationship_type: "REFERS_TO",
-          source_entity_id: userA.entityId,
+          source_entity_id: callerEntityId,
           target_entity_id: userB.entityId,
           schema_version: "1",
           snapshot: JSON.stringify({}),
-          user_id: userA.userId,
+          user_id: LOCAL_DEV_USER_ID,
         });
 
         // As user A: multi-hop traversal from A's root that reaches the
         // foreign frontier id (userB.entityId) at hop 1, then attempts hop 2.
         const { status, json } = await callEndpoint("/retrieve_related_entities", {
-          entity_id: userA.entityId,
-          user_id: userA.userId,
+          entity_id: callerEntityId,
+          user_id: LOCAL_DEV_USER_ID,
           max_hops: 2,
           direction: "both",
         });
@@ -414,7 +423,7 @@ describe("Tenant isolation matrix (GHSA-wrr4-782v-jhwh)", () => {
         const rels: any[] = json.relationships ?? [];
         // Every returned relationship row MUST be owned by user A.
         for (const rel of rels) {
-          expect(rel.user_id).toBe(userA.userId);
+          expect(rel.user_id).toBe(LOCAL_DEV_USER_ID);
         }
         // User B's pre-seeded edge MUST NOT surface, even though hop 2
         // queries with userB.entityId as a frontier id.
@@ -424,7 +433,7 @@ describe("Tenant isolation matrix (GHSA-wrr4-782v-jhwh)", () => {
         const entities: any[] = json.entities ?? [];
         // No entity owned by user B may appear in the results.
         for (const ent of entities) {
-          expect(ent.user_id).toBe(userA.userId);
+          expect(ent.user_id).toBe(LOCAL_DEV_USER_ID);
         }
         // userB.entityId is an endpoint of the planted edge but is owned by
         // user B, so it MUST be absent from the materialized entities.

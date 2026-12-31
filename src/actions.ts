@@ -11963,7 +11963,12 @@ app.post("/get_entity_snapshot", async (req, res) => {
 
   try {
     await enforceRetrieveForEntityIds([entity_id], userId);
-    if (!(await isVisibleEntityForRead(entity_id, userId)))
+    // A read as of an earlier time shows what was visible then; only a current read is checked.
+    if (
+      at === undefined &&
+      at_ingested === undefined &&
+      !(await isVisibleEntityForRead(entity_id, userId))
+    )
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
   } catch (err) {
     return handleApiError(req, res, err, "Failed to read entity");

@@ -4094,7 +4094,13 @@ export class NeotomaServer {
     const userId = this.getAuthenticatedUserId();
     // Opt-in agent-grant retrieve scope (no-op when off); same helper as REST.
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
-    if (!(await isVisibleEntityForRead(parsed.entity_id, userId)))
+    // A read as of an earlier time shows what was visible then, so the present-hiding check applies
+    // only to a current read.
+    if (
+      parsed.at === undefined &&
+      parsed.at_ingested === undefined &&
+      !(await isVisibleEntityForRead(parsed.entity_id, userId))
+    )
       throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
     if (parsed.include_cleared_fields && parsed.format !== "json") {
       throw new McpError(
