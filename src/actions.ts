@@ -9030,8 +9030,6 @@ app.get("/observations", async (req, res) => {
     // Opt-in agent-grant retrieve scope: a named entity must be covered;
     // otherwise the grant's types become the filter before the query runs.
     if (entityId) await enforceRetrieveForEntityIds([entityId], userId);
-    if (entityId && (await isHiddenOwnedEntityForRead(entityId, userId)))
-      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     const retrieveScope = currentRetrieveScope({ narrows: !entityId });
     const narrowedByCapability = retrieveScope?.kind === "types" && !entityId;
     if (retrieveScope?.kind === "types") {
@@ -9043,7 +9041,7 @@ app.get("/observations", async (req, res) => {
 
     if (error) throw error;
 
-    const visible = await filterVisibleObservationRows(data || [], userId);
+    const visible = await filterVisibleObservationRows(data || [], userId, Boolean(entityId));
     const rows = visible.slice(offset, offset + limit) as Record<string, unknown>[];
     const enriched = await attachSourceLabelsToObservations(userId, rows);
 
@@ -11782,8 +11780,6 @@ app.post("/observations/query", async (req, res) => {
     // the query runs, so `total` matches the rows.
     if (entity_type) enforceRetrieveForEntityTypes([entity_type]);
     if (entity_id) await enforceRetrieveForEntityIds([entity_id], userId);
-    if (entity_id && (await isHiddenOwnedEntityForRead(entity_id, userId)))
-      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     const retrieveScope = currentRetrieveScope({ narrows: !entity_type && !entity_id });
     const narrowedByCapability = retrieveScope?.kind === "types" && !entity_type && !entity_id;
     if (retrieveScope?.kind === "types") {
@@ -11806,7 +11802,7 @@ app.post("/observations/query", async (req, res) => {
 
     if (error) throw error;
 
-    const visible = await filterVisibleObservationRows(data || [], userId);
+    const visible = await filterVisibleObservationRows(data || [], userId, Boolean(entity_id));
     return res.json({
       observations: visible.slice(offset, offset + limit),
       total: visible.length,

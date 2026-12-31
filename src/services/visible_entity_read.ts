@@ -17,13 +17,20 @@ export async function filterVisibleRelationshipRows<
   );
 }
 
-export async function filterVisibleObservationRows<T extends { entity_id: string }>(
+export async function filterVisibleObservationRows<
+  T extends { entity_id: string; entity_lifecycle_kind?: string | null },
+>(
   rows: readonly T[],
-  userId: string
+  userId: string,
+  includeDeletedLifecycle = false
 ): Promise<T[]> {
   const ids = [...new Set(rows.map((row) => row.entity_id))].sort();
   const hidden = await hiddenIds(ids, userId);
-  return rows.filter((row) => !hidden.has(row.entity_id));
+  return rows.filter(
+    (row) =>
+      !hidden.has(row.entity_id) ||
+      (includeDeletedLifecycle && row.entity_lifecycle_kind != null)
+  );
 }
 
 async function hiddenIds(ids: string[], userId: string): Promise<Set<string>> {

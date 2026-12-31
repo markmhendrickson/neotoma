@@ -10250,14 +10250,15 @@ export class NeotomaServer {
    */
   private async handleEntityObservations(entityId: string): Promise<any> {
     const userId = this.getAuthenticatedUserId();
-    if (await isHiddenOwnedEntityForRead(entityId, userId))
-      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${entityId}`);
+    const deleted = await isHiddenOwnedEntityForRead(entityId, userId);
 
-    const { data: observations, error } = await db
+    let observationQuery = db
       .from("observations")
       .select("*")
       .eq("entity_id", entityId)
-      .eq("user_id", userId)
+      .eq("user_id", userId);
+    if (deleted) observationQuery = observationQuery.not("entity_lifecycle_kind", "is", null);
+    const { data: observations, error } = await observationQuery
       .order("observed_at", { ascending: false })
       .limit(100);
 
@@ -10266,11 +10267,13 @@ export class NeotomaServer {
     }
 
     // Get total count
-    const { count, error: countError } = await db
+    let countQuery = db
       .from("observations")
       .select("*", { count: "exact", head: true })
       .eq("entity_id", entityId)
       .eq("user_id", userId);
+    if (deleted) countQuery = countQuery.not("entity_lifecycle_kind", "is", null);
+    const { count, error: countError } = await countQuery;
 
     if (countError) {
       throw new McpError(
@@ -10282,7 +10285,7 @@ export class NeotomaServer {
     return {
       type: "entity_observations",
       entity_id: entityId,
-      observations: observations || [],
+      observations: await filterVisibleObservationRows(observations || [], userId, true),
       total: count || 0,
       uri: `neotoma://entity/${entityId}/observations`,
     };
