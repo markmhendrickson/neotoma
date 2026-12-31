@@ -25,7 +25,7 @@ wording must also retain it.
 | `src/services/entity_queries.ts` | `queryEntities` and deleted-candidate helper | 233, 271, 317, 437, 575, 673, 724, 759, 819, 849, 855 | re-throw, wrap, swallow |
 | `src/services/entity_queries.ts` | `getEntityWithProvenance` | 1095, 1126, 1207 | re-throw, swallow |
 | `src/services/field_provenance.ts` | `getFieldProvenance` | 85, 111, 203 | re-throw |
-| `src/services/scoped_reads.ts` | owned source and entity lookups | 50, 87, 104 | re-throw, wrap |
+| `src/services/scoped_reads.ts` | owned storage path and entity lookups | 85, 104 | wrap with cause |
 | `src/services/mcp_auth.ts` | scoped credential checks | 117, 176, 213 | re-throw |
 | `src/services/mcp_oauth.ts` | `validateTokenAndGetConnectionId` | 2462 | re-throw |
 
@@ -34,3 +34,7 @@ unrelated to timeout wording. The fragment, relationship decoration, and
 exact-identity catches must check read-unavailable errors before using their
 fallback paths. The relationship attribution helper must not turn a failed
 read into an empty attribution map.
+
+`getOwnedSource` is used by the MCP server, not a REST route. Its former direct
+read-unavailable re-throw was outside this REST conversion inventory. The
+storage-path and entity lookup wraps retain the original error as `cause`.

@@ -219,7 +219,7 @@ it.each(errorVariants)("preserves entity total count failure with %s", async (_v
 });
 
 it.each(errorVariants)("exact identity pinned read preserves %s", async (_variant, error) => {
-  vi.spyOn(WorkerFileDatabase.prototype, "withPinnedReadView").mockRejectedValue(
+  const fault = vi.spyOn(WorkerFileDatabase.prototype, "withPinnedReadView").mockRejectedValue(
     Object.assign(new Error(error.message), "code" in error ? { code: error.code } : {})
   );
   await expectRetryable(
@@ -229,6 +229,7 @@ it.each(errorVariants)("exact identity pinned read preserves %s", async (_varian
       snapshot_filters: { name: { op: "eq", value: "Synthetic read probe" } },
     })
   );
+  expect(fault).toHaveBeenCalled();
 });
 
 it.each(errorVariants)("entity fragment read preserves %s", async (_variant, error) => {
