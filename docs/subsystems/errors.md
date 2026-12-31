@@ -2,6 +2,20 @@
 
 _(Structured Error Envelope and Canonical Error Codes)_
 
+## Local crash record
+
+The server appends JavaScript exit diagnostics to `crash_log.jsonl` in its configured data directory, beside the database. The file is created with mode `0600`. The file itself is never a symbolic link or a hard-linked file (the server refuses to write through either). The data directory is the location the operator configured and is used as configured: if it, or a folder above it, is a link, the record follows it, exactly as the database does. It stops growing at about 256 KiB (roughly 100 crashes; processes that crash at the same moment can each add one record past that): move the file aside to start recording again, and keep the moved file if you are still investigating. The server never reads the file back, rewrites it or removes anything from it.
+
+Each record is one line of JSON: a timestamp, the kind (`unhandled_rejection`, `uncaught_exception`, or `exit`), the process id (`pid`), a `run_id` unique to that process run, the exit code, `after_error` (on `exit` lines), the error type, an operating-system error code when the error has one, source locations from the stack, the server and Node versions, and process uptime. Only a real `Error` is described: a rejection with any other value (an object, a string) records the kind and exit code and nothing from the value. The error type is the nearest built-in type (`TypeError`, `RangeError`, `Error`, and so on), never a name the code assigned. The error code is kept only when it is one the operating system defines (`ENOENT`, `EACCES`, and so on); any other code is application-assigned and is not kept. A source location is written relative to the server's install directory (for example `dist/actions.js:120:15`), and only for a file that exists there; frames from Node itself and from dependencies (anything under `node_modules`) are not recorded, and no machine or user directory name is written.
+
+Each record starts on its own line, so a line left incomplete by a process that was killed mid-write stays a separate line. Read the file line by line and skip any line that does not parse.
+
+To find the latest confirmed process end, take the last `exit` line that parses (unless the file has stopped growing: then newer lines are missing until the file is moved aside). An `exit` line is written whenever a process exits with a non-zero code, so it is the proof that a process ended. Every line carries a `run_id` unique to one process run; match lines to a process by `run_id` only, never by position or timestamp, because lines from processes that crash at the same moment can interleave. An `exit` line with `after_error: true` means that process also wrote a complete error line with the same exit code; the stack on the error line with the same `run_id` is then the best available evidence, but it shows the matching code, not a proven cause. `after_error: false` means that process wrote no complete error line with that code (for example an explicit `process.exit(3)`); that line has no error type and no locations.
+
+An `unhandled_rejection` or `uncaught_exception` line with no `exit` line of the same `run_id` has an unknown outcome: another handler may have dealt with the error and the process carried on, or the process may have been killed before it could write its `exit` line. Do not read such a line as a crash on its own.
+
+An absent file or an empty one does not show that nothing crashed. The record is best effort: it is skipped, without any change to the exit code, when the data directory cannot be written or the record path is a symbolic link, a hard-linked file, a named pipe or already full, and always on a platform that cannot open the path without following links (Windows). A native abort, an out-of-memory kill, or any other end before JavaScript can run leaves no line.
+
 ## Envelope Taxonomy
 
 Two envelope shapes exist. Pick the right one and do not mix them.
