@@ -10265,6 +10265,8 @@ export class NeotomaServer {
    */
   private async handleEntityObservations(entityId: string): Promise<any> {
     const userId = this.getAuthenticatedUserId();
+    if (await isHiddenOwnedEntityForRead(entityId, userId))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${entityId}`);
 
     const { data: observations, error } = await db
       .from("observations")

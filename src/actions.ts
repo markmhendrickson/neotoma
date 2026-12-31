@@ -9028,6 +9028,8 @@ app.get("/observations", async (req, res) => {
     // Opt-in agent-grant retrieve scope: a named entity must be covered;
     // otherwise the grant's types become the filter before the query runs.
     if (entityId) await enforceRetrieveForEntityIds([entityId], userId);
+    if (entityId && (await isHiddenOwnedEntityForRead(entityId, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     const retrieveScope = currentRetrieveScope({ narrows: !entityId });
     const narrowedByCapability = retrieveScope?.kind === "types" && !entityId;
     if (retrieveScope?.kind === "types") {
@@ -9035,18 +9037,17 @@ app.get("/observations", async (req, res) => {
     }
 
     query = query.order("observed_at", { ascending: false });
-    query = query.range(offset, offset + limit - 1);
-
-    const { data, error, count } = await query;
+    const { data, error } = await query;
 
     if (error) throw error;
 
-    const rows = (data || []) as Record<string, unknown>[];
+    const visible = await filterVisibleObservationRows(data || [], userId);
+    const rows = visible.slice(offset, offset + limit) as Record<string, unknown>[];
     const enriched = await attachSourceLabelsToObservations(userId, rows);
 
     return res.json({
       observations: enriched,
-      total: count || 0,
+      total: visible.length,
       limit,
       offset,
       ...(narrowedByCapability ? { narrowed_by_capability: true } : {}),
@@ -11779,6 +11780,8 @@ app.post("/observations/query", async (req, res) => {
     // the query runs, so `total` matches the rows.
     if (entity_type) enforceRetrieveForEntityTypes([entity_type]);
     if (entity_id) await enforceRetrieveForEntityIds([entity_id], userId);
+    if (entity_id && (await isHiddenOwnedEntityForRead(entity_id, userId)))
+      return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     const retrieveScope = currentRetrieveScope({ narrows: !entity_type && !entity_id });
     const narrowedByCapability = retrieveScope?.kind === "types" && !entity_type && !entity_id;
     if (retrieveScope?.kind === "types") {
@@ -11795,15 +11798,16 @@ app.post("/observations/query", async (req, res) => {
       query = query.gte("observed_at", created_since);
     }
 
-    query = query.order("observed_at", { ascending: false }).range(offset, offset + limit - 1);
+    query = query.order("observed_at", { ascending: false });
 
-    const { data, error, count } = await query;
+    const { data, error } = await query;
 
     if (error) throw error;
 
+    const visible = await filterVisibleObservationRows(data || [], userId);
     return res.json({
-      observations: data || [],
-      total: count || 0,
+      observations: visible.slice(offset, offset + limit),
+      total: visible.length,
       limit,
       offset,
       ...(narrowedByCapability ? { narrowed_by_capability: true } : {}),
