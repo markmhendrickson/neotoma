@@ -132,7 +132,9 @@ describe("reader timeouts on REST entity reads", () => {
       expect(response.status).toBe(503);
       expect(response.headers.get("retry-after")).toBe("3");
       expect(await response.json()).toMatchObject({
-        error: { data: { error_code: "READ_UNAVAILABLE" } },
+        error: {
+          data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 },
+        },
       });
     } finally {
       spy.mockRestore();
@@ -150,7 +152,7 @@ describe("reader timeouts on REST entity reads", () => {
           "00000000-0000-0000-0000-000000000000"
         )
       ).rejects.toMatchObject({
-        data: { error_code: "READ_UNAVAILABLE", retryable: true },
+        data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 },
       });
     } finally {
       restore();

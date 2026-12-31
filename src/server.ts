@@ -7,6 +7,7 @@ import {
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import {
   isReadUnavailable,
+  readUnavailableRetryData,
   READ_UNAVAILABLE_CODE,
   READ_UNAVAILABLE_MESSAGE,
   READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
@@ -2854,11 +2855,7 @@ export class NeotomaServer {
         return resultWithNotice;
       } catch (error) {
         if (READ_TOOL_NAMES.has(request.params.name) && isReadUnavailable(error)) {
-          throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, {
-            error_code: READ_UNAVAILABLE_CODE,
-            retryable: true,
-            retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
-          });
+          throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, readUnavailableRetryData());
         }
         if (error instanceof McpError) {
           throw error;
@@ -3097,11 +3094,7 @@ export class NeotomaServer {
           return await withholdStoredResultNames(await this.executeToolUnlabeled(name, args));
         } catch (error) {
           if (READ_TOOL_NAMES.has(name) && isReadUnavailable(error)) {
-            throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, {
-              error_code: READ_UNAVAILABLE_CODE,
-              retryable: true,
-              retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
-            });
+            throw new McpError(ErrorCode.InternalError, READ_UNAVAILABLE_MESSAGE, readUnavailableRetryData());
           }
           if (error instanceof SecretFieldQueryError) {
             throw new McpError(ErrorCode.InvalidParams, error.message, {

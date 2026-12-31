@@ -47,6 +47,7 @@ import { buildContentDisposition } from "./utils/content_disposition.js";
 import { WorkerDbAbortError } from "./repositories/worker/worker_file_database.js";
 import {
   isReadUnavailable,
+  readUnavailableRetryData,
   READ_UNAVAILABLE_CODE,
   READ_UNAVAILABLE_MESSAGE,
   READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
@@ -467,7 +468,7 @@ app.use(async (req, res, next) => {
           error: {
             code: -32001,
             message: READ_UNAVAILABLE_MESSAGE,
-            data: { error_code: READ_UNAVAILABLE_CODE },
+            data: readUnavailableRetryData(),
           },
           id: null,
         });
@@ -2618,7 +2619,7 @@ app.all("/mcp", async (req, res) => {
           error: {
             code: -32001,
             message: READ_UNAVAILABLE_MESSAGE,
-            data: { error_code: READ_UNAVAILABLE_CODE },
+            data: readUnavailableRetryData(),
           },
           id: req.body?.id ?? null,
         });
@@ -2722,7 +2723,7 @@ app.all("/mcp", async (req, res) => {
               error: {
                 code: -32001,
                 message: READ_UNAVAILABLE_MESSAGE,
-                data: { error_code: READ_UNAVAILABLE_CODE },
+                data: readUnavailableRetryData(),
               },
               id: req.body?.id ?? null,
             });
