@@ -6,6 +6,8 @@ import { startOfflineServer, stopServer } from "../helpers/transport_parity_matr
 
 let offline: Awaited<ReturnType<typeof startOfflineServer>>;
 const entityId = "ent_111111111111111111111111";
+const relatedEntityId = "ent_333333333333333333333333";
+const relationshipKey = `REFERS_TO:${entityId}:${relatedEntityId}`;
 const codeOnly = { code: "READ_UNAVAILABLE", message: "reader gone" };
 const messageOnly = { message: "DB statement exceeded 100ms" };
 const errorVariants = [
@@ -35,11 +37,36 @@ beforeAll(async () => {
       provenance: {},
     })).error
   ).toBeNull();
+  expect(
+    (await db.from("entities").insert({
+      id: relatedEntityId,
+      user_id: LOCAL_DEV_USER_ID,
+      entity_type: "note",
+      canonical_name: "Related read probe",
+    })).error
+  ).toBeNull();
+  expect(
+    (await db.from("relationship_snapshots").insert({
+      relationship_key: relationshipKey,
+      relationship_type: "REFERS_TO",
+      source_entity_id: entityId,
+      target_entity_id: relatedEntityId,
+      schema_version: "1.0",
+      snapshot: {},
+      computed_at: "2026-01-01T00:00:00Z",
+      observation_count: 1,
+      last_observation_at: "2026-01-01T00:00:00Z",
+      provenance: {},
+      user_id: LOCAL_DEV_USER_ID,
+    })).error
+  ).toBeNull();
 });
 afterEach(() => vi.restoreAllMocks());
 afterAll(async () => {
+  await db.from("relationship_snapshots").delete().eq("relationship_key", relationshipKey);
   await db.from("entity_snapshots").delete().eq("entity_id", entityId);
   await db.from("entities").delete().eq("id", entityId);
+  await db.from("entities").delete().eq("id", relatedEntityId);
   await stopServer(offline.server);
 });
 
@@ -59,21 +86,44 @@ async function request(
   });
 }
 
+function failedQuery(error: { code?: string; message: string }) {
+  const query: any = new Proxy(
+    {},
+    {
+      get(_target, key) {
+        if (key === "then")
+          return (resolve: (value: unknown) => void) => resolve({ data: null, error });
+        return () => query;
+      },
+    }
+  );
+  return query;
+}
+
 function forceQueryFailure(table: string, error: { code?: string; message: string }) {
   const original = db.from.bind(db);
   vi.spyOn(db, "from").mockImplementation(((name: string) => {
     if (name !== table) return original(name);
-    const query: any = new Proxy(
-      {},
-      {
-        get(_target, key) {
-          if (key === "then")
-            return (resolve: (value: unknown) => void) => resolve({ data: null, error });
-          return () => query;
-        },
-      }
-    );
-    return query;
+    return failedQuery(error);
+  }) as typeof db.from);
+}
+
+function forceCountFailure(error: { code?: string; message: string }) {
+  const original = db.from.bind(db);
+  vi.spyOn(db, "from").mockImplementation(((name: string) => {
+    const query = original(name);
+    if (name !== "entity_snapshots") return query;
+    return new Proxy(query, {
+      get(target, key) {
+        if (key === "select") {
+          return (columns: string, options?: { count?: string; head?: boolean }) =>
+            columns === "entity_id" && options?.count === "exact" && options?.head === true
+              ? failedQuery(error)
+              : (target as any).select(columns, options);
+        }
+        return Reflect.get(target, key);
+      },
+    });
   }) as typeof db.from);
 }
 
@@ -90,26 +140,82 @@ const routeCases = [
   ["entity GET query", "GET", "/entities?entity_type=note", undefined, "entities"],
   ["entity POST query", "POST", "/entities/query", { entity_type: "note" }, "entities"],
   ["identifier ID wrap", "POST", "/retrieve_entity_by_identifier", { identifier: entityId }, "entities"],
-  ["identifier name wrap", "POST", "/retrieve_entity_by_identifier", { identifier: "Synthetic read probe" }, "entities"],
+  [
+    "identifier name wrap",
+    "POST",
+    "/retrieve_entity_by_identifier",
+    { identifier: "Synthetic read probe" },
+    "entities",
+  ],
   ["entity snapshot", "POST", "/get_entity_snapshot", { entity_id: entityId }, "entity_snapshots"],
-  ["entity observations owner lookup", "GET", `/entities/${entityId}/observations`, undefined, "entities"],
-  ["entity relationships owner lookup", "GET", `/entities/${entityId}/relationships`, undefined, "entities"],
-  ["relationships list rethrow", "POST", "/list_relationships", { source_entity_id: entityId }, "relationship_snapshots"],
+  [
+    "entity observations owner lookup",
+    "GET",
+    `/entities/${entityId}/observations`,
+    undefined,
+    "entities",
+  ],
+  [
+    "entity relationships owner lookup",
+    "GET",
+    `/entities/${entityId}/relationships`,
+    undefined,
+    "entities",
+  ],
+  [
+    "entity relationships expanded snapshots",
+    "GET",
+    `/entities/${entityId}/relationships?expand_entities=true`,
+    undefined,
+    "entity_snapshots",
+  ],
+  ["relationships list entity decoration", "GET", "/relationships", undefined, "entities"],
+  ["relationships list attribution", "GET", "/relationships", undefined, "relationship_observations"],
+  [
+    "relationships list rethrow",
+    "POST",
+    "/list_relationships",
+    { source_entity_id: entityId },
+    "relationship_snapshots",
+  ],
   ["observations list", "POST", "/list_observations", { entity_id: entityId }, "observations"],
-  ["observations query rethrow", "POST", "/observations/query", { entity_id: entityId }, "observations"],
-  ["field provenance snapshot", "POST", "/get_field_provenance", { entity_id: entityId, field: "name" }, "entity_snapshots"],
-  ["related entities", "POST", "/retrieve_related_entities", { entity_id: entityId }, "relationship_snapshots"],
+  [
+    "observations query rethrow",
+    "POST",
+    "/observations/query",
+    { entity_id: entityId },
+    "observations",
+  ],
+  [
+    "field provenance snapshot",
+    "POST",
+    "/get_field_provenance",
+    { entity_id: entityId, field: "name" },
+    "entity_snapshots",
+  ],
+  [
+    "related entities",
+    "POST",
+    "/retrieve_related_entities",
+    { entity_id: entityId },
+    "relationship_snapshots",
+  ],
 ] as const;
 
 it.each(routeCases.flatMap(([name, method, path, body, table]) =>
-  errorVariants.map(([variant, error]) => [name, method, path, body, table, variant, error] as const)
+  errorVariants.map(([variant, error]) => [name, method, path, variant, body, table, error] as const)
 ))(
   "%s preserves read failure from %s %s with %s",
-  async (_name, method, path, body, table, _variant, error) => {
+  async (_name, method, path, _variant, body, table, error) => {
     forceQueryFailure(table, error);
     await expectRetryable(await request(method, path, body));
   }
 );
+
+it.each(errorVariants)("preserves entity total count failure with %s", async (_variant, error) => {
+  forceCountFailure(error);
+  await expectRetryable(await request("POST", "/entities/query", { entity_type: "note" }));
+});
 
 it("returns 503 when the pinned reader pool is unavailable", async () => {
   forceQueryFailure("entities", { code: "DB_QUERY_FAILED", message: "DB pinned reader unavailable" });
@@ -125,8 +231,10 @@ it.each(errorVariants)("returns 503 for bearer lookup with %s", async (_variant,
   const connection = await getDb();
   const original = connection.prepare.bind(connection);
   vi.spyOn(connection, "prepare").mockImplementation(((sql: string) => {
-    if (sql.includes("mcp_oauth_connections"))
-      throw Object.assign(new Error(error.message), error.code ? { code: error.code } : {});
+    if (sql.includes("mcp_oauth_connections")) {
+      const code = "code" in error ? error.code : undefined;
+      throw Object.assign(new Error(error.message), code ? { code } : {});
+    }
     return original(sql);
   }) as typeof connection.prepare);
   await expectRetryable(await request("GET", "/entities", undefined, "synthetic-invalid-token"));

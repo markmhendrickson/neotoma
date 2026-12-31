@@ -1205,6 +1205,7 @@ export async function getEntityWithProvenance(
       primaryFields = ordered.slice(0, 8);
     }
   } catch (err) {
+    if (isReadUnavailable(err)) throw err;
     // Non-fatal: leave enrichments unset.
     console.warn(
       `Failed to compute schema enrichments for entity ${entityId}:`,

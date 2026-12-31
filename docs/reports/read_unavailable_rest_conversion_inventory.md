@@ -14,20 +14,23 @@ wording must also retain it.
 | `src/actions.ts` | `runEntitiesQuery` | 6377, 6462 | response |
 | `src/actions.ts` | entity by ID | 6656, 6671 | response |
 | `src/actions.ts` | entity observations | 6939, 6957, 6968 | response, re-throw |
-| `src/actions.ts` | entity relationships | 6999, 7050–7171 | response, re-throw |
-| `src/actions.ts` | relationships list | 7535, 7596 | re-throw, response |
+| `src/actions.ts` | entity relationships | 6999, 7037, 7050, 7074, 7125, 7171 | response, re-throw, swallow |
+| `src/actions.ts` | relationship attribution helper | 7442 | swallow |
+| `src/actions.ts` | relationships list | 7535, 7554, 7596 | re-throw, swallow, response |
 | `src/actions.ts` | observations list and query | 9023, 9035, 11793 | re-throw, response |
 | `src/actions.ts` | snapshot, observations, provenance and related entity POST routes | 11962–12137 | response, re-throw |
 | `src/shared/action_handlers/entity_identifier_handler.ts` | identifier lookup | 201, 266, 278, 380, 393 | re-throw, wrap |
 | `src/shared/action_handlers/entity_handlers.ts` | lexical query, count, diagnostics | 320, 347, 634, 956–1105, 1580 | re-throw, wrap, swallow |
 | `src/shared/action_handlers/exact_identity_read.ts` | `readExactIdentity` | 85 | swallow |
-| `src/services/entity_queries.ts` | `queryEntities` | 317, 437, 575, 673, 724, 759, 819, 849, 855 | re-throw, wrap, swallow |
-| `src/services/entity_queries.ts` | `getEntityWithProvenance` | 1095, 1126 | re-throw |
+| `src/services/entity_queries.ts` | `queryEntities` and deleted-candidate helper | 233, 271, 317, 437, 575, 673, 724, 759, 819, 849, 855 | re-throw, wrap, swallow |
+| `src/services/entity_queries.ts` | `getEntityWithProvenance` | 1095, 1126, 1207 | re-throw, swallow |
 | `src/services/field_provenance.ts` | `getFieldProvenance` | 85, 111, 203 | re-throw |
 | `src/services/scoped_reads.ts` | owned source and entity lookups | 50, 87, 104 | re-throw, wrap |
 | `src/services/mcp_auth.ts` | scoped credential checks | 117, 176, 213 | re-throw |
 | `src/services/mcp_oauth.ts` | `validateTokenAndGetConnectionId` | 2462 | re-throw |
 
 The identifier search wrap at line 380 loses the code when the error message is
-unrelated to timeout wording. The fragment and exact-identity catches above
-must be checked for read-unavailable errors before using their fallback paths.
+unrelated to timeout wording. The fragment, relationship decoration, and
+exact-identity catches must check read-unavailable errors before using their
+fallback paths. The relationship attribution helper must not turn a failed
+read into an empty attribution map.

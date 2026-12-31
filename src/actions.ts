@@ -7071,6 +7071,8 @@ app.get("/entities/:id/relationships", async (req, res) => {
             .in("id", idsArr)
             .eq("user_id", userId),
         ]);
+        if (isReadUnavailable(snapshotsResult.error)) throw snapshotsResult.error;
+        if (isReadUnavailable(entitiesResult.error)) throw entitiesResult.error;
 
         // Merge snapshot + entity rows so callers always get canonical_name
         // and entity_type even when the snapshot row is missing.
@@ -7123,6 +7125,7 @@ app.get("/entities/:id/relationships", async (req, res) => {
             }
           }
         } catch (err) {
+          if (isReadUnavailable(err)) throw err;
           // Ignore — expansions without labels are still useful.
           console.warn(
             "Failed to attach entity_type_label to related entities:",
@@ -7439,6 +7442,7 @@ async function fetchLatestRelationshipAttribution(
     .in("relationship_key", relationshipKeys)
     .eq("user_id", userId)
     .order("observed_at", { ascending: false });
+  if (isReadUnavailable(error)) throw error;
   if (error || !data) return {};
   const out: Record<string, Record<string, unknown>> = {};
   for (const row of data as Array<{
@@ -7550,6 +7554,7 @@ app.get("/relationships", async (req, res) => {
         .in("id", Array.from(entityIds))
         .eq("user_id", userId); // SECURITY: Only return entities for authenticated user
 
+      if (isReadUnavailable(entityError)) throw entityError;
       if (!entityError && entities) {
         entityMap = new Map(
           entities.map((e: any) => [
