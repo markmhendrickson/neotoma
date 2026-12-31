@@ -74,6 +74,7 @@ interface ErrorEnvelope {
 | Code                      | HTTP | Retry? | Description                                   |
 | ------------------------- | ---- | ------ | --------------------------------------------- |
 | `DB_CONNECTION_FAILED`    | 503  | Yes    | Cannot connect to database                    |
+| `READ_UNAVAILABLE`        | 503  | Yes    | Database read did not complete; retry after the response header delay |
 | `DB_QUERY_FAILED`         | 500  | Yes    | Query execution failed                        |
 | `DB_CONSTRAINT_VIOLATION` | 409  | No     | Unique constraint violated (duplicate record) |
 | `DB_TRANSACTION_FAILED`   | 500  | Yes    | Transaction rollback failed                   |

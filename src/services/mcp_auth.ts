@@ -5,6 +5,7 @@
  */
 
 import { getDb } from "../repositories/db/connection.js";
+import { isReadUnavailable } from "./read_unavailable.js";
 import { config } from "../config.js";
 import { getSharedGraphUserId } from "./google_oidc.js";
 import { getLocalAuthUserById } from "./local_auth.js";
@@ -113,7 +114,8 @@ export async function bearerIsScopedCredential(token: string): Promise<boolean> 
       .prepare("SELECT 1 AS hit FROM mcp_oauth_connections WHERE token_digest = ?")
       .get(scopedTokenDigest(token));
     return Boolean(row);
-  } catch {
+  } catch (error) {
+    if (isReadUnavailable(error)) throw error;
     return true;
   }
 }
@@ -171,7 +173,8 @@ export async function assertNoScopedCredentialInRequest(request: {
         let principal: ScopedReadPrincipal | null;
         try {
           principal = await resolveScopedReadPrincipal(value);
-        } catch {
+        } catch (error) {
+          if (isReadUnavailable(error)) throw error;
           throw new ScopedConnectionInvalidError();
         }
         if (!principal) throw new ScopedConnectionInvalidError();
@@ -207,7 +210,8 @@ export async function resolveScopedReadBearer(request: {
   let principal: ScopedReadPrincipal | null;
   try {
     principal = await resolveScopedReadPrincipal(matches[0][1]);
-  } catch {
+  } catch (error) {
+    if (isReadUnavailable(error)) throw error;
     throw new ScopedConnectionInvalidError();
   }
   if (!principal) throw new ScopedConnectionInvalidError();

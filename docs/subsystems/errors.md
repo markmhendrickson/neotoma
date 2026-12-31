@@ -119,8 +119,11 @@ Both envelopes are declared in `openapi.yaml` `components/schemas`. Any new fiel
 | Code                      | Meaning                    | HTTP | Retry? |
 | ------------------------- | -------------------------- | ---- | ------ |
 | `DB_CONNECTION_FAILED`    | Cannot connect to DB       | 503  | Yes    |
+| `READ_UNAVAILABLE`        | A database read timed out or its reader was unavailable; sent with `Retry-After`. | 503 | Yes |
 | `DB_QUERY_FAILED`         | Query execution failed     | 500  | Yes    |
 | `DB_CONSTRAINT_VIOLATION` | Unique constraint violated | 409  | No     |
+
+For MCP `retrieve_entity_snapshot`, `list_observations`, `list_relationships`, `get_relationship_snapshot`, `retrieve_entities`, `retrieve_related_entities`, and `retrieve_graph_neighborhood` (entity nodes), an unavailable read returns an error result whose text carries `READ_UNAVAILABLE`, whether classification came from the error code or a recognized timeout message. An MCP-side retry hint is planned separately.
 
 ### Validation Errors
 

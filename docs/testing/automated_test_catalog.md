@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **961**
-- Backend and repo Vitest files: **907**
+- Total automated test files: **962**
+- Backend and repo Vitest files: **908**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -72,7 +72,7 @@ flowchart TD
 | Vitest unit tests | 278 |
 | Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 290 |
+| Vitest integration tests | 291 |
 | Vitest CLI tests | 100 |
 | Vitest contract tests | 35 |
 | Vitest security tests | 39 |
@@ -1000,7 +1000,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (39):**
+**Files (41):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
@@ -1016,6 +1016,8 @@ flowchart TD
 - `tests/security/mcp_resource_tenant_isolation.test.ts`
 - `tests/security/provenance_read_scoping.test.ts`
 - `tests/security/proxy_bind_host.test.ts`
+- `tests/security/read_unavailable_remote_oauth.test.ts`
+- `tests/security/read_unavailable_rest_routes.test.ts`
 - `tests/security/rendered_page_csp.test.ts`
 - `tests/security/sandbox_mode_resolver.test.ts`
 - `tests/security/schema_pattern_bounds.test.ts`
