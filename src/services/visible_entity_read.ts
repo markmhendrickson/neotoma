@@ -8,8 +8,8 @@ import { getDeletedEntityIds } from "./entity_queries.js";
 export async function filterVisibleRelationshipRows<
   T extends { source_entity_id: string; target_entity_id: string },
 >(rows: readonly T[], userId: string): Promise<T[]> {
-  const ids = [...new Set(rows.flatMap((row) => [row.source_entity_id, row.target_entity_id]))];
-  const hidden = await getDeletedEntityIds(ids.map((id) => ({ id })), userId);
+  const ids = [...new Set(rows.flatMap((row) => [row.source_entity_id, row.target_entity_id]))].sort();
+  const hidden = await hiddenIds(ids, userId);
   return rows.filter(
     (row) => !hidden.has(row.source_entity_id) && !hidden.has(row.target_entity_id)
   );
@@ -19,9 +19,21 @@ export async function filterVisibleObservationRows<T extends { entity_id: string
   rows: readonly T[],
   userId: string
 ): Promise<T[]> {
-  const ids = [...new Set(rows.map((row) => row.entity_id))];
-  const hidden = await getDeletedEntityIds(ids.map((id) => ({ id })), userId);
+  const ids = [...new Set(rows.map((row) => row.entity_id))].sort();
+  const hidden = await hiddenIds(ids, userId);
   return rows.filter((row) => !hidden.has(row.entity_id));
+}
+
+async function hiddenIds(ids: string[], userId: string): Promise<Set<string>> {
+  const hidden = new Set<string>();
+  for (let offset = 0; offset < ids.length; offset += 400) {
+    const chunk = await getDeletedEntityIds(
+      ids.slice(offset, offset + 400).map((id) => ({ id })),
+      userId
+    );
+    for (const id of chunk) hidden.add(id);
+  }
+  return hidden;
 }
 
 /** Check the resolved entity's lifecycle without following merge links recursively. */
