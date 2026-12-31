@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { db } from "../../src/db.js";
 import { getDb } from "../../src/repositories/db/connection.js";
+import { createLocalDbClient } from "../../src/repositories/sqlite/local_db_adapter.js";
+import { WorkerDbTimeoutError } from "../../src/repositories/worker/worker_file_database.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { startOfflineServer, stopServer } from "../helpers/transport_parity_matrix.js";
 
@@ -289,4 +291,22 @@ it("keeps a bad bearer at 401", async () => {
   vi.restoreAllMocks();
   const bad = await request("GET", "/entities", undefined, "synthetic-invalid-token");
   expect(bad.status).toBe(401);
+});
+
+it("maps a worker read timeout, but not another worker error, to READ_UNAVAILABLE", async () => {
+  const connection = await getDb();
+  const original = connection.prepare.bind(connection);
+  let failure: Error = new WorkerDbTimeoutError("reader exceeded its budget", 100);
+  vi.spyOn(connection, "prepare").mockImplementation(((sql: string) => {
+    if (sql.includes("FROM sources")) {
+      return { all: async () => { throw failure; } } as ReturnType<typeof connection.prepare>;
+    }
+    return original(sql);
+  }) as typeof connection.prepare);
+  const adapter = createLocalDbClient();
+  const timeout = await adapter.from("sources").select("id");
+  expect(timeout.error?.code).toBe("READ_UNAVAILABLE");
+  failure = new Error("unrelated worker failure");
+  const other = await adapter.from("sources").select("id");
+  expect(other.error?.code).not.toBe("READ_UNAVAILABLE");
 });
