@@ -751,7 +751,8 @@ export async function isEntityDeleted(entityId: string, userId: string): Promise
       .select("fields, source_priority, observed_at")
       .eq("entity_id", entityId)
       .eq("user_id", userId);
-    if (error || !data?.length) return false;
+    if (error) throw error;
+    if (!data?.length) return false;
     const sorted = [...data].sort(
       (a, b) =>
         b.source_priority - a.source_priority ||
