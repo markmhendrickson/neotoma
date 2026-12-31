@@ -7795,7 +7795,6 @@ paths:
                 field:
                   type: string
       responses:
-        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Complete field provenance, with declared compatibility aliases.
           content:

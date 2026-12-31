@@ -5530,7 +5530,6 @@ export class NeotomaServer {
         scope: "authenticated_user",
       });
     } catch (error: any) {
-      if (isReadUnavailable(error)) throw error;
       throw new McpError(
         ErrorCode.InternalError,
         `Failed to get entity type counts: ${error.message}`

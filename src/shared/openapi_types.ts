@@ -9012,7 +9012,6 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
-      503: components["responses"]["ReadUnavailable"];
     };
   };
   createRelationship: {

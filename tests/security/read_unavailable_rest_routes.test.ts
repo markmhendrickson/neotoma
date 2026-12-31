@@ -165,6 +165,7 @@ const routeCases = [
   ["entity detail lookup", "GET", `/entities/${entityId}`, undefined, "entities"],
   ["entity GET query", "GET", "/entities?entity_type=note", undefined, "entities"],
   ["entity POST query", "POST", "/entities/query", { entity_type: "note" }, "entities"],
+  ["entity detail snapshot read", "GET", `/entities/${entityId}`, undefined, "entity_snapshots"],
   ["entity snapshot", "POST", "/get_entity_snapshot", { entity_id: entityId }, "entity_snapshots"],
   [
     "entity observations owner lookup",

@@ -12136,7 +12136,6 @@ app.post("/get_field_provenance", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
-    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -12149,7 +12148,6 @@ app.post("/get_field_provenance", async (req, res) => {
   try {
     return res.json(await getFieldProvenance(entity_id, field, userId));
   } catch (error) {
-    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof FieldProvenanceError) {
       return res.status(error.statusCode).json(error.toErrorEnvelope());
     }
