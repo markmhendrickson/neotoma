@@ -10,6 +10,7 @@ import { NeotomaServer } from "../../src/server.js";
 import { WorkerDbTimeoutError } from "../../src/repositories/worker/worker_file_database.js";
 import * as mcpAuth from "../../src/services/mcp_auth.js";
 import * as mcpOAuth from "../../src/services/mcp_oauth.js";
+import { modernPost } from "../helpers/mcp_http_modern.js";
 
 const missingId = "ent_" + "f".repeat(32);
 let server: Server;
@@ -159,6 +160,28 @@ describe("reader timeouts on REST entity reads", () => {
 
 describe("read unavailable parity across REST and MCP", () => {
   const userId = "00000000-0000-0000-0000-000000000000";
+  for (const [table, name, args] of [
+    ["entities", "retrieve_entity_by_identifier", { identifier: missingId }],
+    ["relationship_snapshots", "list_relationships", { entity_id: missingId }],
+  ] as const) {
+    it(`returns retry metadata from a real MCP ${name} tools/call`, async () => {
+      const restore = failReadsOf(table);
+      try {
+        const reply = await modernPost(baseUrl, {
+          id: 21,
+          method: "tools/call",
+          params: { name, arguments: args },
+        });
+        expect(reply.body?.error?.data).toMatchObject({
+          error_code: "READ_UNAVAILABLE",
+          retryable: true,
+          retry_after_seconds: 3,
+        });
+      } finally {
+        restore();
+      }
+    });
+  }
   const cases: Array<{
     table: string;
     path: string;
