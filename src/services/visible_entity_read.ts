@@ -19,11 +19,7 @@ export async function filterVisibleRelationshipRows<
 
 export async function filterVisibleObservationRows<
   T extends { entity_id: string; entity_lifecycle_kind?: string | null },
->(
-  rows: readonly T[],
-  userId: string,
-  includeDeletedLifecycle = false
-): Promise<T[]> {
+>(rows: readonly T[], userId: string, includeDeletedLifecycle = false): Promise<T[]> {
   const ids = [...new Set(rows.map((row) => row.entity_id))].sort();
   const hidden = await hiddenIds(ids, userId);
   return rows.filter(
