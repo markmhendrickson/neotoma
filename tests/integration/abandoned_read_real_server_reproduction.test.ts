@@ -102,6 +102,7 @@ describe.skipIf(!runExperiment)("real server abandoned-read reproduction", () =>
       reclaimed: number;
       timeoutReclaims: number;
       unhandled: string[];
+      rejectionFrames: string[];
     }> = [];
     for (let round = 0; round < rounds; round++) {
       const requests = Array.from({ length: 6 }, async (_, index) => {
@@ -121,11 +122,16 @@ describe.skipIf(!runExperiment)("real server abandoned-read reproduction", () =>
         ? await fetch(`${base}/health`).then((response) => response.status).catch(() => null)
         : null;
       const unhandled = output.split("\n").filter((line) => /unhandled.*(?:rejection|WorkerDbAbortError)/i.test(line));
+      const logLines = output.split("\n");
+      const rejectionAt = logLines.findIndex((line) => line.includes("unhandled rejection (not contained)"));
+      const rejectionFrames = rejectionAt < 0
+        ? []
+        : logLines.slice(rejectionAt + 1).filter((line) => /^\s+at /.test(line)).slice(0, 5);
       const reclaimed = output.split("\n").filter((line) => line.includes("DB reclaimed")).length;
       const timeoutReclaims = output.split("\n").filter((line) =>
         line.includes("DB reclaimed") && /statement exceeded|timed out|timeout|exceeded.*budget/i.test(line)
       ).length;
-      results.push({ round: round + 1, exitCode: server.exitCode, health, statuses, reclaimed, timeoutReclaims, unhandled });
+      results.push({ round: round + 1, exitCode: server.exitCode, health, statuses, reclaimed, timeoutReclaims, unhandled, rejectionFrames });
       if (server.exitCode !== null) break;
     }
     console.log("ABANDONED_READ_REPRO " + JSON.stringify({ timeoutMs, readerWorkers: 2, results }));
