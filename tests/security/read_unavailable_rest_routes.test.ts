@@ -119,6 +119,21 @@ function forceQueryFailure(table: string, error: { code?: string; message: strin
   }) as typeof db.from);
 }
 
+function forceQueryFailureOnCall(
+  table: string,
+  callNumber: number,
+  error: { code?: string; message: string }
+) {
+  const original = db.from.bind(db);
+  let calls = 0;
+  vi.spyOn(db, "from").mockImplementation(((name: string) => {
+    if (name !== table) return original(name);
+    calls += 1;
+    return calls === callNumber ? failedQuery(error) : original(name);
+  }) as typeof db.from);
+  return () => expect(calls).toBeGreaterThanOrEqual(callNumber);
+}
+
 function forceCountFailure(error: { code?: string; message: string }) {
   const original = db.from.bind(db);
   vi.spyOn(db, "from").mockImplementation(((name: string) => {
@@ -243,6 +258,63 @@ it.each(errorVariants)("preserves entity total count failure with %s", async (_v
   forceCountFailure(error);
   await expectRetryable(await request("POST", "/entities/query", { entity_type: "note" }));
 });
+
+it.each(errorVariants)(
+  "field provenance observation lookup preserves %s",
+  async (_variant, error) => {
+    const observationId = "obs_444444444444444444444444";
+    const saved = await db
+      .from("entity_snapshots")
+      .select("snapshot, provenance")
+      .eq("entity_id", entityId)
+      .single();
+    expect(saved.error).toBeNull();
+    try {
+      const update = await db
+        .from("entity_snapshots")
+        .update({
+          snapshot: { name: "Synthetic read probe" },
+          provenance: { name: observationId },
+        })
+        .eq("entity_id", entityId);
+      expect(update.error).toBeNull();
+      const reached = forceQueryFailureOnCall("observations", 1, error);
+      await expectRetryable(
+        await request("POST", "/get_field_provenance", { entity_id: entityId, field: "name" })
+      );
+      reached();
+    } finally {
+      vi.restoreAllMocks();
+      const restore = await db
+        .from("entity_snapshots")
+        .update({ snapshot: saved.data!.snapshot, provenance: saved.data!.provenance })
+        .eq("entity_id", entityId);
+      expect(restore.error).toBeNull();
+    }
+  }
+);
+
+it.each(errorVariants)(
+  "expanded relationship entity lookup preserves %s",
+  async (_variant, error) => {
+    const reached = forceQueryFailureOnCall("entities", 2, error);
+    await expectRetryable(
+      await request("GET", `/entities/${entityId}/relationships?expand_entities=true`)
+    );
+    reached();
+  }
+);
+
+it.each(errorVariants)(
+  "related entity second relationship lookup preserves %s",
+  async (_variant, error) => {
+    const reached = forceQueryFailureOnCall("relationship_snapshots", 2, error);
+    await expectRetryable(
+      await request("POST", "/retrieve_related_entities", { entity_id: entityId, direction: "both" })
+    );
+    reached();
+  }
+);
 
 it.each(errorVariants)("entity fragment read preserves %s", async (_variant, error) => {
   const connection = await getDb();
@@ -401,12 +473,20 @@ const mcpReadCases = [
   ["list_relationships", { source_entity_id: entityId }, "relationship_snapshots"],
   [
     "get_relationship_snapshot",
-    { relationship_type: "REFERS_TO", source_entity_id: entityId, target_entity_id: relatedEntityId },
+    {
+      relationship_type: "REFERS_TO",
+      source_entity_id: entityId,
+      target_entity_id: relatedEntityId,
+    },
     "relationship_snapshots",
   ],
   ["retrieve_entities", { entity_type: "note" }, "entities"],
   ["retrieve_entity_by_identifier", { identifier: entityId }, "entities"],
-  ["identify_entity_by_signals", { signals: { name: "Synthetic read probe" }, entity_type: "note" }, "entities"],
+  [
+    "identify_entity_by_signals",
+    { signals: { name: "Synthetic read probe" }, entity_type: "note" },
+    "entities",
+  ],
   ["retrieve_related_entities", { entity_id: entityId }, "relationship_snapshots"],
   ["retrieve_graph_neighborhood", { node_id: entityId, node_type: "entity" }, "entities"],
 ] as const;

@@ -123,7 +123,7 @@ Both envelopes are declared in `openapi.yaml` `components/schemas`. Any new fiel
 | `DB_QUERY_FAILED`         | Query execution failed     | 500  | Yes    |
 | `DB_CONSTRAINT_VIOLATION` | Unique constraint violated | 409  | No     |
 
-For MCP `retrieve_field_provenance`, `retrieve_entities`, and `retrieve_entity_by_identifier`, an unavailable read returns an error result whose text carries `READ_UNAVAILABLE`, whether classification came from the error code or a recognized timeout message. An MCP-side retry hint is planned separately.
+For MCP `retrieve_entity_snapshot`, `list_observations`, `retrieve_field_provenance`, `list_relationships`, `get_relationship_snapshot`, `retrieve_entities`, `retrieve_entity_by_identifier`, `identify_entity_by_signals`, `retrieve_related_entities`, and `retrieve_graph_neighborhood`, an unavailable read returns an error result whose text carries `READ_UNAVAILABLE`, whether classification came from the error code or a recognized timeout message. An MCP-side retry hint is planned separately.
 
 ### Validation Errors
 
