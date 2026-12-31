@@ -6889,7 +6889,7 @@ export interface operations {
         published_before?: string;
         /** @description When false, omit snapshot/provenance/raw_fragments payloads for lighter responses. */
         include_snapshots?: boolean;
-        /** @description When false, skip the total count and omit `total` from the response. */
+        /** @description When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates. */
         include_total?: boolean;
         include_merged?: boolean;
         /** @description Optional user scope. When omitted the authenticated user is used. */
@@ -7082,7 +7082,7 @@ export interface operations {
           /** @description When false, omit snapshot/provenance/raw_fragments payloads for lighter responses. */
           include_snapshots?: boolean;
           /**
-           * @description When false, skip the total count and omit `total` from the response.
+           * @description When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates.
            * @default true
            */
           include_total?: boolean;
