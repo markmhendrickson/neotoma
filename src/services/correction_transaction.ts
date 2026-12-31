@@ -208,10 +208,7 @@ export async function applyCorrectionTransaction(options: CorrectionTransactionO
           "RESOURCE_NOT_FOUND",
           "Transaction entity not found in the authenticated graph."
         );
-      if (
-        baseline.entity_type !== entity.entity_type ||
-        baseline.observation_count !== entity.expected_observation_count
-      )
+      if (baseline.entity_type !== entity.entity_type)
         throw new CorrectionTransactionError(
           "CONFLICT",
           "Transaction precondition no longer matches the stored entity."
@@ -243,6 +240,11 @@ export async function applyCorrectionTransaction(options: CorrectionTransactionO
         const error = new CorrectionSnapshotInconsistentError();
         throw new CorrectionTransactionError(error.code, error.message, error.hint);
       }
+      if (current.observation_count !== entity.expected_observation_count)
+        throw new CorrectionTransactionError(
+          "SNAPSHOT_MISMATCH",
+          "Transaction observation count no longer matches the caller's expected count."
+        );
       if (
         current.entity_type !== entity.entity_type ||
         Object.entries(entity.expected_snapshot).some(
