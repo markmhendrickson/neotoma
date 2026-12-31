@@ -2,13 +2,16 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { db } from "../../src/db.js";
 import { getDb } from "../../src/repositories/db/connection.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
-import { WorkerDbTimeoutError } from "../../src/repositories/worker/worker_file_database.js";
 import { startOfflineServer, stopServer } from "../helpers/transport_parity_matrix.js";
 
 let offline: Awaited<ReturnType<typeof startOfflineServer>>;
 const entityId = "ent_111111111111111111111111";
-const unavailable = { code: "READ_UNAVAILABLE", message: "DB statement exceeded 1ms" };
-const codeOnly = { code: "READ_UNAVAILABLE", message: "reader unavailable" };
+const codeOnly = { code: "READ_UNAVAILABLE", message: "reader gone" };
+const messageOnly = { message: "DB statement exceeded 100ms" };
+const errorVariants = [
+  ["code with unrelated message", codeOnly],
+  ["timeout message without code", messageOnly],
+] as const;
 
 beforeAll(async () => {
   offline = await startOfflineServer();
@@ -56,7 +59,7 @@ async function request(
   });
 }
 
-function forceQueryFailure(table: string, error: { code: string; message: string }) {
+function forceQueryFailure(table: string, error: { code?: string; message: string }) {
   const original = db.from.bind(db);
   vi.spyOn(db, "from").mockImplementation(((name: string) => {
     if (name !== table) return original(name);
@@ -82,30 +85,31 @@ async function expectRetryable(response: Response) {
   expect(body.details?.retry_after_seconds).toBe(3);
 }
 
-it.each([
-  ["GET", `/entities/${entityId}`, undefined, "entities"],
-  ["GET", "/entities?entity_type=note", undefined, "entities"],
-  ["POST", "/entities/query", { entity_type: "note" }, "entities"],
-  ["POST", "/retrieve_entity_by_identifier", { identifier: entityId }, "entities"],
-  ["POST", "/get_entity_snapshot", { entity_id: entityId }, "entity_snapshots"],
-  ["GET", `/entities/${entityId}/observations`, undefined, "entities"],
-  ["GET", `/entities/${entityId}/relationships`, undefined, "entities"],
-  ["POST", "/list_relationships", { source_entity_id: entityId }, "relationship_snapshots"],
-  ["POST", "/list_observations", { entity_id: entityId }, "observations"],
-  ["POST", "/observations/query", { entity_id: entityId }, "observations"],
-  ["POST", "/get_field_provenance", { entity_id: entityId, field: "name" }, "entity_snapshots"],
-  ["POST", "/retrieve_related_entities", { entity_id: entityId }, "relationship_snapshots"],
-] as const)("%s %s returns a retryable read failure", async (method, path, body, table) => {
-  forceQueryFailure(table, unavailable);
-  await expectRetryable(await request(method, path, body));
-});
+const routeCases = [
+  ["entity detail lookup", "GET", `/entities/${entityId}`, undefined, "entities"],
+  ["entity GET query", "GET", "/entities?entity_type=note", undefined, "entities"],
+  ["entity POST query", "POST", "/entities/query", { entity_type: "note" }, "entities"],
+  ["identifier ID wrap", "POST", "/retrieve_entity_by_identifier", { identifier: entityId }, "entities"],
+  ["identifier name wrap", "POST", "/retrieve_entity_by_identifier", { identifier: "Synthetic read probe" }, "entities"],
+  ["entity snapshot", "POST", "/get_entity_snapshot", { entity_id: entityId }, "entity_snapshots"],
+  ["entity observations owner lookup", "GET", `/entities/${entityId}/observations`, undefined, "entities"],
+  ["entity relationships owner lookup", "GET", `/entities/${entityId}/relationships`, undefined, "entities"],
+  ["relationships list rethrow", "POST", "/list_relationships", { source_entity_id: entityId }, "relationship_snapshots"],
+  ["observations list", "POST", "/list_observations", { entity_id: entityId }, "observations"],
+  ["observations query rethrow", "POST", "/observations/query", { entity_id: entityId }, "observations"],
+  ["field provenance snapshot", "POST", "/get_field_provenance", { entity_id: entityId, field: "name" }, "entity_snapshots"],
+  ["related entities", "POST", "/retrieve_related_entities", { entity_id: entityId }, "relationship_snapshots"],
+] as const;
 
-it("keeps the query error code after the identifier handler wraps a different message", async () => {
-  forceQueryFailure("entities", codeOnly);
-  await expectRetryable(
-    await request("POST", "/retrieve_entity_by_identifier", { identifier: entityId })
-  );
-});
+it.each(routeCases.flatMap(([name, method, path, body, table]) =>
+  errorVariants.map(([variant, error]) => [name, method, path, body, table, variant, error] as const)
+))(
+  "%s preserves read failure from %s %s with %s",
+  async (_name, method, path, body, table, _variant, error) => {
+    forceQueryFailure(table, error);
+    await expectRetryable(await request(method, path, body));
+  }
+);
 
 it("returns 503 when the pinned reader pool is unavailable", async () => {
   forceQueryFailure("entities", { code: "DB_QUERY_FAILED", message: "DB pinned reader unavailable" });
@@ -117,15 +121,18 @@ it("keeps confirmed absence at 404", async () => {
   expect(response.status).toBe(404);
 });
 
-it("returns 503 when the bearer lookup reader times out and 401 for a bad bearer", async () => {
+it.each(errorVariants)("returns 503 for bearer lookup with %s", async (_variant, error) => {
   const connection = await getDb();
   const original = connection.prepare.bind(connection);
   vi.spyOn(connection, "prepare").mockImplementation(((sql: string) => {
     if (sql.includes("mcp_oauth_connections"))
-      throw new WorkerDbTimeoutError("DB statement exceeded 1ms", 1);
+      throw Object.assign(new Error(error.message), error.code ? { code: error.code } : {});
     return original(sql);
   }) as typeof connection.prepare);
   await expectRetryable(await request("GET", "/entities", undefined, "synthetic-invalid-token"));
+});
+
+it("keeps a bad bearer at 401", async () => {
   vi.restoreAllMocks();
   const bad = await request("GET", "/entities", undefined, "synthetic-invalid-token");
   expect(bad.status).toBe(401);
