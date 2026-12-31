@@ -263,9 +263,12 @@ export async function retrieveRelatedEntitiesAsOf(
 
     const { filterVisibleRelationshipRows } = await import("./visible_entity_read.js");
     const visible = new Set(
-      (await filterVisibleRelationshipRows(hopRows.map(({ row }) => row), params.userId)).map(
-        (row) => row.relationship_key
-      )
+      (
+        await filterVisibleRelationshipRows(
+          hopRows.map(({ row }) => row),
+          params.userId
+        )
+      ).map((row) => row.relationship_key)
     );
     for (const { row, side } of hopRows) {
       if (!visible.has(row.relationship_key)) continue;
