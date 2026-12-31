@@ -61,21 +61,21 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **962**
-- Backend and repo Vitest files: **908**
+- Total automated test files: **966**
+- Backend and repo Vitest files: **912**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 278 |
+| Vitest unit tests | 280 |
 | Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 291 |
-| Vitest CLI tests | 100 |
+| Vitest integration tests | 290 |
+| Vitest CLI tests | 101 |
 | Vitest contract tests | 35 |
-| Vitest security tests | 39 |
+| Vitest security tests | 41 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (278):**
+**Files (280):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -164,6 +164,7 @@ flowchart TD
 - `tests/unit/client_correct.test.ts`
 - `tests/unit/client_diagnose.test.ts`
 - `tests/unit/client_helpers.test.ts`
+- `tests/unit/client_read_unavailable.test.ts`
 - `tests/unit/client_turn_report.test.ts`
 - `tests/unit/compliance_scorecard.test.ts`
 - `tests/unit/config_data_dir_resolution.test.ts`
@@ -177,6 +178,7 @@ flowchart TD
 - `tests/unit/conversation_session_uuid_bridge.test.ts`
 - `tests/unit/correct_description_parity.test.ts`
 - `tests/unit/correction_transaction_error_parity.test.ts`
+- `tests/unit/crash_record_platform_guard.test.ts`
 - `tests/unit/cursor_hooks_context.test.ts`
 - `tests/unit/cursor_hooks_external_data.test.ts`
 - `tests/unit/cursor_hooks_small_model.test.ts`
@@ -851,7 +853,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/cli`
 **Requirements:** Basic `.env`; some tests provision temp config homes automatically.
-**Files (100):**
+**Files (101):**
 - `tests/cli/api_client_offline_fallback.test.ts`
 - `tests/cli/backup_verify.test.ts`
 - `tests/cli/cli_aauth_bearer.test.ts`
@@ -892,6 +894,7 @@ flowchart TD
 - `tests/cli/cli_observation_commands.test.ts`
 - `tests/cli/cli_onboarding_commands.test.ts`
 - `tests/cli/cli_query_commands.test.ts`
+- `tests/cli/cli_read_unavailable.test.ts`
 - `tests/cli/cli_recent_ingest.test.ts`
 - `tests/cli/cli_recovery_hint.test.ts`
 - `tests/cli/cli_relationship_commands.test.ts`
