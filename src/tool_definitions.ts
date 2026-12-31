@@ -387,7 +387,7 @@ export function buildToolDefinitions(
       name: "retrieve_related_entities",
       description: desc(
         "retrieve_related_entities",
-        "Retrieve entities connected to a given entity via relationships. Supports n-hop traversal. Pass at and/or at_ingested to filter observations currently stored and associated with each entity by T, not event (valid) time; same meaning as on retrieve_entity_snapshot, and at_ingested also excludes backfills. An edge is returned only if the edge and both endpoint entities exist as of T, entity snapshots are replayed as of T, and edges soft-deleted as of T are excluded (the current read does not filter soft-deleted edges). It replays observations in memory, so it costs more than a current read; max_hops is not capped, so keep it small."
+        "Retrieve entities connected to a given entity via relationships. Supports n-hop traversal. Pass at and/or at_ingested to filter observations currently stored and associated with each entity by T, not event (valid) time; same meaning as on retrieve_entity_snapshot, and at_ingested also excludes backfills. An edge is returned only if the edge and both endpoint entities exist as of T, entity snapshots are replayed as of T, and edges soft-deleted as of T are excluded (the current read does not filter soft-deleted edges). Current deletion visibility takes precedence over at and at_ingested: an entity deleted later stays hidden from historical traversal. It replays observations in memory, so it costs more than a current read; max_hops is not capped, so keep it small."
       ),
       inputSchema: {
         type: "object",
@@ -436,7 +436,7 @@ export function buildToolDefinitions(
       name: "retrieve_graph_neighborhood",
       description: desc(
         "retrieve_graph_neighborhood",
-        "Retrieve complete graph neighborhood around a node (entity or source): related entities, relationships, sources, and events."
+        "Retrieve complete graph neighborhood around a node (entity or source): related entities, relationships, sources, and events. Currently deleted entities are hidden; this tool has no as_of cutoff parameter."
       ),
       inputSchema: {
         type: "object",

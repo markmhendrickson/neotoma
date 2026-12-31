@@ -241,6 +241,7 @@ export async function retrieveRelatedEntitiesAsOf(
 
   for (let hop = 0; hop < params.maxHops; hop++) {
     const nextLevel: string[] = [];
+    const hopRows: Array<{ row: RelationshipAsOfRow; side: "outbound" | "inbound" }> = [];
 
     for (const currentId of currentLevel) {
       const sides: Array<"outbound" | "inbound"> =
@@ -259,17 +260,24 @@ export async function retrieveRelatedEntitiesAsOf(
           )
         ).sort((a, b) => (a.relationship_key < b.relationship_key ? -1 : 1));
 
-        for (const rel of rows) {
-          const otherId = side === "outbound" ? rel.target_entity_id : rel.source_entity_id;
-          // Like the live read, an edge reached from both of its ends is listed
-          // once per end it was reached from.
-          relationships.push(rel);
-          if (!visited.has(otherId)) {
-            visited.add(otherId);
-            relatedIds.add(otherId);
-            nextLevel.push(otherId);
-          }
-        }
+        for (const row of rows) hopRows.push({ row, side });
+      }
+    }
+
+    const { filterVisibleRelationshipRows } = await import("./visible_entity_read.js");
+    const visible = new Set(
+      (await filterVisibleRelationshipRows(hopRows.map(({ row }) => row), params.userId)).map(
+        (row) => row.relationship_key
+      )
+    );
+    for (const { row, side } of hopRows) {
+      if (!visible.has(row.relationship_key)) continue;
+      const otherId = side === "outbound" ? row.target_entity_id : row.source_entity_id;
+      relationships.push(row);
+      if (!visited.has(otherId)) {
+        visited.add(otherId);
+        relatedIds.add(otherId);
+        nextLevel.push(otherId);
       }
     }
 

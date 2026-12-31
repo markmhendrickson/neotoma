@@ -43,6 +43,8 @@ The migration records a sequence-zero compatibility baseline, an immutable cutov
 
 Historical reads keep the existing independent `at` observation-time (`observed_at`) and `at_ingested` recorded-ingestion bounds; both use AND. The latest eligible authority sequence decides visibility. When no authority is eligible, only time-filtered captured legacy members supply the legacy fallback. A backdated ordinary row can supply facts but cannot invent captured lifecycle history. Incomplete acquisition or corrupted metadata refuses the read.
 
+For `retrieve_related_entities`, current deletion visibility is checked before either historical cutoff. A record deleted after the requested cutoff remains hidden from `at` and `at_ingested` traversal, including as a relationship endpoint; the cutoff cannot restore access to its content. `retrieve_graph_neighborhood` currently has no historical cutoff parameter and uses current visibility.
+
 The existing HTTP, MCP and CLI arguments are preserved. Public entity actions do not acquire a timestamp, idempotency key or conditional rollback parameter from this implementation. The native service's existing timestamp remains an internal argument. Each accepted absent-key action is a separate request; restoration exposes current facts rather than reconstructing a past beforeimage. Raw-row ingestion refuses caller authority, while field lookalikes remain ordinary data.
 
 This is software and owned synthetic migration preparation. Runtime migration, complete backup adoption, prepared hidden rollback, writer exclusion, grants and physical legal erasure require their separate established controls. Hiding current data is not physical erasure.

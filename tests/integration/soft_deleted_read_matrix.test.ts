@@ -20,11 +20,13 @@ describe("soft-deleted entity read matrix", () => {
   const parent = `ent_synthetic_deleted_${suffix}`;
   const child = `ent_synthetic_child_${suffix}`;
   const grandchild = `ent_synthetic_grandchild_${suffix}`;
+  const historyPeer = `ent_synthetic_history_${suffix}`;
   const source = `src_synthetic_matrix_${suffix}`;
   const type = "synthetic_read_matrix";
   const relationshipType = "REFERS_TO";
   const relationshipKey = `${relationshipType}:${parent}:${child}`;
   const secondKey = `${relationshipType}:${parent}:${grandchild}`;
+  const historicalKey = `${relationshipType}:${child}:${historyPeer}`;
   const privateValue = "synthetic-original-value";
   let offline: Awaited<ReturnType<typeof startOfflineServer>>;
   const mcp = makeMcpServer() as any;
@@ -60,7 +62,7 @@ describe("soft-deleted entity read matrix", () => {
 
   beforeAll(async () => {
     offline = await startOfflineServer();
-    for (const [id, label] of [[parent, "Synthetic parent"], [child, "Synthetic child"], [grandchild, "Synthetic grandchild"]]) {
+    for (const [id, label] of [[parent, "Synthetic parent"], [child, "Synthetic child"], [grandchild, "Synthetic grandchild"], [historyPeer, "Synthetic historical peer"]]) {
       expect((await db.from("entities").insert({ id, user_id: PARITY_USER_ID, entity_type: type, canonical_name: label })).error).toBeNull();
     }
     expect((await db.from("sources").insert({ id: source, user_id: PARITY_USER_ID })).error).toBeNull();
@@ -78,7 +80,7 @@ describe("soft-deleted entity read matrix", () => {
       })).error).toBeNull();
     }
     await recomputeSnapshot(parent, PARITY_USER_ID, true);
-    for (const id of [child, grandchild]) {
+    for (const id of [child, grandchild, historyPeer]) {
       expect((await db.from("observations").insert({
         id: `obs_${id}`,
         entity_id: id,
@@ -131,6 +133,32 @@ describe("soft-deleted entity read matrix", () => {
       provenance: {},
       user_id: PARITY_USER_ID,
     })).error).toBeNull();
+    expect((await db.from("relationship_observations").insert({
+      id: `relobs_synthetic_history_${suffix}`,
+      relationship_key: historicalKey,
+      source_entity_id: child,
+      target_entity_id: historyPeer,
+      relationship_type: relationshipType,
+      source_priority: 1,
+      metadata: {},
+      canonical_hash: createHash("sha256").update(historicalKey).digest("hex"),
+      user_id: PARITY_USER_ID,
+      observed_at: "2025-01-03T00:00:00Z",
+      provenance: {},
+    })).error).toBeNull();
+    expect((await db.from("relationship_snapshots").upsert({
+      relationship_key: historicalKey,
+      relationship_type: relationshipType,
+      source_entity_id: child,
+      target_entity_id: historyPeer,
+      schema_version: "1.0",
+      snapshot: {},
+      computed_at: "2025-01-03T00:00:00Z",
+      observation_count: 1,
+      last_observation_at: "2025-01-03T00:00:00Z",
+      provenance: {},
+      user_id: PARITY_USER_ID,
+    })).error).toBeNull();
     for (const [name, read] of visibilityRows) {
       const before = JSON.stringify(await read());
       expect(before, `${name} must return seeded data before deletion`).toContain(parent);
@@ -140,10 +168,12 @@ describe("soft-deleted entity read matrix", () => {
   afterAll(async () => {
     await db.from("relationship_snapshots").delete().eq("relationship_key", relationshipKey);
     await db.from("relationship_snapshots").delete().eq("relationship_key", secondKey);
+    await db.from("relationship_snapshots").delete().eq("relationship_key", historicalKey);
     await db.from("relationship_observations").delete().eq("relationship_key", relationshipKey);
-    await db.from("entity_snapshots").delete().in("entity_id", [parent, child, grandchild]);
-    await db.from("observations").delete().in("entity_id", [parent, child, grandchild]);
-    await db.from("entities").delete().in("id", [parent, child, grandchild]);
+    await db.from("relationship_observations").delete().eq("relationship_key", historicalKey);
+    await db.from("entity_snapshots").delete().in("entity_id", [parent, child, grandchild, historyPeer]);
+    await db.from("observations").delete().in("entity_id", [parent, child, grandchild, historyPeer]);
+    await db.from("entities").delete().in("id", [parent, child, grandchild, historyPeer]);
     await db.from("sources").delete().eq("id", source);
     await stopServer(offline.server);
   });
@@ -181,6 +211,20 @@ describe("soft-deleted entity read matrix", () => {
     ["REST", () => post("/retrieve_related_entities", { entity_id: child, max_hops: 2 })],
   ])("%s does not cross a deleted intermediate node", async (_surface, read) => {
     expect(JSON.stringify(await read())).not.toContain(grandchild);
+  });
+  it("keeps current deletion authoritative for historical MCP traversal", async () => {
+    await expect(tool("retrieve_related_entities", { entity_id: parent, at: "2025-01-04T00:00:00Z" })).rejects.toThrow(/not found/i);
+    const live = await tool("retrieve_related_entities", { entity_id: child, at: "2025-01-04T00:00:00Z" });
+    expect(JSON.stringify(live)).toContain(historicalKey);
+    expect(JSON.stringify(live)).not.toContain(relationshipKey);
+  });
+  it("keeps current deletion authoritative for historical REST traversal", async () => {
+    const deleted = await post("/retrieve_related_entities", { entity_id: parent, at: "2025-01-04T00:00:00Z" });
+    expect(deleted.status).toBe(404);
+    const live = await post("/retrieve_related_entities", { entity_id: child, at: "2025-01-04T00:00:00Z" });
+    expect(live.status).toBe(200);
+    expect(live.text).toContain(historicalKey);
+    expect(live.text).not.toContain(relationshipKey);
   });
 
   const rows: Array<[string, () => Promise<unknown>]> = [
