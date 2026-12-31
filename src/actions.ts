@@ -45,6 +45,12 @@ import path from "path";
 import { writeLocalHttpPortFile } from "./utils/local_http_port_file.js";
 import { buildContentDisposition } from "./utils/content_disposition.js";
 import { WorkerDbAbortError } from "./repositories/worker/worker_file_database.js";
+import {
+  isReadUnavailable,
+  READ_UNAVAILABLE_CODE,
+  READ_UNAVAILABLE_MESSAGE,
+  READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+} from "./services/read_unavailable.js";
 import { peekCachedDb } from "./repositories/db/connection.js";
 import yaml from "js-yaml";
 import {
@@ -399,6 +405,7 @@ import {
 import {
   installHttpReadLogWriter,
   readLogEnabled,
+  matchRestReadRoute,
   recordReadLogResult,
   restReadLog,
   restReadLogPlainBody,
@@ -452,6 +459,7 @@ app.use(async (req, res, next) => {
     await assertNoScopedCredentialInRequest(req);
     return next();
   } catch (error) {
+    if (req.path !== "/mcp" && isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -3223,6 +3231,12 @@ function sendError(
 
 /** Seconds a caller should wait before retrying after `ADMISSION_UNAVAILABLE`. */
 const ADMISSION_UNAVAILABLE_RETRY_AFTER_SECONDS = 3;
+function sendReadUnavailable(res: express.Response): express.Response {
+  res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+  return sendError(res, 503, READ_UNAVAILABLE_CODE, READ_UNAVAILABLE_MESSAGE, {
+    retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+  });
+}
 const ADMISSION_UNAVAILABLE_MESSAGE =
   "The agent identity on this request could not be checked right now. " +
   "Retry the request unchanged.";
@@ -5558,6 +5572,7 @@ export async function restAuthMiddleware(
   try {
     await assertNoScopedCredentialInRequest(req);
   } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -5917,6 +5932,7 @@ export async function restAuthMiddleware(
         `[Auth] ${req.method} ${req.path} auth_method=session_bearer user_id=${validated.userId}`
       );
     } catch (authError) {
+      if (isReadUnavailable(authError)) return sendReadUnavailable(res);
       // A scoped credential whose row is invalid, expired or revoked (or whose
       // lookup failed) is refused outright: no guest-token or sandbox fallback.
       if (authError instanceof ScopedReadNotPermittedError) {
@@ -6162,6 +6178,8 @@ function handleApiError(
   errorCode: string = "DB_QUERY_FAILED",
   logContext?: string
 ): express.Response {
+  if (isReadUnavailable(error) && matchRestReadRoute(req.method, req.path) !== null)
+    return sendReadUnavailable(res);
   if (error instanceof GuestTokenInvalidError) {
     return sendError(res, 401, GUEST_TOKEN_INVALID_CODE, GUEST_TOKEN_INVALID_MESSAGE);
   }
@@ -6635,6 +6653,7 @@ app.get("/entities/:id", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .single();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError || !entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -6917,6 +6936,7 @@ app.get("/entities/:id/observations", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .single();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError || !entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -6976,6 +6996,7 @@ app.get("/entities/:id/relationships", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .single();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError || !entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -11769,6 +11790,7 @@ app.post("/observations/query", async (req, res) => {
       ...(narrowedByCapability ? { narrowed_by_capability: true } : {}),
     });
   } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
     }
@@ -11937,6 +11959,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -11967,6 +11990,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
       return res.json(await withSnapshotDataOrigins(result, userId));
     } catch (err) {
       logError("Error:get_entity_snapshot:at_time", req, err);
+      if (isReadUnavailable(err)) return sendReadUnavailable(res);
       return sendError(res, 500, "DB_QUERY_FAILED", (err as Error).message);
     }
   }
@@ -11987,6 +12011,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
   } catch (err) {
     logError("Error:get_entity_snapshot:authority", req, err);
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 500, "DB_QUERY_FAILED", "Entity lifecycle authority acquisition failed");
   }
 
@@ -11999,6 +12024,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
     .single();
 
   if (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error.code === "PGRST116") {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -12043,6 +12069,7 @@ app.post("/list_observations", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -12066,6 +12093,7 @@ app.post("/list_observations", async (req, res) => {
     .range(offset, offset + limit - 1);
 
   if (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     logError("DbError:list_observations", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -12093,6 +12121,7 @@ app.post("/get_field_provenance", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -12105,6 +12134,7 @@ app.post("/get_field_provenance", async (req, res) => {
   try {
     return res.json(await getFieldProvenance(entity_id, field, userId));
   } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof FieldProvenanceError) {
       return res.status(error.statusCode).json(error.toErrorEnvelope());
     }
@@ -12388,7 +12418,7 @@ app.post("/list_relationships", async (req, res) => {
 
     const { data, error, count } = await query;
     if (error) {
-      throw new Error(error.message);
+      throw Object.assign(new Error(error.message), { cause: error });
     }
 
     // `count` is the exact total of rows matching the (filtered) query — live
@@ -12595,6 +12625,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
           }
 
           const { data, error } = await query;
+          if (isReadUnavailable(error)) throw error;
           if (!error && data) {
             relationships.push(...data);
             for (const rel of data) {
@@ -12621,6 +12652,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
           }
 
           const { data, error } = await query;
+          if (isReadUnavailable(error)) throw error;
           if (!error && data) {
             relationships.push(...data);
             for (const rel of data) {
@@ -12658,6 +12690,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
         .order("id", { ascending: true })
         .in("id", Array.from(relatedIds));
 
+      if (isReadUnavailable(error)) throw error;
       if (!error && data) {
         entities = data;
       }

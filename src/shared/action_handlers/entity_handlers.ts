@@ -1,4 +1,5 @@
 import { db } from "../../db.js";
+import { isReadUnavailable } from "../../services/read_unavailable.js";
 import { getDb } from "../../repositories/db/connection.js";
 import { certifySnapshotPopulation } from "../../services/entity_population_certificate.js";
 import {
@@ -316,6 +317,7 @@ async function loadKnownEntityTypes(
 
   const { data, error } = await db.from("schema_registry").select("entity_type").eq("active", true);
   if (error) {
+    if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     logger.warn(`[lexicalSearch] Failed to load schema entity types: ${error.message}`);
     return known;
@@ -342,6 +344,7 @@ async function resolveEntityTypesForTypeFilters(
 
   const { data, error } = await db.from("schema_registry").select("entity_type").eq("active", true);
   if (error) {
+    if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     // Degrade gracefully: a transient schema_registry hiccup should not 500
     // the entire search request. Returning an empty set falls back to the
@@ -628,7 +631,9 @@ export async function lexicalSearchEntityIds(params: LexicalSearchEntityIdsParam
         .select("entity_id, snapshot")
         .in("entity_id", chunk);
       if (snapshotsError) {
-        throw new Error(`Failed lexical snapshot query: ${snapshotsError.message}`);
+        throw Object.assign(new Error(`Failed lexical snapshot query: ${snapshotsError.message}`), {
+          cause: snapshotsError,
+        });
       }
       for (const snapshot of (snapshots || []) as SnapshotRow[]) {
         snapshotMap.set(snapshot.entity_id, snapshot.snapshot);
@@ -948,13 +953,17 @@ async function countVisibleEntities(params: {
       error = result.error;
     }
     if (error) {
-      throw new Error(`Failed to count visible entities: ${error.message}`);
+      throw Object.assign(new Error(`Failed to count visible entities: ${error.message}`), {
+        cause: error,
+      });
     }
     let total = count ?? 0;
     if (includeMerged) {
       const { count: mergedCount, error: mergedError } = await countMergedAway();
       if (mergedError) {
-        throw new Error(`Failed to count merged entities: ${mergedError.message}`);
+        throw Object.assign(new Error(`Failed to count merged entities: ${mergedError.message}`), {
+          cause: mergedError,
+        });
       }
       total += mergedCount ?? 0;
     }
@@ -995,7 +1004,9 @@ async function countVisibleEntities(params: {
     }
     const { data: snapshotRows, error: snapshotError } = await snapshotQuery;
     if (snapshotError) {
-      throw new Error(`Failed to query snapshot ids for count: ${snapshotError.message}`);
+      throw Object.assign(new Error(`Failed to query snapshot ids for count: ${snapshotError.message}`), {
+        cause: snapshotError,
+      });
     }
     const snapshotEntityIds = (snapshotRows || []).map(
       (row: { entity_id: string }) => row.entity_id
@@ -1008,7 +1019,9 @@ async function countVisibleEntities(params: {
 
   const { data: entityRows, error: entityError } = await entityIdQuery;
   if (entityError) {
-    throw new Error(`Failed to query entity ids for count: ${entityError.message}`);
+    throw Object.assign(new Error(`Failed to query entity ids for count: ${entityError.message}`), {
+      cause: entityError,
+    });
   }
   if (!entityRows || entityRows.length === 0) {
     return 0;
@@ -1040,7 +1053,7 @@ async function countVisibleEntities(params: {
         .select("entity_id", { count: "exact", head: true })
         .eq("user_id", userId)
         .in("entity_id", chunk);
-      if (error) throw new Error(`Failed to count live entities: ${error.message}`);
+      if (error) throw Object.assign(new Error(`Failed to count live entities: ${error.message}`), { cause: error });
       liveCount += count ?? 0;
       continue;
     }
@@ -1050,7 +1063,9 @@ async function countVisibleEntities(params: {
       .eq("user_id", userId)
       .in("entity_id", chunk);
     if (error) {
-      throw new Error(`Failed to count live entities: ${error.message}`);
+      throw Object.assign(new Error(`Failed to count live entities: ${error.message}`), {
+        cause: error,
+      });
     }
     liveCount += (await filterCurrentLifecycleRecords(data ?? [], userId)).length;
   }
@@ -1083,6 +1098,7 @@ async function entityReadDiagnostics(
   try {
     rows = await schemaRegistry.listActiveSchemas(userId);
   } catch {
+    if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     return [{ code: "diagnostics_unavailable", reason: "schema_registry_unavailable" }];
   }

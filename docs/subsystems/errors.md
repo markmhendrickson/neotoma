@@ -119,6 +119,7 @@ Both envelopes are declared in `openapi.yaml` `components/schemas`. Any new fiel
 | Code                      | Meaning                    | HTTP | Retry? |
 | ------------------------- | -------------------------- | ---- | ------ |
 | `DB_CONNECTION_FAILED`    | Cannot connect to DB       | 503  | Yes    |
+| `READ_UNAVAILABLE`        | A database read timed out or its reader was unavailable; sent with `Retry-After`. | 503 | Yes |
 | `DB_QUERY_FAILED`         | Query execution failed     | 500  | Yes    |
 | `DB_CONSTRAINT_VIOLATION` | Unique constraint violated | 409  | No     |
 

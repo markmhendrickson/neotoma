@@ -1,4 +1,5 @@
 import { db } from "../../db.js";
+import { isReadUnavailable } from "../../services/read_unavailable.js";
 import { enforceRetrieveForEntityTypes } from "../../services/retrieve_capability.js";
 import { semanticSearchEntities } from "../../services/entity_semantic_search.js";
 import { queryEntities } from "../../services/entity_queries.js";
@@ -190,13 +191,14 @@ async function attachObservations(
   const safeLimit = Math.min(Math.max(observationsLimit, 1), 200);
   const results: RetrievedEntity[] = [];
   for (const entity of entities) {
-    const { data: obs } = await db
+    const { data: obs, error } = await db
       .from("observations")
       .select("*")
       .eq("user_id", userId)
       .eq("entity_id", entity.id)
       .order("observed_at", { ascending: false })
       .limit(safeLimit);
+    if (isReadUnavailable(error)) throw error;
     results.push({ ...entity, observations: obs || [] });
   }
   void entityIds;
@@ -261,15 +263,18 @@ async function retrieveEntityByIdentifierUnscoped(
       .eq("user_id", userId)
       .maybeSingle();
     if (byIdError) {
-      throw new Error(`Failed to look up entity by id: ${byIdError.message}`);
+      throw Object.assign(new Error(`Failed to look up entity by id: ${byIdError.message}`), {
+        code: byIdError.code, cause: byIdError,
+      });
     }
     if (byId) {
-      const { data: snap } = await db
+      const { data: snap, error: snapshotError } = await db
         .from("entity_snapshots")
         .select("*")
         .eq("user_id", userId)
         .eq("entity_id", (byId as { id: string }).id)
         .maybeSingle();
+      if (isReadUnavailable(snapshotError)) throw snapshotError;
       const mapped: RetrievedEntity = {
         id: (byId as { id: string }).id,
         entity_type: (byId as { entity_type: string }).entity_type,
@@ -384,6 +389,7 @@ async function retrieveEntityByIdentifierUnscoped(
       .eq("user_id", userId)
       .single();
 
+    if (isReadUnavailable(idError)) throw idError;
     if (!idError && entityById) {
       directEntities = [entityById];
     }

@@ -1319,7 +1319,9 @@ class LocalQueryBuilder {
             break;
           }
           const msg = error.message || String(error);
-          const code = mapSqliteErrorToPostgres(error);
+          const code = error?.name === "WorkerDbTimeoutError"
+            ? "READ_UNAVAILABLE"
+            : mapSqliteErrorToPostgres(error);
           return { data: null, error: { message: msg, ...(code ? { code } : {}) } };
         }
       }
