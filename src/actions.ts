@@ -7005,7 +7005,11 @@ app.get("/entities/:id/relationships", async (req, res) => {
     // Get relationships where this entity is the source - filter by user_id
     const outgoing = await readAllRowsInBatches(
       narrowQueryToScope(
-        db.from("relationship_snapshots").select("*").eq("source_entity_id", entityId).eq("user_id", userId),
+        db
+          .from("relationship_snapshots")
+          .select("*")
+          .eq("source_entity_id", entityId)
+          .eq("user_id", userId),
         retrieveScope,
         relationshipColumns,
         userId
@@ -7015,7 +7019,11 @@ app.get("/entities/:id/relationships", async (req, res) => {
     // Get relationships where this entity is the target - filter by user_id
     const incoming = await readAllRowsInBatches(
       narrowQueryToScope(
-        db.from("relationship_snapshots").select("*").eq("target_entity_id", entityId).eq("user_id", userId),
+        db
+          .from("relationship_snapshots")
+          .select("*")
+          .eq("target_entity_id", entityId)
+          .eq("user_id", userId),
         retrieveScope,
         relationshipColumns,
         userId
@@ -7518,7 +7526,9 @@ app.get("/relationships", async (req, res) => {
     // across paginated calls (docs/architecture/determinism.md). Same defect
     // class as issue #368 on /list_relationships and /retrieve_graph_neighborhood.
     const data = await readAllRowsInBatches(
-      query.order("last_observation_at", { ascending: false }).order("relationship_key", { ascending: true })
+      query
+        .order("last_observation_at", { ascending: false })
+        .order("relationship_key", { ascending: true })
     );
 
     const visible = await filterVisibleRelationshipRows(data, userId);
@@ -8487,12 +8497,14 @@ app.get("/sources/:id/relationships", async (req, res) => {
 
     const snapByKey = new Map<string, Record<string, unknown>>();
 
-    const relObsRows = await readAllRowsInBatches(db
-      .from("relationship_observations")
-      .select("relationship_key")
-      .eq("source_id", sourceId)
-      .eq("user_id", userId)
-      .order("id", { ascending: true }));
+    const relObsRows = await readAllRowsInBatches(
+      db
+        .from("relationship_observations")
+        .select("relationship_key")
+        .eq("source_id", sourceId)
+        .eq("user_id", userId)
+        .order("id", { ascending: true })
+    );
 
     const keysFromRelObs = [
       ...new Set(
@@ -8521,12 +8533,14 @@ app.get("/sources/:id/relationships", async (req, res) => {
       }
     }
 
-    const obsRows = await readAllRowsInBatches(db
-      .from("observations")
-      .select("entity_id")
-      .eq("source_id", sourceId)
-      .eq("user_id", userId)
-      .order("id", { ascending: true }));
+    const obsRows = await readAllRowsInBatches(
+      db
+        .from("observations")
+        .select("entity_id")
+        .eq("source_id", sourceId)
+        .eq("user_id", userId)
+        .order("id", { ascending: true })
+    );
 
     const entityIds = [
       ...new Set(
@@ -8540,8 +8554,12 @@ app.get("/sources/:id/relationships", async (req, res) => {
       const ids = entityIds.slice(offset, offset + 400);
       for (const column of ["source_entity_id", "target_entity_id"]) {
         const snapshots = await readAllRowsInBatches(
-          db.from("relationship_snapshots").select("*").eq("user_id", userId)
-            .in(column, ids).order("relationship_key", { ascending: true })
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .eq("user_id", userId)
+            .in(column, ids)
+            .order("relationship_key", { ascending: true })
         );
         for (const row of snapshots) {
           const rel = row as { relationship_key: string };
@@ -12757,13 +12775,15 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
       if (include_relationships && narrowEdges) {
         // Narrow to edges whose endpoints the grant may read BEFORE counting
         // and paging, so total_count agrees with the rows.
-        const allEdges = await readAllRowsInBatches(db
-          .from("relationship_snapshots")
-          .select("*")
-          .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
-          .eq("user_id", userId)
-          .order("last_observation_at", { ascending: false })
-          .order("relationship_key", { ascending: true }));
+        const allEdges = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
+            .eq("user_id", userId)
+            .order("last_observation_at", { ascending: false })
+            .order("relationship_key", { ascending: true })
+        );
         const visibleEdges = await filterVisibleRelationshipRows(allEdges || [], userId);
         const kept = (await filterEdgesToScope(visibleEdges as any[], userId)) ?? [];
         result.total_count = kept.length;
@@ -12794,15 +12814,16 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
         }
       } else if (include_relationships) {
         // Filter endpoints before counting and paging.
-        const allEdges = await readAllRowsInBatches(db
-          .from("relationship_snapshots")
-          .select("*")
-          .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
-          .eq("user_id", userId)
-          .order("last_observation_at", { ascending: false })
-          .order("relationship_key", { ascending: true });
+        const allEdges = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
+            .eq("user_id", userId)
+            .order("last_observation_at", { ascending: false })
+            .order("relationship_key", { ascending: true })
+        );
 
-        if (allError) throw allError;
         const visibleEdges = await filterVisibleRelationshipRows(allEdges || [], userId);
         const total = visibleEdges.length;
         result.total_count = total;
@@ -12853,12 +12874,14 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
 
       // Get observations if requested
       if (include_observations) {
-        const observations = await readAllRowsInBatches(db
-          .from("observations")
-          .select("*")
-          .eq("entity_id", node_id)
-          .eq("user_id", userId)
-          .order("id", { ascending: true }));
+        const observations = await readAllRowsInBatches(
+          db
+            .from("observations")
+            .select("*")
+            .eq("entity_id", node_id)
+            .eq("user_id", userId)
+            .order("id", { ascending: true })
+        );
         result.observations = await filterVisibleObservationRows(observations, userId);
       }
 
@@ -12898,12 +12921,14 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
 
       // Get observations from this source
       if (include_observations) {
-        const observations = await readAllRowsInBatches(db
-          .from("observations")
-          .select("*")
-          .eq("source_id", node_id)
-          .eq("user_id", userId)
-          .order("id", { ascending: true }));
+        const observations = await readAllRowsInBatches(
+          db
+            .from("observations")
+            .select("*")
+            .eq("source_id", node_id)
+            .eq("user_id", userId)
+            .order("id", { ascending: true })
+        );
         result.observations = await filterVisibleObservationRows(observations, userId);
       }
     }
