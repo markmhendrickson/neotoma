@@ -268,9 +268,10 @@ async function getLegacyDeletedEntityIds(
           .all(...part, ...(userId ? [userId] : []))) as Array<{ id: string }>;
         for (const row of rows) observed.add(row.id);
       } catch (observedError) {
-        throw Object.assign(new Error(`Failed to resolve deleted entities: ${(observedError as Error).message}`), {
-          cause: observedError,
-        });
+        throw Object.assign(
+          new Error(`Failed to resolve deleted entities: ${(observedError as Error).message}`),
+          { cause: observedError }
+        );
       }
     }
   }
@@ -433,9 +434,10 @@ export async function queryEntities(
     }
     const { data: obsRows, error: obsErr } = await obsQuery;
     if (obsErr) {
-      throw Object.assign(new Error(`Failed to prefilter entities by identity_basis: ${obsErr.message}`), {
-        cause: obsErr,
-      });
+      throw Object.assign(
+        new Error(`Failed to prefilter entities by identity_basis: ${obsErr.message}`),
+        { cause: obsErr }
+      );
     }
     const distinct = new Set<string>(
       (obsRows || []).map((r: { entity_id: string }) => r.entity_id)
@@ -668,9 +670,10 @@ export async function queryEntities(
 
       const { data: snapshotRows, error: snapshotError } = await snapshotQuery;
       if (snapshotError) {
-        throw Object.assign(new Error(`Failed to query snapshot candidates: ${snapshotError.message}`), {
-          cause: snapshotError,
-        });
+        throw Object.assign(
+          new Error(`Failed to query snapshot candidates: ${snapshotError.message}`),
+          { cause: snapshotError }
+        );
       }
 
       const rows = snapshotRows || [];

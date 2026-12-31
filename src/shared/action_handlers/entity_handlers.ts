@@ -1004,9 +1004,10 @@ async function countVisibleEntities(params: {
     }
     const { data: snapshotRows, error: snapshotError } = await snapshotQuery;
     if (snapshotError) {
-      throw Object.assign(new Error(`Failed to query snapshot ids for count: ${snapshotError.message}`), {
-        cause: snapshotError,
-      });
+      throw Object.assign(
+        new Error(`Failed to query snapshot ids for count: ${snapshotError.message}`),
+        { cause: snapshotError }
+      );
     }
     const snapshotEntityIds = (snapshotRows || []).map(
       (row: { entity_id: string }) => row.entity_id
