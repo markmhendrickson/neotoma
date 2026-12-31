@@ -10257,7 +10257,8 @@ export class NeotomaServer {
       .select("*")
       .eq("entity_id", entityId)
       .eq("user_id", userId);
-    if (deleted) observationQuery = observationQuery.in("entity_lifecycle_kind", ["delete", "restore"]);
+    if (deleted)
+      observationQuery = observationQuery.in("entity_lifecycle_kind", ["delete", "restore"]);
     const { data: observations, error } = await observationQuery
       .order("observed_at", { ascending: false })
       .limit(100);
