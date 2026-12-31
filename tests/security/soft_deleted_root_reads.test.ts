@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "../../src/db.js";
+import { getDb } from "../../src/repositories/db/connection.js";
 import { softDeleteEntity } from "../../src/services/deletion.js";
 import { recomputeSnapshot } from "../../src/services/snapshot_computation.js";
 import {
@@ -24,10 +25,16 @@ const hidden = `ent_root_hidden_${suffix}`;
 const foreign = `ent_root_foreign_${suffix}`;
 const missing = `ent_root_missing_${suffix}`;
 const alias = `ent_root_alias_${suffix}`;
+const cycleA = `ent_root_cycle_a_${suffix}`;
+const cycleB = `ent_root_cycle_b_${suffix}`;
+const deepRoot = `ent_root_deep_0_${suffix}`;
+const chainLength = 36;
+const deepIds = Array.from({ length: chainLength }, (_, i) => `ent_root_deep_${i}_${suffix}`);
 const type = "synthetic_root_read";
 const title = "synthetic live record";
 const mcp = makeMcpServer() as any;
 let offline: Awaited<ReturnType<typeof startOfflineServer>>;
+let beforeDelete = "";
 
 async function get(path: string) {
   const response = await fetch(offline.base + path);
@@ -57,6 +64,7 @@ const reads: Array<[string, (id: string) => Promise<unknown>]> = [
   ["REST entity", (id) => get(`/entities/${id}`)],
   ["REST snapshot", (id) => post("/get_entity_snapshot", { entity_id: id })],
   ["REST provenance", (id) => post("/get_field_provenance", { entity_id: id, field: "title" })],
+  ["REST markdown", (id) => get(`/entities/${id}/markdown`)],
   ["REST observations", (id) => get(`/entities/${id}/observations`)],
   ["REST observations tool", (id) => post("/list_observations", { entity_id: id })],
   ["REST relationships", (id) => get(`/entities/${id}/relationships`)],
@@ -117,13 +125,42 @@ describe("soft-deleted direct-read roots", () => {
     await createEntity(hidden, PARITY_USER_ID);
     await createEntity(alias, PARITY_USER_ID);
     await createEntity(foreign, `other_${suffix}`);
+    await createEntity(cycleA, PARITY_USER_ID);
+    await createEntity(cycleB, PARITY_USER_ID);
+    // The cutoffs below fall after the records were written and before the delete.
+    beforeDelete = new Date().toISOString();
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect((await softDeleteEntity(hidden, type, PARITY_USER_ID)).success).toBe(true);
+    // A merge cycle, and a chain longer than the resolver follows (the root is a full record).
+    await db.from("entities").update({ merged_to_entity_id: cycleB }).eq("id", cycleA);
+    await db.from("entities").update({ merged_to_entity_id: cycleA }).eq("id", cycleB);
+    await createEntity(deepRoot, PARITY_USER_ID);
+    for (let i = 1; i < chainLength; i++)
+      expect(
+        (
+          await db.from("entities").insert({
+            id: deepIds[i],
+            user_id: PARITY_USER_ID,
+            entity_type: type,
+            canonical_name: title,
+          })
+        ).error
+      ).toBeNull();
+    for (let i = 0; i < chainLength - 1; i++)
+      expect(
+        (
+          await db
+            .from("entities")
+            .update({ merged_to_entity_id: deepIds[i + 1] })
+            .eq("id", deepIds[i])
+        ).error
+      ).toBeNull();
     expect(
       (await db.from("entities").update({ merged_to_entity_id: hidden }).eq("id", alias)).error
     ).toBeNull();
   });
   afterAll(async () => {
-    for (const id of [live, hidden, alias, foreign]) {
+    for (const id of [live, hidden, alias, foreign, cycleA, cycleB, ...deepIds]) {
       await db.from("entity_snapshots").delete().eq("entity_id", id);
       await db.from("observations").delete().eq("entity_id", id);
       await db.from("entities").delete().eq("id", id);
@@ -134,7 +171,7 @@ describe("soft-deleted direct-read roots", () => {
   it.each(reads)(
     "%s distinguishes hidden, absent, foreign and visible roots",
     async (_name, read) => {
-      for (const id of [hidden, missing, foreign, alias]) {
+      for (const id of [hidden, missing, foreign, alias, cycleA, cycleB, deepRoot]) {
         const answer = await outcome(read, id);
         if (answer instanceof Error) expect(answer.message).toMatch(/not found/i);
         else expect(answer).toMatchObject({ status: 404 });
@@ -145,7 +182,7 @@ describe("soft-deleted direct-read roots", () => {
       if (typeof answer === "object" && answer !== null && "status" in answer)
         expect(answer).toMatchObject({ status: 200 });
       if (!/related|relationships/i.test(_name)) expect(JSON.stringify(answer)).toContain(live);
-      if (/entity$|snapshot|provenance|observations/i.test(_name))
+      if (/entity$|snapshot|provenance|observations|markdown/i.test(_name))
         expect(JSON.stringify(answer)).toContain(title);
     }
   );
@@ -185,7 +222,7 @@ describe("soft-deleted direct-read roots", () => {
         return query;
       }) as any);
       try {
-        for (const id of [hidden, alias]) {
+        for (const id of [hidden, alias, cycleA, deepRoot]) {
           await outcome(read, id);
           expect(contentQueries, `${_name} queried content for ${id}`).toEqual([]);
         }
@@ -196,22 +233,26 @@ describe("soft-deleted direct-read roots", () => {
   );
 
   describe("a read as of an earlier time", () => {
-    const asOf = "2030-01-01T00:00:00Z";
+    // A cutoff after the record was written and before it was deleted.
+    const asOf = () => beforeDelete;
     const historical = [
-      ["REST snapshot", (id: string) => post("/get_entity_snapshot", { entity_id: id, at: asOf })],
+      [
+        "REST snapshot",
+        (id: string) => post("/get_entity_snapshot", { entity_id: id, at: asOf() }),
+      ],
       [
         "REST snapshot by ingestion time",
-        (id: string) => post("/get_entity_snapshot", { entity_id: id, at_ingested: asOf }),
+        (id: string) => post("/get_entity_snapshot", { entity_id: id, at_ingested: asOf() }),
       ],
       [
         "MCP snapshot",
         (id: string) =>
-          tool("retrieve_entity_snapshot", { entity_id: id, at: asOf, format: "json" }),
+          tool("retrieve_entity_snapshot", { entity_id: id, at: asOf(), format: "json" }),
       ],
       [
         "MCP snapshot by ingestion time",
         (id: string) =>
-          tool("retrieve_entity_snapshot", { entity_id: id, at_ingested: asOf, format: "json" }),
+          tool("retrieve_entity_snapshot", { entity_id: id, at_ingested: asOf(), format: "json" }),
       ],
     ] as const;
 
@@ -222,6 +263,9 @@ describe("soft-deleted direct-read roots", () => {
         expect(answer).not.toBeInstanceOf(Error);
         if (typeof answer === "object" && answer !== null && "status" in answer)
           expect(answer).toMatchObject({ status: 200 });
+        // The earlier state is returned, with its own fields and the entity id.
+        expect(JSON.stringify(answer)).toContain(title);
+        expect(JSON.stringify(answer)).toContain(hidden);
       }
     );
 
@@ -236,6 +280,62 @@ describe("soft-deleted direct-read roots", () => {
         }
       }
     );
+  });
+
+  it("fails closed when the lifecycle lookup fails before content is read", async () => {
+    const connection = await getDb();
+    const original = connection.prepare.bind(connection);
+    const prepare = vi.spyOn(connection, "prepare").mockImplementation(((sql: string) => {
+      if (/FROM observations/i.test(sql))
+        return {
+          get: async () => {
+            throw new Error("synthetic lifecycle lookup failure");
+          },
+          all: async () => {
+            throw new Error("synthetic lifecycle lookup failure");
+          },
+        } as unknown as ReturnType<typeof connection.prepare>;
+      return original(sql);
+    }) as typeof connection.prepare);
+    try {
+      for (const [name, read] of reads) {
+        const answer = await outcome(read, live);
+        if (answer instanceof Error) expect(answer.message).not.toMatch(/not found/i);
+        else expect((answer as { status: number }).status, name).toBeGreaterThanOrEqual(500);
+        expect(JSON.stringify(answer)).not.toContain(title);
+      }
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
+  it("fails closed when the deletion lookup fails before content is read", async () => {
+    const originalFrom = db.from.bind(db);
+    const from = vi.spyOn(db, "from").mockImplementation(((table: string) => {
+      const query = originalFrom(table as any) as any;
+      if (table === "observations") {
+        const select = query.select.bind(query);
+        query.select = (columns: string, ...args: unknown[]) => {
+          if (columns === "fields, source_priority, observed_at")
+            throw new Error("synthetic deletion lookup failure");
+          return select(columns, ...args);
+        };
+      }
+      return query;
+    }) as any);
+    try {
+      // The legacy deletion comparator is the fallback when the deciding rows are not conclusive.
+      const { isVisibleEntityForRead } = await import("../../src/services/visible_entity_read.js");
+      const current = await import("../../src/services/current_state_reads.js");
+      const hiddenNow = vi.spyOn(current, "isEntityHiddenNow").mockResolvedValue(undefined);
+      try {
+        await expect(isVisibleEntityForRead(live, PARITY_USER_ID)).rejects.toThrow(/synthetic/);
+      } finally {
+        hiddenNow.mockRestore();
+      }
+    } finally {
+      from.mockRestore();
+    }
   });
 
   it("fails closed when the owner lookup fails before content is read", async () => {
