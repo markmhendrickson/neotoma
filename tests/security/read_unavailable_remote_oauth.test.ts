@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 const lookup = vi.hoisted(() => ({
-  error: null as { code: string; message: string } | null,
+  error: null as { code?: string; message: string } | null,
   calls: 0,
 }));
 
@@ -82,6 +82,15 @@ async function callWithBearer(): Promise<Response> {
 
 it("returns retryable 503 when the remote OAuth access-token lookup is unavailable", async () => {
   lookup.error = { code: "READ_UNAVAILABLE", message: "unrelated read failure" };
+  const response = await callWithBearer();
+  expect(lookup.calls).toBeGreaterThan(0);
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Retry-After")).toBe("3");
+  expect((await response.json()).error_code).toBe("READ_UNAVAILABLE");
+});
+
+it("returns retryable 503 when the remote OAuth access-token lookup times out without a code", async () => {
+  lookup.error = { message: "DB statement exceeded 100ms" };
   const response = await callWithBearer();
   expect(lookup.calls).toBeGreaterThan(0);
   expect(response.status).toBe(503);

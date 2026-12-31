@@ -5548,7 +5548,7 @@ export interface components {
         };
   };
   responses: {
-    /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown. */
+    /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown. Also returned by any authenticated route, writes included, when the lookup that checks the caller's credential cannot complete. The request was not run, so retrying it is safe. */
     ReadUnavailable: {
       headers: {
         /** @description Seconds to wait before retrying. */

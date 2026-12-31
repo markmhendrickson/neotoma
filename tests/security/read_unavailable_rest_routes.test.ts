@@ -338,11 +338,24 @@ const bearerLookupCases = [
     "/entities",
   ],
   ["OAuth access token", "WHERE access_token = ? AND revoked_at IS NULL", false, "POST", "/mcp"],
+  [
+    "session access token on a write route",
+    "SELECT user_id, access_token_expires_at, authenticated_user_id",
+    false,
+    "POST",
+    "/store",
+  ],
 ] as const;
 
-it.each(bearerLookupCases)(
-  "returns 503 for %s lookup failure and 401 for a missing bearer",
-  async (name, targetSql, scopedHit, method, path) => {
+it.each(
+  bearerLookupCases.flatMap(([name, targetSql, scopedHit, method, path]) =>
+    errorVariants.map(
+      ([variant, error]) => [name, variant, targetSql, scopedHit, method, path, error] as const
+    )
+  )
+)(
+  "returns 503 for %s lookup failure with %s and 401 for a missing bearer",
+  async (name, _variant, targetSql, scopedHit, method, path, error) => {
     const previousScopedFlag = process.env.NEOTOMA_SCOPED_READS_ENABLED;
     process.env.NEOTOMA_SCOPED_READS_ENABLED = name === "scoped bearer resolution" ? "1" : "0";
     try {
@@ -354,9 +367,10 @@ it.each(bearerLookupCases)(
           faulted += 1;
           return {
             get: async () => {
-              throw Object.assign(new Error("unrelated read failure"), {
-                code: "READ_UNAVAILABLE",
-              });
+              throw Object.assign(
+                new Error(error.message),
+                "code" in error ? { code: error.code } : {}
+              );
             },
           } as unknown as ReturnType<typeof connection.prepare>;
         }
@@ -368,18 +382,20 @@ it.each(bearerLookupCases)(
         return original(sql);
       }) as typeof connection.prepare);
       const body =
-        method === "POST"
-          ? {
-              jsonrpc: "2.0",
-              id: 1,
-              method: "initialize",
-              params: {
-                protocolVersion: "2025-03-26",
-                capabilities: {},
-                clientInfo: { name: "test", version: "1" },
-              },
-            }
-          : undefined;
+        method === "POST" && path === "/store"
+          ? { entities: [{ entity_type: "note", title: "never stored" }] }
+          : method === "POST"
+            ? {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "initialize",
+                params: {
+                  protocolVersion: "2025-03-26",
+                  capabilities: {},
+                  clientInfo: { name: "test", version: "1" },
+                },
+              }
+            : undefined;
       await expectRetryable(await request(method, path, body, "synthetic-invalid-token"));
       expect(faulted).toBeGreaterThan(0);
       vi.restoreAllMocks();
