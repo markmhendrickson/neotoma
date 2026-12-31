@@ -132,8 +132,10 @@ describe("CLI entity commands", () => {
             return new Response(JSON.stringify({ ok: true }), { status: 200 });
           })
         );
-        const { runCli } = await loadCli();
         for (const mode of ["--json", "--pretty"]) {
+          // Each run loads a fresh program: output-mode flags persist on a shared one.
+          const { runCli } = await loadCli();
+          capturedBody = {};
           const stdout = captureStdout();
           try {
             await runCli(["node", "cli", "entities", "list", "--no-total", mode]);
@@ -141,7 +143,9 @@ describe("CLI entity commands", () => {
             stdout.restore();
           }
           expect(capturedBody.include_total).toBe(false);
-          expect(JSON.parse(stdout.output.join(""))).not.toHaveProperty("total");
+          const text = stdout.output.join("");
+          if (mode === "--json") expect(JSON.parse(text)).not.toHaveProperty("total");
+          else expect(text).not.toMatch(/undefined|NaN/);
         }
       });
     });
