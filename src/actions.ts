@@ -1,5 +1,7 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import {
+  filterVisibleObservationRows,
+  filterVisibleRelationshipRows,
   isHiddenOwnedEntityForRead,
   isVisibleEntityForRead,
 } from "./services/visible_entity_read.js";
@@ -7034,15 +7036,23 @@ app.get("/entities/:id/relationships", async (req, res) => {
         id: rel.relationship_key,
       }));
 
-    const formattedOutgoing = formatRelationships(outgoing);
-    const formattedIncoming = formatRelationships(incoming);
+    const visibleEdges = await filterVisibleRelationshipRows(
+      [...(outgoing || []), ...(incoming || [])],
+      userId
+    );
+    const formattedOutgoing = formatRelationships(
+      visibleEdges.filter((rel) => rel.source_entity_id === entityId)
+    );
+    const formattedIncoming = formatRelationships(
+      visibleEdges.filter((rel) => rel.target_entity_id === entityId)
+    );
 
     const expandEntities = req.query.expand_entities === "true";
     let relatedEntities: Record<string, any> | undefined;
 
     if (expandEntities) {
       const relatedIds = new Set<string>();
-      for (const rel of [...(outgoing || []), ...(incoming || [])]) {
+      for (const rel of visibleEdges) {
         if (rel.source_entity_id && rel.source_entity_id !== entityId)
           relatedIds.add(rel.source_entity_id);
         if (rel.target_entity_id && rel.target_entity_id !== entityId)
@@ -8563,6 +8573,10 @@ app.get("/sources/:id/relationships", async (req, res) => {
       ...rel,
       id: rel.relationship_key,
     })) as Array<Record<string, unknown>>;
+    relationships = await filterVisibleRelationshipRows(
+      relationships as Array<Record<string, unknown> & { source_entity_id: string; target_entity_id: string }>,
+      userId
+    );
 
     relationships.sort((a, b) =>
       String(b.last_observation_at ?? "").localeCompare(String(a.last_observation_at ?? ""))
@@ -12624,6 +12638,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
 
     for (let hop = 0; hop < max_hops; hop++) {
       const nextLevel: string[] = [];
+      const hopRelationships: any[] = [];
 
       for (const currentId of currentLevel) {
         // Get outbound relationships
@@ -12641,14 +12656,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
 
           const { data, error } = await query;
           if (!error && data) {
-            relationships.push(...data);
-            for (const rel of data) {
-              if (!visited.has(rel.target_entity_id)) {
-                visited.add(rel.target_entity_id);
-                relatedIds.add(rel.target_entity_id);
-                nextLevel.push(rel.target_entity_id);
-              }
-            }
+            hopRelationships.push(...data);
           }
         }
 
@@ -12667,15 +12675,20 @@ app.post("/retrieve_related_entities", async (req, res) => {
 
           const { data, error } = await query;
           if (!error && data) {
-            relationships.push(...data);
-            for (const rel of data) {
-              if (!visited.has(rel.source_entity_id)) {
-                visited.add(rel.source_entity_id);
-                relatedIds.add(rel.source_entity_id);
-                nextLevel.push(rel.source_entity_id);
-              }
-            }
+            hopRelationships.push(...data);
           }
+        }
+      }
+
+      for (const rel of await filterVisibleRelationshipRows(hopRelationships, userId)) {
+        relationships.push(rel);
+        const other = currentLevel.includes(rel.source_entity_id)
+          ? rel.target_entity_id
+          : rel.source_entity_id;
+        if (!visited.has(other)) {
+          visited.add(other);
+          relatedIds.add(other);
+          nextLevel.push(other);
         }
       }
 
@@ -12795,7 +12808,8 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           .order("last_observation_at", { ascending: false })
           .order("relationship_key", { ascending: true });
         if (allError) throw allError;
-        const kept = (await filterEdgesToScope((allEdges || []) as any[], userId)) ?? [];
+        const visibleEdges = await filterVisibleRelationshipRows(allEdges || [], userId);
+        const kept = (await filterEdgesToScope(visibleEdges as any[], userId)) ?? [];
         result.total_count = kept.length;
         result.has_more = offset + limit < kept.length;
         const page = kept.slice(offset, offset + limit);
@@ -12823,14 +12837,18 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           }
         }
       } else if (include_relationships) {
-        // Count total relationships for pagination metadata
-        const { count: totalCount, error: countError } = await db
+        // Filter endpoints before counting and paging.
+        const { data: allEdges, error: allError } = await db
           .from("relationship_snapshots")
-          .select("*", { count: "exact", head: true })
+          .select("*")
           .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
-          .eq("user_id", userId);
+          .eq("user_id", userId)
+          .order("last_observation_at", { ascending: false })
+          .order("relationship_key", { ascending: true });
 
-        const total = countError ? 0 : (totalCount ?? 0);
+        if (allError) throw allError;
+        const visibleEdges = await filterVisibleRelationshipRows(allEdges || [], userId);
+        const total = visibleEdges.length;
         result.total_count = total;
         result.has_more = offset + limit < total;
 
@@ -12840,14 +12858,8 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
         // mutable `last_observation_at` first, then by the primary key
         // `relationship_key` as a stable, unique tiebreaker so pagination is
         // reproducible (docs/architecture/determinism.md). See issue #368.
-        const { data: relationships, error: relError } = await db
-          .from("relationship_snapshots")
-          .select("*")
-          .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
-          .eq("user_id", userId)
-          .order("last_observation_at", { ascending: false })
-          .order("relationship_key", { ascending: true })
-          .range(offset, offset + limit - 1);
+        const relationships = visibleEdges.slice(offset, offset + limit);
+        const relError = null;
 
         if (!relError) {
           result.relationships = relationships || [];
@@ -12896,7 +12908,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           .eq("user_id", userId);
 
         if (!obsError) {
-          result.observations = observations || [];
+          result.observations = await filterVisibleObservationRows(observations || [], userId);
         }
       }
 
@@ -12943,7 +12955,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           .eq("user_id", userId);
 
         if (!obsError) {
-          result.observations = observations || [];
+          result.observations = await filterVisibleObservationRows(observations || [], userId);
         }
       }
     }

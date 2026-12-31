@@ -7,6 +7,8 @@ import {
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
 import {
+  filterVisibleObservationRows,
+  filterVisibleRelationshipRows,
   isHiddenOwnedEntityForRead,
   isVisibleEntityForRead,
 } from "./services/visible_entity_read.js";
@@ -5130,6 +5132,7 @@ export class NeotomaServer {
     // Traverse relationships up to max_hops
     for (let hop = 0; hop < parsed.max_hops; hop++) {
       const nextLevel: string[] = [];
+      const hopRelationships: any[] = [];
 
       for (const entityId of currentLevel) {
         // Get outbound relationships
@@ -5148,14 +5151,7 @@ export class NeotomaServer {
           const { data: outbound, error: outError } = await outboundQuery;
 
           if (!outError && outbound) {
-            allRelationships.push(...outbound);
-            for (const rel of outbound) {
-              if (!visited.has(rel.target_entity_id)) {
-                visited.add(rel.target_entity_id);
-                relatedEntityIds.add(rel.target_entity_id);
-                nextLevel.push(rel.target_entity_id);
-              }
-            }
+            hopRelationships.push(...outbound);
           }
         }
 
@@ -5175,15 +5171,20 @@ export class NeotomaServer {
           const { data: inbound, error: inError } = await inboundQuery;
 
           if (!inError && inbound) {
-            allRelationships.push(...inbound);
-            for (const rel of inbound) {
-              if (!visited.has(rel.source_entity_id)) {
-                visited.add(rel.source_entity_id);
-                relatedEntityIds.add(rel.source_entity_id);
-                nextLevel.push(rel.source_entity_id);
-              }
-            }
+            hopRelationships.push(...inbound);
           }
+        }
+      }
+
+      for (const rel of await filterVisibleRelationshipRows(hopRelationships, userId)) {
+        allRelationships.push(rel);
+        const other = rel.source_entity_id === parsed.entity_id || currentLevel.includes(rel.source_entity_id)
+          ? rel.target_entity_id
+          : rel.source_entity_id;
+        if (!visited.has(other)) {
+          visited.add(other);
+          relatedEntityIds.add(other);
+          nextLevel.push(other);
         }
       }
 
@@ -5306,6 +5307,11 @@ export class NeotomaServer {
           .eq("user_id", userId);
 
         if (!relError && relationships) {
+          relationships.splice(
+            0,
+            relationships.length,
+            ...(await filterVisibleRelationshipRows(relationships, userId))
+          );
           const narrowedEdges = await filterEdgesToScope(relationships as any[], userId);
           if (narrowedEdges) {
             relationships.splice(0, relationships.length, ...narrowedEdges);
@@ -5439,11 +5445,12 @@ export class NeotomaServer {
         .eq("user_id", userId);
 
       if (!obsError && observations) {
-        result.observations = observations;
+        const visibleObservations = await filterVisibleObservationRows(observations, userId);
+        result.observations = visibleObservations;
 
         // Get entities mentioned in observations
-        if (observations.length > 0) {
-          const entityIds = observations
+        if (visibleObservations.length > 0) {
+          const entityIds = visibleObservations
             .map((obs: any) => obs.entity_id)
             .filter((id: string) => id);
           if (entityIds.length > 0) {
@@ -5470,7 +5477,7 @@ export class NeotomaServer {
                   .limit(1000);
 
                 if (!relError && relationships) {
-                  result.relationships = relationships;
+                  result.relationships = await filterVisibleRelationshipRows(relationships, userId);
                 }
               }
             }

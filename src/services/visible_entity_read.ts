@@ -2,6 +2,27 @@ import { db } from "../db.js";
 import { resolveAttachmentTarget } from "./attachment_resolution.js";
 import { isEntityHiddenNow } from "./current_state_reads.js";
 import { isEntityDeleted } from "./deletion.js";
+import { getDeletedEntityIds } from "./entity_queries.js";
+
+/** Remove rows whose endpoints are currently hidden, including before lifecycle cutover. */
+export async function filterVisibleRelationshipRows<
+  T extends { source_entity_id: string; target_entity_id: string },
+>(rows: readonly T[], userId: string): Promise<T[]> {
+  const ids = [...new Set(rows.flatMap((row) => [row.source_entity_id, row.target_entity_id]))];
+  const hidden = await getDeletedEntityIds(ids.map((id) => ({ id })), userId);
+  return rows.filter(
+    (row) => !hidden.has(row.source_entity_id) && !hidden.has(row.target_entity_id)
+  );
+}
+
+export async function filterVisibleObservationRows<T extends { entity_id: string }>(
+  rows: readonly T[],
+  userId: string
+): Promise<T[]> {
+  const ids = [...new Set(rows.map((row) => row.entity_id))];
+  const hidden = await getDeletedEntityIds(ids.map((id) => ({ id })), userId);
+  return rows.filter((row) => !hidden.has(row.entity_id));
+}
 
 /** Check the resolved entity's lifecycle without following merge links recursively. */
 export async function isVisibleEntityForRead(entityId: string, userId: string): Promise<boolean> {

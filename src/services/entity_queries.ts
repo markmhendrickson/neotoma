@@ -279,7 +279,7 @@ async function getLegacyDeletedEntityIds(
   return deletedEntityIds;
 }
 
-async function getDeletedEntityIds(
+export async function getDeletedEntityIds(
   candidates: Array<{ id: string; merged_to_entity_id?: string | null }>,
   userId?: string
 ): Promise<Set<string>> {
