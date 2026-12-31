@@ -10,6 +10,7 @@ import { NeotomaServer } from "../../src/server.js";
 import { WorkerDbTimeoutError } from "../../src/repositories/worker/worker_file_database.js";
 import * as mcpAuth from "../../src/services/mcp_auth.js";
 import * as mcpOAuth from "../../src/services/mcp_oauth.js";
+import * as currentStateReads from "../../src/services/current_state_reads.js";
 import { modernPost } from "../helpers/mcp_http_modern.js";
 
 const missingId = "ent_" + "f".repeat(32);
@@ -473,6 +474,44 @@ describe("read unavailable parity across REST and MCP", () => {
     } finally {
       restore();
       await db.from("entities").delete().eq("id", id);
+    }
+  });
+
+  it("rejects a legacy fragment timeout after the entity read succeeds", async () => {
+    const id = "ent_" + "a".repeat(32);
+    const inserted = await db.from("entities").insert({
+      id,
+      user_id: userId,
+      entity_type: "synthetic_probe",
+      canonical_name: "legacy fragment probe",
+    });
+    expect(inserted.error).toBeNull();
+    expect((await request(`/entities/${id}`)).status).toBe(200);
+    const legacy = vi.spyOn(currentStateReads, "hasLegacyFragments").mockResolvedValue(true);
+    const restore = failReadsOf("observations");
+    try {
+      const response = await request(`/entities/${id}`);
+      expect(response.status).toBe(503);
+      expect(response.headers.get("retry-after")).toBe("3");
+      expect(await response.json()).toMatchObject({ error_code: "READ_UNAVAILABLE" });
+    } finally {
+      restore();
+      legacy.mockRestore();
+      await db.from("entities").delete().eq("id", id);
+    }
+  });
+
+  it("rejects schema registry timeouts rather than returning an incomplete search", async () => {
+    const baseline = await request("/entities/query", { search: "probe" });
+    expect(baseline.status).toBe(200);
+    const restore = failReadsOf("schema_registry");
+    try {
+      const response = await request("/entities/query", { search: "probe" });
+      expect(response.status).toBe(503);
+      expect(response.headers.get("retry-after")).toBe("3");
+      expect(await response.json()).toMatchObject({ error_code: "READ_UNAVAILABLE" });
+    } finally {
+      restore();
     }
   });
 });
