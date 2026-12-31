@@ -1053,7 +1053,10 @@ async function countVisibleEntities(params: {
         .select("entity_id", { count: "exact", head: true })
         .eq("user_id", userId)
         .in("entity_id", chunk);
-      if (error) throw Object.assign(new Error(`Failed to count live entities: ${error.message}`), { cause: error });
+      if (error)
+        throw Object.assign(new Error(`Failed to count live entities: ${error.message}`), {
+          cause: error,
+        });
       liveCount += count ?? 0;
       continue;
     }
@@ -1097,7 +1100,7 @@ async function entityReadDiagnostics(
   let rows: SchemaRegistryEntry[];
   try {
     rows = await schemaRegistry.listActiveSchemas(userId);
-  } catch {
+  } catch (error) {
     if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     return [{ code: "diagnostics_unavailable", reason: "schema_registry_unavailable" }];
