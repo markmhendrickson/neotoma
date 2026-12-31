@@ -5,6 +5,7 @@ import { createLocalDbClient } from "../../src/repositories/sqlite/local_db_adap
 import { WorkerDbTimeoutError } from "../../src/repositories/worker/worker_file_database.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { startOfflineServer, stopServer } from "../helpers/transport_parity_matrix.js";
+import { modernPost } from "../helpers/mcp_http_modern.js";
 
 let offline: Awaited<ReturnType<typeof startOfflineServer>>;
 const entityId = "ent_111111111111111111111111";
@@ -295,8 +296,27 @@ it("keeps a bad bearer at 401", async () => {
 
 const bearerLookupCases = [
   ["scoped digest existence", "SELECT 1 AS hit", false, "GET", "/entities"],
-  ["scoped credential validation", "SELECT user_id, access_token_expires_at, revoked_at", true, "GET", "/entities"],
-  ["scoped bearer resolution", "SELECT user_id, access_token_expires_at, revoked_at", true, "GET", "/entities?entity_type=note"],
+  [
+    "scoped credential validation",
+    "SELECT user_id, access_token_expires_at, revoked_at",
+    true,
+    "GET",
+    "/entities",
+  ],
+  [
+    "scoped bearer resolution",
+    "SELECT user_id, access_token_expires_at, revoked_at",
+    true,
+    "GET",
+    "/entities?entity_type=note",
+  ],
+  [
+    "session access token",
+    "SELECT user_id, access_token_expires_at, authenticated_user_id",
+    false,
+    "GET",
+    "/entities",
+  ],
   ["OAuth access token", "WHERE access_token = ? AND revoked_at IS NULL", false, "POST", "/mcp"],
 ] as const;
 
@@ -313,15 +333,33 @@ it.each(bearerLookupCases)(
         if (sql.includes(targetSql) && sql.includes("mcp_oauth_connections")) {
           faulted += 1;
           return {
-            get: async () => { throw Object.assign(new Error("unrelated read failure"), { code: "READ_UNAVAILABLE" }); },
-          } as ReturnType<typeof connection.prepare>;
+            get: async () => {
+              throw Object.assign(new Error("unrelated read failure"), {
+                code: "READ_UNAVAILABLE",
+              });
+            },
+          } as unknown as ReturnType<typeof connection.prepare>;
         }
         if (scopedHit && sql.includes("SELECT 1 AS hit FROM mcp_oauth_connections")) {
-          return { get: async () => ({ hit: 1 }) } as ReturnType<typeof connection.prepare>;
+          return { get: async () => ({ hit: 1 }) } as unknown as ReturnType<
+            typeof connection.prepare
+          >;
         }
         return original(sql);
       }) as typeof connection.prepare);
-      const body = method === "POST" ? { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } } } : undefined;
+      const body =
+        method === "POST"
+          ? {
+              jsonrpc: "2.0",
+              id: 1,
+              method: "initialize",
+              params: {
+                protocolVersion: "2025-03-26",
+                capabilities: {},
+                clientInfo: { name: "test", version: "1" },
+              },
+            }
+          : undefined;
       await expectRetryable(await request(method, path, body, "synthetic-invalid-token"));
       expect(faulted).toBeGreaterThan(0);
       vi.restoreAllMocks();
@@ -340,7 +378,11 @@ it("maps a worker read timeout, but not another worker error, to READ_UNAVAILABL
   let failure: Error = new WorkerDbTimeoutError("reader exceeded its budget", 100);
   vi.spyOn(connection, "prepare").mockImplementation(((sql: string) => {
     if (sql.includes("FROM sources")) {
-      return { all: async () => { throw failure; } } as ReturnType<typeof connection.prepare>;
+      return {
+        all: async () => {
+          throw failure;
+        },
+      } as unknown as ReturnType<typeof connection.prepare>;
     }
     return original(sql);
   }) as typeof connection.prepare);
@@ -350,4 +392,26 @@ it("maps a worker read timeout, but not another worker error, to READ_UNAVAILABL
   failure = new Error("unrelated worker failure");
   const other = await adapter.from("sources").select("id");
   expect(other.error?.code).not.toBe("READ_UNAVAILABLE");
+});
+
+const mcpReadCases = [
+  ["retrieve_field_provenance", { entity_id: entityId, field: "name" }, "entity_snapshots"],
+  ["retrieve_entities", { entity_type: "note" }, "entities"],
+  ["retrieve_entity_by_identifier", { identifier: entityId }, "entities"],
+] as const;
+
+it.each(
+  mcpReadCases.flatMap(([tool, args, table]) =>
+    errorVariants.map(([variant, error]) => [tool, args, table, variant, error] as const)
+  )
+)("MCP %s returns a coded error for %s", async (tool, args, table, _variant, error) => {
+  forceQueryFailure(table, error);
+  const reply = await modernPost(offline.base, {
+    id: 1,
+    method: "tools/call",
+    params: { name: tool, arguments: args },
+  });
+  expect(reply.body?.error).toBeDefined();
+  expect(JSON.stringify(reply.body?.error)).toContain("READ_UNAVAILABLE");
+  expect(reply.body?.result).toBeUndefined();
 });

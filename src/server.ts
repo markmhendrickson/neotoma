@@ -6,6 +6,11 @@ import {
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import {
+  isReadUnavailable,
+  READ_UNAVAILABLE_CODE,
+  READ_UNAVAILABLE_MESSAGE,
+} from "./services/read_unavailable.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -2849,6 +2854,12 @@ export class NeotomaServer {
       } catch (error) {
         if (error instanceof McpError) {
           throw error;
+        }
+        if (isReadUnavailable(error)) {
+          throw new McpError(
+            ErrorCode.InternalError,
+            `${READ_UNAVAILABLE_CODE}: ${READ_UNAVAILABLE_MESSAGE}`
+          );
         }
         const { StoreConditionError } = await import("./services/store_condition_keys.js");
         if (error instanceof StoreConditionError) {
