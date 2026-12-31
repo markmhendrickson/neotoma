@@ -2,6 +2,7 @@ import { getFieldProvenance, FieldProvenanceError } from "./services/field_prove
 import {
   filterVisibleObservationRows,
   filterVisibleRelationshipRows,
+  readAllRowsInBatches,
   isHiddenOwnedEntityForRead,
   isVisibleEntityForRead,
 } from "./services/visible_entity_read.js";
@@ -7524,13 +7525,11 @@ app.get("/relationships", async (req, res) => {
     // sharing a `last_observation_at` value (batch upserts) keep a fixed order
     // across paginated calls (docs/architecture/determinism.md). Same defect
     // class as issue #368 on /list_relationships and /retrieve_graph_neighborhood.
-    const { data, error } = await query
-      .order("last_observation_at", { ascending: false })
-      .order("relationship_key", { ascending: true });
+    const data = await readAllRowsInBatches(
+      query.order("last_observation_at", { ascending: false }).order("relationship_key", { ascending: true })
+    );
 
-    if (error) throw error;
-
-    const visible = await filterVisibleRelationshipRows(data || [], userId);
+    const visible = await filterVisibleRelationshipRows(data, userId);
     const page = visible.slice(offset, offset + limit);
     // Get unique entity IDs to fetch entity details
     const entityIds = new Set<string>();
@@ -9037,11 +9036,9 @@ app.get("/observations", async (req, res) => {
     }
 
     query = query.order("observed_at", { ascending: false });
-    const { data, error } = await query;
+    const data = await readAllRowsInBatches(query);
 
-    if (error) throw error;
-
-    const visible = await filterVisibleObservationRows(data || [], userId, Boolean(entityId));
+    const visible = await filterVisibleObservationRows(data, userId, Boolean(entityId));
     const rows = visible.slice(offset, offset + limit) as Record<string, unknown>[];
     const enriched = await attachSourceLabelsToObservations(userId, rows);
 
@@ -11798,11 +11795,9 @@ app.post("/observations/query", async (req, res) => {
 
     query = query.order("observed_at", { ascending: false });
 
-    const { data, error } = await query;
+    const data = await readAllRowsInBatches(query);
 
-    if (error) throw error;
-
-    const visible = await filterVisibleObservationRows(data || [], userId, Boolean(entity_id));
+    const visible = await filterVisibleObservationRows(data, userId, Boolean(entity_id));
     return res.json({
       observations: visible.slice(offset, offset + limit),
       total: visible.length,
@@ -12424,13 +12419,10 @@ app.post("/list_relationships", async (req, res) => {
 
     // Fetch matching rows before paging so a hidden endpoint cannot leave a
     // short page or an inflated total.
-    const { data, error } = await query;
-    if (error) {
-      throw new Error(error.message);
-    }
+    const data = await readAllRowsInBatches(query);
 
     // Endpoint visibility applies even when include_deleted requests edge history.
-    const visible = await filterVisibleRelationshipRows(data || [], userId);
+    const visible = await filterVisibleRelationshipRows(data, userId);
     const paginated = visible.slice(offset, offset + limit);
     const total = visible.length;
 
@@ -12780,14 +12772,13 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
       if (include_relationships && narrowEdges) {
         // Narrow to edges whose endpoints the grant may read BEFORE counting
         // and paging, so total_count agrees with the rows.
-        const { data: allEdges, error: allError } = await db
+        const allEdges = await readAllRowsInBatches(db
           .from("relationship_snapshots")
           .select("*")
           .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
           .eq("user_id", userId)
           .order("last_observation_at", { ascending: false })
-          .order("relationship_key", { ascending: true });
-        if (allError) throw allError;
+          .order("relationship_key", { ascending: true }));
         const visibleEdges = await filterVisibleRelationshipRows(allEdges || [], userId);
         const kept = (await filterEdgesToScope(visibleEdges as any[], userId)) ?? [];
         result.total_count = kept.length;
@@ -12818,7 +12809,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
         }
       } else if (include_relationships) {
         // Filter endpoints before counting and paging.
-        const { data: allEdges, error: allError } = await db
+        const allEdges = await readAllRowsInBatches(db
           .from("relationship_snapshots")
           .select("*")
           .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)

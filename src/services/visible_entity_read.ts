@@ -4,6 +4,19 @@ import { isEntityHiddenNow } from "./current_state_reads.js";
 import { isEntityDeleted } from "./deletion.js";
 import { getDeletedEntityIds } from "./entity_queries.js";
 
+/** Read an ordered query without relying on the database's maximum response size. */
+export async function readAllRowsInBatches<T = any>(query: any): Promise<T[]> {
+  const batchSize = 400;
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += batchSize) {
+    const { data, error } = await query.range(offset, offset + batchSize - 1);
+    if (error) throw error;
+    const batch = (data || []) as T[];
+    rows.push(...batch);
+    if (batch.length < batchSize) return rows;
+  }
+}
+
 /** Remove rows whose endpoints are currently hidden, including before lifecycle cutover. */
 export async function filterVisibleRelationshipRows<
   T extends { source_entity_id: string; target_entity_id: string },
