@@ -10,7 +10,7 @@ import { WorldTimeEventTimeline } from "@/components/shared/world_time_event_tim
 import type { Observation, TimelineEvent } from "@/types/api";
 
 const OBSERVATION_HISTORY_BLURB =
-  "Immutable writes that built or changed this entity, ordered by when Neotoma recorded them (observed_at). Use this for audit and provenance.";
+  "Writes that built or changed this entity, ordered by when Neotoma recorded them (observed_at). Use this for audit and provenance.";
 
 const WORLD_TIME_BLURB =
   "Dates taken from source documents and temporal fields on the snapshot (event_timestamp), not when data was ingested. Use this for what happened in the world.";
