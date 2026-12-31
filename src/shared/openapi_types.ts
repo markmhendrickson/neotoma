@@ -5556,6 +5556,15 @@ export interface components {
         [name: string]: unknown;
       };
       content: {
+        /**
+         * @example {
+         *       "error_code": "READ_UNAVAILABLE",
+         *       "message": "The database read was not completed; retry the request.",
+         *       "details": {
+         *         "retry_after_seconds": 3
+         *       }
+         *     }
+         */
         "application/json": components["schemas"]["ErrorEnvelope"];
       };
     };
@@ -5907,7 +5916,9 @@ export interface operations {
        *     with a `Retry-After` header; retry the request unchanged. A JSON-RPC POST gets
        *     a JSON-RPC error `-32001` with `error.data.error_code` `ADMISSION_UNAVAILABLE`;
        *     any other request gets the `ErrorEnvelope` with `error_code`
-       *     `ADMISSION_UNAVAILABLE`.
+       *     `ADMISSION_UNAVAILABLE`. A database read timeout during authentication
+       *     returns `READ_UNAVAILABLE` with `error.data.retryable: true` and
+       *     `error.data.retry_after_seconds: 3`; this is not invalid credentials.
        */
       503: {
         headers: {
@@ -6930,8 +6941,6 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Entity list */
       200: {
         headers: {
@@ -6997,6 +7006,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   queryEntities: {
@@ -7161,8 +7171,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Entity list */
       200: {
         headers: {
@@ -7260,6 +7268,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityById: {
@@ -7278,8 +7287,6 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Entity */
       200: {
         headers: {
@@ -7292,6 +7299,7 @@ export interface operations {
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityHtml: {
@@ -7348,8 +7356,6 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Observations */
       200: {
         headers: {
@@ -7364,6 +7370,7 @@ export interface operations {
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityRelationships: {
@@ -7380,8 +7387,6 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Relationships */
       200: {
         headers: {
@@ -7426,6 +7431,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   listPotentialDuplicates: {
@@ -7743,8 +7749,6 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Observations */
       200: {
         headers: {
@@ -7764,6 +7768,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   queryObservations: {
@@ -7796,8 +7801,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Observations */
       200: {
         headers: {
@@ -7820,6 +7823,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getRecordActivity: {
@@ -8397,8 +8401,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Relationship snapshot and observations */
       200: {
         headers: {
@@ -8408,6 +8410,7 @@ export interface operations {
           "application/json": components["schemas"]["GetRelationshipSnapshotResponse"];
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   listTimeline: {
@@ -8916,8 +8919,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Entity snapshot */
       200: {
         headers: {
@@ -8928,6 +8929,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   listObservationsForEntity: {
@@ -8957,8 +8959,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Observations */
       200: {
         headers: {
@@ -8971,6 +8971,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getFieldProvenance: {
@@ -8989,8 +8990,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Complete field provenance, with declared compatibility aliases. */
       200: {
         headers: {
@@ -9010,6 +9009,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   createRelationship: {
@@ -9185,8 +9185,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Relationships */
       200: {
         headers: {
@@ -9228,6 +9226,7 @@ export interface operations {
           };
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   queryContactsAtCompany: {
@@ -9364,8 +9363,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Entity search results */
       200: {
         headers: {
@@ -9441,6 +9438,7 @@ export interface operations {
         };
       };
       404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   identifyEntityBySignals: {
@@ -9582,8 +9580,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Related entities */
       200: {
         headers: {
@@ -9609,6 +9605,7 @@ export interface operations {
           };
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   retrieveGraphNeighborhood: {
@@ -9650,8 +9647,6 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
-      503: components["responses"]["ReadUnavailable"];
       /** @description Graph neighborhood */
       200: {
         headers: {
@@ -9701,6 +9696,7 @@ export interface operations {
           };
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   bulkCloseIssues: {
