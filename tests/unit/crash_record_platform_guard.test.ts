@@ -188,3 +188,63 @@ describe("crash record attribution and scope", () => {
     expect(JSON.parse(lines[1])).toMatchObject({ kind: "exit", after_error: false });
   });
 });
+
+describe("crash record location links", () => {
+  it("does not record a frame whose file is only a link into the install directory", async () => {
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    const root = path.resolve(__dirname, "..", "..");
+    const outside = path.join(dataDir, "outside file.js");
+    writeFileSync(outside, "");
+    const dir = path.join(root, ".crash record link test");
+    mkdirSync(dir, { recursive: true });
+    const link = path.join(dir, "linked.js");
+    symlinkSync(outside, link);
+    const real = path.join(dir, "real.js");
+    writeFileSync(real, "");
+    try {
+      const error = new TypeError("PRIVATE_MESSAGE");
+      error.stack = `TypeError: PRIVATE_MESSAGE\n    at ${link}:1:1\n    at ${real}:2:2`;
+      appendCrashRecord("unhandled_rejection", 1, error, "0.0.0");
+      const record = JSON.parse(readFileSync(recordPath, "utf8").trim());
+      expect(record.frames).toEqual([".crash record link test/real.js:2:2"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("crash record short writes of an error record", () => {
+  async function shortWriteThenExit(missingBytes: number) {
+    const actual = await vi.importActual<RealFs>("node:fs");
+    let calls = 0;
+    const firstShort = ((fd: number, buffer: Buffer) => {
+      calls += 1;
+      return calls === 1
+        ? actual.writeSync(fd, buffer, 0, buffer.length - missingBytes)
+        : actual.writeSync(fd, buffer);
+    }) as RealFs["writeSync"];
+    vi.doMock("node:fs", () => ({
+      ...actual,
+      writeSync: firstShort,
+      default: { ...actual, writeSync: firstShort },
+    }));
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    appendCrashRecord("unhandled_rejection", 1, new TypeError("x"), "0.0.0");
+    appendCrashRecord("exit", 1, undefined, "0.0.0");
+    return readFileSync(recordPath, "utf8").split("\n").filter(Boolean);
+  }
+
+  it("treats an error record that lacks only its final newline as complete", async () => {
+    const lines = await shortWriteThenExit(1);
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0])).toMatchObject({ kind: "unhandled_rejection" });
+    expect(JSON.parse(lines[1])).toMatchObject({ kind: "exit", after_error: true });
+  });
+
+  it("treats an error record that lost part of its JSON as incomplete", async () => {
+    const lines = await shortWriteThenExit(2);
+    expect(lines).toHaveLength(2);
+    expect(() => JSON.parse(lines[0])).toThrow();
+    expect(JSON.parse(lines[1])).toMatchObject({ kind: "exit", after_error: false });
+  });
+});

@@ -1,10 +1,10 @@
 import {
   closeSync,
-  existsSync,
   constants as fsConstants,
   fchmodSync,
   fstatSync,
   openSync,
+  realpathSync,
   writeSync,
 } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -21,8 +21,8 @@ const MAX_FRAMES = 60;
 /** A stack frame location: `<file>:<line>:<column>`, file spelled with plain path characters (spaces allowed). */
 const APP_LOCATION =
   /^((?:file:\/\/)?[A-Za-z0-9_@.+~/\\: -]{1,300}\.(?:[cm]?[jt]s)):(\d{1,6}):(\d{1,6})$/;
-/** Only files that exist under the server's own install directory count as locations. */
-const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+/** Only files whose real location is inside the server's own install directory count as locations. */
+const APP_ROOT = realpathSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", ".."));
 /**
  * Error codes the operating system defines (`ENOENT`, `EACCES`, ...), plus two name-lookup
  * codes Node adds. Any other code, however it is spelled, is application-assigned and not kept.
@@ -94,10 +94,18 @@ function frameLocation(line: string): string | null {
   // a file that really exists inside the install directory, spelled without any
   // `..` or repeated separators. Text cannot be hidden in the name of a real file.
   const file = match[1].replace(/^file:\/\//, "");
-  if (resolve(file) !== file || !file.startsWith(`${APP_ROOT}${sep}`)) return null;
-  const relative = file.slice(APP_ROOT.length + 1);
+  if (resolve(file) !== file) return null;
+  // Follow every link first: only the file's real location counts, so a link inside the
+  // install directory cannot bring in a file from outside it (or from node_modules).
+  let real: string;
+  try {
+    real = realpathSync(file);
+  } catch {
+    return null;
+  }
+  if (!real.startsWith(`${APP_ROOT}${sep}`)) return null;
+  const relative = real.slice(APP_ROOT.length + 1);
   if (relative.split(sep).includes("node_modules")) return null;
-  if (!existsSync(file)) return null;
   return `${relative}:${match[2]}:${match[3]}`;
 }
 
@@ -199,7 +207,9 @@ export function appendCrashRecord(
     try {
       // One append attempt, never retried: a retry after a short write could land after
       // another process's record. An incomplete record is left for readers to skip.
-      complete = writeSync(fd, bytes) === bytes.length;
+      // Complete means the whole JSON object went out; a missing final newline is harmless,
+      // since the next record starts with its own newline.
+      complete = writeSync(fd, bytes) >= bytes.length - 1;
     } finally {
       closeSync(fd);
     }
