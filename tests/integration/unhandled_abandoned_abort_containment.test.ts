@@ -293,6 +293,23 @@ describe("persistent crash record", () => {
     ]);
   }, 30_000);
 
+  it("follows a linked data directory as configured, but never a linked record file", async () => {
+    const real = mkdtempSync(path.join(dataDirRoot, "crash-record-real-"));
+    const linkedDir = path.join(dataDirRoot, `crash-record-link-${nextEntry++}`);
+    symlinkSync(real, linkedDir);
+    const first = await crashRun(linkedDir, rejectionSource);
+    expect(first.exitCode).toBe(1);
+    expect(readRecords(real)[0]).toMatchObject({ kind: "unhandled_rejection" });
+    const other = mkdtempSync(path.join(dataDirRoot, "crash-record-other-"));
+    const elsewhere = path.join(other, "elsewhere.txt");
+    writeFileSync(elsewhere, "untouched\n");
+    const dir2 = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    symlinkSync(elsewhere, path.join(dir2, "crash_log.jsonl"));
+    const second = await crashRun(dir2, rejectionSource);
+    expect(second.exitCode).toBe(1);
+    expect(readFileSync(elsewhere, "utf8")).toBe("untouched\n");
+  }, 30_000);
+
   it.each([100, 1])(
     "stops growing at the size limit and leaves the file as it was (%s bytes of room: record needs more)",
     async (room) => {

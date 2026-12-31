@@ -112,7 +112,8 @@ function frameLocation(line: string): string | null {
 }
 
 /**
- * O_NOFOLLOW refuses a symbolic link at the final path component and O_NONBLOCK
+ * The data directory is trusted as the operator configured it (a linked directory is
+ * followed, as for the database). O_NOFOLLOW refuses a symbolic link at the final path component and O_NONBLOCK
  * keeps the open from waiting on a named pipe: either way the open fails or
  * returns at once instead of writing through a link or hanging. Where the
  * platform has no O_NOFOLLOW (Windows) the final path cannot be opened safely,
