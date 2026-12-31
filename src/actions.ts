@@ -6382,7 +6382,6 @@ async function runEntitiesQuery(
     // the request for access control.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
 
-
     const {
       entity_type,
       entity_types,
@@ -7004,16 +7003,24 @@ app.get("/entities/:id/relationships", async (req, res) => {
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
     // Get relationships where this entity is the source - filter by user_id
-    const outgoing = await readAllRowsInBatches(narrowQueryToScope(
-      db.from("relationship_snapshots").select("*").eq("source_entity_id", entityId).eq("user_id", userId),
-      retrieveScope, relationshipColumns, userId
-    ).order("relationship_key", { ascending: true }));
+    const outgoing = await readAllRowsInBatches(
+      narrowQueryToScope(
+        db.from("relationship_snapshots").select("*").eq("source_entity_id", entityId).eq("user_id", userId),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      ).order("relationship_key", { ascending: true })
+    );
 
     // Get relationships where this entity is the target - filter by user_id
-    const incoming = await readAllRowsInBatches(narrowQueryToScope(
-      db.from("relationship_snapshots").select("*").eq("target_entity_id", entityId).eq("user_id", userId),
-      retrieveScope, relationshipColumns, userId
-    ).order("relationship_key", { ascending: true }));
+    const incoming = await readAllRowsInBatches(
+      narrowQueryToScope(
+        db.from("relationship_snapshots").select("*").eq("target_entity_id", entityId).eq("user_id", userId),
+        retrieveScope,
+        relationshipColumns,
+        userId
+      ).order("relationship_key", { ascending: true })
+    );
 
     // Add id field for frontend compatibility (use relationship_key)
     const formatRelationships = (rels: any[]) =>
@@ -8480,13 +8487,12 @@ app.get("/sources/:id/relationships", async (req, res) => {
 
     const snapByKey = new Map<string, Record<string, unknown>>();
 
-    const { data: relObsRows, error: relObsErr } = await db
+    const relObsRows = await readAllRowsInBatches(db
       .from("relationship_observations")
       .select("relationship_key")
       .eq("source_id", sourceId)
-      .eq("user_id", userId);
-
-    if (relObsErr) throw relObsErr;
+      .eq("user_id", userId)
+      .order("id", { ascending: true }));
 
     const keysFromRelObs = [
       ...new Set(
@@ -8497,28 +8503,30 @@ app.get("/sources/:id/relationships", async (req, res) => {
     ];
 
     if (keysFromRelObs.length > 0) {
-      const { data: snapsFromKeys, error: snapsErr } = await db
-        .from("relationship_snapshots")
-        .select("*")
-        .in("relationship_key", keysFromRelObs)
-        .eq("user_id", userId);
-
-      if (snapsErr) throw snapsErr;
-      for (const row of snapsFromKeys || []) {
-        snapByKey.set(
-          (row as { relationship_key: string }).relationship_key,
-          row as Record<string, unknown>
+      for (let offset = 0; offset < keysFromRelObs.length; offset += 400) {
+        const snapsFromKeys = await readAllRowsInBatches(
+          db
+            .from("relationship_snapshots")
+            .select("*")
+            .in("relationship_key", keysFromRelObs.slice(offset, offset + 400))
+            .eq("user_id", userId)
+            .order("relationship_key", { ascending: true })
         );
+        for (const row of snapsFromKeys) {
+          snapByKey.set(
+            (row as { relationship_key: string }).relationship_key,
+            row as Record<string, unknown>
+          );
+        }
       }
     }
 
-    const { data: obsRows, error: obsErr } = await db
+    const obsRows = await readAllRowsInBatches(db
       .from("observations")
       .select("entity_id")
       .eq("source_id", sourceId)
-      .eq("user_id", userId);
-
-    if (obsErr) throw obsErr;
+      .eq("user_id", userId)
+      .order("id", { ascending: true }));
 
     const entityIds = [
       ...new Set(
@@ -8528,29 +8536,17 @@ app.get("/sources/:id/relationships", async (req, res) => {
       ),
     ];
 
-    if (entityIds.length > 0) {
-      const { data: outSnaps, error: outErr } = await db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("user_id", userId)
-        .in("source_entity_id", entityIds);
-
-      if (outErr) throw outErr;
-      for (const row of outSnaps || []) {
-        const rel = row as { relationship_key: string };
-        snapByKey.set(rel.relationship_key, row as Record<string, unknown>);
-      }
-
-      const { data: inSnaps, error: inErr } = await db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("user_id", userId)
-        .in("target_entity_id", entityIds);
-
-      if (inErr) throw inErr;
-      for (const row of inSnaps || []) {
-        const rel = row as { relationship_key: string };
-        snapByKey.set(rel.relationship_key, row as Record<string, unknown>);
+    for (let offset = 0; offset < entityIds.length; offset += 400) {
+      const ids = entityIds.slice(offset, offset + 400);
+      for (const column of ["source_entity_id", "target_entity_id"]) {
+        const snapshots = await readAllRowsInBatches(
+          db.from("relationship_snapshots").select("*").eq("user_id", userId)
+            .in(column, ids).order("relationship_key", { ascending: true })
+        );
+        for (const row of snapshots) {
+          const rel = row as { relationship_key: string };
+          snapByKey.set(rel.relationship_key, row as Record<string, unknown>);
+        }
       }
     }
 
@@ -8565,8 +8561,10 @@ app.get("/sources/:id/relationships", async (req, res) => {
       userId
     );
 
-    relationships.sort((a, b) =>
-      String(b.last_observation_at ?? "").localeCompare(String(a.last_observation_at ?? ""))
+    relationships.sort(
+      (a, b) =>
+        String(b.last_observation_at ?? "").localeCompare(String(a.last_observation_at ?? "")) ||
+        String(a.relationship_key).localeCompare(String(b.relationship_key))
     );
 
     let relatedEntities: Record<string, unknown> | undefined;
@@ -9020,7 +9018,7 @@ app.get("/observations", async (req, res) => {
       query = query.in("entity_type", retrieveScope.types);
     }
 
-    query = query.order("observed_at", { ascending: false });
+    query = query.order("observed_at", { ascending: false }).order("id", { ascending: true });
     const data = await readAllRowsInBatches(query);
 
     const visible = await filterVisibleObservationRows(data, userId, Boolean(entityId));
@@ -11778,7 +11776,7 @@ app.post("/observations/query", async (req, res) => {
       query = query.gte("observed_at", created_since);
     }
 
-    query = query.order("observed_at", { ascending: false });
+    query = query.order("observed_at", { ascending: false }).order("id", { ascending: true });
 
     const data = await readAllRowsInBatches(query);
 

@@ -10670,6 +10670,7 @@ export class NeotomaServer {
       query = narrowQueryToScope(query, retrieveScope, relationshipColumns, userId);
 
       query = query.order(sortField, { ascending: sortOrder });
+      if (sortField !== "relationship_key") query = query.order("relationship_key", { ascending: true });
 
       const relationships = await readAllRowsInBatches(query);
 
@@ -10733,6 +10734,7 @@ export class NeotomaServer {
       );
 
       query = query.order(sortField, { ascending: sortOrder });
+      if (sortField !== "relationship_key") query = query.order("relationship_key", { ascending: true });
 
       const relationships = await readAllRowsInBatches(query);
 

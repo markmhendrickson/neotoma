@@ -269,6 +269,7 @@ describe("soft-deleted entity read matrix", () => {
         const observationRows = ids.slice(start, start + 100).map((id) => ({
           id,
           entity_id: child,
+          source_id: source,
           user_id: PARITY_USER_ID,
           entity_type: type,
           schema_version: "1.0",
@@ -294,6 +295,9 @@ describe("soft-deleted entity read matrix", () => {
       expect(mcpEdges.relationships).toHaveLength(2);
       const edgeResource = await resource(`neotoma://entity/${child}/relationships`);
       expect(edgeResource.total_outbound).toBe(expectedEdges);
+      const sourceEdges = await get(`/sources/${source}/relationships`);
+      expect(sourceEdges.status).toBe(200);
+      expect(JSON.parse(sourceEdges.text).relationships).toHaveLength(expectedEdges);
       const graphRest = await post("/retrieve_graph_neighborhood", { node_id: child, node_type: "entity", limit: 2, offset: 1000 });
       expect(graphRest.status).toBe(200);
       expect(JSON.parse(graphRest.text).total_count).toBe(expectedEdges);
