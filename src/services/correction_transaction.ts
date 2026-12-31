@@ -240,13 +240,9 @@ export async function applyCorrectionTransaction(options: CorrectionTransactionO
         const error = new CorrectionSnapshotInconsistentError();
         throw new CorrectionTransactionError(error.code, error.message, error.hint);
       }
-      if (current.observation_count !== entity.expected_observation_count)
-        throw new CorrectionTransactionError(
-          "SNAPSHOT_MISMATCH",
-          "Transaction observation count no longer matches the caller's expected count."
-        );
       if (
         current.entity_type !== entity.entity_type ||
+        current.observation_count !== entity.expected_observation_count ||
         Object.entries(entity.expected_snapshot).some(
           ([field, value]) =>
             !Object.hasOwn(current.snapshot ?? {}, field) ||
