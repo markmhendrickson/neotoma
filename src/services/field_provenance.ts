@@ -3,6 +3,7 @@ import { db } from "../db.js";
 import type { components } from "../shared/openapi_types.js";
 import type { AttributionProvenance } from "../crypto/agent_identity.js";
 import { getOwnedSource } from "./scoped_reads.js";
+import { isReadUnavailable } from "./read_unavailable.js";
 import { readDataOriginFromProvenance } from "./provenance_data_origin.js";
 
 export type FieldProvenanceResponse = components["schemas"]["FieldProvenanceResponse"];
@@ -85,6 +86,7 @@ export async function getFieldProvenance(
       .eq("entity_id", entityId)
       .eq("user_id", userId)
       .maybeSingle();
+    if (isReadUnavailable(snapshotError)) throw snapshotError;
     if (snapshotError) throw new FieldProvenanceError("DB_QUERY_FAILED", entityId, field);
     const value = snapshot?.snapshot as Row | undefined;
     const provenance = snapshot?.provenance as Row | undefined;
@@ -115,6 +117,7 @@ export async function getFieldProvenance(
       )
       .in("id", ids)
       .eq("user_id", userId);
+    if (isReadUnavailable(error)) throw error;
     if (error) throw new FieldProvenanceError("DB_QUERY_FAILED", entityId, field);
     const rows = new Map(((data ?? []) as Row[]).map((row) => [row.id, row]));
     const observations: ProjectedObservation[] = ids.map((id) => {
@@ -197,6 +200,7 @@ export async function getFieldProvenance(
       observed_at: representative.observed_at,
     };
   } catch (error) {
+    if (isReadUnavailable(error)) throw error;
     if (error instanceof FieldProvenanceError) throw error;
     throw new FieldProvenanceError("DB_QUERY_FAILED", entityId, field);
   }

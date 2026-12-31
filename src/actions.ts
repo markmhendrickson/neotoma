@@ -405,6 +405,7 @@ import {
 import {
   installHttpReadLogWriter,
   readLogEnabled,
+  matchRestReadRoute,
   recordReadLogResult,
   restReadLog,
   restReadLogPlainBody,
@@ -6223,13 +6224,7 @@ function handleApiError(
 ): express.Response {
   if (
     isReadUnavailable(error) &&
-    (req.method === "GET" ||
-      [
-        "/entities/query",
-        "/retrieve_entity_by_identifier",
-        "/get_entity_snapshot",
-        "/list_relationships",
-      ].includes(req.path))
+    (req.method === "GET" || matchRestReadRoute(req.method, req.path) !== null)
   )
     return sendReadUnavailable(res);
   if (error instanceof GuestTokenInvalidError) {
@@ -11840,6 +11835,8 @@ app.post("/observations/query", async (req, res) => {
       ...(narrowedByCapability ? { narrowed_by_capability: true } : {}),
     });
   } catch (error) {
+    if (isReadUnavailable(error))
+      return handleApiError(req, res, error, "Failed to query observations");
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
     }
@@ -12117,6 +12114,8 @@ app.post("/list_observations", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err))
+      return handleApiError(req, res, err, "Failed to resolve reader identity");
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -12140,6 +12139,8 @@ app.post("/list_observations", async (req, res) => {
     .range(offset, offset + limit - 1);
 
   if (error) {
+    if (isReadUnavailable(error))
+      return handleApiError(req, res, error, "Failed to list observations");
     logError("DbError:list_observations", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -12167,6 +12168,8 @@ app.post("/get_field_provenance", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err))
+      return handleApiError(req, res, err, "Failed to resolve reader identity");
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -12179,6 +12182,8 @@ app.post("/get_field_provenance", async (req, res) => {
   try {
     return res.json(await getFieldProvenance(entity_id, field, userId));
   } catch (error) {
+    if (isReadUnavailable(error))
+      return handleApiError(req, res, error, "Failed to query field provenance");
     if (error instanceof FieldProvenanceError) {
       return res.status(error.statusCode).json(error.toErrorEnvelope());
     }
@@ -12669,6 +12674,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
           }
 
           const { data, error } = await query;
+          if (isReadUnavailable(error)) throw error;
           if (!error && data) {
             relationships.push(...data);
             for (const rel of data) {
@@ -12695,6 +12701,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
           }
 
           const { data, error } = await query;
+          if (isReadUnavailable(error)) throw error;
           if (!error && data) {
             relationships.push(...data);
             for (const rel of data) {
@@ -12732,6 +12739,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
         .order("id", { ascending: true })
         .in("id", Array.from(relatedIds));
 
+      if (isReadUnavailable(error)) throw error;
       if (!error && data) {
         entities = data;
       }
@@ -12806,6 +12814,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
         .eq("user_id", userId)
         .single();
 
+      if (isReadUnavailable(entityError)) throw entityError;
       if (!entityError && entity) {
         result.entity = entity;
       }
@@ -12841,6 +12850,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
             .select("*")
             .in("id", relatedEntityIds)
             .eq("user_id", userId);
+          if (isReadUnavailable(relatedEntitiesError)) throw relatedEntitiesError;
           if (!relatedEntitiesError) {
             result.related_entities = (relatedEntities || []).map(({ id, ...rest }: any) => ({
               entity_id: id,
@@ -12857,6 +12867,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           .or(`source_entity_id.eq.${node_id},target_entity_id.eq.${node_id}`)
           .eq("user_id", userId);
 
+        if (isReadUnavailable(countError)) throw countError;
         const total = countError ? 0 : (totalCount ?? 0);
         result.total_count = total;
         result.has_more = offset + limit < total;
@@ -12876,6 +12887,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           .order("relationship_key", { ascending: true })
           .range(offset, offset + limit - 1);
 
+        if (isReadUnavailable(relError)) throw relError;
         if (!relError) {
           result.relationships = relationships || [];
           const relatedEntityIds = Array.from(
@@ -12898,6 +12910,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
               .in("id", relatedEntityIds)
               .eq("user_id", userId);
 
+            if (isReadUnavailable(relatedEntitiesError)) throw relatedEntitiesError;
             if (!relatedEntitiesError) {
               // Expose the canonical `entity_id` (issue #276) so callers can
               // correlate against relationships[].source_entity_id /
@@ -12922,6 +12935,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           .eq("entity_id", node_id)
           .eq("user_id", userId);
 
+        if (isReadUnavailable(obsError)) throw obsError;
         if (!obsError) {
           result.observations = observations || [];
         }
@@ -12941,6 +12955,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
                   .eq("user_id", userId)
               : { data: [], error: null };
 
+          if (isReadUnavailable(srcError)) throw srcError;
           if (!srcError) {
             result.sources = sources || [];
             // Reached only when sources were read and filtered above.
@@ -12957,6 +12972,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
         .eq("user_id", userId)
         .single();
 
+      if (isReadUnavailable(srcError)) throw srcError;
       if (!srcError && source) {
         result.source = source;
       }
@@ -12969,6 +12985,7 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
           .eq("source_id", node_id)
           .eq("user_id", userId);
 
+        if (isReadUnavailable(obsError)) throw obsError;
         if (!obsError) {
           result.observations = observations || [];
         }
