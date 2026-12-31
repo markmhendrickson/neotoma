@@ -708,6 +708,29 @@ it("include_total false omits the total across service, POST, GET, and MCP", asy
       cursor: serviceThird.next_cursor,
       includeTotal: false,
     });
+    const shortFirst = await queryEntitiesWithCount({
+      userId,
+      entityType,
+      limit: 2,
+      includeTotal: false,
+    });
+    const shortLast = await queryEntitiesWithCount({
+      userId,
+      entityType,
+      limit: 2,
+      cursor: shortFirst.next_cursor,
+      includeTotal: false,
+    });
+    expect(shortFirst.read_contract.coverage.state).toBe("paginated");
+    expect(shortFirst.read_contract.coverage.scope_exhausted).toBe(false);
+    expect(shortFirst.read_contract.coverage.total.value).toBeNull();
+    expect(shortLast.entities).toHaveLength(1);
+    expect(shortLast.read_contract.coverage.state).toBe("complete");
+    expect(shortLast.read_contract.coverage.scope_exhausted).toBe(true);
+    expect(shortLast.read_contract.coverage.total.value).toBeNull();
+    expect(serviceEnd.read_contract.coverage.state).toBe("complete");
+    expect(serviceEnd.read_contract.coverage.scope_exhausted).toBe(true);
+    expect(serviceEnd.read_contract.coverage.total.value).toBeNull();
     expect(countQueries).toBe(0);
     expect(service.entities.map((row) => row.entity_id)).toEqual(
       defaultFirst.entities.map((row) => row.entity_id)

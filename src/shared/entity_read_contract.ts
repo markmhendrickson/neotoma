@@ -172,11 +172,13 @@ export function createEntityReadContract(input: {
   if (!keyset) reasons.add("unsupported_continuation");
   if (input.total === undefined) reasons.add("total_not_requested");
   if (input.total !== undefined && input.total < input.returned) reasons.add("count_contradiction");
-  const state = reasons.has("ignored_scope_option")
+  const coverageReasons = new Set(reasons);
+  coverageReasons.delete("total_not_requested");
+  const state = coverageReasons.has("ignored_scope_option")
     ? "partial"
     : capped
       ? "truncated"
-      : reasons.size
+      : coverageReasons.size
         ? "unknown"
         : pageExhausted
           ? "complete"
@@ -224,7 +226,7 @@ export function createEntityReadContract(input: {
         unit: structured ? "entities" : "candidates",
       },
       page_exhausted: pageExhausted,
-      scope_exhausted: reasons.size || capped ? null : scopeExhausted,
+      scope_exhausted: coverageReasons.size || capped ? null : scopeExhausted,
       continuation: {
         kind: keyset ? (input.nextCursor ? "cursor" : "none") : "unsupported",
         next_cursor: input.nextCursor ?? null,
