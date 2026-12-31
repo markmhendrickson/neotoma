@@ -40,6 +40,7 @@ import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { db } from "./db.js";
 import { config } from "./config.js";
+import { appendCrashRecord } from "./services/crash_record.js";
 import fs from "fs";
 import path from "path";
 import { writeLocalHttpPortFile } from "./utils/local_http_port_file.js";
@@ -16232,6 +16233,7 @@ export function installAbandonedAbortContainment(): void {
     // default handler would and exit non-zero, matching the crash this
     // process would otherwise have had.
     console.error("[neotoma] unhandled rejection (not contained):", reason);
+    appendCrashRecord("unhandled_rejection", 1, reason, readPackageVersion());
     process.exit(1);
   });
 }
@@ -16240,6 +16242,10 @@ export function installAbandonedAbortContainment(): void {
 const isMainModule = import.meta.url === `file://${process.argv[1]}`;
 if (runtimeEnv().NEOTOMA_ACTIONS_DISABLE_AUTOSTART !== "1" && isMainModule) {
   installAbandonedAbortContainment();
+
+  process.on("uncaughtExceptionMonitor", (error) => {
+    appendCrashRecord("uncaught_exception", 1, error, readPackageVersion());
+  });
 
   // Exit diagnostics. A long-running server should never reach `beforeExit`:
   // that event only fires when the event loop has drained, i.e. nothing is
@@ -16271,6 +16277,7 @@ if (runtimeEnv().NEOTOMA_ACTIONS_DISABLE_AUTOSTART !== "1" && isMainModule) {
 
   process.on("exit", (code) => {
     console.error(`[neotoma] exit code=${code} uptime=${process.uptime().toFixed(1)}s`);
+    if (code !== 0) appendCrashRecord("exit", code, undefined, readPackageVersion());
   });
 
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
