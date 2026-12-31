@@ -274,6 +274,13 @@ describe("soft-deleted entity read matrix", () => {
     expect(empty.outbound_relationships).toEqual([]);
     expect(empty.inbound_relationships).toEqual([]);
   });
+  it("returns not found for list_observations on both transports", async () => {
+    const rest = await post("/list_observations", { entity_id: parent });
+    expect(rest.status).toBe(404);
+    expect(rest.text).not.toContain(privateValue);
+    expect(rest.text).not.toContain("synthetic-second-value");
+    await expect(tool("list_observations", { entity_id: parent })).rejects.toThrow(/not found/i);
+  });
   it.each([
     ["MCP resource", () => resource(`neotoma://entity/${parent}/observations`)],
     ["REST GET", async () => JSON.parse((await get(`/observations?entity_id=${parent}`)).text)],
