@@ -175,12 +175,16 @@ describe("provenance and observation reads are scoped to the authenticated user"
       expect(json.observations.map((o: any) => o.id)).toContain(own.observationId);
     });
 
-    it("observations for another user's entity come back empty", async () => {
+    it("observations for another user's entity answer not found, the same as a missing entity", async () => {
       const foreign = await post("/list_observations", { entity_id: other.entityId });
       const missing = await post("/list_observations", { entity_id: missingEntityId });
-      expect(foreign.status).toBe(200);
-      expect(foreign.json).toEqual(missing.json);
-      expect(foreign.json.observations).toEqual([]);
+      expect(foreign.status).toBe(404);
+      expect(missing.status).toBe(404);
+      expect({ ...foreign.json, timestamp: undefined }).toEqual({
+        ...missing.json,
+        timestamp: undefined,
+      });
+      expect(foreign.json.observations).toBeUndefined();
     });
   });
 
