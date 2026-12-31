@@ -10281,6 +10281,8 @@ export class NeotomaServer {
     auditRootWouldBeRefused = false
   ): Promise<any> {
     const userId = this.getAuthenticatedUserId();
+    if (await isHiddenOwnedEntityForRead(entityId, userId))
+      throw new McpError(ErrorCode.InvalidRequest, `Entity not found: ${entityId}`);
     const retrieveScope = narrowingScopeForList("resources/read", {
       refusalLogged: true,
       skipAuditLog: auditRootWouldBeRefused,

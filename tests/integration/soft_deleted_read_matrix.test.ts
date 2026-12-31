@@ -266,6 +266,14 @@ describe("soft-deleted entity read matrix", () => {
       from.mockRestore();
     }
   });
+  it("distinguishes a deleted relationships resource root from an empty live root", async () => {
+    await expect(resource(`neotoma://entity/${parent}/relationships`)).rejects.toThrow(/not found/i);
+    const empty = await resource(`neotoma://entity/${grandchild}/relationships`);
+    expect(empty.total_outbound).toBe(0);
+    expect(empty.total_inbound).toBe(0);
+    expect(empty.outbound_relationships).toEqual([]);
+    expect(empty.inbound_relationships).toEqual([]);
+  });
   it.each([
     ["MCP resource", () => resource(`neotoma://entity/${parent}/observations`)],
     ["REST GET", async () => JSON.parse((await get(`/observations?entity_id=${parent}`)).text)],
