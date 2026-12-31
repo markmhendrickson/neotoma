@@ -105,7 +105,12 @@ function frameLocation(line: string): string | null {
   }
   if (!real.startsWith(`${APP_ROOT}${sep}`)) return null;
   const relative = real.slice(APP_ROOT.length + 1);
-  if (relative.split(sep).includes("node_modules")) return null;
+  // The dependency exclusion looks at the path as written and at the real path: a link
+  // spelled under node_modules must not bring a dependency file in, in either direction.
+  const written = file.startsWith(`${APP_ROOT}${sep}`) ? file.slice(APP_ROOT.length + 1) : relative;
+  if (relative.split(sep).includes("node_modules") || written.split(sep).includes("node_modules")) {
+    return null;
+  }
   return `${relative}:${match[2]}:${match[3]}`;
 }
 

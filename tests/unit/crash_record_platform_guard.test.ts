@@ -248,3 +248,27 @@ describe("crash record short writes of an error record", () => {
     expect(JSON.parse(lines[1])).toMatchObject({ kind: "exit", after_error: false });
   });
 });
+
+describe("crash record dependency links", () => {
+  it("does not record a frame spelled under node_modules even when it links to a file elsewhere in the install tree", async () => {
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    const root = path.resolve(__dirname, "..", "..");
+    const target = path.join(root, ".crash record dep link target");
+    mkdirSync(target, { recursive: true });
+    writeFileSync(path.join(target, "inside.js"), "");
+    const modules = path.join(root, "node_modules");
+    mkdirSync(modules, { recursive: true });
+    const link = path.join(modules, ".crash-record-dep-link");
+    symlinkSync(target, link);
+    try {
+      const error = new TypeError("PRIVATE_MESSAGE");
+      error.stack = `TypeError: PRIVATE_MESSAGE\n    at ${link}/inside.js:1:1`;
+      appendCrashRecord("unhandled_rejection", 1, error, "0.0.0");
+      const record = JSON.parse(readFileSync(recordPath, "utf8").trim());
+      expect(record.frames).toEqual([]);
+    } finally {
+      rmSync(link, { force: true });
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+});
