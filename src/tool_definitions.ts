@@ -99,7 +99,7 @@ export function buildToolDefinitions(
       name: "retrieve_field_provenance",
       description: desc(
         "retrieve_field_provenance",
-        "Retrieve complete provenance for one visible snapshot field: observation_ids, observations (every contributor, requested field only, actual write metadata) and sources (safe metadata, no file paths). Singular source_observation/source/observed_at are the most recent contributor, not a merged-field winner. source is null for a source-less correction. Unavailable references fail with PROVENANCE_INTEGRITY_ERROR; no partial chain."
+        "Retrieve complete provenance for one visible snapshot field: observation_ids, observations (every contributor, requested field only, actual write metadata) and sources (safe metadata, no file paths). Singular source_observation/source/observed_at are the most recent contributor, not a merged-field winner. source is null for a source-less correction. Unavailable references fail with PROVENANCE_INTEGRITY_ERROR; no partial chain. READ_UNAVAILABLE means the answer is unknown; retry after a few seconds."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("retrieve_field_provenance"),
     },
@@ -161,7 +161,7 @@ export function buildToolDefinitions(
       name: "retrieve_entities",
       description: desc(
         "retrieve_entities",
-        "Query entities with filters (type, pagination). Returns entities with their snapshots."
+        "Query entities with filters (type, pagination). Returns entities with their snapshots. READ_UNAVAILABLE means the answer is unknown; retry after a few seconds."
       ),
       inputSchema: {
         type: "object",
@@ -332,7 +332,7 @@ export function buildToolDefinitions(
       name: "retrieve_entity_by_identifier",
       description: desc(
         "retrieve_entity_by_identifier",
-        "Retrieve entity by identifier (name, email, etc.) across entity types or specific type. Set include_observations=true to hydrate each match with recent observations in the same call (useful for collapsing resolve/snapshot/list sequences)."
+        "Retrieve entity by identifier (name, email, etc.) across entity types or specific type. Set include_observations=true to hydrate each match with recent observations in the same call (useful for collapsing resolve/snapshot/list sequences). READ_UNAVAILABLE means the answer is unknown; retry after a few seconds."
       ),
       inputSchema: {
         type: "object",
