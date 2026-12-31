@@ -293,6 +293,47 @@ it("keeps a bad bearer at 401", async () => {
   expect(bad.status).toBe(401);
 });
 
+const bearerLookupCases = [
+  ["scoped digest existence", "SELECT 1 AS hit", false, "GET", "/entities"],
+  ["scoped credential validation", "SELECT user_id, access_token_expires_at, revoked_at", true, "GET", "/entities"],
+  ["scoped bearer resolution", "SELECT user_id, access_token_expires_at, revoked_at", true, "GET", "/entities?entity_type=note"],
+  ["OAuth access token", "WHERE access_token = ? AND revoked_at IS NULL", false, "POST", "/mcp"],
+] as const;
+
+it.each(bearerLookupCases)(
+  "returns 503 for %s lookup failure and 401 for a missing bearer",
+  async (name, targetSql, scopedHit, method, path) => {
+    const previousScopedFlag = process.env.NEOTOMA_SCOPED_READS_ENABLED;
+    process.env.NEOTOMA_SCOPED_READS_ENABLED = name === "scoped bearer resolution" ? "1" : "0";
+    try {
+      const connection = await getDb();
+      const original = connection.prepare.bind(connection);
+      let faulted = 0;
+      vi.spyOn(connection, "prepare").mockImplementation(((sql: string) => {
+        if (sql.includes(targetSql) && sql.includes("mcp_oauth_connections")) {
+          faulted += 1;
+          return {
+            get: async () => { throw Object.assign(new Error("unrelated read failure"), { code: "READ_UNAVAILABLE" }); },
+          } as ReturnType<typeof connection.prepare>;
+        }
+        if (scopedHit && sql.includes("SELECT 1 AS hit FROM mcp_oauth_connections")) {
+          return { get: async () => ({ hit: 1 }) } as ReturnType<typeof connection.prepare>;
+        }
+        return original(sql);
+      }) as typeof connection.prepare);
+      const body = method === "POST" ? { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } } } : undefined;
+      await expectRetryable(await request(method, path, body, "synthetic-invalid-token"));
+      expect(faulted).toBeGreaterThan(0);
+      vi.restoreAllMocks();
+      const missing = await request(method, path, body, "synthetic-invalid-token");
+      expect(missing.status).toBe(401);
+    } finally {
+      if (previousScopedFlag === undefined) delete process.env.NEOTOMA_SCOPED_READS_ENABLED;
+      else process.env.NEOTOMA_SCOPED_READS_ENABLED = previousScopedFlag;
+    }
+  }
+);
+
 it("maps a worker read timeout, but not another worker error, to READ_UNAVAILABLE", async () => {
   const connection = await getDb();
   const original = connection.prepare.bind(connection);

@@ -459,7 +459,7 @@ app.use(async (req, res, next) => {
     await assertNoScopedCredentialInRequest(req);
     return next();
   } catch (error) {
-    if (req.path !== "/mcp" && isReadUnavailable(error)) return sendReadUnavailable(res);
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -2688,7 +2688,8 @@ app.all("/mcp", async (req, res) => {
           setGateConnectionIdHeader(req, connectionId);
           connectionIdHeader = connectionId;
           bearerValidated = true;
-        } catch {
+        } catch (error) {
+          if (isReadUnavailable(error)) throw error;
           logger.info("[MCP HTTP] Invalid or expired Bearer token. Returning 401 invalid_token.");
           const desc =
             "Invalid or expired Bearer token. Remove Authorization from mcp.json and click Connect to re-authenticate.";
@@ -3046,6 +3047,7 @@ app.all("/mcp", async (req, res) => {
   } catch (error: any) {
     logger.error("[MCP HTTP] Request error:", error);
     if (!res.headersSent) {
+      if (isReadUnavailable(error)) return sendReadUnavailable(res);
       res.status(500).json({
         jsonrpc: "2.0",
         error: { code: -32603, message: "Internal server error" },
