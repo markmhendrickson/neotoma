@@ -2,6 +2,16 @@
 
 _(Structured Error Envelope and Canonical Error Codes)_
 
+## Local crash record
+
+The server appends JavaScript exit diagnostics to `crash_log.jsonl` in its configured data directory, beside the database. The file is created with mode `0600` and is never written through a symbolic link or a hard-linked file. It stops growing at 256 KiB (about 100 crashes): remove the file to start recording again. The file is never read back or rewritten by the server.
+
+Each line contains a timestamp, the kind (`unhandled_rejection`, `uncaught_exception`, or `exit`), the exit code, the error class and a short error code when the error has them, source locations from the stack, the server and Node versions, and process uptime. A source location is `file:line:column` only: function names are dropped, and any stack line that does not reduce to a plain location is dropped. A line never contains the error message, environment values, request or record contents, SQL, or headers. Source file paths can appear in locations.
+
+To find the latest crash, read the last line of the file, unless the file has stopped growing (then the last line is the last one recorded, and newer crashes are missing until it is removed). When a process dies from an unhandled rejection or an uncaught exception, that error line is the last one it writes: the generic `exit` line is skipped for it. An `exit` line appears on its own only when a process exits with a non-zero code without such an error, such as an explicit `process.exit(3)`; it has no error class and no locations.
+
+An absent file or an empty one does not show that nothing crashed. The record is best effort: it is skipped, without any change to the exit code, when the data directory cannot be written or the record path is a symbolic link, a hard-linked file, a named pipe or already full, and always on a platform that cannot open the path without following links (Windows). A native abort, an out-of-memory kill, or any other end before JavaScript can run leaves no line.
+
 ## Envelope Taxonomy
 
 Two envelope shapes exist. Pick the right one and do not mix them.
