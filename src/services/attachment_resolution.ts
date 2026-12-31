@@ -132,13 +132,14 @@ export async function resolveAttachmentTarget(
     // the reducer sees, which is the one thing this migration must not do.
     let entityQuery = db.from("entities").select("id, merged_to_entity_id").eq("id", current);
     if (userId !== null) entityQuery = entityQuery.eq("user_id", userId);
-    const { data: row, error } = await entityQuery.single();
+    const { data: row, error } = await entityQuery.maybeSingle();
 
     // A missing entity row is not an error here: observations can be fetched
     // for an id with no `entities` row (the CLI recompute path does exactly
     // that), and the flat fetch never consulted `entities` at all. Resolving
     // to the id as given preserves that behaviour.
-    if (error || !row) {
+    if (error) throw error;
+    if (!row) {
       return { resolvedEntityId: current, path, truncated: false };
     }
 

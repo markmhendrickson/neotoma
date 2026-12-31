@@ -5413,13 +5413,14 @@ export class NeotomaServer {
       }
 
       // Get observations from this source
-      const { data: observations, error: obsError } = await db
+      const observations = await readAllRowsInBatches(db
         .from("observations")
         .select("*")
         .eq("source_id", parsed.node_id)
-        .eq("user_id", userId);
+        .eq("user_id", userId)
+        .order("id", { ascending: true }));
 
-      if (!obsError && observations) {
+      {
         const visibleObservations = await filterVisibleObservationRows(observations, userId);
         result.observations = visibleObservations;
 

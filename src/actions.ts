@@ -7004,32 +7004,16 @@ app.get("/entities/:id/relationships", async (req, res) => {
     const relationshipColumns = ["source_entity_id", "target_entity_id"];
 
     // Get relationships where this entity is the source - filter by user_id
-    const { data: outgoing, error: outgoingError } = await narrowQueryToScope(
-      db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("source_entity_id", entityId)
-        .eq("user_id", userId), // SECURITY: Only return relationships for authenticated user
-      retrieveScope,
-      relationshipColumns,
-      userId
-    );
-
-    if (outgoingError) throw outgoingError;
+    const outgoing = await readAllRowsInBatches(narrowQueryToScope(
+      db.from("relationship_snapshots").select("*").eq("source_entity_id", entityId).eq("user_id", userId),
+      retrieveScope, relationshipColumns, userId
+    ).order("relationship_key", { ascending: true }));
 
     // Get relationships where this entity is the target - filter by user_id
-    const { data: incoming, error: incomingError } = await narrowQueryToScope(
-      db
-        .from("relationship_snapshots")
-        .select("*")
-        .eq("target_entity_id", entityId)
-        .eq("user_id", userId), // SECURITY: Only return relationships for authenticated user
-      retrieveScope,
-      relationshipColumns,
-      userId
-    );
-
-    if (incomingError) throw incomingError;
+    const incoming = await readAllRowsInBatches(narrowQueryToScope(
+      db.from("relationship_snapshots").select("*").eq("target_entity_id", entityId).eq("user_id", userId),
+      retrieveScope, relationshipColumns, userId
+    ).order("relationship_key", { ascending: true }));
 
     // Add id field for frontend compatibility (use relationship_key)
     const formatRelationships = (rels: any[]) =>
@@ -12871,15 +12855,13 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
 
       // Get observations if requested
       if (include_observations) {
-        const { data: observations, error: obsError } = await db
+        const observations = await readAllRowsInBatches(db
           .from("observations")
           .select("*")
           .eq("entity_id", node_id)
-          .eq("user_id", userId);
-
-        if (!obsError) {
-          result.observations = await filterVisibleObservationRows(observations || [], userId);
-        }
+          .eq("user_id", userId)
+          .order("id", { ascending: true }));
+        result.observations = await filterVisibleObservationRows(observations, userId);
       }
 
       // Get sources if requested
@@ -12918,15 +12900,13 @@ app.post("/retrieve_graph_neighborhood", async (req, res) => {
 
       // Get observations from this source
       if (include_observations) {
-        const { data: observations, error: obsError } = await db
+        const observations = await readAllRowsInBatches(db
           .from("observations")
           .select("*")
           .eq("source_id", node_id)
-          .eq("user_id", userId);
-
-        if (!obsError) {
-          result.observations = await filterVisibleObservationRows(observations || [], userId);
-        }
+          .eq("user_id", userId)
+          .order("id", { ascending: true }));
+        result.observations = await filterVisibleObservationRows(observations, userId);
       }
     }
 

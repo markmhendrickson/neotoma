@@ -308,8 +308,7 @@ export async function getDeletedEntityIds(
       .in("id", ids);
     if (userId) query = query.eq("user_id", userId);
     const { data, error } = await query;
-    if (error)
-      throw new Error("Entity lifecycle authority acquisition is incomplete or inconsistent");
+    if (error) throw error;
     const rows = new Map(
       ((data ?? []) as Array<LifecycleTarget & { merged_to_entity_id?: string | null }>).map(
         (row) => [row.id, row]

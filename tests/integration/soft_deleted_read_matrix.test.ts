@@ -245,6 +245,80 @@ describe("soft-deleted entity read matrix", () => {
     expect(JSON.parse(observations.text).total).toBe(1);
     expect(JSON.parse(observations.text).observations[0].entity_lifecycle_kind).toBe("delete");
   });
+  it("keeps totals and offsets reachable beyond a 1000-row response cap", async () => {
+    const keys = Array.from({ length: 1001 }, (_, index) => `REFERS_TO:synthetic_page_${suffix}_${index}`);
+    const ids = Array.from({ length: 1001 }, (_, index) => `obs_synthetic_page_${suffix}_${index}`);
+    const baselineEdges = JSON.parse((await get(`/relationships?source_entity_id=${child}`)).text).total;
+    const baselineObservations = JSON.parse((await get(`/observations?entity_id=${child}`)).text).total;
+    try {
+      for (let start = 0; start < keys.length; start += 100) {
+        const edgeRows = keys.slice(start, start + 100).map((key) => ({
+          relationship_key: key,
+          relationship_type: relationshipType,
+          source_entity_id: child,
+          target_entity_id: historyPeer,
+          schema_version: "1.0",
+          snapshot: {},
+          computed_at: "2025-01-03T00:00:00Z",
+          observation_count: 1,
+          last_observation_at: "2025-01-03T00:00:00Z",
+          provenance: {},
+          user_id: PARITY_USER_ID,
+        }));
+        expect((await db.from("relationship_snapshots").insert(edgeRows)).error).toBeNull();
+        const observationRows = ids.slice(start, start + 100).map((id) => ({
+          id,
+          entity_id: child,
+          user_id: PARITY_USER_ID,
+          entity_type: type,
+          schema_version: "1.0",
+          fields: { title: id },
+          observed_at: "2025-01-03T00:00:00Z",
+          source_priority: 10,
+        }));
+        expect((await db.from("observations").insert(observationRows)).error).toBeNull();
+      }
+      const expectedEdges = baselineEdges + keys.length;
+      const expectedObservations = baselineObservations + ids.length;
+      for (const result of [
+        await get(`/relationships?source_entity_id=${child}&limit=2&offset=1000`),
+        await post("/list_relationships", { entity_id: child, limit: 2, offset: 1000 }),
+      ]) {
+        expect(result.status).toBe(200);
+        const body = JSON.parse(result.text);
+        expect(body.total).toBe(expectedEdges);
+        expect(body.relationships).toHaveLength(2);
+      }
+      const mcpEdges = await tool("list_relationships", { entity_id: child, limit: 2, offset: 1000 });
+      expect(mcpEdges.total).toBe(expectedEdges);
+      expect(mcpEdges.relationships).toHaveLength(2);
+      const edgeResource = await resource(`neotoma://entity/${child}/relationships`);
+      expect(edgeResource.total_outbound).toBe(expectedEdges);
+      const graphRest = await post("/retrieve_graph_neighborhood", { node_id: child, node_type: "entity", limit: 2, offset: 1000 });
+      expect(graphRest.status).toBe(200);
+      expect(JSON.parse(graphRest.text).total_count).toBe(expectedEdges);
+      expect(JSON.parse(graphRest.text).relationships).toHaveLength(2);
+      const graphMcp = await tool("retrieve_graph_neighborhood", { node_id: child, node_type: "entity" });
+      expect(graphMcp.relationships).toHaveLength(expectedEdges);
+      for (const result of [
+        await get(`/observations?entity_id=${child}&limit=2&offset=1000`),
+        await post("/observations/query", { entity_id: child, limit: 2, offset: 1000 }),
+      ]) {
+        expect(result.status).toBe(200);
+        const body = JSON.parse(result.text);
+        expect(body.total).toBe(expectedObservations);
+        expect(body.observations).toHaveLength(2);
+      }
+      const mcpObservations = await tool("list_observations", { entity_id: child, limit: 2, offset: 1000 });
+      expect(mcpObservations.total).toBe(expectedObservations);
+      expect(mcpObservations.observations).toHaveLength(2);
+    } finally {
+      for (let start = 0; start < keys.length; start += 100) {
+        await db.from("relationship_snapshots").delete().in("relationship_key", keys.slice(start, start + 100));
+        await db.from("observations").delete().in("id", ids.slice(start, start + 100));
+      }
+    }
+  }, 120000);
   it("fails closed when the visibility entity lookup cannot be read", async () => {
     const originalFrom = db.from.bind(db);
     const failure = Object.assign(new Error("synthetic lifecycle read unavailable"), {
