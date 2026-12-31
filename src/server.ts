@@ -6,6 +6,7 @@ import {
 } from "./services/secret_fields.js";
 import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { isVisibleEntityForRead } from "./services/visible_entity_read.js";
 import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -4093,6 +4094,14 @@ export class NeotomaServer {
     const userId = this.getAuthenticatedUserId();
     // Opt-in agent-grant retrieve scope (no-op when off); same helper as REST.
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
+    // A read as of an earlier time shows what was visible then, so it is not refused for being
+    // hidden now; the root must still exist and be owned.
+    if (
+      !(await isVisibleEntityForRead(parsed.entity_id, userId, {
+        asOf: parsed.at !== undefined || parsed.at_ingested !== undefined,
+      }))
+    )
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
     if (parsed.include_cleared_fields && parsed.format !== "json") {
       throw new McpError(
         ErrorCode.InvalidParams,
@@ -4271,6 +4280,8 @@ export class NeotomaServer {
     const parsed = ListObservationsRequestSchema.parse(args ?? {});
     const userId = this.getAuthenticatedUserId(undefined);
     await enforceRetrieveForEntityIds([parsed.entity_id], userId);
+    if (!(await isVisibleEntityForRead(parsed.entity_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     let obsQuery = db
       .from("observations")
@@ -4450,6 +4461,8 @@ export class NeotomaServer {
     // See docs/security/advisories/2026-05-21-relationship-endpoint-
     // tenant-isolation.md for context.
     const userId = this.getAuthenticatedUserId(parsed.user_id);
+    if (parsed.entity_id && !(await isVisibleEntityForRead(parsed.entity_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     const normalizedDirection =
       parsed.direction === "incoming" || parsed.direction === "inbound"
@@ -5239,6 +5252,8 @@ export class NeotomaServer {
     // node returns observations of any type, so it needs a "*" grant.
     if (parsed.node_type === "entity") await enforceRetrieveForEntityIds([parsed.node_id], userId);
     else enforceFullRetrieveScope("retrieve_graph_neighborhood for a source node");
+    if (parsed.node_type === "entity" && !(await isVisibleEntityForRead(parsed.node_id, userId)))
+      throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.node_id}`);
 
     if (parsed.node_type === "entity") {
       // Get entity
@@ -10174,6 +10189,8 @@ export class NeotomaServer {
    */
   private async handleIndividualEntity(entityId: string): Promise<any> {
     const userId = this.getAuthenticatedUserId();
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      throw new McpError(ErrorCode.InvalidRequest, `Entity not found: ${entityId}`);
 
     // Get entity
     const { data: entity, error: entityError } = await db
@@ -10219,6 +10236,8 @@ export class NeotomaServer {
    */
   private async handleEntityObservations(entityId: string): Promise<any> {
     const userId = this.getAuthenticatedUserId();
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      throw new McpError(ErrorCode.InvalidRequest, `Entity not found: ${entityId}`);
 
     const { data: observations, error } = await db
       .from("observations")
@@ -10263,6 +10282,8 @@ export class NeotomaServer {
     auditRootWouldBeRefused = false
   ): Promise<any> {
     const userId = this.getAuthenticatedUserId();
+    if (!(await isVisibleEntityForRead(entityId, userId)))
+      throw new McpError(ErrorCode.InvalidRequest, `Entity not found: ${entityId}`);
     const retrieveScope = narrowingScopeForList("resources/read", {
       refusalLogged: true,
       skipAuditLog: auditRootWouldBeRefused,
