@@ -1,14 +1,23 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { app } from "../../src/actions.js";
 import { db } from "../../src/db.js";
 import { observationReducer } from "../../src/reducers/observation_reducer.js";
 import { createCorrection } from "../../src/services/correction.js";
 import { LEGACY_UNOWNED_USER_ID } from "../../src/services/entity_resolution.js";
+import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
+import { schemaRegistry } from "../../src/services/schema_registry.js";
 import { recomputeSnapshot } from "../../src/services/snapshot_computation.js";
 import { forgetSnapshotCertificates } from "../../src/services/snapshot_incremental.js";
+import { NeotomaServer } from "../../src/server.js";
+import { cleanupTestSchema } from "../helpers/cleanup_helpers.js";
 
 const type = "contact";
 const originalOwner = "correction-snapshot-original";
 const writer = "correction-snapshot-writer";
+const transportType = "test_correction_snapshot_transport";
+const transportOwner = LOCAL_DEV_USER_ID;
+const apiBase = "http://127.0.0.1:18271";
 const ids = [
   "ent_correction_owner_null",
   "ent_correction_owner_legacy",
@@ -16,6 +25,9 @@ const ids = [
   "ent_correction_owner_normal",
   "ent_correction_missing",
   "ent_correction_owner_read_error",
+  "ent_correction_batch_transport",
+  "ent_correction_patch_http_transport",
+  "ent_correction_patch_mcp_transport",
 ];
 
 async function seed(id: string, owner: string | null, observationOwner = originalOwner) {
@@ -66,6 +78,43 @@ async function correct(id: string, userId: string, value: string | null) {
     schema_version: "1.0",
     user_id: userId,
   });
+}
+
+async function seedTransport(id: string) {
+  expect(
+    (
+      await db
+        .from("entities")
+        .insert({ id, entity_type: transportType, canonical_name: id, user_id: transportOwner })
+    ).error
+  ).toBeNull();
+  expect(
+    (
+      await db.from("observations").insert({
+        id: `obs_${id}`,
+        entity_id: id,
+        entity_type: transportType,
+        user_id: transportOwner,
+        schema_version: "1.0",
+        fields: { name: "Before", items: [{ item_id: "one", status: "before" }] },
+        source_priority: 10,
+        observed_at: "2026-01-01T00:00:00.000Z",
+      })
+    ).error
+  ).toBeNull();
+  expect(await recomputeSnapshot(id, transportOwner)).not.toBeNull();
+}
+
+function patchArgs(id: string) {
+  return {
+    entity_id: id,
+    entity_type: transportType,
+    field: "items",
+    key_field: "item_id",
+    key_value: "one",
+    item: { status: "after" },
+    idempotency_key: `snapshot-refusal-${id}`,
+  };
 }
 
 afterEach(async () => {
@@ -159,5 +208,95 @@ describe("correction snapshot ownership and rollback", () => {
     }) as typeof db.from);
     await expect(correct(id, originalOwner, "After")).rejects.toThrow("owner read failed");
     expect(await observationCount(id)).toBe(1);
+  });
+});
+
+describe("correction snapshot refusal across transport entry points", () => {
+  let httpServer: ReturnType<typeof createServer>;
+  let mcpServer: NeotomaServer;
+
+  beforeAll(async () => {
+    if (!(await schemaRegistry.loadActiveSchema(transportType))) {
+      await schemaRegistry.register({
+        entity_type: transportType,
+        schema_version: "1.0",
+        schema_definition: {
+          fields: {
+            name: { type: "string", required: false },
+            items: { type: "array", required: false },
+          },
+          canonical_name_fields: ["name"],
+        },
+        reducer_config: {
+          merge_policies: {
+            name: { strategy: "last_write" },
+            items: { strategy: "merge_array_by_key", key_field: "item_id" },
+          },
+        },
+        activate: true,
+      });
+    }
+    mcpServer = new NeotomaServer();
+    (mcpServer as unknown as Record<string, unknown>).authenticatedUserId = transportOwner;
+    httpServer = createServer(app);
+    await new Promise<void>((resolve, reject) => {
+      httpServer.listen(18271, "127.0.0.1", resolve);
+      httpServer.once("error", reject);
+    });
+  });
+
+  afterAll(async () => {
+    if (httpServer) {
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+    await cleanupTestSchema(transportType, null);
+  });
+
+  it.each([
+    ["REST batch_correct", "ent_correction_batch_transport"],
+    ["REST patch_array_item", "ent_correction_patch_http_transport"],
+    ["MCP patch_array_item", "ent_correction_patch_mcp_transport"],
+  ] as const)("refuses a null recompute through %s without changing state", async (surface, id) => {
+    await seedTransport(id);
+    const before = await snapshot(id, transportOwner);
+    expect(before).not.toBeNull();
+    const countBefore = await observationCount(id);
+    forgetSnapshotCertificates({ userId: transportOwner });
+    vi.spyOn(observationReducer, "computeSnapshot").mockResolvedValue(null);
+
+    if (surface === "REST batch_correct") {
+      const response = await fetch(`${apiBase}/entities/${id}/batch_correct`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ changes: [{ field: "name", value: "After" }] }),
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error_code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT",
+        details: { hint: expect.any(String) },
+      });
+    } else if (surface === "REST patch_array_item") {
+      const response = await fetch(`${apiBase}/patch_array_item`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patchArgs(id)),
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({
+        error_code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT",
+        details: { hint: expect.any(String) },
+      });
+    } else {
+      const server = mcpServer as unknown as {
+        patchArrayItem: (args: Record<string, unknown>) => Promise<unknown>;
+      };
+      await expect(server.patchArrayItem({ ...patchArgs(id), user_id: transportOwner })).rejects.toMatchObject({
+        code: -32602,
+        data: { code: "ERR_CORRECTION_SNAPSHOT_INCONSISTENT", hint: expect.any(String) },
+      });
+    }
+
+    expect(await snapshot(id, transportOwner)).toEqual(before);
+    expect(await observationCount(id)).toBe(countBefore);
   });
 });
