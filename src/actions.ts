@@ -8575,7 +8575,9 @@ app.get("/sources/:id/relationships", async (req, res) => {
       id: rel.relationship_key,
     })) as Array<Record<string, unknown>>;
     relationships = await filterVisibleRelationshipRows(
-      relationships as Array<Record<string, unknown> & { source_entity_id: string; target_entity_id: string }>,
+      relationships as Array<
+        Record<string, unknown> & { source_entity_id: string; target_entity_id: string }
+      >,
       userId
     );
 
