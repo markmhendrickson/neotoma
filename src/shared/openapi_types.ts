@@ -6930,6 +6930,8 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
+      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
+      503: components["responses"]["ReadUnavailable"];
       /** @description Entity list */
       200: {
         headers: {
@@ -7741,6 +7743,8 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
+      /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown, not absent or invalid credentials. */
+      503: components["responses"]["ReadUnavailable"];
       /** @description Observations */
       200: {
         headers: {

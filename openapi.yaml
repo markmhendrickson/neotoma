@@ -5370,6 +5370,7 @@ paths:
             `{"status":{"op":"eq","value":"active"}}`.
           schema: { type: string }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity list
@@ -6310,6 +6311,7 @@ paths:
           required: false
           schema: { type: integer }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
