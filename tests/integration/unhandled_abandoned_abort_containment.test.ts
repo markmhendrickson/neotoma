@@ -147,9 +147,18 @@ describe("persistent crash record", () => {
 
   it("writes an uncaught exception, keeps only source locations, and survives a restart", async () => {
     const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const inside = path.join(repoRoot, "dist", "a.js");
+    const outside = "/srv/elsewhere/b.js";
+    const stack = [
+      "RangeError: PRIVATE_CRASH_MESSAGE_MARKER",
+      `    at PRIVATE_FUNCTION_MARKER (${inside}:10:5)`,
+      "    at PRIVATE_LINE_MARKER with spaces",
+      `    at ${outside}:3:4`,
+      `    at ${inside}:7:2`,
+    ].join("\n");
     const first = await crashRun(
       dataDir,
-      'setTimeout(() => { const error = new RangeError("PRIVATE_CRASH_MESSAGE_MARKER"); error.stack = `${error.name}: ${error.message}\\n    at PRIVATE_FUNCTION_MARKER (/srv/app/dist/a.js:10:5)\\n    at PRIVATE_LINE_MARKER with spaces\\n    at /srv/app/dist/b.js:3:4`; throw error; }, 0);\n'
+      `setTimeout(() => { const error = new RangeError("PRIVATE_CRASH_MESSAGE_MARKER"); error.stack = ${JSON.stringify(stack)}; throw error; }, 0);\n`
     );
     expect(first.exitCode).toBe(1);
     // A second process on the same data directory appends after the first one's record.
@@ -162,7 +171,7 @@ describe("persistent crash record", () => {
       kind: "uncaught_exception",
       exit_code: 1,
       error_class: "RangeError",
-      frames: ["/srv/app/dist/a.js:10:5", "/srv/app/dist/b.js:3:4"],
+      frames: [`${inside}:10:5`, `${inside}:7:2`],
     });
     expect(lines[1]).toMatchObject({ kind: "exit", exit_code: 3, error_class: null, frames: [] });
     for (const line of lines) {
@@ -181,18 +190,66 @@ describe("persistent crash record", () => {
     }
   }, 30_000);
 
-  it("stops growing at the size limit and leaves the file as it was", async () => {
+  it("takes nothing from a rejection that is not a real Error, and reports a built-in class and a standard code only", async () => {
+    const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const inside = path.join(repoRoot, "dist", "a.js");
+    const first = await crashRun(
+      dataDir,
+      `void Promise.reject({ name: "TypeError", code: "ERR_PRIVATE_FIELD_MARKER", message: "PRIVATE_OBJECT_MARKER", stack: "TypeError: PRIVATE_OBJECT_MARKER\\n    at ${inside}:1:1" });\n`
+    );
+    expect(first.exitCode).toBe(1);
+    const dataDir2 = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+    const second = await crashRun(
+      dataDir2,
+      'const error = new TypeError("PRIVATE_CRASH_MESSAGE_MARKER"); error.code = "customer 4711 failed"; error.name = "Customer4711Failed"; void Promise.reject(error);\n'
+    );
+    expect(second.exitCode).toBe(1);
+    const [objectRecord] = readRecords(dataDir);
+    expect(objectRecord).toMatchObject({
+      kind: "unhandled_rejection",
+      error_class: null,
+      error_code: null,
+      frames: [],
+    });
+    const [errorRecord] = readRecords(dataDir2);
+    expect(errorRecord).toMatchObject({ error_class: "TypeError", error_code: null });
+    for (const raw of [
+      readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8"),
+      readFileSync(path.join(dataDir2, "crash_log.jsonl"), "utf8"),
+    ]) {
+      for (const marker of ["PRIVATE_OBJECT_MARKER", "PRIVATE_FIELD_MARKER", "4711"]) {
+        expect(raw).not.toContain(marker);
+      }
+    }
+  }, 30_000);
+
+  it.each([100, 1])(
+    "stops growing at the size limit and leaves the file as it was (%s bytes of room: record needs more)",
+    async (room) => {
+      const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
+      const file = path.join(dataDir, "crash_log.jsonl");
+      const size = 256 * 1024 - room;
+      const content = `${"x".repeat(size - 1)}\n`;
+      writeFileSync(file, content);
+      expect(statSync(file).size).toBe(size);
+      const { exitCode } = await crashRun(dataDir, rejectionSource);
+      expect(exitCode).toBe(1);
+      expect(readFileSync(file, "utf8")).toBe(content);
+    },
+    15_000
+  );
+
+  it("still appends when the record fits under the size limit", async () => {
     const dataDir = mkdtempSync(path.join(dataDirRoot, "crash-record-"));
     const file = path.join(dataDir, "crash_log.jsonl");
-    const prior = Array.from({ length: 300 }, (_, n) =>
-      JSON.stringify({ n, pad: "x".repeat(900) })
-    );
-    const content = `${prior.join("\n")}\n`;
+    const content = `${"x".repeat(256 * 1024 - 20_000 - 1)}\n`;
     writeFileSync(file, content);
-    expect(statSync(file).size).toBeGreaterThan(256 * 1024);
     const { exitCode } = await crashRun(dataDir, rejectionSource);
     expect(exitCode).toBe(1);
-    expect(readFileSync(file, "utf8")).toBe(content);
+    const raw = readFileSync(file, "utf8");
+    expect(raw.startsWith(content)).toBe(true);
+    expect(raw.length).toBeGreaterThan(content.length);
+    expect(statSync(file).size).toBeLessThanOrEqual(256 * 1024);
   }, 15_000);
 
   it("does not wait on a named pipe at the record path", async () => {

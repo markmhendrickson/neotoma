@@ -4,17 +4,21 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "neotoma-crash-guard-"));
+const recordPath = path.join(dataDir, "crash_log.jsonl");
 
 vi.mock("../../src/config.js", () => ({ config: { dataDir } }));
 
 afterEach(() => {
   vi.doUnmock("node:fs");
   vi.resetModules();
+  rmSync(recordPath, { force: true });
 });
+
+type RealFs = typeof import("node:fs");
 
 describe("crash record platform guard", () => {
   it("writes nothing where the platform has no O_NOFOLLOW", async () => {
-    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const actual = await vi.importActual<RealFs>("node:fs");
     const { O_NOFOLLOW: _removed, ...withoutNoFollow } = actual.constants;
     vi.doMock("node:fs", () => ({
       ...actual,
@@ -23,22 +27,73 @@ describe("crash record platform guard", () => {
     }));
     const target = path.join(dataDir, "elsewhere.txt");
     writeFileSync(target, "untouched\n", { mode: 0o644 });
-    symlinkSync(target, path.join(dataDir, "crash_log.jsonl"));
+    symlinkSync(target, recordPath);
     const { appendCrashRecord } = await import("../../src/services/crash_record.js");
     appendCrashRecord("unhandled_rejection", 1, new TypeError("x"), "0.0.0");
     expect(readFileSync(target, "utf8")).toBe("untouched\n");
-    rmSync(path.join(dataDir, "crash_log.jsonl"), { force: true });
+    rmSync(recordPath, { force: true });
     appendCrashRecord("unhandled_rejection", 1, new TypeError("x"), "0.0.0");
-    expect(() => readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8")).toThrow();
+    expect(() => readFileSync(recordPath, "utf8")).toThrow();
   });
 
   it("writes a record where O_NOFOLLOW exists", async () => {
     const { appendCrashRecord } = await import("../../src/services/crash_record.js");
     appendCrashRecord("unhandled_rejection", 1, new TypeError("x"), "0.0.0");
-    const line = readFileSync(path.join(dataDir, "crash_log.jsonl"), "utf8").trim();
+    const line = readFileSync(recordPath, "utf8").trim();
     expect(JSON.parse(line)).toMatchObject({
       kind: "unhandled_rejection",
       error_class: "TypeError",
     });
+  });
+});
+
+describe("crash record write integrity", () => {
+  it("finishes the line after a short write, and the next record starts on its own line", async () => {
+    const actual = await vi.importActual<RealFs>("node:fs");
+    const shortWrite = ((fd: number, buffer: Buffer, offset: number, length: number) =>
+      actual.writeSync(fd, buffer, offset, Math.min(length, 7))) as RealFs["writeSync"];
+    vi.doMock("node:fs", () => ({
+      ...actual,
+      writeSync: shortWrite,
+      default: { ...actual, writeSync: shortWrite },
+    }));
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    appendCrashRecord("exit", 4, new RangeError("x"), "0.0.0");
+    appendCrashRecord("exit", 3, undefined, "0.0.0");
+    const lines = readFileSync(recordPath, "utf8").trimEnd().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0])).toMatchObject({
+      kind: "exit",
+      exit_code: 4,
+      error_class: "RangeError",
+    });
+    expect(JSON.parse(lines[1])).toMatchObject({ kind: "exit", exit_code: 3 });
+  });
+
+  it("removes a half-written line when the write fails, so the next record is intact", async () => {
+    const actual = await vi.importActual<RealFs>("node:fs");
+    writeFileSync(recordPath, '{"prior":true}\n', { mode: 0o600 });
+    let calls = 0;
+    const failingWrite = ((fd: number, buffer: Buffer, offset: number, length: number) => {
+      calls += 1;
+      if (calls === 1) return actual.writeSync(fd, buffer, offset, Math.min(length, 7));
+      throw new Error("disk full");
+    }) as RealFs["writeSync"];
+    vi.doMock("node:fs", () => ({
+      ...actual,
+      writeSync: failingWrite,
+      default: { ...actual, writeSync: failingWrite },
+    }));
+    const { appendCrashRecord } = await import("../../src/services/crash_record.js");
+    appendCrashRecord("unhandled_rejection", 1, new TypeError("x"), "0.0.0");
+    expect(readFileSync(recordPath, "utf8")).toBe('{"prior":true}\n');
+    vi.doUnmock("node:fs");
+    vi.resetModules();
+    const { appendCrashRecord: again } = await import("../../src/services/crash_record.js");
+    again("unhandled_rejection", 1, new TypeError("x"), "0.0.0");
+    const lines = readFileSync(recordPath, "utf8").trimEnd().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0])).toEqual({ prior: true });
+    expect(JSON.parse(lines[1])).toMatchObject({ kind: "unhandled_rejection" });
   });
 });
