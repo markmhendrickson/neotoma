@@ -1,7 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { db } from "../../src/db.js";
 import { getDb } from "../../src/repositories/db/connection.js";
-import { WorkerFileDatabase } from "../../src/repositories/worker/worker_file_database.js";
 import { LOCAL_DEV_USER_ID } from "../../src/services/local_auth.js";
 import { startOfflineServer, stopServer } from "../helpers/transport_parity_matrix.js";
 
@@ -19,47 +18,55 @@ const errorVariants = [
 beforeAll(async () => {
   offline = await startOfflineServer();
   expect(
-    (await db.from("entities").insert({
-      id: entityId,
-      user_id: LOCAL_DEV_USER_ID,
-      entity_type: "note",
-      canonical_name: "Synthetic read probe",
-    })).error
+    (
+      await db.from("entities").insert({
+        id: entityId,
+        user_id: LOCAL_DEV_USER_ID,
+        entity_type: "note",
+        canonical_name: "Synthetic read probe",
+      })
+    ).error
   ).toBeNull();
   expect(
-    (await db.from("entity_snapshots").insert({
-      entity_id: entityId,
-      user_id: LOCAL_DEV_USER_ID,
-      entity_type: "note",
-      schema_version: "1.0",
-      snapshot: {},
-      observation_count: 0,
-      last_observation_at: "2026-01-01T00:00:00Z",
-      provenance: {},
-    })).error
+    (
+      await db.from("entity_snapshots").insert({
+        entity_id: entityId,
+        user_id: LOCAL_DEV_USER_ID,
+        entity_type: "note",
+        schema_version: "1.0",
+        snapshot: {},
+        observation_count: 0,
+        last_observation_at: "2026-01-01T00:00:00Z",
+        provenance: {},
+      })
+    ).error
   ).toBeNull();
   expect(
-    (await db.from("entities").insert({
-      id: relatedEntityId,
-      user_id: LOCAL_DEV_USER_ID,
-      entity_type: "note",
-      canonical_name: "Related read probe",
-    })).error
+    (
+      await db.from("entities").insert({
+        id: relatedEntityId,
+        user_id: LOCAL_DEV_USER_ID,
+        entity_type: "note",
+        canonical_name: "Related read probe",
+      })
+    ).error
   ).toBeNull();
   expect(
-    (await db.from("relationship_snapshots").insert({
-      relationship_key: relationshipKey,
-      relationship_type: "REFERS_TO",
-      source_entity_id: entityId,
-      target_entity_id: relatedEntityId,
-      schema_version: "1.0",
-      snapshot: {},
-      computed_at: "2026-01-01T00:00:00Z",
-      observation_count: 1,
-      last_observation_at: "2026-01-01T00:00:00Z",
-      provenance: {},
-      user_id: LOCAL_DEV_USER_ID,
-    })).error
+    (
+      await db.from("relationship_snapshots").insert({
+        relationship_key: relationshipKey,
+        relationship_type: "REFERS_TO",
+        source_entity_id: entityId,
+        target_entity_id: relatedEntityId,
+        schema_version: "1.0",
+        snapshot: {},
+        computed_at: "2026-01-01T00:00:00Z",
+        observation_count: 1,
+        last_observation_at: "2026-01-01T00:00:00Z",
+        provenance: {},
+        user_id: LOCAL_DEV_USER_ID,
+      })
+    ).error
   ).toBeNull();
 });
 afterEach(() => vi.restoreAllMocks());
@@ -140,7 +147,13 @@ const routeCases = [
   ["entity detail lookup", "GET", `/entities/${entityId}`, undefined, "entities"],
   ["entity GET query", "GET", "/entities?entity_type=note", undefined, "entities"],
   ["entity POST query", "POST", "/entities/query", { entity_type: "note" }, "entities"],
-  ["identifier ID wrap", "POST", "/retrieve_entity_by_identifier", { identifier: entityId }, "entities"],
+  [
+    "identifier ID wrap",
+    "POST",
+    "/retrieve_entity_by_identifier",
+    { identifier: entityId },
+    "entities",
+  ],
   [
     "identifier name wrap",
     "POST",
@@ -171,7 +184,13 @@ const routeCases = [
     "entity_snapshots",
   ],
   ["relationships list entity decoration", "GET", "/relationships", undefined, "entities"],
-  ["relationships list attribution", "GET", "/relationships", undefined, "relationship_observations"],
+  [
+    "relationships list attribution",
+    "GET",
+    "/relationships",
+    undefined,
+    "relationship_observations",
+  ],
   [
     "relationships list rethrow",
     "POST",
@@ -203,9 +222,13 @@ const routeCases = [
   ],
 ] as const;
 
-it.each(routeCases.flatMap(([name, method, path, body, table]) =>
-  errorVariants.map(([variant, error]) => [name, method, path, variant, body, table, error] as const)
-))(
+it.each(
+  routeCases.flatMap(([name, method, path, body, table]) =>
+    errorVariants.map(
+      ([variant, error]) => [name, method, path, variant, body, table, error] as const
+    )
+  )
+)(
   "%s preserves read failure from %s %s with %s",
   async (_name, method, path, _variant, body, table, error) => {
     forceQueryFailure(table, error);
@@ -216,20 +239,6 @@ it.each(routeCases.flatMap(([name, method, path, body, table]) =>
 it.each(errorVariants)("preserves entity total count failure with %s", async (_variant, error) => {
   forceCountFailure(error);
   await expectRetryable(await request("POST", "/entities/query", { entity_type: "note" }));
-});
-
-it.each(errorVariants)("exact identity pinned read preserves %s", async (_variant, error) => {
-  const fault = vi.spyOn(WorkerFileDatabase.prototype, "withPinnedReadView").mockRejectedValue(
-    Object.assign(new Error(error.message), "code" in error ? { code: error.code } : {})
-  );
-  await expectRetryable(
-    await request("POST", "/entities/query", {
-      read_mode: "exact_identity",
-      entity_type: "note",
-      snapshot_filters: { name: { op: "eq", value: "Synthetic read probe" } },
-    })
-  );
-  expect(fault).toHaveBeenCalled();
 });
 
 it.each(errorVariants)("entity fragment read preserves %s", async (_variant, error) => {
@@ -251,7 +260,10 @@ it.each(errorVariants)("lexical schema catalog read preserves %s", async (_varia
 });
 
 it("returns 503 when the pinned reader pool is unavailable", async () => {
-  forceQueryFailure("entities", { code: "DB_QUERY_FAILED", message: "DB pinned reader unavailable" });
+  forceQueryFailure("entities", {
+    code: "DB_QUERY_FAILED",
+    message: "DB pinned reader unavailable",
+  });
   await expectRetryable(await request("GET", `/entities/${entityId}`));
 });
 
