@@ -301,7 +301,7 @@ describe("read unavailable parity across REST and MCP", () => {
         expect(await response.json()).toMatchObject({ error_code: "READ_UNAVAILABLE" });
         const mcp = new NeotomaServer();
         await expect(mcp.executeToolForCli(tool, args, userId)).rejects.toMatchObject({
-          data: { error_code: "READ_UNAVAILABLE", retryable: true },
+          data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 },
         });
       } finally {
         restore();
@@ -358,7 +358,7 @@ describe("read unavailable parity across REST and MCP", () => {
         expect(await response.json()).toMatchObject({ error_code: "READ_UNAVAILABLE" });
         await expect(
           new NeotomaServer().executeToolForCli(tool, args, userId)
-        ).rejects.toMatchObject({ data: { error_code: "READ_UNAVAILABLE", retryable: true } });
+        ).rejects.toMatchObject({ data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 } });
       }
     } finally {
       restore();
@@ -389,7 +389,7 @@ describe("read unavailable parity across REST and MCP", () => {
       expect(await response.json()).toMatchObject({ error_code: "READ_UNAVAILABLE" });
       await expect(
         new NeotomaServer().executeToolForCli("retrieve_graph_neighborhood", args, userId)
-      ).rejects.toMatchObject({ data: { error_code: "READ_UNAVAILABLE", retryable: true } });
+      ).rejects.toMatchObject({ data: { error_code: "READ_UNAVAILABLE", retryable: true, retry_after_seconds: 3 } });
     } finally {
       restore();
       await db.from("entities").delete().eq("id", id);
