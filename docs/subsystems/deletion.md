@@ -6,7 +6,7 @@ _(Subsystem documentation: soft deletion and proposed hard erasure)_
 
 ## Purpose
 
-Current public entity and relationship deletion adds observations that hide data from snapshot and entity-list reads; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
+Current public entity and relationship deletion adds observations that hide data from entity-list and covered direct reads; other reads can still return it ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). It does not erase the stored data. The two-tier GDPR erasure workflow below is a design, not a callable capability: `src/services/gdpr_deletion.ts` and `deletion_monitor.ts` exist, but the current SQLite schema has no `deletion_requests` table, and no public API, MCP tool, or CLI command calls the hard-delete service. Its cryptographic-erasure function changes observation fields in place and only logs that the key was deleted. Do not use it as evidence of irretrievable erasure. The code work is tracked in [#1871](https://github.com/markmhendrickson/neotoma/issues/1871).
 
 The proposed two-tier approach is:
 
@@ -41,6 +41,8 @@ After the explicit migration, three internal observation columns identify a serv
 
 The migration records a sequence-zero compatibility baseline, an immutable cutover identity and a count/digest-bound relation of captured legacy observation IDs. It preserves original observations and records their observed legacy visibility without claiming they were authenticated actions. A baseline alone cannot create a factual snapshot. Old prepared observation counts may become stale and must fail their existing preconditions. Migration failure rolls back baseline, membership and materialization together.
 
+A read as of an earlier time (`at` or `at_ingested`) shows what was visible then, so it is not refused because the entity is hidden now; it still answers not found for an id that is missing or owned by someone else. A merge chain that cannot be followed (a cycle, or one deeper than the resolver follows) has no target that can be checked, so a current-state direct read that names it answers not found.
+
 Historical reads keep the existing independent `at` observation-time (`observed_at`) and `at_ingested` recorded-ingestion bounds; both use AND. The latest eligible authority sequence decides visibility. When no authority is eligible, only time-filtered captured legacy members supply the legacy fallback. A backdated ordinary row can supply facts but cannot invent captured lifecycle history. Incomplete acquisition or corrupted metadata refuses the read.
 
 The existing HTTP, MCP and CLI arguments are preserved. Public entity actions do not acquire a timestamp, idempotency key or conditional rollback parameter from this implementation. The native service's existing timestamp remains an internal argument. Each accepted absent-key action is a separate request; restoration exposes current facts rather than reconstructing a past beforeimage. Raw-row ingestion refuses caller authority, while field lookalikes remain ordinary data.
@@ -55,7 +57,7 @@ This is software and owned synthetic migration preparation. Runtime migration, c
 
 - Adds a deletion observation without removing stored facts.
 - Uses the legacy priority rule before lifecycle cutover and the recorded authority sequence after cutover.
-- Hides a deleted entity from snapshot and entity-list reads. Not every read applies the deletion yet: `list_observations` still returns a deleted entity's observations, `retrieve_related_entities` can still return related records, and the Inspector has been reported to show them too ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)).
+- Hides a deleted entity from entity-list reads and direct reads that name it as the root: entity by id, snapshot, field provenance, graph neighborhood, observations and relationships on REST and MCP, and MCP entity resources. Missing and foreign-owned roots return not found before content queries. The MCP entity-observations resource and REST `GET /entities/:id/observations` return not found, not lifecycle receipts or an empty list. A hidden merge alias and a merge chain that cannot be followed are refused, and a failed visibility lookup fails the read closed. `GET /entities/:id/markdown` follows the same rule. Collection rows, totals, and page counts still use the existing database paging and are outside this direct-root change; other reads, including `retrieve_related_entities`, can still return deleted data ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)). Soft deletion is not erasure.
 
 **Proposed tier 2: Hard Deletion (not operational)**
 
@@ -376,7 +378,7 @@ async queryEntities(
 - Data must be "erased" (removed from active processing)
 - Data must be "irretrievable" (cannot be recovered)
 
-**Current implementation:** Soft deletion hides entities from snapshot and entity-list reads but not yet from every read ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)), and stored observations remain. It is not permanent erasure and does not by itself satisfy an erasure request. The hard-delete and deadline functions are incomplete and unavailable through the public surfaces; no GDPR compliance or completed erasure follows from invoking soft deletion.
+**Current implementation:** Soft deletion hides entities from entity-list and the covered direct-root reads, but not yet from every read ([#2010](https://github.com/markmhendrickson/neotoma/issues/2010)), and stored observations remain. It is not permanent erasure and does not by itself satisfy an erasure request. The hard-delete and deadline functions are incomplete and unavailable through the public surfaces; no GDPR compliance or completed erasure follows from invoking soft deletion.
 
 **Proposed implementation:** Add a supported, verifiable hard-erasure workflow with request tracking and retention handling. Until then, handle erasure obligations outside this software path.
 

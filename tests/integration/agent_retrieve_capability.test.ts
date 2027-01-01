@@ -600,7 +600,7 @@ describe("agent grant retrieve capability on entity reads", () => {
         }
       });
 
-      it("a cycle refuses a typed grant even when every type is listed; * reads", async () => {
+      it("a cycle refuses a typed grant even when every type is listed; * gets not found", async () => {
         const tag = randomBytes(5).toString("hex");
         const a = await seed({ entity_type: "task", title: `retrcap-cyc-a-${tag}` });
         const b = await seed({ entity_type: "task", title: `retrcap-cyc-b-${tag}` });
@@ -612,17 +612,21 @@ describe("agent grant retrieve capability on entity reads", () => {
           expectDenied(
             await capture(() => tool("listObservations", { entity_id: a }, "retrieve-task"))
           );
-          // The observations read does not follow merge links, so it is the one
-          // read that terminates on a cycle; it shows the check lets * through.
-          expect((await get(`/entities/${a}/observations`, "retrieve-star")).status).toBe(200);
-          await tool("listObservations", { entity_id: a }, "retrieve-star");
+          // A merge chain that cannot be followed has no target to check, so a direct
+          // read answers not found for every grant, including *.
+          expect((await get(`/entities/${a}/observations`, "retrieve-star")).status).toBe(404);
+          const starError = await capture(() =>
+            tool("listObservations", { entity_id: a }, "retrieve-star")
+          );
+          expect(starError).toBeInstanceOf(Error);
+          expect((starError as Error).message).toMatch(/not found/i);
         } finally {
           await link(a, null);
           await link(b, null);
         }
       });
 
-      it("an over-deep chain refuses a typed grant even when every type is listed; * reads", async () => {
+      it("an over-deep chain refuses a typed grant even when every type is listed; * gets not found", async () => {
         const tag = randomBytes(5).toString("hex");
         const ids: string[] = [];
         for (let i = 0; i <= MAX_ATTACHMENT_RESOLUTION_DEPTH + 1; i++) {
@@ -636,8 +640,12 @@ describe("agent grant retrieve capability on entity reads", () => {
               tool("retrieveEntitySnapshot", { entity_id: ids[0] }, "retrieve-task")
             )
           );
-          expect((await get(`/entities/${ids[0]}`, "retrieve-star")).status).toBe(200);
-          await tool("retrieveEntitySnapshot", { entity_id: ids[0] }, "retrieve-star");
+          expect((await get(`/entities/${ids[0]}`, "retrieve-star")).status).toBe(404);
+          const starError = await capture(() =>
+            tool("retrieveEntitySnapshot", { entity_id: ids[0] }, "retrieve-star")
+          );
+          expect(starError).toBeInstanceOf(Error);
+          expect((starError as Error).message).toMatch(/not found/i);
         } finally {
           for (const id of ids) await link(id, null);
         }
