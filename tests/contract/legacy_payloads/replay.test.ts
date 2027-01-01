@@ -35,6 +35,7 @@ interface OutcomeSpec {
   error_code?: string;
   issue_code?: string;
   hint_match?: string;
+  inject_user_id?: boolean;
   notes?: string;
   filesystem_local?: false;
 }
@@ -147,7 +148,7 @@ function stampUniquePerRun(
   ) {
     copy.file_idempotency_key = `legacy-file-${suffix}`;
   }
-  if (!("user_id" in copy)) {
+  if (scenario.outcome.inject_user_id !== false && !("user_id" in copy)) {
     copy.user_id = TEST_USER_ID;
   }
   if (Array.isArray(copy.entities)) {

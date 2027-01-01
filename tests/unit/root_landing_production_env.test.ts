@@ -10,7 +10,10 @@
  * detectors now agree.
  */
 
+import { createServer } from "node:http";
+import express from "express";
 import { describe, expect, it } from "vitest";
+import { createServerInfoHandler } from "../../src/actions.js";
 
 import { resolveLandingMode } from "../../src/services/root_landing/index.js";
 
@@ -78,4 +81,34 @@ describe("resolveLandingMode honours NODE_ENV=production (ateles ent_1cc5662e217
       });
     }
   });
+});
+
+describe("GET /server-info mode contract", () => {
+  for (const [mode, expected] of [
+    ["local_sandbox", "local_sandbox"],
+    [null, undefined],
+  ] as const) {
+    it(`returns ${mode ?? "unresolved"} mode over HTTP`, async () => {
+      const app = express();
+      app.get("/server-info", createServerInfoHandler(() => mode));
+      const server = createServer(app);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      try {
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Missing test port");
+        const response = await fetch(`http://127.0.0.1:${address.port}/server-info`);
+        expect(response.status).toBe(200);
+        const body = (await response.json()) as Record<string, unknown>;
+        if (expected) {
+          expect(body.server_mode).toBe(expected);
+        } else {
+          expect(body).not.toHaveProperty("server_mode");
+        }
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve()))
+        );
+      }
+    });
+  }
 });

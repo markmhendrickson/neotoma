@@ -124,7 +124,6 @@ export function decodeCursor(
   if (typeof p.entity_id !== "string" || p.entity_id.length === 0) {
     throw new CursorError("cursor is malformed (missing entity_id)");
   }
-
   // A cursor is only valid for the exact ordering it was minted under. Replaying
   // it against the opposite order would seek the wrong direction and skip rows.
   if (p.sort_order !== expected.sortOrder) {

@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import neotomaWordmarkUrl from "@/assets/neotoma_wordmark.svg?url";
 import { HeaderSearch } from "./header_search";
 import { MobileNavDrawer } from "./mobile_nav_drawer";
+import { ServerIdentity } from "./server_identity";
 import {
   useCurrentHeaderActions,
   useCurrentHeaderMeta,
@@ -234,6 +235,7 @@ export function Header() {
         </div>
       </nav>
       <div className="ml-2 flex shrink-0 items-center gap-2 md:ml-4 md:gap-3">
+        <ServerIdentity />
         {/* Desktop: always-visible expanding search */}
         <div className="hidden md:block">
           <HeaderSearch pageSearch={headerSearch} />

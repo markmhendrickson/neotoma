@@ -37,6 +37,7 @@ Every subscription must specify at least one filter. There is no firehose mode.
 Webhook subscriptions receive an HTTP POST for each matching event:
 
 - **Signing**: every request includes `X-Neotoma-Signature-256: sha256=<hex>` computed over the JSON body with the subscription's `webhook_secret`. Verify this to confirm authenticity.
+- **Secret**: The signing secret is shown once when the subscription is created and is not returned by later reads. Save it then. To get a new one, unsubscribe and subscribe again.
 - **Retries**: failed deliveries retry with exponential backoff (`1s, 5s, 30s, 5m`).
 - **Circuit breaker**: after 10 consecutive failures (configurable via `max_failures`), the subscription is deactivated. Reactivate by updating the subscription.
 - **HTTPS required**: webhook URLs must use HTTPS in production. `http://localhost` and `http://127.0.0.1` are allowed in development.

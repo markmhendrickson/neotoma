@@ -340,6 +340,19 @@ neotoma peers add \
   --target-user-id <user_id on local>
 ```
 
+The shared secret is shown once when the peer is created and is not returned by later reads, so keep the value you use here. `list_peers`, `neotoma peers status` and entity reads omit it, and it cannot be used to filter.
+
+**Setting a new secret.** If the value was not kept, or has to change, correct the `shared_secret` field of the `peer_config` entity (its `entity_id` is in `neotoma peers list`), then do the same on the other instance with the same value:
+
+```bash
+neotoma corrections create <peer_config_entity_id> --entity-type peer_config \
+  --field-name shared_secret --corrected-value "<NEW_SECRET>"
+```
+
+Removing the peer and adding the same `peer_id` again does not replace the secret: the request is refused with `ERR_IDEMPOTENCY_MISMATCH`.
+
+Exports and replicated copies do not include signing secrets; recreate subscriptions on the destination.
+
 Upgrade path: switch `--auth-method aauth` and pin `--peer-public-key-thumbprint` once both sides have AAuth keypairs.
 
 Governance types in the entity-type set (for example `issue`, `subscription`, `skill`, or `standing_rule`) are refused by default on each receiving side. To replicate them, set `accept_governance_entity_types` on each side's `peer_config` for the other (see [Accepting governance types from a peer](#accepting-governance-types-from-a-peer)). Leave out any type whose remote copy should not act on the receiving instance: a replicated `subscription` schedules webhook deliveries there, and a replicated `skill` or `standing_rule` reaches its agents. `peer_config` and protected types such as `agent_grant` never replicate, so register peers and grants on each instance separately.

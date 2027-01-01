@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Compass } from "lucide-react";
@@ -7,6 +7,25 @@ import { MemoryRouter } from "react-router-dom";
 import { ApiHttpError } from "@/api/client";
 import { StatTotalsError } from "./stat_totals_grid";
 import { SignedOutHome } from "@/pages/home";
+import { Header } from "@/components/layout/header";
+import type { ServerMode } from "@/types/api";
+
+vi.mock("@/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/client")>()),
+  getApiUrl: () => "https://records.example.test",
+}));
+
+let serverMode: ServerMode = "local";
+let sessionSignedIn = false;
+vi.mock("@/hooks/use_infra", () => ({
+  useServerInfo: () => ({ data: { apiBase: "https://records.example.test", server_mode: serverMode } }),
+  useMe: () =>
+    sessionSignedIn
+      ? { data: { user_id: "synthetic-user" } }
+      : { error: new Error("Unauthorized") },
+}));
+vi.mock("@/components/layout/header_search", () => ({ HeaderSearch: () => null }));
+vi.mock("@/components/layout/mobile_nav_drawer", () => ({ MobileNavDrawer: () => null }));
 
 /**
  * Smoke tests for the shared {@link EmptyState} primitive. We render to a
@@ -115,4 +134,31 @@ describe("SignedOutHome", () => {
     );
     expect(html).toContain("Sign in again");
   });
+});
+
+describe("public server identity", () => {
+  for (const [mode, label] of [
+    ["hosted_sandbox", "Public sandbox"],
+    ["local_sandbox", "Demo"],
+    ["local", "Private instance"],
+  ] as const) {
+    for (const path of ["/", "/entities/ent_example"]) {
+      for (const signedIn of [false, true]) {
+        it(`${mode} appears on ${path} while ${signedIn ? "signed in" : "signed out"}`, () => {
+          serverMode = mode;
+          sessionSignedIn = signedIn;
+          const html = renderToStaticMarkup(
+            createElement(
+              MemoryRouter,
+              { initialEntries: [path] },
+              createElement(Header),
+            ),
+          );
+          expect(html).toContain("records.example.test");
+          expect(html).toContain(label);
+          expect(html).not.toContain("synthetic-user");
+        });
+      }
+    }
+  }
 });

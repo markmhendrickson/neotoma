@@ -309,7 +309,12 @@ const SCHEMA_STATEMENTS = [
     created_at TEXT,
     revoked_at TEXT,
     authenticated_user_id TEXT,
-    authenticated_email TEXT
+    authenticated_email TEXT,
+    access_mode TEXT,
+    allowed_entity_types TEXT,
+    grant_expires_at TEXT,
+    token_digest TEXT,
+    grant_id TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS mcp_oauth_client_state (
     id TEXT PRIMARY KEY,
@@ -720,6 +725,21 @@ export async function ensureSchema(database: DbDatabase): Promise<void> {
     // Existing rows get NULLs and keep resolving identity from user_id.
     await addColumnIfMissing(db, "mcp_oauth_connections", "authenticated_user_id", "TEXT");
     await addColumnIfMissing(db, "mcp_oauth_connections", "authenticated_email", "TEXT");
+    await addColumnIfMissing(db, "mcp_oauth_connections", "access_mode", "TEXT");
+    await addColumnIfMissing(db, "mcp_oauth_connections", "allowed_entity_types", "TEXT");
+    await addColumnIfMissing(db, "mcp_oauth_connections", "grant_expires_at", "TEXT");
+    await addColumnIfMissing(db, "mcp_oauth_connections", "token_digest", "TEXT");
+    await addColumnIfMissing(db, "mcp_oauth_connections", "grant_id", "TEXT");
+    await db
+      .prepare(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_oauth_connections_grant_id ON mcp_oauth_connections(grant_id) WHERE grant_id IS NOT NULL"
+      )
+      .run();
+    await db
+      .prepare(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_oauth_connections_token_digest ON mcp_oauth_connections(token_digest) WHERE token_digest IS NOT NULL"
+      )
+      .run();
     await addColumnIfMissing(
       db,
       "mcp_oauth_state",

@@ -5,7 +5,6 @@ import { NEOTOMA_TOOL_NAMES } from "../../src/tool_definitions.js";
 import { listInstallableSkillNames } from "../../src/cli/skills_mirror.js";
 import { INSTALL_COMMANDS } from "../../frontend/src/components/onepager/onepager_copy";
 import { resolveSeoMetadata } from "../../frontend/src/site/seo_metadata";
-import { REPO_VERSION } from "../../frontend/src/site/site_data";
 
 /**
  * Text guards for the agent-facing llms.txt body and the README's checkable claims.
@@ -400,14 +399,13 @@ describe("README checkable claims", () => {
     expect(PREVIEW_LABEL.test(`${readme}\nNeotoma is in developer preview.\n`)).toBe(true);
   });
 
-  it("keeps the README install steps aligned with the version-pinned one-pager, then the permissions note", () => {
+  it("keeps the README install steps aligned with the versionless one-pager, then the permissions note", () => {
     const block = /```bash\n([\s\S]*?)```/.exec(readme);
     expect(block).not.toBeNull();
     const steps = ["neotoma init", "neotoma setup --tool claude-code"];
     expect(block![1].trim().split("\n")).toEqual(["npm install -g neotoma", ...steps]);
     expect(INSTALL_COMMANDS.trim().split("\n")).toEqual([
-      // The public install pin follows the published package, not an unreleased source candidate.
-      `npm install -g neotoma@${REPO_VERSION}`,
+      `npm install -g neotoma`,
       ...steps,
     ]);
     expect(block![1]).not.toContain("neotoma mcp config");

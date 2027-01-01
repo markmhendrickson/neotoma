@@ -101,6 +101,55 @@ describe("CLI entity commands", () => {
       });
     });
 
+    it("passes --no-total through and renders a response without total", async () => {
+      await withTempHome(async (homeDir) => {
+        const configDir = path.join(homeDir, ".config", "neotoma");
+        await fs.mkdir(configDir, { recursive: true });
+        await fs.writeFile(
+          path.join(configDir, "config.json"),
+          JSON.stringify({
+            base_url: "http://localhost:9999",
+            access_token: "token-test",
+            expires_at: "2099-01-01T00:00:00Z",
+          })
+        );
+        let capturedBody: Record<string, unknown> = {};
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async (input: RequestInfo | Request, init?: RequestInit) => {
+            const url = typeof input === "string" ? input : (input as Request).url;
+            if (url.includes("/entities/query")) {
+              const body =
+                init?.body ?? (input instanceof Request ? await input.clone().text() : "");
+              capturedBody = JSON.parse(
+                typeof body === "string" ? body : await new Response(body).text()
+              );
+              return new Response(JSON.stringify({ entities: [], next_cursor: null }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              });
+            }
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          })
+        );
+        for (const mode of ["--json", "--pretty"]) {
+          // Each run loads a fresh program: output-mode flags persist on a shared one.
+          const { runCli } = await loadCli();
+          capturedBody = {};
+          const stdout = captureStdout();
+          try {
+            await runCli(["node", "cli", "entities", "list", "--no-total", mode]);
+          } finally {
+            stdout.restore();
+          }
+          expect(capturedBody.include_total).toBe(false);
+          const text = stdout.output.join("");
+          if (mode === "--json") expect(JSON.parse(text)).not.toHaveProperty("total");
+          else expect(text).not.toMatch(/undefined|NaN/);
+        }
+      });
+    });
+
     it("should list entities with --limit", async () => {
       await withTempHome(async (homeDir) => {
         const configDir = path.join(homeDir, ".config", "neotoma");

@@ -1,12 +1,16 @@
 # Neotoma Authentication and Authorization
-*(Auth Flows, Permissions, and Access Control)*
+
+_(Auth Flows, Permissions, and Access Control)_
+
 ## Authentication
+
 **Provider:** Local auth (built-in) or OAuth
 **Flows:**
+
 - Local dev stub (no credentials)
 - OAuth (when configured)
 - Key-derived Bearer token (when encryption enabled)
-**Token:** JWT or Bearer token, validated on every request.
+  **Token:** JWT or Bearer token, validated on every request.
 
 ## User-ID Resolution
 
@@ -32,12 +36,12 @@ Resolution order:
 
 When `NEOTOMA_SHARED_GRAPH_USER_ID` is set, two concepts travel on the same session and must not be collapsed (#2228):
 
-| Field | Meaning |
-| --- | --- |
-| `user_id` | **Graph scope** — the shared owner id all reads/writes are scoped to |
-| `email` | **Signed-in identity** — the verified Google email of the teammate who signed in |
-| `authenticated_user_id` | Per-email local-auth id of that teammate (only when distinct from `user_id`) |
-| `shared_graph` | `true` when this session operates on the shared graph |
+| Field                   | Meaning                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| `user_id`               | **Graph scope** — the shared owner id all reads/writes are scoped to             |
+| `email`                 | **Signed-in identity** — the verified Google email of the teammate who signed in |
+| `authenticated_user_id` | Per-email local-auth id of that teammate (only when distinct from `user_id`)     |
+| `shared_graph`          | `true` when this session operates on the shared graph                            |
 
 Data scoping (`getAuthenticatedUserId`, store/retrieve) continues to use `user_id` alone. Inspector and CLI consumers treat `email` as who is signed in and `user_id` as whose graph.
 
@@ -109,14 +113,14 @@ Write-path records made under a signed-in session record the member who made the
 
 **Two distinct multi-tenant models** — do not conflate them:
 
-| Model | Isolation mechanism | Use |
-| --- | --- | --- |
-| **One instance, many users** | Per-`user_id` scoping enforced on every query (above), with AAuth binding the request to an identity | A single hosted server backing multiple users/tenants — the SaaS-memory-backend case |
-| **Instance-per-tenant** | Physical: each tenant is a separate SQLite database / data directory | Fleet of independent deployments; see [`docs/plans/multi-tenant-operational-patterns.md`](../plans/multi-tenant-operational-patterns.md) |
+| Model                        | Isolation mechanism                                                                                  | Use                                                                                                                                      |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **One instance, many users** | Per-`user_id` scoping enforced on every query (above), with AAuth binding the request to an identity | A single hosted server backing multiple users/tenants — the SaaS-memory-backend case                                                     |
+| **Instance-per-tenant**      | Physical: each tenant is a separate SQLite database / data directory                                 | Fleet of independent deployments; see [`docs/plans/multi-tenant-operational-patterns.md`](../plans/multi-tenant-operational-patterns.md) |
 
 The **local single-user default** (`LOCAL_DEV_USER_ID`, no credentials) is a convenience for one-machine development, not the multi-user contract. Under authenticated access (OAuth, Bearer, or AAuth), the per-`user_id` scoping above is what governs who can read what.
 
-**Database-level RLS** (a Postgres `auth.uid()` policy) remains a possible future hardening layer that would enforce the same boundary *below* the application. It is defense-in-depth, not the current line of defense — the application-layer scoping above is the enforced contract today.
+**Database-level RLS** (a Postgres `auth.uid()` policy) remains a possible future hardening layer that would enforce the same boundary _below_ the application. It is defense-in-depth, not the current line of defense — the application-layer scoping above is the enforced contract today.
 
 ## Ed25519 signed requests (REST)
 
@@ -137,13 +141,13 @@ neotoma-signed-request-v1\n<METHOD>\n<path with query>\n<Created>\n<Nonce>\n<raw
 - **Nonce.** 16-128 characters of `[A-Za-z0-9_-]`; `createAuthHeader` uses 24 random bytes (32 characters). The same server process records a nonce until `Created + 60` and refuses reuse by the same key while it is live. After that the timestamp check refuses the request. The record (`src/services/signed_request_nonce_store.ts`) is in memory per server process; another process or a restarted one relies on the timestamp window alone. It holds at most 10,000 live nonces per key and 100,000 in total, and refuses new nonces at either limit rather than evicting live ones; the per-key limit keeps one key from using up the room other keys need.
 - **Order of checks.** Field format, then signature, then timestamp, then nonce. A nonce is recorded only for a valid, fresh signature.
 
-| Outcome | Status | `error_code` | `details.reason` |
-| --- | --- | --- | --- |
-| `Created` or `Nonce` absent or malformed, including the pre-#2214 header that carried only `Signature` | 401 | `AUTH_SIGNATURE_MALFORMED` | `created_missing`, `created_malformed`, `nonce_missing`, `nonce_malformed` |
-| Signature does not cover this method, path, timestamp, nonce and body under this key | 403 | `AUTH_INVALID` | (none) |
-| Valid signature, `Created` outside the window | 401 | `AUTH_SIGNATURE_STALE` | `stale` |
-| Valid, fresh signature whose nonce this key already used | 401 | `AUTH_SIGNATURE_REPLAYED` | `replayed` |
-| Nonce record full for this key, or in total | 503 + `Retry-After: 60` | `AUTH_SIGNATURE_UNVERIFIABLE` | `key_nonce_limit`, `nonce_store_full` |
+| Outcome                                                                                                | Status                  | `error_code`                  | `details.reason`                                                           |
+| ------------------------------------------------------------------------------------------------------ | ----------------------- | ----------------------------- | -------------------------------------------------------------------------- |
+| `Created` or `Nonce` absent or malformed, including the pre-#2214 header that carried only `Signature` | 401                     | `AUTH_SIGNATURE_MALFORMED`    | `created_missing`, `created_malformed`, `nonce_missing`, `nonce_malformed` |
+| Signature does not cover this method, path, timestamp, nonce and body under this key                   | 403                     | `AUTH_INVALID`                | (none)                                                                     |
+| Valid signature, `Created` outside the window                                                          | 401                     | `AUTH_SIGNATURE_STALE`        | `stale`                                                                    |
+| Valid, fresh signature whose nonce this key already used                                               | 401                     | `AUTH_SIGNATURE_REPLAYED`     | `replayed`                                                                 |
+| Nonce record full for this key, or in total                                                            | 503 + `Retry-After: 60` | `AUTH_SIGNATURE_UNVERIFIABLE` | `key_nonce_limit`, `nonce_store_full`                                      |
 
 A proxy that rewrites the path or query causes the 403 `AUTH_INVALID` refusal because the server verifies the request target it receives.
 
@@ -151,13 +155,13 @@ There is no setting to accept unsigned, body-only, or stale signatures. Known ga
 
 ## AAuth (Agent Authentication) and the Trust-Tier Contract
 
-AAuth gives every write a cryptographically verifiable *agent identity* that is orthogonal to the human `user_id` above. Where `user_id` answers "whose data is this?", AAuth answers "which agent wrote it?". The two live side-by-side on every durable row.
+AAuth gives every write a cryptographically verifiable _agent identity_ that is orthogonal to the human `user_id` above. Where `user_id` answers "whose data is this?", AAuth answers "which agent wrote it?". The two live side-by-side on every durable row.
 
 ### Wire channels
 
 Per-request identity is resolved from (in precedence order):
 
-1. **AAuth** — RFC 9421 HTTP Message Signatures plus an `aa-agent+jwt` agent token (`Signature`, `Signature-Input`, `Signature-Key` headers). Covers `@authority`, `@method`, `@target-uri`, `content-digest`, and `signature-key`.
+1. **AAuth** — RFC 9421 HTTP Message Signatures plus an `aa-agent+jwt` agent token (`Signature`, `Signature-Input`, `Signature-Key` headers). Signed writes cover `@method`, `@path` and `signature-key`, plus `content-digest` when a body is present. First-party signers also supply and cover a digest for an empty body. `@authority` is optional; reads retain their existing rules.
 2. **MCP `clientInfo`** — the self-reported `{ name, version }` from `initialize`. Generic names (`mcp`, `client`, `anonymous`, …) are dropped via `normaliseClientNameWithReason`.
 3. **HTTP fallback headers** — `X-Client-Name` / `X-Client-Version` for non-MCP callers (CLI, tools that cannot wield `clientInfo`). Same normalisation as MCP.
 4. **OAuth connection id** — last-resort correlate when none of the above fire.
@@ -177,17 +181,17 @@ Tier derivation is centralised in `src/crypto/agent_identity.ts`; the policy sea
 
 ### Bearer / AAuth / clientInfo precedence
 
-Precedence for the *user* is always the OAuth / bearer / local-dev chain documented above — AAuth never bypasses user-scope resolution. Within that user scope, the attribution identity is resolved from AAuth → clientInfo → X-Client-Name → OAuth connection. Bearer tokens provide `user_id` only; they do not mint an attribution tier above `anonymous` on their own.
+Precedence for the _user_ is always the OAuth / bearer / local-dev chain documented above — AAuth never bypasses user-scope resolution. Within that user scope, the attribution identity is resolved from AAuth → clientInfo → X-Client-Name → OAuth connection. Bearer tokens provide `user_id` only; they do not mint an attribution tier above `anonymous` on their own.
 
 ### Attribution policy knobs
 
 The server publishes its active policy on `GET /session` under `policy`:
 
-| Field              | Controlled by                                                       | Default |
-| ------------------ | ------------------------------------------------------------------- | ------- |
-| `anonymous_writes` | `NEOTOMA_ATTRIBUTION_POLICY=allow\|warn\|reject`                    | `allow` |
-| `min_tier`         | `NEOTOMA_MIN_ATTRIBUTION_TIER=hardware\|software\|unverified_client`| unset   |
-| `per_path`         | `NEOTOMA_ATTRIBUTION_POLICY_JSON={"observations":"reject", …}`      | unset   |
+| Field              | Controlled by                                                        | Default |
+| ------------------ | -------------------------------------------------------------------- | ------- |
+| `anonymous_writes` | `NEOTOMA_ATTRIBUTION_POLICY=allow\|warn\|reject`                     | `allow` |
+| `min_tier`         | `NEOTOMA_MIN_ATTRIBUTION_TIER=hardware\|software\|unverified_client` | unset   |
+| `per_path`         | `NEOTOMA_ATTRIBUTION_POLICY_JSON={"observations":"reject", …}`       | unset   |
 
 `reject` returns HTTP 403 `ATTRIBUTION_REQUIRED` with `min_tier` / `current_tier`. `warn` stamps an `X-Neotoma-Attribution-Warning` header + structured log; `allow` is silent.
 
@@ -209,11 +213,11 @@ Before enabling writes, call `GET /session` (or `get_session_identity` over MCP,
 
 An agent grant lists capabilities as `(op, entity_types)` entries. Writes have always been checked against `store`, `correct` and the other write ops. The `retrieve` op is checked on entity reads only when the setting `NEOTOMA_ENFORCE_AGENT_RETRIEVE` asks for it. It has three modes:
 
-| Value | Mode | Effect |
-|-------|------|--------|
-| unset, or any value other than `1` and `audit` | `off` | Reads behave exactly as before and run no extra check. Default. |
-| `audit` | `audit` | The same decisions as `1` are computed, but nothing is refused or narrowed: every read runs as if the setting were off, and one log line is written per decision `1` would have refused or narrowed. |
-| `1` | `enforce` | The `retrieve` list is enforced, as described below. |
+| Value                                          | Mode      | Effect                                                                                                                                                                                               |
+| ---------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| unset, or any value other than `1` and `audit` | `off`     | Reads behave exactly as before and run no extra check. Default.                                                                                                                                      |
+| `audit`                                        | `audit`   | The same decisions as `1` are computed, but nothing is refused or narrowed: every read runs as if the setting were off, and one log line is written per decision `1` would have refused or narrowed. |
+| `1`                                            | `enforce` | The `retrieve` list is enforced, as described below.                                                                                                                                                 |
 
 Only the exact values `1` and `audit` count (`AUDIT`, `true`, `yes`, `0` and an empty value are `off`). At startup the server writes one log line, `{"event":"retrieve_scope_mode","mode":"off"|"audit"|"enforce"}`, so the log shows which mode a running instance is in. A near-miss value (set, non-empty, and neither `1` nor `audit`) is treated as `off` and also writes one warn line, `retrieve_scope_setting_unrecognised`, saying a retrieve-scope setting is set but not recognised; the value itself is never written.
 
@@ -237,13 +241,13 @@ A refusal is HTTP 403 `capability_denied` with `op: "retrieve"` and the refused 
 
 Coverage is decided per operation in `src/shared/retrieve_scope_classification.ts`. Every `operationId` in `openapi.yaml`, MCP tool, and MCP resource kind has one class; an MCP tool mapped to an operation takes that operation's class. `tests/contract/retrieve_scope_coverage_guard.test.ts` fails when an operation, tool, or resource handler kind has no class. Unknown resource kinds take the full-scope gate.
 
-| Class | Behaviour with the setting on (`1`) and an admitted grant | Operations |
-|-------|------------------------------------------------------|------------|
-| `read_entity` | Per-entity check; typed query refuses; untyped query narrowed | `listEntities`, `queryEntities`, `getEntityById`, `getEntityHtml`, `getEntityObservations`, `listObservations`, `queryObservations`, `getEntitySnapshot`, `listObservationsForEntity`, `getFieldProvenance`, `retrieveEntityByIdentifier`, `getTimelineById` (its entity is checked) |
-| `read_scoped` | Root entity checked where one is named; neighbours, rows or counts narrowed to allowed types | `retrieveRelatedEntities`, `retrieveGraphNeighborhood`, `getEntityRelationships`, `listRelationshipsForEntity`, `listRelationships`, `listTimeline`, `getRecordActivity`, MCP `get_entity_type_counts` |
-| `read_full_scope` | Needs a `"*"` retrieve entry; a type-limited grant is refused with 403 | `getFileUrl`, `listPotentialDuplicates`, `listSources`, `getSourceById`, `getSourceRelationships`, `getComplianceScorecard`, `listAgentGrants`, `getAgentGrant`, `getRecentConversations`, `getRecentConversation`, `getConversationTurnIndex`, `getRelationshipById`, `getRelationshipSnapshot`, `listInterpretations`, `getStats`, `getUsage`, `queryContactsAtCompany`, `identifyEntityBySignals`, `issuesGetStatus`, `analyzeSchemaCandidates`, `auditUndeclaredFragments`, `getSchemaRecommendations`, `healthCheckSnapshots`, `listSubscriptions`, `getSubscriptionStatus`, `eventsStream`, `listSyncEntities`, MCP `manage_bundles`, `get_entity_submission_status`, `list_entity_submissions` |
-| `exempt` | Not checked: returns no entity data | health and readiness, server info, OpenAPI and instruction text, OAuth and sign-in flows, `getMe`, `getAuthenticatedUser`, `getSessionInfo`, schema and relationship-type metadata, instance and access policy, peer configuration, MCP `parse_file` and `npm_check_update`; the `/mcp` transport (each tool is classified on its own) |
-| `write` | Governed by the write capabilities, not `retrieve` | every mutation (store, correct, merge, split, delete, restore, relationship, schema, issue, subscription, peer and grant writes) |
+| Class             | Behaviour with the setting on (`1`) and an admitted grant                                    | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read_entity`     | Per-entity check; typed query refuses; untyped query narrowed                                | `listEntities`, `queryEntities`, `getEntityById`, `getEntityHtml`, `getEntityObservations`, `listObservations`, `queryObservations`, `getEntitySnapshot`, `listObservationsForEntity`, `getFieldProvenance`, `retrieveEntityByIdentifier`, `getTimelineById` (its entity is checked)                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `read_scoped`     | Root entity checked where one is named; neighbours, rows or counts narrowed to allowed types | `retrieveRelatedEntities`, `retrieveGraphNeighborhood`, `getEntityRelationships`, `listRelationshipsForEntity`, `listRelationships`, `listTimeline`, `getRecordActivity`, MCP `get_entity_type_counts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `read_full_scope` | Needs a `"*"` retrieve entry; a type-limited grant is refused with 403                       | `getFileUrl`, `listPotentialDuplicates`, `listSources`, `getSourceById`, `getSourceContent`, `getSourceRelationships`, `getComplianceScorecard`, `listAgentGrants`, `getAgentGrant`, `getRecentConversations`, `getRecentConversation`, `getConversationTurnIndex`, `getRelationshipById`, `getRelationshipSnapshot`, `listInterpretations`, `getStats`, `getUsage`, `queryContactsAtCompany`, `identifyEntityBySignals`, `issuesGetStatus`, `analyzeSchemaCandidates`, `auditUndeclaredFragments`, `getSchemaRecommendations`, `healthCheckSnapshots`, `listSubscriptions`, `getSubscriptionStatus`, `eventsStream`, `listSyncEntities`, MCP `manage_bundles`, `get_entity_submission_status`, `list_entity_submissions` |
+| `exempt`          | Not checked: returns no entity data                                                          | health and readiness, server info, OpenAPI and instruction text, OAuth and sign-in flows, `getMe`, `getAuthenticatedUser`, `getSessionInfo`, schema and relationship-type metadata, instance and access policy, peer configuration, MCP `parse_file` and `npm_check_update`; the `/mcp` transport (each tool is classified on its own)                                                                                                                                                                                                                                                                                                                                                                |
+| `write`           | Governed by the write capabilities, not `retrieve`                                           | every mutation (store, correct, merge, split, delete, restore, relationship, schema, issue, subscription, peer and grant writes)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 Details for the `read_scoped` reads:
 
@@ -279,7 +283,18 @@ Only requests with an admitted grant are audited, the same condition as enforce 
 Each decision that `1` would have refused is logged as `would_refuse`; each untyped read that `1` would have limited to the grant's types is logged as `would_narrow`. That includes the relationship, timeline and recent-change lists: in audit mode they return every row, set no `narrowed_by_capability`, and write one `would_narrow` line per read, labelled with the REST operation id, the MCP tool name, or `resources/read`. `would_narrow` is written whenever a type-limited grant reaches a site that narrows (an untyped list, count, or the edge and source branches of a graph read that actually run); it states that enforce would have applied the grant's types there, and may overstate what enforce would drop, since the read can contain nothing outside those types. A read that enforce would refuse (the named entity is of a type the grant may not read, or the grant has no `retrieve` entry) is logged once as `would_refuse` and not also as `would_narrow`, because enforce never reaches the narrowing. Nothing audit mode adds can fail a read: a lookup made only to compute a line is skipped, or its error dropped, and the read runs as it would with the setting off; enforce mode keeps failing closed on the same error. A line is a JSON object logged at warn level, with exactly these fields:
 
 ```json
-{"event":"retrieve_scope_audit","agent_label":"...","operation":"...","tool":null,"outcome":"would_refuse","entity_types":["contact"],"allowed_types":["task"],"allowed_count":1,"count":1,"run_id":null}
+{
+  "event": "retrieve_scope_audit",
+  "agent_label": "...",
+  "operation": "...",
+  "tool": null,
+  "outcome": "would_refuse",
+  "entity_types": ["contact"],
+  "allowed_types": ["task"],
+  "allowed_count": 1,
+  "count": 1,
+  "run_id": null
+}
 ```
 
 - `agent_label` is the admitted grant's agent label (the calling role).
@@ -304,7 +319,7 @@ The REST gate is default deny. With the setting on (`1`) and an admitted grant, 
 
 Classification covers every route the Express app registers, not only `openapi.yaml`. Routes with no `operationId` (aliases, site and UI pages, legacy paths) are classified in `UNDECLARED_ROUTE_RETRIEVE_CLASS`. `tests/contract/retrieve_scope_registered_routes.test.ts` reads the live route table and fails when a registered route has no class.
 
-Undeclared read aliases refused for a type-limited grant: `POST /api/issues/status`, `GET /sources/{id}/content`, `GET /turns`, `GET /turns/{turn_key}`, `GET /agents`, `GET /agents/{key}`, `GET /agents/{key}/records`, `GET /submit/{entity_type}/{entity_id}`, `GET /bundles`, `GET /bundles/{name}`. `GET /entities/{id}/markdown` is `read_entity` (its handler runs the round 1 check).
+Undeclared read aliases refused for a type-limited grant: `POST /api/issues/status`, `GET /turns`, `GET /turns/{turn_key}`, `GET /agents`, `GET /agents/{key}`, `GET /agents/{key}/records`, `GET /submit/{entity_type}/{entity_id}`, `GET /bundles`, `GET /bundles/{name}`. `GET /entities/{id}/markdown` is `read_entity` (its handler runs the round 1 check).
 
 Exempt routes with no `operationId` (no entity data):
 
@@ -323,6 +338,28 @@ Exempt routes with no `operationId` (no entity data):
 
 Inspector pages served by the SPA fallback match no route, so a type-limited grant is refused there too. Browsers do not carry agent grants, so this affects only signed agent requests.
 
+## Read-only scoped sign-in: entity and observation reads
+
+A read-only scoped credential (`access_mode = read_only_types`) reaches the entity and observation reads only when `NEOTOMA_SCOPED_READS_ENABLED=1` (any other value, or unset, is off). This default-off setting is separate from `NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED`, which gates issuing grants; the final enablement unit turns reads on. With it off, every scoped request is refused with `AUTH_SCOPED_READ_NOT_PERMITTED`. Enforcement does not read `NEOTOMA_ENFORCE_AGENT_RETRIEVE`. Behavior, implemented in `src/services/scoped_entity_reads.ts`:
+
+- Reads cover `GET /entities`, `POST /entities/query`, `GET /entities/{id}` and its `observations` form, `POST /get_entity_snapshot`, `POST /get_field_provenance`, `POST /retrieve_entity_by_identifier`, `GET /observations`, `POST /list_observations` and `POST /observations/query`, scoped to the grant's graph owner.
+- A record is in scope only when its resolved root type, every entity merged into it, and every contributing observation's recorded type are allowed. Lists and search drop the rest in the query, before count, order and pagination. Observations are also filtered by their own recorded type and owner.
+- A missing, excluded, mixed-chain or undecidable named record, and an explicit `entity_type` filter naming an unregistered or excluded type, answer one 404 in the standard error envelope, wrapped as `{ "error": { "error_code", "message" } }` (`ScopedReadNotFound` in `openapi.yaml`): `error_code` `RESOURCE_NOT_FOUND` and a fixed message, no timestamp, identical in every case. Other scoped refusals and validation errors use the same wrapped envelope, with a timestamp.
+- Fields default to unsafe. A response carries identity metadata (entity id, type, timestamps) plus only the scalar fields named for that type in the grant's issuance-time safe-field set (`scopedSafeFields` on the scoped principal) that the live schema still declares as non-reference fields. A grant with no set for a type exposes no fields of that type; until issuance captures `scoped_safe_fields`, no grant carries a set. Source, file, interpretation, agent and other id fields, undeclared fields and objects are always dropped. The canonical name is derived from stored fields, so it is classified too: it is returned, searched and matched only for a type whose grant set names `canonical_name` and whose live identity rule draws only on fields the grant exposes; otherwise it is `null`. Identifier-shaped substrings (entity ids, UUIDs, scoped connection ids `scn_…` and grant ids `grt_…`, and the `scoped_…` and `grant_…` forms issued today, any case, wherever they sit in the text) in kept strings and canonical names are replaced with `[identifier]`.
+- Search (`search` on the list reads) matches the canonical name only, for types whose name is exposable to the grant, and the name is matched as returned (identifier-shaped text replaced first, so hidden text cannot change which records match), and the reply carries a `search` report (`matched_fields`, `searched_types`, `unsearched_types`, `supported`); `supported: false` means nothing was evaluated, which is different from no match. Search over granted safe fields and scoped markdown follow in unit 5b. Lists order by creation time descending, then id. `retrieve_entity_by_identifier` is narrowed to an exact entity id, plus an exact match on the returned canonical name for exposable types; stored field values (an email, a domain) are not searched and `by` is refused. The reply carries `scoped_match_fields` (`entity_id`, and `canonical_name` only when a requested type exposes its name) and `scoped_name_match_types`, and `total` counts all matches before `limit`.
+- A typed observation query returns observations by their own recorded type among the allowed chain's members, whatever the root's type. Field provenance, rendered HTML and markdown stay refused for in-scope records (markdown has no scoped response contract in `openapi.yaml` yet).
+- MCP tools and resources over a scoped credential are not part of this unit: `POST /mcp` keeps refusing a scoped credential with `AUTH_SCOPED_READ_NOT_PERMITTED` until the scoped MCP transport and instruction unit (build unit 11) lands, so a client reads through the HTTP routes above until then. Tool descriptions and instructions carry no scoped wording until that unit. Scoped reads stay off by default, so nothing is reachable this way before the activation change that follows units 5b, 9 and 11.
+
+## Read-only scoped sign-in: schema and identity reads
+
+Under the same `NEOTOMA_SCOPED_READS_ENABLED=1` setting, a scoped credential also reaches these reads, implemented in `src/services/scoped_meta_reads.ts`. Enforcement does not read `NEOTOMA_ENFORCE_AGENT_RETRIEVE`.
+
+- `GET /schemas` lists only allowed, registered types; `total` counts those types only and pagination runs after that filter. Each entry is a `ScopedSchemaProjection`: the type name and the field names that the grant's issuance-time safe-field set names and the live schema still declares as non-reference, non-internal fields AND classifies `scoped_safe: true` on a plain string, number, boolean or date, each with its declared type only. An empty `fields` means no field of that type qualifies (no shipped schema carries the classification yet, and a grant with no set names none); it does not mean the type has no fields. Descriptions, metadata, reference targets and `registry_coverage` are omitted. `entity_type`, `keyword`, `limit` and `offset` are accepted; any other parameter, including `user_id`, is refused.
+- `GET /schemas/{entity_type}` returns the same projection for one allowed type. An unregistered and an excluded type, and an `entity_type` filter on the list naming either, answer the identical `ScopedReadNotFound` 404.
+- `GET /me`, `GET /session` and `POST /get_authenticated_user` return only `access_mode`, `allowed_entity_types` and `grant_expires_at` (`ScopedReadIdentity` in `openapi.yaml`), with no user id, email, credential or count.
+- Instance policy, access policies, peers, stats, relationship-type listings and connection views stay refused with `AUTH_SCOPED_READ_NOT_PERMITTED`, as does every schema write. MCP `list_entity_types`, `get_entity_type_counts`, `get_session_identity`, `resources/list` and `resources/read` stay behind the `POST /mcp` refusal until build unit 11.
+- A non-object POST body is a 400 validation error; an unreadable stored snapshot or observation fails the read.
+
 ## MCP Authentication
 
 MCP clients MUST authenticate using OAuth 2.0 Authorization Code flow with PKCE (recommended) or session tokens (deprecated).
@@ -331,9 +368,9 @@ MCP clients MUST authenticate using OAuth 2.0 Authorization Code flow with PKCE 
 
 **Authentication Flow:**
 
-1. MCP client initiates OAuth via `POST /mcp/oauth/initiate` with `connection_id`
+1. MCP client initiates OAuth via `POST /mcp/oauth/initiate`; the server assigns `connectionId` and returns it for polling and configuration
 2. Backend generates PKCE challenge and returns authorization URL
-3. User opens authorization URL in browser and signs in
+3. User opens the authorization URL, signs in, and reviews the connection confirmation form
 4. User approves connection
 5. Auth provider redirects to callback URL with authorization code
 6. Backend exchanges code for access token and refresh token
@@ -381,14 +418,14 @@ Local mode uses a built-in auth provider. OAuth endpoints remain the same, but t
 1. Client opens `GET /mcp/oauth/authorize` with PKCE parameters.
 2. If the browser session has not been key-authenticated, Neotoma redirects to `/mcp/oauth/key-auth`.
 3. User provides private key hex or mnemonic (plus optional passphrase); Neotoma validates against configured key source and caches a short-lived session.
-4. Neotoma continues to local-login and creates OAuth connection for the local dev user, then redirects with `code` and `state`.
+4. Neotoma shows the client, callback and access on GET `/mcp/oauth/local-login`. The signed-in owner submits POST with `state` and the session-bound `confirmation`, choosing Approve or Decline. Approval creates the connection under the signed-in identity and returns `code` and `state`; decline creates no connection.
 5. Client exchanges `code` at `POST /mcp/oauth/token` and uses the returned access token.
 
 **OAuth with local backend (encryption off):**
 
 - OAuth is allowed only after key-auth preflight (`/mcp/oauth/key-auth`) succeeds.
 - `dev_stub` bypass is disabled.
-- **When the server is reached via a tunnel (remote MCP):** The server requires explicit approval (an "Approve this connection" page) and only allows redirect URIs to localhost or known app schemes (e.g. `cursor://`).
+- **For every request, including loopback:** The server requires an owner session and explicit confirmation. Callbacks must match the configured HTTPS server origin, a supported client scheme, loopback, a built-in hosted callback or an exact configured callback URL. See [REST API callbacks](../api/rest_api.md#authorize-mcp-clients).
 - If key-auth is unavailable for a user/session, remote access should use `Authorization: Bearer <NEOTOMA_BEARER_TOKEN>` instead of OAuth. See [tunnels.md](../developer/tunnels.md#security).
 
 **Base URL when running locally:**
@@ -397,7 +434,7 @@ The redirect to the local login page uses `NEOTOMA_HOST_URL` (or the default `ht
 
 **Deployment with multiple instances (local backend):**
 
-OAuth state for the local login flow is stored in SQLite. If more than one API instance is running (e.g. multiple pods or processes behind a load balancer), the instance that serves `/mcp/oauth/authorize` may not be the one that serves `/mcp/oauth/local-login`. The second instance has no record of the state, so the user sees "authorization link expired or already used" even on first use. Fix: run a single API instance for the local backend, or configure sticky sessions so that all requests under `/mcp/oauth` are routed to the same instance for the duration of the flow.
+The local state row is stored in SQLite; pending client details, confirmation tokens and owner sessions are process-local. A restart loses those in-memory values, and another process cannot complete the request even when it shares SQLite. Start again from the client after a restart. Use a single process or route all `/mcp/oauth` requests to the same process for the ten-minute pending flow. The confirmation page explains when a request is no longer available.
 
 ### Key-Based Auth and Encryption (Local Backend)
 
@@ -413,10 +450,10 @@ Three separate keys are derived from the root secret using HKDF (RFC 5869):
 
 **Key sources:**
 
-| Source | Config | Use case |
-|--------|--------|----------|
-| Private key file | `NEOTOMA_KEY_FILE_PATH` | Machine-bound; key never leaves device |
-| Mnemonic phrase | `NEOTOMA_MNEMONIC` (+ optional `NEOTOMA_MNEMONIC_PASSPHRASE`) | Backup-friendly; same mnemonic restores access on any device |
+| Source           | Config                                                        | Use case                                                     |
+| ---------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
+| Private key file | `NEOTOMA_KEY_FILE_PATH`                                       | Machine-bound; key never leaves device                       |
+| Mnemonic phrase  | `NEOTOMA_MNEMONIC` (+ optional `NEOTOMA_MNEMONIC_PASSPHRASE`) | Backup-friendly; same mnemonic restores access on any device |
 
 **Mnemonic flow:**
 
@@ -466,10 +503,10 @@ Three separate keys are derived from the root secret using HKDF (RFC 5869):
 
 `NEOTOMA_BEARER_TOKEN` is a single value shared by every consumer that uses it, so changing it alone is a hard cut: every consumer still holding the old value gets 401 at once. The handover slot lets the server accept the retiring value alongside the new one for a bounded window, so consumers can switch one at a time. Implementation: `src/services/bearer_slots.ts`.
 
-| Variable | Meaning |
-| --- | --- |
-| `NEOTOMA_BEARER_TOKEN` | The current bearer. During a rotation, set this to the **new** value. |
-| `NEOTOMA_BEARER_TOKEN_PREVIOUS` | The bearer being retired. Accepted only while the window is open. |
+| Variable                                   | Meaning                                                                                                                                       |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEOTOMA_BEARER_TOKEN`                     | The current bearer. During a rotation, set this to the **new** value.                                                                         |
+| `NEOTOMA_BEARER_TOKEN_PREVIOUS`            | The bearer being retired. Accepted only while the window is open.                                                                             |
 | `NEOTOMA_BEARER_TOKEN_PREVIOUS_EXPIRES_AT` | Absolute ISO-8601 instant with an explicit offset (`2026-11-01T12:00:00Z`). Required. At most 7 days ahead of the moment the server reads it. |
 
 **Semantics.**
@@ -485,12 +522,12 @@ Three separate keys are derived from the root secret using HKDF (RFC 5869):
 
 **Logged events** (no event carries a bearer value or any digest of one):
 
-| Event | Level | When |
-| --- | --- | --- |
-| `auth_bearer_handover_active` | WARN | Boot, while a window is open: `expires_at`, `seconds_remaining` |
-| `auth_bearer_handover_expired` | WARN | Boot, after the window closed with the variables still set; or once, at the first rejection of the retiring bearer after the window closes while the server runs |
-| `auth_bearer_handover_disabled` | ERROR | Boot, when the slot is misconfigured (reasons above) |
-| `auth_bearer_previous_slot_used` | WARN | A request authenticated with the retiring bearer (REST or MCP): `surface` (`rest`/`mcp`), `method`, `path`, `user_agent`, `client_name` (`X-Client-Name`), `expires_at`, `uses_since_last_event`. At most one line per client per minute; uses in between are counted into the next line. |
+| Event                            | Level | When                                                                                                                                                                                                                                                                                      |
+| -------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_bearer_handover_active`    | WARN  | Boot, while a window is open: `expires_at`, `seconds_remaining`                                                                                                                                                                                                                           |
+| `auth_bearer_handover_expired`   | WARN  | Boot, after the window closed with the variables still set; or once, at the first rejection of the retiring bearer after the window closes while the server runs                                                                                                                          |
+| `auth_bearer_handover_disabled`  | ERROR | Boot, when the slot is misconfigured (reasons above)                                                                                                                                                                                                                                      |
+| `auth_bearer_previous_slot_used` | WARN  | A request authenticated with the retiring bearer (REST or MCP): `surface` (`rest`/`mcp`), `method`, `path`, `user_agent`, `client_name` (`X-Client-Name`), `expires_at`, `uses_since_last_event`. At most one line per client per minute; uses in between are counted into the next line. |
 
 The REST request log line also reads `auth_method=bearer_env_previous` instead of `auth_method=bearer_env` for those requests.
 
@@ -507,20 +544,24 @@ The REST request log line also reads `auth_method=bearer_env_previous` instead o
 **What retiring does not undo.** Anything a retiring bearer created while it was valid — agent grants, guest tokens, OAuth connections minted before the rotation began — is not revoked by retiring it. When the reason for rotating is a suspected leak, review those after the retire.
 
 ## Error Handling
-| Error Code | Meaning | HTTP Status |
-|------------|---------|-------------|
-| `AUTH_REQUIRED` | No token provided | 401 |
-| `AUTH_INVALID` | Invalid token or Ed25519 request signature that does not verify | 401 or 403 (signature) |
-| `AUTH_EXPIRED` | Token expired | 401 |
-| `AUTH_SIGNATURE_MALFORMED` | Ed25519 signed request lacks a usable `Created` or `Nonce` | 401 |
-| `AUTH_SIGNATURE_STALE` | Ed25519 signature timestamp outside the 60-second window | 401 |
-| `AUTH_SIGNATURE_REPLAYED` | Ed25519 signature nonce already used by this key | 401 |
-| `AUTH_SIGNATURE_UNVERIFIABLE` | Nonce record full; retry after `Retry-After` | 503 |
-| `FORBIDDEN` | Insufficient permissions | 403 |
+
+| Error Code                    | Meaning                                                         | HTTP Status            |
+| ----------------------------- | --------------------------------------------------------------- | ---------------------- |
+| `AUTH_REQUIRED`               | No token provided                                               | 401                    |
+| `AUTH_INVALID`                | Invalid token or Ed25519 request signature that does not verify | 401 or 403 (signature) |
+| `AUTH_EXPIRED`                | Token expired                                                   | 401                    |
+| `AUTH_SIGNATURE_MALFORMED`    | Ed25519 signed request lacks a usable `Created` or `Nonce`      | 401                    |
+| `AUTH_SIGNATURE_STALE`        | Ed25519 signature timestamp outside the 60-second window        | 401                    |
+| `AUTH_SIGNATURE_REPLAYED`     | Ed25519 signature nonce already used by this key                | 401                    |
+| `AUTH_SIGNATURE_UNVERIFIABLE` | Nonce record full; retry after `Retry-After`                    | 503                    |
+| `FORBIDDEN`                   | Insufficient permissions                                        | 403                    |
+
 ## Agent Instructions
+
 Load when implementing auth logic, securing endpoints, or adding permissions.
 Required co-loaded: `docs/subsystems/privacy.md`, `docs/subsystems/errors.md`
 Constraints:
+
 - MUST validate tokens on every request
 - MUST NOT log tokens or PII
 - MUST use RLS for data isolation (future)

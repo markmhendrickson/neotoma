@@ -161,7 +161,7 @@ export function buildToolDefinitions(
       name: "retrieve_entities",
       description: desc(
         "retrieve_entities",
-        "Query entities with filters (type, pagination). Returns entities with their snapshots."
+        "Query entities with filters (type, pagination). Returns entities with their snapshots. READ_UNAVAILABLE means the answer is unknown; retry after a few seconds."
       ),
       inputSchema: {
         type: "object",
@@ -218,6 +218,11 @@ export function buildToolDefinitions(
             type: "string",
             description:
               "Opaque keyset pagination cursor from a previous response's `next_cursor`. Returns the next page in O(page size) time regardless of position, unlike `offset` which is bounded and deprecated. Only supported with the default `sort_by=entity_id`; cannot be combined with `search` or a non-zero `offset`. Reusing a cursor after changing `sort_order` returns a structured error.",
+          },
+          include_total: {
+            type: "boolean",
+            description:
+              "When false, omit total and skip counting for non-search listings; search still counts matches while gathering candidates (default true).",
           },
           sort_by: {
             type: "string",
@@ -1055,7 +1060,7 @@ export function buildToolDefinitions(
     {
       name: "get_authenticated_user",
       description:
-        "Get the authenticated user ID for the current MCP session. Returns the user_id that is automatically used for all authenticated actions.",
+        "Get the authenticated user ID for the current MCP session. Returns the user_id that is automatically used for all authenticated actions, plus a storage block: storage_backend is the active database driver (sqlite or libsql) and db_url_configured says whether a remote database URL is set. Read them together: sqlite = local file; libsql with db_url_configured false = local file; libsql with db_url_configured true = remote database (no db_path); db_in_memory true = in-process database with no file. The database URL is never returned.",
       inputSchema: {
         type: "object",
         properties: {},
@@ -1432,7 +1437,7 @@ export function buildToolDefinitions(
       name: "subscribe",
       description: desc(
         "subscribe",
-        "Create a substrate event subscription (webhook or SSE). Requires at least one of entity_types, entity_ids, or event_types. Webhook delivery requires webhook_url (HTTPS in production)."
+        "Create a substrate event subscription (webhook or SSE). Requires at least one of entity_types, entity_ids, or event_types. Webhook delivery requires webhook_url (HTTPS in production). The signing secret is returned only in this response. Give it to the user or store it in the receiver now; later reads do not return it, and it cannot be used to filter. To get a new one, unsubscribe and subscribe again."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("subscribe"),
     },
@@ -1464,7 +1469,7 @@ export function buildToolDefinitions(
       name: "add_peer",
       description: desc(
         "add_peer",
-        "Register a Neotoma peer for cross-instance sync (Phase 5). Stores a peer_config entity; returns shared_secret when auth_method is shared_secret and none was supplied. Governance entity types (e.g. issue, subscription) are refused from a peer until accept_governance_entity_types is set with correct on its peer_config; add_peer does not set it."
+        "Register a Neotoma peer for cross-instance sync (Phase 5). Stores a peer_config entity; returns shared_secret when auth_method is shared_secret and none was supplied. Governance entity types (e.g. issue, subscription) are refused from a peer until accept_governance_entity_types is set with correct on its peer_config; add_peer does not set it. The shared secret is returned only in this response; keep it now, later reads do not return it and it cannot be used to filter. To set a new one, use correct on field shared_secret of the peer_config entity and set the same value on the other instance (adding the same peer_id again is refused)."
       ),
       inputSchema: getOpenApiInputSchemaOrThrow("add_peer"),
     },

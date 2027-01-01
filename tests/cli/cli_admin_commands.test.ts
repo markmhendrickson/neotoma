@@ -34,6 +34,20 @@ describe("CLI admin commands", () => {
       const result = JSON.parse(stdout);
       expect(result).toHaveProperty("user_id");
     });
+
+    it("reports the real database driver and no sqlite_db key (#2071)", async () => {
+      const { stdout } = await execAsync(`${CLI_PATH} auth whoami --json`);
+
+      const result = JSON.parse(stdout);
+      // The suite's own local test server runs the default sqlite driver on a
+      // local file: not remote, with an absolute db_path and no legacy key.
+      expect(result.storage.storage_backend).toBe("sqlite");
+      expect(result.storage.db_url_configured).toBe(false);
+      expect(typeof result.storage.db_path).toBe("string");
+      expect(result.storage.db_path.length).toBeGreaterThan(0);
+      expect(result.storage).not.toHaveProperty("sqlite_db");
+      expect(stdout).not.toContain("sqlite_db");
+    });
   });
 
   describe("snapshots check", () => {

@@ -521,6 +521,7 @@ The structured report includes `tool`, `apply`, `dry_run`, `patches[]`, `already
 CLI uses the same auth patterns as MCP and REST API. Local CLI commands can run without login in development, but MCP OAuth now requires key-auth preflight.
 
 - `neotoma auth status`: Show auth mode (none, dev-token, key-derived) and user details. Works without prior login.
+- `neotoma auth whoami`: Show the authenticated user and where the instance stores its data. The `storage` block matches the MCP `get_authenticated_user` tool: `storage_backend` is the active database driver (`sqlite` or `libsql`), `db_url_configured` is `true` only when the active database is a remote URL (the URL, host and token are never shown), `data_dir` (the server's data directory) appears for any caller allowed to see paths, remote database or not, and `db_path` (the local database file) appears only for a local database on such a caller, so a remote database reports no `db_path`. `db_in_memory` is `true` only for an in-process database, which has no file and so no `db_path`. It does not say which remote database it is; confirm that in the server configuration. `neotoma storage info` is separate and lists local file locations.
 - `neotoma auth login`: OAuth PKCE flow for MCP Connect (Cursor) setup. Browser flow requires key authentication (`/mcp/oauth/key-auth`) first. Use `--tunnel` to read the API base URL from `/tmp/ngrok-mcp-url.txt` (for testing OAuth when the API is behind a tunnel).
 - `neotoma auth logout`: Clear stored OAuth credentials (MCP Connect only).
 - `neotoma auth mcp-token`: Print MCP auth token derived from private key (when encryption is enabled). Add to mcp.json headers.
@@ -629,6 +630,8 @@ See `docs/developer/agent_cli_configuration.md` for the rule text and strategy.
   - `--search <query>`
   - `--limit <n>`
   - `--offset <n>`
+  - `--cursor <token>`: Continue a default-sort listing from `next_cursor`.
+  - `--no-total`: Omit `total`; non-search listings skip counting, while search still counts matches.
   - `--include-merged`
   - `--status <value>`: Server-side exact-match filter on the snapshot `status` field. Returns only entities whose `snapshot.status` equals the given value (e.g. `--status active`). Applied before pagination. Each returned entity includes `status` in its snapshot projection even without `--include-snapshots`. Passing `--status ""` is not meaningful; omit the flag to return all statuses.
   - `--updated-since <iso>` / `--since <iso>`: Return only entities whose `updated_at` is >= this ISO 8601 timestamp.
@@ -724,7 +727,7 @@ Cross-instance peer sync. Backed by `src/services/sync/` and the HTTP `/peers` s
   - `--direction <push|pull|bidirectional>` (default `bidirectional`).
   - `--sync-scope <all|tagged>` (default `all`). With `tagged`, only entities whose snapshot lists this peer in `sync_peers` are eligible.
   - `--auth-method <shared_secret|aauth>` (default `shared_secret`).
-  - `--shared-secret <secret>`: HMAC peer secret when `auth-method=shared_secret`.
+  - `--shared-secret <secret>`: HMAC peer secret when `auth-method=shared_secret`. It is shown once in the output of `peers add` and is not returned by later reads; keep it. To set a new one: `neotoma corrections create <peer_config_entity_id> --entity-type peer_config --field-name shared_secret --corrected-value <secret>`, with the same value on the other instance.
   - `--peer-public-key-thumbprint <thumbprint>`: Expected AAuth thumbprint when `auth-method=aauth`.
   - `--conflict-strategy <last_write_wins|source_priority|manual>` (default `last_write_wins`).
   - `--target-user-id <id>`: Receiver `user_id` on the peer instance.

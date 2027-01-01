@@ -2,8 +2,11 @@ import { SOCIAL_CARD, socialCardForLocale } from "./social_card";
 import repoInfo from "./repo_info.json";
 import publishedPackageVersion from "./published_package_version.json";
 
-/** Public npm version pinned in the release commit and verified before the Pages build. */
-export const REPO_VERSION: string = publishedPackageVersion.version;
+/** npm latest for the site build, or the committed value when the registry is unavailable. */
+export const REPO_VERSION: string =
+  (typeof process !== "undefined" ? process.env.VITE_PUBLISHED_PACKAGE_VERSION : undefined) ||
+  import.meta.env?.VITE_PUBLISHED_PACKAGE_VERSION ||
+  publishedPackageVersion.version;
 /** Source candidate version; not a published package claim. */
 export const SOURCE_VERSION: string = repoInfo.version;
 /** Published GitHub releases count (updated by scripts/repo_info.ts). */

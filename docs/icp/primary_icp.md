@@ -146,7 +146,7 @@ The ICP uses specific tools. Those tools are distribution channels, not just con
 
 ### Integration surface framing
 
-The winning architecture is not "replace your database" but "sit between your agents and your database." Agent-generated state (observations, inferences, entity resolutions, decisions) lives in a purpose-built layer. The developer's existing Postgres remains the system of record for business data. This framing avoids triggering the "just use Postgres" reflex.
+**Today:** Neotoma is the system of record for agent-held state and for any business records an adopter chooses to store there. Where an adopter keeps an existing database for reporting, Neotoma holds provenance and corrections beside it; a correction adds a new observation rather than overwriting the earlier one. **Planned:** A history-keeping sync-out to that database and aggregation over a collection (grouping, sums, time buckets). Today the caller computes those aggregates; reporting, dashboards, and connectors belong in workflows and apps.
 
 ### Content-to-channel mapping
 

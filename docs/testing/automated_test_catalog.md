@@ -61,21 +61,21 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **928**
-- Backend and repo Vitest files: **874**
+- Total automated test files: **969**
+- Backend and repo Vitest files: **915**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
 ### Suite counts
 | Suite | Files |
 |---|---:|
-| Vitest unit tests | 268 |
-| Vitest service tests | 69 |
-| Source-adjacent tests | 72 |
-| Vitest integration tests | 280 |
-| Vitest CLI tests | 100 |
-| Vitest contract tests | 34 |
-| Vitest security tests | 31 |
+| Vitest unit tests | 280 |
+| Vitest service tests | 72 |
+| Source-adjacent tests | 73 |
+| Vitest integration tests | 290 |
+| Vitest CLI tests | 101 |
+| Vitest contract tests | 36 |
+| Vitest security tests | 43 |
 | Vitest subscription tests | 7 |
 | Vitest agent tests | 1 |
 | Vitest fixture tests | 1 |
@@ -110,7 +110,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/unit`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (268):**
+**Files (280):**
 - `tests/unit/aauth_admission_middleware_lookup_failed.test.ts`
 - `tests/unit/aauth_admission.test.ts`
 - `tests/unit/aauth_attestation_apple_se.test.ts`
@@ -127,6 +127,7 @@ flowchart TD
 - `tests/unit/aauth_signer_jwk_override.test.ts`
 - `tests/unit/aauth_tpm_structures.test.ts`
 - `tests/unit/aauth_verify_middleware.test.ts`
+- `tests/unit/aauth_write_signing.test.ts`
 - `tests/unit/access_log.test.ts`
 - `tests/unit/action_schemas_observation_source.test.ts`
 - `tests/unit/action_schemas_validation.test.ts`
@@ -163,6 +164,7 @@ flowchart TD
 - `tests/unit/client_correct.test.ts`
 - `tests/unit/client_diagnose.test.ts`
 - `tests/unit/client_helpers.test.ts`
+- `tests/unit/client_read_unavailable.test.ts`
 - `tests/unit/client_turn_report.test.ts`
 - `tests/unit/compliance_scorecard.test.ts`
 - `tests/unit/config_data_dir_resolution.test.ts`
@@ -176,6 +178,7 @@ flowchart TD
 - `tests/unit/conversation_session_uuid_bridge.test.ts`
 - `tests/unit/correct_description_parity.test.ts`
 - `tests/unit/correction_transaction_error_parity.test.ts`
+- `tests/unit/crash_record_platform_guard.test.ts`
 - `tests/unit/cursor_hooks_context.test.ts`
 - `tests/unit/cursor_hooks_external_data.test.ts`
 - `tests/unit/cursor_hooks_small_model.test.ts`
@@ -196,6 +199,7 @@ flowchart TD
 - `tests/unit/docs_viewer_lint.test.ts`
 - `tests/unit/docs_viewer_render.test.ts`
 - `tests/unit/docs/index_builder_deprecation.test.ts`
+- `tests/unit/docs/mcp_setup_starter_prompts_parity.test.ts`
 - `tests/unit/drift_comparison.test.ts`
 - `tests/unit/duplicate_detection.test.ts`
 - `tests/unit/embedded_config.test.ts`
@@ -206,6 +210,7 @@ flowchart TD
 - `tests/unit/entities_user_type_index.test.ts`
 - `tests/unit/entity_id_tenant_scope.test.ts`
 - `tests/unit/entity_queries_status_projection.test.ts`
+- `tests/unit/entity_snapshot_embedding_withheld_names.test.ts`
 - `tests/unit/env_contamination_audit.test.ts`
 - `tests/unit/eval_backup_cli_contract.test.ts`
 - `tests/unit/eval_harness_assertion_primitives.test.ts`
@@ -234,6 +239,7 @@ flowchart TD
 - `tests/unit/inspector_admin_unlock_url.test.ts`
 - `tests/unit/inspector_agent_grant_capabilities.test.ts`
 - `tests/unit/inspector_skin.test.ts`
+- `tests/unit/inspector_storage_detail.test.ts`
 - `tests/unit/instance_policy_lookup_index.test.ts`
 - `tests/unit/instance_policy_write_path_coverage.test.ts`
 - `tests/unit/instance_policy.test.ts`
@@ -256,6 +262,7 @@ flowchart TD
 - `tests/unit/mcp_instructions_fallback_invariants.test.ts`
 - `tests/unit/mcp_instructions_schema_scope_mismatch.test.ts`
 - `tests/unit/mcp_instructions_skill_auto_loading.test.ts`
+- `tests/unit/mcp_oauth_confirmation.test.ts`
 - `tests/unit/mcp_proxy.test.ts`
 - `tests/unit/mcp_resource_uri.test.ts`
 - `tests/unit/mcp_server_authenticated_principal.test.ts`
@@ -266,8 +273,10 @@ flowchart TD
 - `tests/unit/mirror_manifest_spellings.test.ts`
 - `tests/unit/mirror_manifest.test.ts`
 - `tests/unit/mirror_profiles.test.ts`
+- `tests/unit/mirror_read_failure.test.ts`
 - `tests/unit/mirror_rebuild_auth.test.ts`
 - `tests/unit/mirror_rebuild_clean_e2e.test.ts`
+- `tests/unit/mirror_rebuild_withheld_values.test.ts`
 - `tests/unit/mirror_writeback_integration.test.ts`
 - `tests/unit/mirror_writeback.test.ts`
 - `tests/unit/neotoma_entity_id.test.ts`
@@ -325,8 +334,10 @@ flowchart TD
 - `tests/unit/schema_mode.test.ts`
 - `tests/unit/schema_projection_lag.test.ts`
 - `tests/unit/schema_registry_cache.test.ts`
+- `tests/unit/schema_scoped_safe_validation.test.ts`
 - `tests/unit/scoped_entity_ids.test.ts`
 - `tests/unit/search_normalization.test.ts`
+- `tests/unit/secret_fields.test.ts`
 - `tests/unit/security_hardening.test.ts`
 - `tests/unit/seo_metadata.test.ts`
 - `tests/unit/services/bounded_identity_read.test.ts`
@@ -358,6 +369,7 @@ flowchart TD
 - `tests/unit/standing_rules_prose.test.ts`
 - `tests/unit/standing_rules.test.ts`
 - `tests/unit/static_bearer_gate_only_id.test.ts`
+- `tests/unit/storage_disclosure.test.ts`
 - `tests/unit/store_alias_dispatch.test.ts`
 - `tests/unit/store_data_origin.test.ts`
 - `tests/unit/store_file_fallback.test.ts`
@@ -385,7 +397,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/services`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (69):**
+**Files (72):**
 - `tests/services/agent_grant_cross_owner_conflict.test.ts`
 - `tests/services/auto_enhancement_converter_detection.test.ts`
 - `tests/services/auto_enhancement_processor.test.ts`
@@ -415,6 +427,7 @@ flowchart TD
 - `tests/services/file_text_extraction.test.ts`
 - `tests/services/finances_field_mapping.test.ts`
 - `tests/services/flat_packed_detection.test.ts`
+- `tests/services/instance_policy_scoped_bound.test.ts`
 - `tests/services/interpretation.test.ts`
 - `tests/services/mcp_auth.test.ts`
 - `tests/services/observation_identity.test.ts`
@@ -438,6 +451,8 @@ flowchart TD
 - `tests/services/schema_seeding_fresh_instance_gap.test.ts`
 - `tests/services/schema_seeding_preserves_custom_identity.test.ts`
 - `tests/services/schema_stored_pattern_load.test.ts`
+- `tests/services/scoped_read_authentication.test.ts`
+- `tests/services/scoped_safe_registration_surfaces.test.ts`
 - `tests/services/session_seed_schema.test.ts`
 - `tests/services/store_condition_identity.test.ts`
 - `tests/services/store_condition_keys.test.ts`
@@ -461,7 +476,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- src`
 **Requirements:** Basic `.env` if required by the module under test.
-**Files (72):**
+**Files (73):**
 - `src/cli/parse_cli_corrected_value.test.ts`
 - `src/crypto/crypto.test.ts`
 - `src/proxy/mcp_stdio_proxy.test.ts`
@@ -482,6 +497,7 @@ flowchart TD
 - `src/services/__tests__/override_validation.test.ts`
 - `src/services/__tests__/raw_storage_reference.test.ts`
 - `src/services/__tests__/schema_icon_service.test.ts`
+- `src/services/__tests__/scoped_read_connection.test.ts`
 - `src/services/__tests__/sightings_schema.test.ts`
 - `src/services/__tests__/tunnel_oauth.test.ts`
 - `src/services/access_policy.test.ts`
@@ -540,7 +556,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (280):**
+**Files (290):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -653,6 +669,7 @@ flowchart TD
 - `tests/integration/inspector_skinning.test.ts`
 - `tests/integration/instance_policy_db_enforcement.test.ts`
 - `tests/integration/instance_policy_entity_id_surface_parity.test.ts`
+- `tests/integration/instance_policy_grant_bound_surface_parity.test.ts`
 - `tests/integration/instance_policy_set_entity_id_surface_parity.test.ts`
 - `tests/integration/instance_skills_initialize_effect.test.ts`
 - `tests/integration/instructions_session_index.test.ts`
@@ -733,6 +750,7 @@ flowchart TD
 - `tests/integration/plan_body_raw_fragment_backfill.test.ts`
 - `tests/integration/process_issues_skill.test.ts`
 - `tests/integration/public_key_registry.test.ts`
+- `tests/integration/readiness_route.test.ts`
 - `tests/integration/record_activity_attribution.test.ts`
 - `tests/integration/record_wide_as_of.test.ts`
 - `tests/integration/relationship_agent_attribution_api.test.ts`
@@ -760,6 +778,12 @@ flowchart TD
 - `tests/integration/session_introspection.test.ts`
 - `tests/integration/shared_graph_identity.test.ts`
 - `tests/integration/shared_graph_write_attribution.test.ts`
+- `tests/integration/signing_secret_names.test.ts`
+- `tests/integration/signing_secret_queries.test.ts`
+- `tests/integration/signing_secret_reads.test.ts`
+- `tests/integration/signing_secret_recovery.test.ts`
+- `tests/integration/signing_secret_surfaces.test.ts`
+- `tests/integration/signing_secret_watch.test.ts`
 - `tests/integration/skill_lookup_not_found_hint.test.ts`
 - `tests/integration/snapshot_ingestion_cutoff.test.ts`
 - `tests/integration/snapshot_seam_callers.test.ts`
@@ -774,6 +798,8 @@ flowchart TD
 - `tests/integration/standing_rules_isolated_server_initialize.test.ts`
 - `tests/integration/standing_rules_skipped_count_entrances.test.ts`
 - `tests/integration/standing_rules_stateless_entrances.test.ts`
+- `tests/integration/storage_disclosure_opens_file.test.ts`
+- `tests/integration/storage_disclosure_surfaces.test.ts`
 - `tests/integration/store_abort_context_2144.test.ts`
 - `tests/integration/store_builtin_identity_opt_out_schemas.test.ts`
 - `tests/integration/store_canonical_name_recompute.test.ts`
@@ -827,7 +853,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/cli`
 **Requirements:** Basic `.env`; some tests provision temp config homes automatically.
-**Files (100):**
+**Files (101):**
 - `tests/cli/api_client_offline_fallback.test.ts`
 - `tests/cli/backup_verify.test.ts`
 - `tests/cli/cli_aauth_bearer.test.ts`
@@ -868,6 +894,7 @@ flowchart TD
 - `tests/cli/cli_observation_commands.test.ts`
 - `tests/cli/cli_onboarding_commands.test.ts`
 - `tests/cli/cli_query_commands.test.ts`
+- `tests/cli/cli_read_unavailable.test.ts`
 - `tests/cli/cli_recent_ingest.test.ts`
 - `tests/cli/cli_recovery_hint.test.ts`
 - `tests/cli/cli_relationship_commands.test.ts`
@@ -934,7 +961,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm test -- tests/contract`
 **Requirements:** Generated contract artifacts present when the suite expects them.
-**Files (34):**
+**Files (36):**
 - `tests/contract/cli_handler_dist_smoke.test.ts`
 - `tests/contract/contract_mapping.test.ts`
 - `tests/contract/contract_mcp_cli_parity.test.ts`
@@ -961,9 +988,11 @@ flowchart TD
 - `tests/contract/retrieve_scope_registered_routes.test.ts`
 - `tests/contract/schema_planning_registration_contract.test.ts`
 - `tests/contract/schema_tools_force_input_schema_2197.test.ts`
+- `tests/contract/scoped_safe_schema_contract.test.ts`
 - `tests/contract/sdk_client_store_shape.test.ts`
 - `tests/contract/security_gates_ci_wiring.test.ts`
 - `tests/contract/snapshot_temporal_cutoff_wording.test.ts`
+- `tests/contract/store_dry_run_batch_collision.test.ts`
 - `tests/contract/store_marker_unconfirmed.test.ts`
 - `tests/contract/store_plan_mode_response_schema.test.ts`
 - `tests/contract/sync_issues_contract.test.ts`
@@ -975,7 +1004,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npx vitest run tests/security`
 **Requirements:** Use alongside the dedicated security validation scripts when changing auth or route protection.
-**Files (31):**
+**Files (43):**
 - `tests/security/auth_topology_matrix.test.ts`
 - `tests/security/cross_user_read_scoping.test.ts`
 - `tests/security/ed25519_forged_key_auth_bypass.test.ts`
@@ -993,10 +1022,22 @@ flowchart TD
 - `tests/security/mcp_resource_tenant_isolation.test.ts`
 - `tests/security/provenance_read_scoping.test.ts`
 - `tests/security/proxy_bind_host.test.ts`
+- `tests/security/read_unavailable_remote_oauth.test.ts`
+- `tests/security/read_unavailable_rest_routes.test.ts`
 - `tests/security/rendered_page_csp.test.ts`
 - `tests/security/sandbox_mode_resolver.test.ts`
 - `tests/security/schema_pattern_bounds.test.ts`
 - `tests/security/schemas_per_type_scope_guard.test.ts`
+- `tests/security/scoped_connections_remote_route.test.ts`
+- `tests/security/scoped_grant_operations.test.ts`
+- `tests/security/scoped_grant_policy_http.test.ts`
+- `tests/security/scoped_grant_real_verifier.test.ts`
+- `tests/security/scoped_grant_remote_branch.test.ts`
+- `tests/security/scoped_grant_status_remote_route.test.ts`
+- `tests/security/scoped_read_entity_reads.test.ts`
+- `tests/security/scoped_read_first_release_refusals.test.ts`
+- `tests/security/scoped_read_rest_auth.test.ts`
+- `tests/security/scoped_read_schema_identity.test.ts`
 - `tests/security/scoped_source_and_relationship_reads.test.ts`
 - `tests/security/sort_by_sql_injection.test.ts`
 - `tests/security/ssrf_guarded_fetch_redirects.test.ts`

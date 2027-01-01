@@ -53,7 +53,7 @@ export interface paths {
     };
     /**
      * Readiness check
-     * @description Runs a bounded real read against the database. Returns 503 when that read errors or exceeds NEOTOMA_READY_DB_TIMEOUT_MS (default 20s). This is the endpoint Fly health checks target. A 200 means the process is up and the database completed a trivial indexed read within the bound; it does not prove that heavier queries or writes succeed.
+     * @description Runs a bounded real database read and reports the separate storage write probe. If the read fails before the storage probe settles, returns 503 immediately with storage_write skipped and no storage_write_reason. A storage write failure also returns 503 when NEOTOMA_READY_REQUIRE_WRITE=1. A passing read does not prove writes or that heavier queries succeed.
      */
     get: operations["readinessCheck"];
     put?: never;
@@ -308,6 +308,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/mcp/oauth/scoped-grants": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Issue a read-only type-scoped grant (disabled by default) */
+    post: operations["mcpOAuthIssueScopedGrant"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/mcp/oauth/scoped-grants/{grant_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Revoke a read-only type-scoped grant */
+    delete: operations["mcpOAuthRevokeScopedGrant"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/.well-known/oauth-authorization-server": {
     parameters: {
       query?: never;
@@ -461,10 +495,18 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Local login for development (auto-creates dev user) */
+    /**
+     * Show confirmation for a pending local connection
+     * @description Shows the pending client, redirect target and access requested. An owner
+     *     session is required. Pending details and confirmations are process-local
+     *     and expire after ten minutes; start again from the client after a restart
+     *     or a request routed to another process. With key authentication disabled
+     *     and no existing owner session, returns a page explaining how to sign in.
+     */
     get: operations["mcpOAuthLocalLogin"];
     put?: never;
-    post?: never;
+    /** Confirm or decline a pending local connection */
+    post: operations["mcpOAuthLocalLoginConfirm"];
     delete?: never;
     options?: never;
     head?: never;
@@ -745,6 +787,23 @@ export interface paths {
     };
     /** Get source by ID */
     get: operations["getSourceById"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/sources/{id}/content": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Download stored source content */
+    get: operations["getSourceContent"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1277,6 +1336,16 @@ export interface paths {
      *     schema_definition.planning when declared. For a full planning-level census,
      *     request summary=true without keyword or entity_type and with enough limit
      *     to return the whole catalog; require registry_coverage.state=complete.
+     *
+     *     Read-only scoped sign-in: only `entity_type`, `keyword`, `limit` and
+     *     `offset` are accepted (`user_id` and `summary` are refused with
+     *     `AUTH_SCOPED_READ_NOT_PERMITTED`). `keyword` is a case-insensitive
+     *     substring match on allowed type names only, with no semantic search, and a
+     *     miss on an allowed type is an empty list. Each entry is a
+     *     `ScopedSchemaProjection`. Its `fields` holds a field only when the
+     *     grant's issuance-time safe-field set names it and the live schema still
+     *     marks it `scoped_safe: true` on a plain string, number, boolean or date;
+     *     an empty `fields` means none qualify, not that the type has no fields.
      */
     get: operations["listSchemas"];
     put?: never;
@@ -1302,6 +1371,13 @@ export interface paths {
      *     before storing structured data to learn the exact field names and which
      *     fields are required, so the first `store` lands with no
      *     `unknown_fields` and no `required_fields_missing` warnings.
+     *
+     *     Read-only scoped sign-in: returns a `ScopedSchemaProjection` for an
+     *     allowed, registered type (the type name and the field names that the
+     *     grant names and the live schema marks `scoped_safe`, each with its
+     *     declared type only; an empty `fields` means none qualify). An excluded
+     *     or unregistered type answers the identical `ScopedReadNotFound` 404, and
+     *     `user_id` is refused.
      */
     get: operations["getSchemaByEntityType"];
     put?: never;
@@ -2750,7 +2826,7 @@ export interface components {
         reasons: string[];
         returned_count: number;
         total: {
-          value: number;
+          value: number | null;
           /** @enum {string} */
           relation: "exact" | "lower_bound" | "candidate_count" | "unknown";
           /** @enum {string} */
@@ -2775,7 +2851,7 @@ export interface components {
         /** @enum {boolean} */
         common_view: false;
         /** @enum {string} */
-        collection_and_total: "separate_acquisitions" | "candidate_derived";
+        collection_and_total: "separate_acquisitions" | "candidate_derived" | "not_requested";
       };
       diagnostics: {
         code: string;
@@ -2869,24 +2945,27 @@ export interface components {
         [key: string]: unknown;
       };
     };
-    /** @description Result of the /ready database probe. */
+    /** @description Result of the bounded /ready database read and storage write probes. */
     ReadinessResult: {
-      /** @description True only when the database completed the probe read. */
-      ok?: boolean;
-      checks?: {
+      /** @description True when the read completes within its deadline and any required storage probe succeeds. */
+      ok: boolean;
+      checks: {
         /** @enum {string} */
-        database?: "ok" | "failed";
+        database: "ok" | "failed";
         /**
-         * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file). Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
+         * @description Cached result of the storage write probe (free-space floor plus a synced probe file next to the database file), or skipped when the database read fails before the storage result is known. Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
          * @enum {string}
          */
-        storage_write?: "ok" | "failed" | "skipped";
+        storage_write: "ok" | "failed" | "skipped";
       };
       storage_write_reason?: components["schemas"]["StorageWriteReason"];
       /** @description Probe duration, reported on success and failure alike. Degradation is progressive, so the trend matters as much as the verdict. */
-      latency_ms?: number;
-      /** @description Failure reason. Present only when ok is false. */
-      error?: string;
+      latency_ms: number;
+      /**
+       * @description Fixed read failure reason code. Present only when the read fails.
+       * @enum {string}
+       */
+      error?: "read_failed";
     };
     /**
      * @description Short fixed reason for a storage write result other than ok. Paths, sizes and raw error text are logged, never returned.
@@ -2901,10 +2980,10 @@ export interface components {
     /** @description Result of the /ready/storage check. */
     StorageReadinessResult: {
       /** @description False only when the storage write probe failed. */
-      ok?: boolean;
-      checks?: {
+      ok: boolean;
+      checks: {
         /** @enum {string} */
-        storage_write?: "ok" | "failed" | "skipped";
+        storage_write: "ok" | "failed" | "skipped";
       };
       reason?: components["schemas"]["StorageWriteReason"];
     };
@@ -2914,6 +2993,43 @@ export interface components {
     };
     Error: {
       error?: string;
+    };
+    /**
+     * @description Identity returned to a read-only scoped sign-in by `GET /me`,
+     *     `GET /session` and `POST /get_authenticated_user`: the access mode,
+     *     the effective allowed record types and the grant expiry only. It has
+     *     no user id, email, credential or count. Reachable only when
+     *     NEOTOMA_SCOPED_READS_ENABLED=1.
+     */
+    ScopedReadIdentity: {
+      /** @enum {string} */
+      access_mode: "read_only_types";
+      allowed_entity_types: string[];
+      /** Format: date-time */
+      grant_expires_at: string;
+    };
+    /**
+     * @description Schema of one allowed type as a read-only scoped sign-in sees it:
+     *     the type name and the field names the grant's safe-field set and the
+     *     live schema both allow, each with its declared type only. No
+     *     description, metadata or reference target.
+     */
+    ScopedSchemaProjection: {
+      entity_type: string;
+      fields: {
+        [key: string]: {
+          type: string;
+        };
+      };
+    };
+    /**
+     * @description Standard error envelope as sent on HTTP data routes for a read-only
+     *     scoped sign-in: the inner `ErrorEnvelope` under `error`. The scoped
+     *     not-found carries only `error_code` and `message`, so replies are
+     *     byte-identical.
+     */
+    ScopedErrorEnvelope: {
+      error: components["schemas"]["ErrorEnvelope"];
     };
     ErrorEnvelope: {
       error_code?: string;
@@ -3255,6 +3371,12 @@ export interface components {
        * @enum {string|null}
        */
       max_sensitivity_class?: "public" | "internal" | "sensitive" | "restricted" | null;
+      /**
+       * @description Longest read-only scoped grant this instance will issue, in days.
+       *     Absent means 30; the value never exceeds 90. `null` means a stored
+       *     value is invalid, and grant issuance is refused until it is corrected.
+       */
+      scoped_read_grant_max_duration_days?: number | null;
       /**
        * @description `advisory` (#1974 only): the policy is declared in the served client
        *     instructions but violating writes are still accepted. `enforced`
@@ -4107,8 +4229,8 @@ export interface components {
     FieldProvenanceResponse: {
       field: string;
       entity_id: string;
-      /** @description The current snapshot value; not recomputed from the representative alias. */
-      value: unknown;
+      /** @description The current snapshot value; not recomputed from the representative alias. Omitted for fields that are not returned by reads, such as signing secrets. */
+      value?: unknown;
       observation_ids: string[];
       observations: components["schemas"]["FieldProvenanceObservation"][];
       sources: components["schemas"]["FieldProvenanceSource"][];
@@ -4275,6 +4397,16 @@ export interface components {
             type?: string;
             required?: boolean;
             description?: string;
+            /**
+             * @description Read-only scoped sign-in classification. A scoped read may return this
+             *     field's value only when it is `true` here AND the field is named in the
+             *     grant's issuance-time safe-field set. Absent means unsafe. Accepted as
+             *     `true` only on a `string`, `number`, `boolean` or `date` field that is not
+             *     a reference field and whose name is not internal (source, file,
+             *     interpretation, agent, provenance or id carriers); registration rejects
+             *     any other use.
+             */
+            scoped_safe?: boolean;
           } & {
             [key: string]: unknown;
           };
@@ -5395,22 +5527,70 @@ export interface components {
       }[];
     };
     OAuthInitiateRequest: {
-      connection_id: string;
+      /** @description Ignored client value. The server assigns connectionId; use the returned value for polling and configuration. A supplied value adds a response note. */
+      connection_id?: string;
       client_name?: string;
       redirect_uri?: string;
     };
+    /** @description The initiate response uses authUrl, connectionId and expiresAt in place of auth_url, connection_id and expires_at, respectively. */
     OAuthInitiateResponse: {
-      auth_url?: string;
-      connection_id?: string;
+      authUrl: string;
+      /** @description Server-assigned ID to use for polling and configuration. */
+      connectionId: string;
       /** Format: date-time */
-      expires_at?: string;
+      expiresAt: string;
+      /** @description Guidance when a caller-supplied connection_id was ignored. */
+      notes?: string[];
     };
-    OAuthStatusResponse: {
-      status?: string;
-      connection_id?: string;
-    };
+    /** @description Ordinary connections return connection_id; scoped grants return grant_id instead. */
+    OAuthStatusResponse:
+      | {
+          status: string;
+          connection_id: string;
+        }
+      | {
+          status: string;
+          grant_id: string;
+        };
   };
   responses: {
+    /** @description Database read did not complete. Retry the same request after the indicated delay; the result is unknown. Also returned by any authenticated route, writes included, when the lookup that checks the caller's credential cannot complete. The request was not run, so retrying it is safe. */
+    ReadUnavailable: {
+      headers: {
+        /** @description Seconds to wait before retrying. */
+        "Retry-After": 3;
+        [name: string]: unknown;
+      };
+      content: {
+        /**
+         * @example {
+         *       "error_code": "READ_UNAVAILABLE",
+         *       "message": "The database read was not completed; retry the request.",
+         *       "details": {
+         *         "retry_after_seconds": 3
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["ErrorEnvelope"];
+      };
+    };
+    /** @description Not found, in the standard error envelope (wrapped as `{ error: {...} }`). For a read-only scoped sign-in every named lookup (entity, snapshot, observations, rendered forms, field provenance, exact-id identifier lookup) answers the same envelope, `error_code` RESOURCE_NOT_FOUND with the fixed message "Not found or not available to this sign-in" and no other field (no timestamp), whether the record is missing, outside the sign-in's allowed types, in a mixed merge chain, or in an undecidable (unavailable) chain. An explicit entity_type filter or a schema read naming an unregistered or excluded type answers it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1. */
+    ScopedReadNotFound: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        /**
+         * @example {
+         *       "error": {
+         *         "error_code": "RESOURCE_NOT_FOUND",
+         *         "message": "Not found or not available to this sign-in"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["ScopedErrorEnvelope"];
+      };
+    };
     /** @description A guest link was presented and is not valid: unknown, malformed, expired, revoked, deleted, or sent to a route that does not accept links. The cause is not reported. The holder needs a new link; for a rendered page, call `publish_rendered_page` again. */
     GuestTokenInvalid: {
       headers: {
@@ -5524,7 +5704,7 @@ export interface operations {
           "application/json": components["schemas"]["ReadinessResult"];
         };
       };
-      /** @description Database read failed or timed out */
+      /** @description Database read failed or timed out, or required storage write failed */
       503: {
         headers: {
           [name: string]: unknown;
@@ -5602,6 +5782,11 @@ export interface operations {
           "application/json": {
             /** @description Resolved NEOTOMA_ENV for this process (development or production). */
             neotoma_env?: string;
+            /**
+             * @description Boot-resolved instance mode. Omitted until mode resolution completes. Public so signed-out Inspector visitors can identify the server.
+             * @enum {string}
+             */
+            server_mode?: "local" | "production" | "local_sandbox" | "hosted_sandbox" | "refuse";
           } & {
             [key: string]: unknown;
           };
@@ -5706,14 +5891,17 @@ export interface operations {
        * @description Authentication required or credential invalid (`-32001`). On the
        *     2026-07-28 path this includes a credential that passed the gate but
        *     resolved to no user (`error.data.error_code` `MCP_AUTH_CONNECTION_INVALID`
-       *     or `MCP_AUTH_UNRESOLVED`), returned before any method runs.
+       *     or `MCP_AUTH_UNRESOLVED`), returned before any method runs. A scoped
+       *     credential refused before admission returns OAuth `invalid_token`.
        */
       401: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["McpJsonRpcResponse"];
+          "application/json":
+            | components["schemas"]["McpJsonRpcResponse"]
+            | components["schemas"]["OAuthInvalidTokenEnvelope"];
         };
       };
       /**
@@ -5763,7 +5951,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description OAuth initiation result */
+      /** @description OAuth initiation result using authUrl, connectionId and expiresAt in place of auth_url, connection_id and expires_at, respectively. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -5772,7 +5960,7 @@ export interface operations {
           "application/json": components["schemas"]["OAuthInitiateResponse"];
         };
       };
-      /** @description Invalid request */
+      /** @description Invalid client_name or OAUTH_REDIRECT_URI_INVALID when the supplied or default redirect does not match the callback allow-list, which applies to every request. OAUTH_INVALID_REDIRECT_URI is the service's separate URL-format or unsupported-scheme validation error; registration exposes that error as invalid_redirect_uri. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -5823,7 +6011,7 @@ export interface operations {
        *     Emitted for: a missing `redirect_uri`; a missing `state`; a missing
        *     or non-S256 PKCE challenge on a non-OpenAI redirect; a `dev_stub`
        *     request while dev_stub is disabled; and a `redirect_uri` that is not
-       *     on the tunnel allowlist (built-in entries plus any exact callback
+       *     on the callback allow-list for any request (built-in entries plus any exact callback
        *     URLs configured in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS).
        */
       400: {
@@ -5902,28 +6090,39 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Current user details */
+      /** @description Current user details, or the scoped identity for a read-only scoped sign-in */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            /** @description Graph scope: the user_id all reads and writes are scoped to. Under shared-graph mode this is the shared graph owner, not the signed-in user. */
-            user_id?: string;
-            /** @description Email of the signed-in user when known. Under shared-graph mode this is the verified address of the teammate who signed in, not the graph owner's. May be absent when the signed-in identity was never recorded (pre-migration shared-graph residual); consumers must treat absence as unknown, not as the graph owner. */
-            email?: string;
-            /** @description Per-email user_id of the signed-in user. Present only when it differs from user_id (fully remapped shared-graph session). Omitted on non-shared-graph sessions and on degraded shared-graph residuals that have no recorded signer (shared_graph may still be true). */
-            authenticated_user_id?: string;
-            /** @description True when this session operates on a shared graph. May be true without authenticated_user_id when the connection row predates identity columns (degraded residual until re-auth). Omitted on non-shared-graph sessions. */
-            shared_graph?: boolean;
-            storage?: {
-              /** @enum {string} */
-              storage_backend?: "local";
-              data_dir?: string;
-              sqlite_db?: string;
-            };
-          };
+          "application/json":
+            | components["schemas"]["ScopedReadIdentity"]
+            | {
+                /** @description Graph scope: the user_id all reads and writes are scoped to. Under shared-graph mode this is the shared graph owner, not the signed-in user. */
+                user_id?: string;
+                /** @description Email of the signed-in user when known. Under shared-graph mode this is the verified address of the teammate who signed in, not the graph owner's. May be absent when the signed-in identity was never recorded (pre-migration shared-graph residual); consumers must treat absence as unknown, not as the graph owner. */
+                email?: string;
+                /** @description Per-email user_id of the signed-in user. Present only when it differs from user_id (fully remapped shared-graph session). Omitted on non-shared-graph sessions and on degraded shared-graph residuals that have no recorded signer (shared_graph may still be true). */
+                authenticated_user_id?: string;
+                /** @description True when this session operates on a shared graph. May be true without authenticated_user_id when the connection row predates identity columns (degraded residual until re-auth). Omitted on non-shared-graph sessions. */
+                shared_graph?: boolean;
+                storage?: {
+                  /**
+                   * @description Active database driver (NEOTOMA_DB_BACKEND). Not a locality signal on its own: libsql may open a local file or a remote server; see db_url_configured.
+                   * @enum {string}
+                   */
+                  storage_backend?: "sqlite" | "libsql";
+                  /** @description True when a remote database URL (non-file: NEOTOMA_DB_URL) is configured. The URL, host and any token are never returned. */
+                  db_url_configured?: boolean;
+                  /** @description Present and true only when the database is opened in process (`:memory:`): it is not remote and no file exists, so there is no db_path. */
+                  db_in_memory?: boolean;
+                  /** @description Absolute data directory. Local requests only. */
+                  data_dir?: string;
+                  /** @description Absolute path of the database file in use. Local requests only; omitted when the database is remote. */
+                  db_path?: string;
+                };
+              };
         };
       };
       /** @description Not authenticated */
@@ -5939,8 +6138,11 @@ export interface operations {
   };
   mcpOAuthStatus: {
     parameters: {
-      query: {
-        connection_id: string;
+      query?: {
+        /** @description Ordinary connection identifier. Supply exactly one of connection_id and grant_id. */
+        connection_id?: string;
+        /** @description Scoped grant identifier for status lookup; never use its private connection id. */
+        grant_id?: string;
       };
       header?: never;
       path?: never;
@@ -5966,6 +6168,33 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      /** @description A presented scoped credential is invalid, expired or revoked (AUTH_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description The status could not be read (DB_QUERY_FAILED); never reported as active */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
     };
   };
   mcpOAuthListConnections: {
@@ -5984,9 +6213,20 @@ export interface operations {
         };
         content: {
           "application/json": {
-            connections?: {
-              [key: string]: unknown;
-            }[];
+            connections?: (
+              | {
+                  connectionId: string;
+                  clientName?: string | null;
+                  createdAt: string;
+                  lastUsedAt?: string | null;
+                }
+              | {
+                  grantId: string;
+                  clientName?: string | null;
+                  createdAt: string;
+                  lastUsedAt?: string | null;
+                }
+            )[];
           };
         };
       };
@@ -5996,7 +6236,25 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["Error"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description A stored connection record is invalid, so the inventory is unavailable (DB_QUERY_FAILED); no connection details are shown */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -6021,6 +6279,181 @@ export interface operations {
           "application/json": {
             success?: boolean;
           };
+        };
+      };
+      /** @description Invalid or expired credential */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description No connection with this id belongs to the caller (unknown and another owner's ids answer alike) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description The connection could not be read, or its revocation could not be written or read back (DB_QUERY_FAILED); never reported as revoked */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  mcpOAuthIssueScopedGrant: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          allowed_entity_types: string[];
+          /** @default 30 */
+          duration_days?: number;
+        };
+      };
+    };
+    responses: {
+      /** @description Grant created; credential is returned once */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            grant_id: string;
+            credential: string;
+            allowed_entity_types: string[];
+            /** Format: date-time */
+            expires_at: string;
+          };
+        };
+      };
+      /** @description Invalid allowlist (empty or not registered record types) or a duration above the instance bound (VALIDATION_INVALID_FIELD). An omitted duration is 30 days, or the instance bound when lower; the bound never exceeds 90 */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Invalid or absent owner session */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Operator signer required or issuance disabled */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Grant storage or read-back failed */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  mcpOAuthRevokeScopedGrant: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        grant_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Revoked and read back */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            success: boolean;
+          };
+        };
+      };
+      /** @description grant_id is not a valid grant identifier (VALIDATION_INVALID_FIELD) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Invalid or absent owner session */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Operator signer required or scoped credential refused */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description The grant does not exist for the signed-in owner, or is already revoked; the response does not say which (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Revocation or read-back failed */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -6219,19 +6652,128 @@ export interface operations {
   };
   mcpOAuthLocalLogin: {
     parameters: {
-      query?: never;
+      query: {
+        state: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description Redirect after local login */
+      /** @description Confirmation page for the signed-in owner, or encryption guidance */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Redirect to owner sign-in when key authentication is enabled */
       302: {
         headers: {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Missing, invalid or expired state, or an owner session is unavailable */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Local sign-in is unavailable on this backend */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request could not be checked just now and nothing was approved. Try again, or start again from the client */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+    };
+  };
+  mcpOAuthLocalLoginConfirm: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/x-www-form-urlencoded": {
+          state: string;
+          confirmation: string;
+          /**
+           * @default approve
+           * @enum {string}
+           */
+          decision?: "approve" | "decline";
+        };
+      };
+    };
+    responses: {
+      /** @description Connection declined, or a Return to client page for a callback without a host */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Redirect after confirmation or to owner sign-in */
+      302: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Confirmation is invalid or expired, encryption is enabled, or an owner session is unavailable */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Authorization could not be completed */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
+      };
+      /** @description Local sign-in is unavailable on this backend */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request could not be checked just now and nothing was approved. Try again, or start again from the client */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+        };
       };
     };
   };
@@ -6278,6 +6820,24 @@ export interface operations {
         };
         content: {
           "application/json": Record<string, never>;
+        };
+      };
+      /** @description Invalid or expired credential */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -6355,6 +6915,8 @@ export interface operations {
         published_before?: string;
         /** @description When false, omit snapshot/provenance/raw_fragments payloads for lighter responses. */
         include_snapshots?: boolean;
+        /** @description When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates. */
+        include_total?: boolean;
         include_merged?: boolean;
         /** @description Optional user scope. When omitted the authenticated user is used. */
         user_id?: string;
@@ -6398,6 +6960,20 @@ export interface operations {
             limit?: number;
             offset?: number;
             /**
+             * @description Present only for a read-only scoped sign-in that sent a
+             *     non-empty `search`. Search matches the canonical name only,
+             *     and only for types whose canonical name is exposable to
+             *     the sign-in. `supported: false` means no requested type
+             *     allowed name search and nothing was evaluated, which is
+             *     different from a search that found no match.
+             */
+            search?: {
+              matched_fields?: "canonical_name"[];
+              searched_types?: string[];
+              unsearched_types?: string[];
+              supported?: boolean;
+            };
+            /**
              * @description Opaque keyset cursor for the next page, or `null`/omitted
              *     when this page returned fewer than `limit` rows. Pass back
              *     as the `cursor` query parameter to continue pagination in
@@ -6422,7 +6998,11 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid query parameters */
+      /**
+       * @description Invalid query parameters. `INVALID_QUERY_FIELD` when a filter or sort
+       *     names a signing-secret field; `details` carries `field` and `hint`.
+       *     Query on other fields.
+       */
       400: {
         headers: {
           [name: string]: unknown;
@@ -6431,6 +7011,8 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   queryEntities: {
@@ -6526,6 +7108,11 @@ export interface operations {
           published_before?: string;
           /** @description When false, omit snapshot/provenance/raw_fragments payloads for lighter responses. */
           include_snapshots?: boolean;
+          /**
+           * @description When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates.
+           * @default true
+           */
+          include_total?: boolean;
           include_merged?: boolean;
           user_id?: string;
           /**
@@ -6609,6 +7196,20 @@ export interface operations {
             limit?: number;
             offset?: number;
             /**
+             * @description Present only for a read-only scoped sign-in that sent a
+             *     non-empty `search`. Search matches the canonical name only,
+             *     and only for types whose canonical name is exposable to
+             *     the sign-in. `supported: false` means no requested type
+             *     allowed name search and nothing was evaluated, which is
+             *     different from a search that found no match.
+             */
+            search?: {
+              matched_fields?: "canonical_name"[];
+              searched_types?: string[];
+              unsearched_types?: string[];
+              supported?: boolean;
+            };
+            /**
              * @description Opaque keyset cursor for the next page, or `null`/omitted
              *     when this page returned fewer than `limit` rows. Pass back
              *     as the `cursor` request field to continue pagination in
@@ -6657,6 +7258,8 @@ export interface operations {
       /**
        * @description Invalid request. Error codes:
        *
+       *     - `INVALID_QUERY_FIELD` — a filter or sort named a signing-secret
+       *       field, which cannot be queried. `details` carries `field` and `hint`.
        *     - `INVALID_CURSOR` — the `cursor` is malformed, carries an
        *       unsupported version, or was minted under a different `sort_order`
        *       than this request (#1943). `details` carries `code`, `message`,
@@ -6675,6 +7278,8 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityById: {
@@ -6704,15 +7309,8 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
+      404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityHtml: {
@@ -6740,15 +7338,7 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found or not a rendered_page */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
+      404: components["responses"]["ScopedReadNotFound"];
       /**
        * @description `ADMISSION_UNAVAILABLE`: the request carried a verified AAuth signature and no
        *     Bearer token, but the server could not look up the agent's grant. Sent with a
@@ -6790,15 +7380,8 @@ export interface operations {
       };
       401: components["responses"]["GuestTokenInvalid"];
       403: components["responses"]["GuestTokenScope"];
-      /** @description Entity not found or deleted */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
+      404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getEntityRelationships: {
@@ -6859,6 +7442,7 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   listPotentialDuplicates: {
@@ -7085,6 +7669,52 @@ export interface operations {
       };
     };
   };
+  getSourceContent: {
+    parameters: {
+      query?: {
+        user_id?: string;
+      };
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The stored bytes, unaltered. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "*/*": string;
+        };
+      };
+      /**
+       * @description `SOURCE_CONTENT_WITHHELD` when the source holds a signing-secret field
+       *     and is not a recognized plain file upload. Read the records created
+       *     from the source instead.
+       */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Source or stored content not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   getSourceRelationships: {
     parameters: {
       query?: {
@@ -7148,6 +7778,7 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   queryObservations: {
@@ -7201,6 +7832,8 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getRecordActivity: {
@@ -7857,16 +8490,20 @@ export interface operations {
   listSchemas: {
     parameters: {
       query?: {
+        /** @description Refused for a read-only scoped sign-in. */
         user_id?: string;
         /**
          * @description Optional keyword for hybrid keyword + semantic search across
-         *     entity_type names and schema field summaries.
+         *     entity_type names and schema field summaries. For a read-only scoped
+         *     sign-in it is a case-insensitive substring match on allowed type
+         *     names only.
          */
         keyword?: string;
         /**
          * @description When true, return summary-only response (entity_type,
          *     schema_version, field_count) even when `keyword` is supplied.
          *     Defaults to false when `keyword` is present, true when it is not.
+         *     Refused for a read-only scoped sign-in.
          */
         summary?: boolean;
         /** @description Restrict the result to one type; registry census coverage is then unknown. */
@@ -7891,15 +8528,25 @@ export interface operations {
             total?: number;
             limit?: number;
             offset?: number;
-            schemas?: components["schemas"]["EntitySchema"][];
+            /**
+             * @description For a read-only scoped sign-in, only allowed registered
+             *     types, each as a `ScopedSchemaProjection`; `total` counts
+             *     allowed types only and `registry_coverage` is omitted.
+             */
+            schemas?: (
+              | components["schemas"]["EntitySchema"]
+              | components["schemas"]["ScopedSchemaProjection"]
+            )[];
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   getSchemaByEntityType: {
     parameters: {
       query?: {
+        /** @description Refused for a read-only scoped sign-in. */
         user_id?: string;
       };
       header?: never;
@@ -7910,15 +8557,18 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Schema */
+      /** @description Schema, or the scoped projection for a read-only scoped sign-in */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["EntitySchema"];
+          "application/json":
+            | components["schemas"]["EntitySchema"]
+            | components["schemas"]["ScopedSchemaProjection"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
     };
   };
   describeInstancePolicy: {
@@ -8287,6 +8937,8 @@ export interface operations {
           "application/json": components["schemas"]["EntitySnapshot"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   listObservationsForEntity: {
@@ -8327,6 +8979,8 @@ export interface operations {
           };
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   getFieldProvenance: {
@@ -8354,15 +9008,7 @@ export interface operations {
           "application/json": components["schemas"]["FieldProvenanceResponse"];
         };
       };
-      /** @description Entity or field unavailable, including a cross-owner miss. */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorEnvelope"];
-        };
-      };
+      404: components["responses"]["ScopedReadNotFound"];
       /** @description PROVENANCE_INTEGRITY_ERROR for unavailable contributor/source references; DB_QUERY_FAILED for query failures. No partial chain is returned. */
       500: {
         headers: {
@@ -8588,6 +9234,7 @@ export interface operations {
           };
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   queryContactsAtCompany: {
@@ -8690,7 +9337,7 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": {
-          /** @description Identifier to search for (name, email, etc.) */
+          /** @description Identifier to search for (name, email, etc.). For a read-only scoped sign-in the lookup is narrowed to an exact entity id, plus the canonical name for types whose name is exposable to the sign-in; stored field values such as an email are not searched, and `by` is refused. The scoped reply lists what was matched in `scoped_match_fields` and `scoped_name_match_types`. */
           identifier: string;
           /** @description Optional entity type to limit search */
           entity_type?: string;
@@ -8744,6 +9391,20 @@ export interface operations {
             })[];
             total?: number;
             /**
+             * @description Present only for a read-only scoped sign-in. Names what
+             *     this lookup matched on: `entity_id`, and `canonical_name`
+             *     only when at least one requested type exposes its name to
+             *     the sign-in. A caller can tell an unsupported lookup kind,
+             *     such as an email, from no match.
+             */
+            scoped_match_fields?: ("entity_id" | "canonical_name")[];
+            /**
+             * @description Present only for a read-only scoped sign-in. The requested
+             *     types whose canonical names this lookup matched; empty
+             *     when name matching was not available for any of them.
+             */
+            scoped_name_match_types?: string[];
+            /**
              * @description Which resolution pass produced these results, so callers
              *     can tell when a match came from a relaxed fallback rather
              *     than a direct identifier hit. `direct` — canonical_name or
@@ -8772,7 +9433,10 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid request */
+      /**
+       * @description Invalid request. `INVALID_QUERY_FIELD` when `by` names a signing-secret
+       *     field, which cannot be matched on; `details` carries `field` and `hint`.
+       */
       400: {
         headers: {
           [name: string]: unknown;
@@ -8781,6 +9445,8 @@ export interface operations {
           "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
+      404: components["responses"]["ScopedReadNotFound"];
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   identifyEntityBySignals: {
@@ -8879,7 +9545,10 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid request */
+      /**
+       * @description Invalid request. `INVALID_QUERY_FIELD` when `signals` names a
+       *     signing-secret field, which cannot be matched on. Query on other fields.
+       */
       400: {
         headers: {
           [name: string]: unknown;
@@ -8944,6 +9613,7 @@ export interface operations {
           };
         };
       };
+      503: components["responses"]["ReadUnavailable"];
     };
   };
   retrieveGraphNeighborhood: {
@@ -9981,6 +10651,26 @@ export interface operations {
           entity_type: string;
           schema_definition: {
             planning?: components["schemas"]["PlanningDeclaration"];
+            /** @description Map of field name to its declaration. */
+            fields?: {
+              [key: string]: {
+                /** @enum {string} */
+                type?: "string" | "number" | "date" | "boolean" | "array" | "object";
+                required?: boolean;
+                /**
+                 * @description Read-only scoped sign-in classification. A scoped read may return this
+                 *     field's value only when it is `true` here AND the field is named in the
+                 *     grant's issuance-time safe-field set. Absent means unsafe. Accepted as
+                 *     `true` only on a `string`, `number`, `boolean` or `date` field that is not
+                 *     a reference field and whose name is not internal (source, file,
+                 *     interpretation, agent, provenance or id carriers); registration rejects
+                 *     any other use.
+                 */
+                scoped_safe?: boolean;
+              } & {
+                [key: string]: unknown;
+              };
+            };
           } & {
             [key: string]: unknown;
           };
@@ -10087,7 +10777,7 @@ export interface operations {
           };
         };
       };
-      /** @description Invalid transaction, undeclared fields or instance policy denial; nothing committed. */
+      /** @description Invalid transaction, undeclared fields or instance policy denial; nothing committed. `INVALID_QUERY_FIELD` when `expected_snapshot` names a signing-secret field. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -10671,28 +11361,38 @@ export interface operations {
       };
     };
     responses: {
-      /** @description User ID */
+      /** @description User ID, or the scoped identity for a read-only scoped sign-in */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": {
-            user_id?: string;
-            storage?: {
-              /** @enum {string} */
-              storage_backend?: "local";
-              /**
-               * @description Active NEOTOMA_ENV for the local backend
-               *     (development vs production), so a caller can
-               *     confirm which graph it resolved to before writing.
-               * @enum {string}
-               */
-              environment?: "development" | "production";
-              data_dir?: string;
-              sqlite_db?: string;
-            };
-          };
+          "application/json":
+            | components["schemas"]["ScopedReadIdentity"]
+            | {
+                user_id?: string;
+                storage?: {
+                  /**
+                   * @description Active database driver (NEOTOMA_DB_BACKEND). Not a locality signal on its own: libsql may open a local file or a remote server; see db_url_configured.
+                   * @enum {string}
+                   */
+                  storage_backend?: "sqlite" | "libsql";
+                  /** @description True when a remote database URL (non-file: NEOTOMA_DB_URL) is configured. The URL, host and any token are never returned. */
+                  db_url_configured?: boolean;
+                  /** @description Present and true only when the database is opened in process (`:memory:`): it is not remote and no file exists, so there is no db_path. */
+                  db_in_memory?: boolean;
+                  /**
+                   * @description Active NEOTOMA_ENV for the local backend
+                   *     (development vs production), so a caller can
+                   *     confirm which graph it resolved to before writing.
+                   * @enum {string}
+                   */
+                  environment?: "development" | "production";
+                  data_dir?: string;
+                  /** @description Absolute path of the database file in use; omitted when the database is remote. */
+                  db_path?: string;
+                };
+              };
         };
       };
     };
@@ -10715,13 +11415,15 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Session attribution + policy */
+      /** @description Session attribution + policy, or the scoped identity for a read-only scoped sign-in */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["SessionInfo"];
+          "application/json":
+            | components["schemas"]["SessionInfo"]
+            | components["schemas"]["ScopedReadIdentity"];
         };
       };
     };
@@ -10940,6 +11642,7 @@ export interface operations {
           "application/json": {
             subscription_id?: string;
             entity_id?: string;
+            /** @description Returned only in this response; later reads omit it. */
             webhook_secret?: string;
           } & {
             [key: string]: unknown;
@@ -11154,7 +11857,10 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Peer created */
+      /**
+       * @description Peer created. A shared secret is returned only in this response; later reads
+       *     omit it. To set a new one, correct shared_secret on the peer_config entity.
+       */
       201: {
         headers: {
           [name: string]: unknown;

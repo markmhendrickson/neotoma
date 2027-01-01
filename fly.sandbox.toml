@@ -109,6 +109,10 @@ primary_region = 'lhr'
   source = "persistent_sandbox"
   destination = "/data"
 
+# Keep the machine serving after a clean process exit (neotoma#2094).
+[[restart]]
+  policy = 'always'
+
 # 2GB, not 1GB. Node's default old-space ceiling is ~2GB, so a 1GB machine puts
 # the V8 limit above available RAM and the process is killed rather than GC'd
 # under load (neotoma#2094). The sandbox takes anonymous public traffic, which

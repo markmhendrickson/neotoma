@@ -9,6 +9,22 @@ const AUTH_TOKEN_KEY_PREFIX = "neotoma_inspector_auth_token";
 const REFRESH_TOKEN_KEY_PREFIX = "neotoma_inspector_refresh_token";
 const TOKEN_EXPIRES_AT_KEY_PREFIX = "neotoma_inspector_token_expires_at";
 const LOCAL_PROXY_BASE = "/api";
+const API_TARGET_CHANGED = "neotoma-api-target-changed";
+
+/** Subscribe to connection changes in this tab and in other tabs. */
+export function subscribeApiTarget(onChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(API_TARGET_CHANGED, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(API_TARGET_CHANGED, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+function notifyApiTargetChanged(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(API_TARGET_CHANGED));
+}
 
 export type InspectorEnvironment = "dev" | "prod";
 
@@ -116,7 +132,8 @@ export function getSavedApiUrl(): string | null {
 
   // Migrate older local-dev defaults back to the proxy-based default.
   if (isProxyDefaultEnabled() && storedValue === getDefaultApiUrl()) {
-    clearApiUrl();
+    localStorage.removeItem(getScopedStorageKey(API_URL_KEY_PREFIX));
+    localStorage.removeItem(LEGACY_API_URL_KEY);
     return null;
   }
 
@@ -147,11 +164,13 @@ export function setApiUrl(url: string) {
     return;
   }
   localStorage.setItem(getScopedStorageKey(API_URL_KEY_PREFIX), normalized);
+  notifyApiTargetChanged();
 }
 
 export function clearApiUrl() {
   localStorage.removeItem(getScopedStorageKey(API_URL_KEY_PREFIX));
   localStorage.removeItem(LEGACY_API_URL_KEY);
+  notifyApiTargetChanged();
 }
 
 export function getAuthToken(): string | null {
@@ -517,7 +536,12 @@ export function del<T>(path: string, fetch?: FetchOptions): Promise<T> {
 // with a `WithBase` suffix so the existing API surface is untouched.
 // ---------------------------------------------------------------------------
 
-async function requestWithBase<T>(apiBase: string, path: string, init?: RequestInit): Promise<T> {
+async function requestWithBase<T>(
+  apiBase: string,
+  path: string,
+  init?: RequestInit,
+  verifyResponseOrigin = false
+): Promise<T> {
   const base = apiBase.replace(/\/$/, "");
   if (!base) {
     throw new Error("requestWithBase: apiBase must not be empty");
@@ -540,11 +564,30 @@ async function requestWithBase<T>(apiBase: string, path: string, init?: RequestI
     credentials: "include",
     signal: init?.signal,
   });
+  if (verifyResponseOrigin) {
+    const origin = typeof window === "undefined" ? "http://localhost" : window.location.origin;
+    const requestedOrigin = new URL(url, origin).origin;
+    if (!res.url || new URL(res.url).origin !== requestedOrigin) {
+      throw new Error("Response origin differs from the configured API origin");
+    }
+  }
   if (!res.ok) {
     const body = await res.text();
     throw new Error(formatHttpErrorMessage(res.status, body, path));
   }
   return res.json() as Promise<T>;
+}
+
+export function getWithBase<T>(apiBase: string, path: string, fetchOpts?: FetchOptions): Promise<T> {
+  return requestWithBase<T>(apiBase, path, { signal: fetchOpts?.signal });
+}
+
+export function getWithBaseVerifiedOrigin<T>(
+  apiBase: string,
+  path: string,
+  fetchOpts?: FetchOptions
+): Promise<T> {
+  return requestWithBase<T>(apiBase, path, { signal: fetchOpts?.signal }, true);
 }
 
 export function postWithBase<T>(

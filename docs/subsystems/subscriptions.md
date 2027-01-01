@@ -52,6 +52,10 @@ All deliveries are bounded: subscriptions enforce per-user limits, webhook endpo
 - `consecutive_failures` (number), `max_failures` (number, default 10).
 - `sync_peer_id` (string) — opt-in loop prevention; skip events stamped with this peer id.
 
+The signing secret is shown once when the subscription is created and is not returned by later reads. Save it then; it cannot be used to filter, sort or match. To get a new one, `unsubscribe` and `subscribe` again.
+
+Exports and replicated copies do not include signing secrets; recreate the subscription on the destination.
+
 Reducer policies: `last_write` for scalar mutables; `merge_array` for filters; `last_write` for `created_at`. Schema versions track the file (`1.0` at initial release).
 
 ## Lifecycle

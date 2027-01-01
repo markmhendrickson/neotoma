@@ -1,21 +1,25 @@
 name: Docs PR preview cleanup
 
 on:
+  # No paths filter: docs_pr_preview.yml publishes on more paths than any list
+  # kept here, so a filter leaves previews behind. The removal step no-ops when
+  # pr-N does not exist, so running on every closed PR is cheap.
   pull_request:
     types:
       - closed
-    paths:
-      - "docs/**"
-      - "frontend/src/site/**"
-      - "frontend/public/**"
-      - "public/**"
-      - "scripts/build_github_pages_site.tsx"
+  workflow_dispatch:
+  schedule:
+    # Mondays 05:00 UTC: weekly sweep of previews whose PR is no longer open.
+    - cron: "0 5 * * 1"
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   cleanup:
+    name: Remove closed PR preview
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       # This job deletes a preview deploy in the external markmhendrickson/neotoma-dev-site
@@ -61,7 +65,14 @@ jobs:
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git rm -rf "pr-${PR}"
             git commit -m "Remove PR #${PR} preview"
-            git push
+            # Two cleanups can race on gh-pages; rebase onto the new tip and retry.
+            pushed=false
+            for attempt in 1 2 3; do
+              if git push origin HEAD:gh-pages; then pushed=true; break; fi
+              echo "Push attempt ${attempt} rejected; rebasing onto origin/gh-pages."
+              git pull --rebase origin gh-pages || { git rebase --abort || true; break; }
+            done
+            [ "$pushed" = true ]
           else
             echo "No preview directory found for PR #${PR}, nothing to clean up."
           fi
@@ -70,3 +81,102 @@ jobs:
         if: steps.remove.outcome == 'failure'
         run: |
           echo "::warning title=Preview cleanup failed::Removing the preview directory from neotoma-dev-site failed (e.g. a concurrent cleanup run or push conflict). This does not block the PR."
+
+  # The per-PR cleanup above only fires on a close event, and for a long time it
+  # was filtered to fewer paths than the preview workflow publishes on. That left
+  # 169 stale pr-NNNN folders on neotoma-dev-site, pushing the Pages build past
+  # its size and time limits. This sweep removes every preview whose PR is closed,
+  # merged or unknown, so a missed or failed cleanup cannot accumulate again.
+  # Run it manually (workflow_dispatch) for a one-time prune; it also runs weekly.
+  sweep:
+    name: Sweep previews of closed PRs
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deploy token presence
+        id: deploy_token
+        env:
+          DEV_PAGES_DEPLOY_TOKEN: ${{ secrets.DEV_PAGES_DEPLOY_TOKEN }}
+        run: |
+          if [ -n "$DEV_PAGES_DEPLOY_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Preview sweep skipped::DEV_PAGES_DEPLOY_TOKEN is not set; skipping preview sweep. See the preview-deploy rotation runbook to restore deploys."
+          fi
+
+      - name: Checkout neotoma-dev-site gh-pages branch
+        id: checkout
+        if: steps.deploy_token.outputs.present == 'true'
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.DEV_PAGES_DEPLOY_TOKEN }}
+          repository: markmhendrickson/neotoma-dev-site
+          ref: gh-pages
+
+      - name: Warn if checkout failed
+        if: steps.checkout.outcome == 'failure'
+        run: |
+          echo "::warning title=Preview sweep failed::Checking out neotoma-dev-site failed (likely an expired or invalid DEV_PAGES_DEPLOY_TOKEN). See the preview-deploy rotation runbook to restore deploys."
+
+      - name: Remove previews of closed PRs
+        id: sweep
+        if: steps.checkout.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          remove=()
+          kept=0
+          for dir in pr-*/; do
+            dir="${dir%/}"
+            # Only exact pr-NNNN folders are candidates; anything else is left alone.
+            if ! [[ "$dir" =~ ^pr-([1-9][0-9]*)$ ]]; then
+              continue
+            fi
+            n="${BASH_REMATCH[1]}"
+            body="$(mktemp)"
+            code="$(curl -sS -o "$body" -w '%{http_code}' \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${PR_REPO}/pulls/${n}" || echo "000")"
+            state=""
+            if [ "$code" = "200" ]; then
+              state="$(jq -r '.state // ""' "$body" 2>/dev/null || true)"
+            fi
+            rm -f "$body"
+            if [ "$code" = "404" ]; then
+              echo "${dir}: PR #${n} does not resolve; removing."
+              remove+=("$dir")
+            elif [ "$code" = "200" ] && [ "$state" = "closed" ]; then
+              echo "${dir}: PR #${n} is closed or merged; removing."
+              remove+=("$dir")
+            elif [ "$code" = "200" ] && [ "$state" = "open" ]; then
+              kept=$((kept + 1))
+            else
+              # Unknown answer (rate limit, outage, odd payload): keep, never guess.
+              echo "::warning::${dir}: could not determine PR #${n} state (HTTP ${code}, state '${state}'); keeping."
+              kept=$((kept + 1))
+            fi
+          done
+
+          echo "Removing ${#remove[@]} preview folder(s); keeping ${kept}."
+          if [ "${#remove[@]}" -eq 0 ]; then
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rm -r -q -- "${remove[@]}"
+          git commit -q -m "Sweep ${#remove[@]} preview(s) of closed PRs"
+          # Rebase onto a concurrent push to gh-pages and retry.
+          pushed=false
+          for attempt in 1 2 3; do
+            if git push origin HEAD:gh-pages; then pushed=true; break; fi
+            echo "Push attempt ${attempt} rejected; rebasing onto origin/gh-pages."
+            git pull --rebase origin gh-pages || { git rebase --abort || true; break; }
+          done
+          [ "$pushed" = true ]

@@ -28,14 +28,12 @@ This guide helps you migrate from session token authentication (deprecated) to O
 1. **Sign in** to Neotoma web UI (http://localhost:5195)
 2. **Navigate** to MCP Setup page (click "MCP Setup" button or go to `/mcp-setup`)
 3. **Click** "OAuth Connection" tab
-4. **Generate** or enter a connection ID:
-   - Click "Generate" for auto-generated ID
-   - Or enter your own (e.g., `cursor-2025-01-21-abc123`)
-5. **Click** "Start OAuth Flow"
-6. **Click** "Open Authorization Page" button
-7. **Approve** the connection in your browser
-8. **Wait** for confirmation (page will show "Connection active")
-9. **Copy** your connection ID (you'll need this for Step 2)
+4. **Click** "Start OAuth Flow". The server assigns the connection ID; an ID you type in is ignored
+5. **Click** "Open Authorization Page" button
+6. **Sign in** as the owner if asked, then **approve** the connection in your browser (on a local instance this is an explicit confirmation step; opening the page alone approves nothing)
+7. **Wait** for confirmation (page will show "Connection active")
+8. If the page says the request is invalid or expired, start again from step 4: the old ID no longer works
+9. **Copy** the connection ID the server returned (you'll need this for Step 2)
 
 ### Step 2: Update MCP Client Configuration
 
@@ -68,7 +66,7 @@ Edit `.cursor/mcp.json`:
       "args": ["dist/index.js"],
       "cwd": "/absolute/path/to/neotoma",
       "env": {
-        "NEOTOMA_CONNECTION_ID": "cursor-2025-01-21-abc123"
+        "NEOTOMA_CONNECTION_ID": "<connection-id-returned-by-the-server>"
       }
     }
   }
@@ -102,7 +100,7 @@ Edit `claude_desktop_config.json`:
       "command": "/absolute/path/to/node",
       "args": ["/absolute/path/to/neotoma/dist/index.js"],
       "env": {
-        "NEOTOMA_CONNECTION_ID": "claude-2025-01-21-abc123"
+        "NEOTOMA_CONNECTION_ID": "<connection-id-returned-by-the-server>"
       }
     }
   }

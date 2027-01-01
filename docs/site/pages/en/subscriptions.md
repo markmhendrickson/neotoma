@@ -33,6 +33,7 @@ Subscriptions are bounded by design: per-user caps, webhook circuit breakers, an
 ## MCP tools
 
 - `subscribe({ entity_types?, entity_ids?, event_types?, delivery_method, webhook_url?, webhook_secret?, sync_peer_id? })` — at least one of `entity_types`, `entity_ids`, or `event_types` must be non-empty (there is no firehose mode). `delivery_method` is `webhook` or `sse`.
+  The signing secret is shown once when the subscription is created and is not returned by later reads. Save it then.
 - `unsubscribe({ subscription_id })` — removes a subscription.
 - `list_subscriptions({ active_only? })` — enumerates subscriptions owned by the caller.
 - `get_subscription_status({ subscription_id })` — returns the current `subscription` snapshot, including `consecutive_failures`, `max_failures`, and the `active` flag (flipped to `false` by the circuit breaker after `max_failures` consecutive errors).

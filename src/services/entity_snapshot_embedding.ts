@@ -13,6 +13,7 @@ import {
   storeLocalEntityEmbedding,
 } from "./local_entity_embedding.js";
 import { getDb } from "../repositories/db/connection.js";
+import { storedWithheldValues } from "./secret_names.js";
 
 export interface EntitySnapshotRowForEmbedding {
   entity_id: string;
@@ -65,10 +66,19 @@ export async function prepareEntitySnapshotWithEmbedding(
   const name = canonicalName ?? (await fetchCanonicalName(snapshotRow.entity_id));
   const effectiveName = name ?? snapshotRow.entity_id;
 
+  // A name made from a value an earlier version stored stays out of the text.
+  // When the stored values cannot be read, the name is left out altogether.
+  let earlierValues: ReadonlySet<string> | undefined;
+  try {
+    earlierValues = await storedWithheldValues(snapshotRow.entity_id, snapshotRow.snapshot);
+  } catch {
+    earlierValues = undefined;
+  }
   const searchableText = getEntitySearchableText(
     snapshotRow.entity_type,
-    effectiveName,
-    snapshotRow.snapshot
+    earlierValues ? effectiveName : "",
+    snapshotRow.snapshot,
+    earlierValues
   );
 
   const embedding = await generateEmbedding(searchableText, trace);

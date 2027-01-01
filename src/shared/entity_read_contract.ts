@@ -37,6 +37,7 @@ export function serviceEntityReadRequest(params: Record<string, unknown>): Entit
     entityTypes: "entity_types",
     includeMerged: "include_merged",
     includeSnapshots: "include_snapshots",
+    includeTotal: "include_total",
     sortBy: "sort_by",
     sortOrder: "sort_order",
     publishedAfter: "published_after",
@@ -76,6 +77,7 @@ const KNOWN = new Set([
   "published_after",
   "published_before",
   "include_snapshots",
+  "include_total",
   "include_merged",
   "updated_since",
   "created_since",
@@ -109,7 +111,7 @@ export function createEntityReadContract(input: {
   cursor?: string;
   nextCursor?: string;
   predicates: EntityReadContract["applied_scope"]["predicates"];
-  total: number;
+  total?: number;
   returned: number;
   trace: EntityReadTrace;
   startedAt: string;
@@ -168,12 +170,15 @@ export function createEntityReadContract(input: {
   if (input.trace.count_capped) reasons.add("count_cap");
   if (!structured) reasons.add("ranked_candidates");
   if (!keyset) reasons.add("unsupported_continuation");
-  if (input.total < input.returned) reasons.add("count_contradiction");
-  const state = reasons.has("ignored_scope_option")
+  if (input.total === undefined) reasons.add("total_not_requested");
+  if (input.total !== undefined && input.total < input.returned) reasons.add("count_contradiction");
+  const coverageReasons = new Set(reasons);
+  coverageReasons.delete("total_not_requested");
+  const state = coverageReasons.has("ignored_scope_option")
     ? "partial"
     : capped
       ? "truncated"
-      : reasons.size
+      : coverageReasons.size
         ? "unknown"
         : pageExhausted
           ? "complete"
@@ -207,18 +212,21 @@ export function createEntityReadContract(input: {
       reasons: [...reasons].sort(),
       returned_count: input.returned,
       total: {
-        value: input.total,
-        relation: input.trace.count_capped
-          ? "lower_bound"
-          : structured
-            ? input.trace.count_exact === false || reasons.has("count_contradiction")
-              ? "unknown"
-              : "exact"
-            : "candidate_count",
+        value: input.total ?? null,
+        relation:
+          input.total === undefined
+            ? "unknown"
+            : input.trace.count_capped
+              ? "lower_bound"
+              : structured
+                ? input.trace.count_exact === false || reasons.has("count_contradiction")
+                  ? "unknown"
+                  : "exact"
+                : "candidate_count",
         unit: structured ? "entities" : "candidates",
       },
       page_exhausted: pageExhausted,
-      scope_exhausted: reasons.size || capped ? null : scopeExhausted,
+      scope_exhausted: coverageReasons.size || capped ? null : scopeExhausted,
       continuation: {
         kind: keyset ? (input.nextCursor ? "cursor" : "none") : "unsupported",
         next_cursor: input.nextCursor ?? null,
@@ -230,7 +238,12 @@ export function createEntityReadContract(input: {
       started_at: input.startedAt,
       completed_at: new Date().toISOString(),
       common_view: false,
-      collection_and_total: structured ? "separate_acquisitions" : "candidate_derived",
+      collection_and_total:
+        input.total === undefined
+          ? "not_requested"
+          : structured
+            ? "separate_acquisitions"
+            : "candidate_derived",
     },
     diagnostics: input.diagnostics ?? [],
   };

@@ -96,6 +96,12 @@ jobs:
       - name: Test production dependency tree inspection
         run: node --test tests/scripts/check_production_consumer.test.mjs
 
+      # The release workflow cannot run in a pull request; its authentication
+      # branches (trusted publishing, token bridge, summary) are run here against
+      # a fake npm.
+      - name: Test the npm publish workflow's authentication branches
+        run: node --test tests/scripts/npm_publish_workflow.test.mjs
+
       - name: Execute native compiled schema release gate
         run: |
           test -f tests/scripts/test_schema_release_gate.py
@@ -204,6 +210,24 @@ jobs:
       # the agent-visible initialize payload.
       - name: Run instance-skill initialize effect regression (#2046)
         run: npx vitest run --no-file-parallelism tests/integration/instance_skills_initialize_effect.test.ts
+
+      # #2281 readiness route effect regression. tests/integration is excluded
+      # from test:unit, so without this step the HTTP-level checks (a hung
+      # database read answers /ready with 503 inside its bound while /health
+      # stays 200) would gate no PR.
+      - name: Run readiness route effect regression (#2281)
+        run: npx vitest run --no-file-parallelism tests/integration/readiness_route.test.ts
+
+      # #2071 storage disclosure: the HTTP and MCP surfaces and the active-
+      # environment test report the real database driver; they ran in no PR lane.
+      - name: Run storage disclosure surface tests (#2071)
+        run: npx vitest run --no-file-parallelism tests/integration/storage_disclosure_surfaces.test.ts tests/integration/storage_disclosure_opens_file.test.ts tests/integration/get_authenticated_user_environment.test.ts
+
+      # Sign-in route suites. These drive the real HTTP handlers (callback
+      # allow-list, owner confirmation, token exchange) and live under
+      # tests/integration, which test:unit excludes, so they gated no PR.
+      - name: Run sign-in route integration tests
+        run: npx vitest run --no-file-parallelism tests/integration/mcp_oauth_token_endpoint.test.ts tests/integration/mcp_oauth_trusted_callback.test.ts tests/integration/mcp_oauth_local_login_preflight_gate.test.ts
 
       # Concurrent-backend (PR #1944) effect-verified regressions. These two
       # tests existed but ran in NO PR lane (test:unit excludes tests/integration
@@ -362,6 +386,11 @@ jobs:
       # observations, merged, deleted, writes).
       - name: Run guest share-link token precedence (#1948)
         run: npx vitest run --no-file-parallelism tests/integration/guest_token_precedence_over_type_policy.test.ts
+
+      # Read behavior of selected stored fields, over real HTTP and MCP. These
+      # live under tests/integration, which test:unit excludes.
+      - name: Run selected-field read behavior suites
+        run: npx vitest run --no-file-parallelism tests/integration/signing_secret_reads.test.ts tests/integration/signing_secret_queries.test.ts tests/integration/signing_secret_recovery.test.ts tests/integration/signing_secret_surfaces.test.ts tests/integration/signing_secret_names.test.ts tests/integration/signing_secret_watch.test.ts
 
       # OFFLINE/local-transport parity gate. Curated behaviors that broke on the
       # offline/HTTP path (#1819 at_ingested, #1840 dedup, #1839 null-cleared,

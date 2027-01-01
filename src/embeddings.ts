@@ -1,4 +1,9 @@
 import OpenAI from "openai";
+import {
+  collectWithheldValues,
+  nameHoldsValue,
+  withholdSecretFields,
+} from "./services/secret_fields.js";
 import { config } from "./config.js";
 
 /** Bound each embedding request so a slow provider cannot stall callers. */
@@ -77,8 +82,14 @@ export function getRecordText(type: string, properties: Record<string, unknown>)
 export function getEntitySearchableText(
   entityType: string,
   canonicalName: string,
-  snapshot: Record<string, unknown>
+  snapshot: Record<string, unknown>,
+  earlierValues?: ReadonlySet<string>
 ): string {
-  const snapshotText = JSON.stringify(snapshot);
-  return `${entityType} ${canonicalName} ${snapshotText}`;
+  const snapshotText = JSON.stringify(withholdSecretFields(snapshot, { entityData: true }));
+  // The name is judged against the values stored earlier too, not only the
+  // fields the snapshot holds now.
+  const held = collectWithheldValues(snapshot);
+  for (const value of earlierValues ?? []) held.add(value);
+  const name = nameHoldsValue(canonicalName, held) ? "" : canonicalName;
+  return `${entityType} ${name} ${snapshotText}`;
 }

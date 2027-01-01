@@ -957,9 +957,48 @@
       ]
     },
     {
+      "path": "/mcp/oauth/local-login",
+      "method": "POST",
+      "operation_id": "mcpOAuthLocalLoginConfirm",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
       "path": "/mcp/oauth/register",
       "method": "POST",
       "operation_id": "mcpOAuthRegister",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
+      "path": "/mcp/oauth/scoped-grants",
+      "method": "POST",
+      "operation_id": "mcpOAuthIssueScopedGrant",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
+      "path": "/mcp/oauth/scoped-grants/{grant_id}",
+      "method": "DELETE",
+      "operation_id": "mcpOAuthRevokeScopedGrant",
       "requires_auth": true,
       "sandbox_allowed": "none",
       "expected_no_auth_status": [
@@ -1467,6 +1506,19 @@
       "path": "/sources/{id}",
       "method": "GET",
       "operation_id": "getSourceById",
+      "requires_auth": true,
+      "sandbox_allowed": "none",
+      "expected_no_auth_status": [
+        401
+      ],
+      "expected_invalid_auth_status": [
+        401
+      ]
+    },
+    {
+      "path": "/sources/{id}/content",
+      "method": "GET",
+      "operation_id": "getSourceContent",
       "requires_auth": true,
       "sandbox_allowed": "none",
       "expected_no_auth_status": [

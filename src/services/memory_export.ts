@@ -35,6 +35,7 @@ import { db } from "../db.js";
 import { filterCurrentLifecycleRecords } from "./entity_queries.js";
 import { schemaRegistry } from "./schema_registry.js";
 import { renderEntityCompactText, type RenderEntityInput } from "./canonical_markdown.js";
+import { withholdStoredSnapshot } from "./secret_names.js";
 
 export type MemoryExportOrder = "recency" | "importance";
 
@@ -308,9 +309,12 @@ export async function exportMemory(options: MemoryExportOptions): Promise<Memory
     } catch {
       // Alphabetical fallback.
     }
-    const rendered = renderEntityCompactText(rowToRenderInput(row), schemaFieldOrder, {
-      maxFieldChars: maxFieldChars > 0 ? maxFieldChars : undefined,
-    });
+    const input = rowToRenderInput(row);
+    const rendered = renderEntityCompactText(
+      { ...input, snapshot: await withholdStoredSnapshot(input.entity_id, input.snapshot) },
+      schemaFieldOrder,
+      { maxFieldChars: maxFieldChars > 0 ? maxFieldChars : undefined }
+    );
     blocks.push(rendered.trimEnd());
   }
 

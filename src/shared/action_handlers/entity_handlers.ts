@@ -1,4 +1,5 @@
 import { db } from "../../db.js";
+import { isReadUnavailable } from "../../services/read_unavailable.js";
 import { getDb } from "../../repositories/db/connection.js";
 import { certifySnapshotPopulation } from "../../services/entity_population_certificate.js";
 import {
@@ -10,6 +11,8 @@ import {
 import { BOOKKEEPING_ENTITY_TYPES } from "../../services/memory_export.js";
 import { suggestSingular } from "../../services/entity_type_guard.js";
 import { logger } from "../../utils/logger.js";
+import { assertFilterableFields, nameHoldsValue } from "../../services/secret_fields.js";
+import { loadWithheldValues } from "../../services/secret_names.js";
 import { enforceCurrentAgentRetrieveScope } from "../../services/agent_capabilities.js";
 import { semanticSearchEntities } from "../../services/entity_semantic_search.js";
 import {
@@ -39,6 +42,7 @@ import {
   buildEntityLexicalSearchText,
   buildEntityLexicalSearchTextFromNormalized,
   loadRawFragmentTextByEntityId,
+  searchableName,
   stringifySnapshot,
 } from "../entity_search_text.js";
 
@@ -60,6 +64,7 @@ interface QueryEntitiesParams {
   entityTypes?: string[];
   includeMerged?: boolean;
   includeSnapshots?: boolean;
+  includeTotal?: boolean;
   sortBy?: string;
   sortOrder?: "asc" | "desc";
   published?: boolean;
@@ -190,6 +195,8 @@ type LexicalMatch = {
 export { normalizeSearchText };
 export { buildEntityLexicalSearchText, buildEntityLexicalSearchTextFromNormalized };
 
+const NO_VALUES: ReadonlySet<string> = new Set();
+
 export function matchesSearchTokens(searchableText: string, searchTokens: string[]): boolean {
   return matchesNormalizedTokens(normalizeSearchText(searchableText), searchTokens);
 }
@@ -311,6 +318,7 @@ async function loadKnownEntityTypes(
 
   const { data, error } = await db.from("schema_registry").select("entity_type").eq("active", true);
   if (error) {
+    if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     logger.warn(`[lexicalSearch] Failed to load schema entity types: ${error.message}`);
     return known;
@@ -337,6 +345,7 @@ async function resolveEntityTypesForTypeFilters(
 
   const { data, error } = await db.from("schema_registry").select("entity_type").eq("active", true);
   if (error) {
+    if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     // Degrade gracefully: a transient schema_registry hiccup should not 500
     // the entire search request. Returning an empty set falls back to the
@@ -623,13 +632,18 @@ export async function lexicalSearchEntityIds(params: LexicalSearchEntityIdsParam
         .select("entity_id, snapshot")
         .in("entity_id", chunk);
       if (snapshotsError) {
-        throw new Error(`Failed lexical snapshot query: ${snapshotsError.message}`);
+        throw Object.assign(new Error(`Failed lexical snapshot query: ${snapshotsError.message}`), {
+          cause: snapshotsError,
+        });
       }
       for (const snapshot of (snapshots || []) as SnapshotRow[]) {
         snapshotMap.set(snapshot.entity_id, snapshot.snapshot);
       }
     }
     const fragmentTextByEntityId = await loadRawFragmentTextByEntityId(missing);
+    // Earlier stored values count too, even when the current snapshot no longer
+    // holds the field: a name can still carry a value kept in an observation.
+    const withheldValues = await loadWithheldValues(missing, userId);
     if (params.readTrace) {
       params.readTrace.lexical_rows_loaded =
         (params.readTrace.lexical_rows_loaded ?? 0) + missing.length;
@@ -646,7 +660,11 @@ export async function lexicalSearchEntityIds(params: LexicalSearchEntityIdsParam
       if (built % LEXICAL_SEARCH_YIELD_INTERVAL === 0) {
         await yieldToEventLoop();
       }
-      const normalizedCanonical = normalizeSearchText(entity.canonical_name);
+      const normalizedCanonical = normalizeSearchText(
+        nameHoldsValue(entity.canonical_name, withheldValues.get(entity.id) ?? NO_VALUES)
+          ? ""
+          : searchableName(entity.canonical_name, snapshotMap.get(entity.id))
+      );
       const normalizedSnapshot = normalizeSearchText(stringifySnapshot(snapshotMap.get(entity.id)));
       const candidate: Candidate = {
         id: entity.id,
@@ -936,13 +954,17 @@ async function countVisibleEntities(params: {
       error = result.error;
     }
     if (error) {
-      throw new Error(`Failed to count visible entities: ${error.message}`);
+      throw Object.assign(new Error(`Failed to count visible entities: ${error.message}`), {
+        cause: error,
+      });
     }
     let total = count ?? 0;
     if (includeMerged) {
       const { count: mergedCount, error: mergedError } = await countMergedAway();
       if (mergedError) {
-        throw new Error(`Failed to count merged entities: ${mergedError.message}`);
+        throw Object.assign(new Error(`Failed to count merged entities: ${mergedError.message}`), {
+          cause: mergedError,
+        });
       }
       total += mergedCount ?? 0;
     }
@@ -983,7 +1005,10 @@ async function countVisibleEntities(params: {
     }
     const { data: snapshotRows, error: snapshotError } = await snapshotQuery;
     if (snapshotError) {
-      throw new Error(`Failed to query snapshot ids for count: ${snapshotError.message}`);
+      throw Object.assign(
+        new Error(`Failed to query snapshot ids for count: ${snapshotError.message}`),
+        { cause: snapshotError }
+      );
     }
     const snapshotEntityIds = (snapshotRows || []).map(
       (row: { entity_id: string }) => row.entity_id
@@ -996,7 +1021,9 @@ async function countVisibleEntities(params: {
 
   const { data: entityRows, error: entityError } = await entityIdQuery;
   if (entityError) {
-    throw new Error(`Failed to query entity ids for count: ${entityError.message}`);
+    throw Object.assign(new Error(`Failed to query entity ids for count: ${entityError.message}`), {
+      cause: entityError,
+    });
   }
   if (!entityRows || entityRows.length === 0) {
     return 0;
@@ -1028,7 +1055,10 @@ async function countVisibleEntities(params: {
         .select("entity_id", { count: "exact", head: true })
         .eq("user_id", userId)
         .in("entity_id", chunk);
-      if (error) throw new Error(`Failed to count live entities: ${error.message}`);
+      if (error)
+        throw Object.assign(new Error(`Failed to count live entities: ${error.message}`), {
+          cause: error,
+        });
       liveCount += count ?? 0;
       continue;
     }
@@ -1038,7 +1068,9 @@ async function countVisibleEntities(params: {
       .eq("user_id", userId)
       .in("entity_id", chunk);
     if (error) {
-      throw new Error(`Failed to count live entities: ${error.message}`);
+      throw Object.assign(new Error(`Failed to count live entities: ${error.message}`), {
+        cause: error,
+      });
     }
     liveCount += (await filterCurrentLifecycleRecords(data ?? [], userId)).length;
   }
@@ -1070,7 +1102,8 @@ async function entityReadDiagnostics(
   let rows: SchemaRegistryEntry[];
   try {
     rows = await schemaRegistry.listActiveSchemas(userId);
-  } catch {
+  } catch (error) {
+    if (isReadUnavailable(error)) throw error;
     readTrace?.reasons.add("schema_registry_unavailable");
     return [{ code: "diagnostics_unavailable", reason: "schema_registry_unavailable" }];
   }
@@ -1224,7 +1257,7 @@ export type EntitySearchMode = "none" | "semantic" | "lexical_typed" | "lexical_
 
 type QueryEntitiesWithCountResult = {
   entities: EntityWithProvenance[];
-  total: number;
+  total?: number;
   excluded_merged: boolean;
   /**
    * Non-strict retrieval strategies that contributed to a `search` result set
@@ -1278,7 +1311,7 @@ export async function queryEntitiesWithCount(
 
 async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Promise<{
   entities: EntityWithProvenance[];
-  total: number;
+  total?: number;
   excluded_merged: boolean;
   /**
    * Non-strict retrieval strategies that contributed to a `search` result set
@@ -1297,6 +1330,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
   read_contract: EntityReadContract;
 }> {
   const startedAt = new Date().toISOString();
+  assertFilterableFields([params.sortBy, ...Object.keys(params.snapshotFilters ?? {})]);
   const readTrace: EntityReadTrace = { reasons: new Set() };
   const {
     userId,
@@ -1304,6 +1338,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
     entityTypes,
     includeMerged = false,
     includeSnapshots = true,
+    includeTotal = true,
     sortBy = "entity_id",
     sortOrder = "asc",
     published,
@@ -1326,7 +1361,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
   const typeFilter = normalizeEntityTypeFilter(entityType, entityTypes);
 
   let entities: EntityWithProvenance[];
-  let total: number;
+  let total: number | undefined;
   // Collected only on the search path; left undefined for plain listings so
   // the response omits `applied_search_strategies` entirely.
   let appliedStrategies: Set<SearchStrategy> | undefined;
@@ -1483,7 +1518,9 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
     // R3: when filtering by identity_basis, the visible count must reflect
     // the same pre-filter, so derive the total from the non-paginated result
     // set rather than counting all entities.
-    if (identityBasis || snapshotFilters) {
+    if (!includeTotal) {
+      total = undefined;
+    } else if (identityBasis || snapshotFilters) {
       const allMatches = await queryEntities({
         userId,
         entityType,
@@ -1525,6 +1562,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
     readTrace.ordering = { field: "search_rank", direction: "desc", tie_breaker: "entity_id" };
     readTrace.continuation_supported = false;
   }
+  if (!includeTotal) total = undefined;
 
   // #1943: only the plain-listing path (no search) supports keyset cursors;
   // search reorders by relevance so an entity_id cursor is meaningless there.
@@ -1544,7 +1582,8 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
         (await schemaRegistry.listActiveSchemas(userId)).map((row) => row.entity_type)
       );
       disclosedTypes = acquiredTypes.filter((type) => visible.has(type));
-    } catch {
+    } catch (error) {
+      if (isReadUnavailable(error)) throw error;
       disclosedTypes = [];
       readTrace.reasons.add("schema_registry_unavailable");
     }
@@ -1554,7 +1593,7 @@ async function queryEntitiesWithCountUnscoped(params: QueryEntitiesParams): Prom
 
   return {
     entities,
-    total,
+    ...(total === undefined ? {} : { total }),
     excluded_merged: !includeMerged,
     applied_search_strategies: appliedStrategies ? [...appliedStrategies].sort() : undefined,
     search_mode: searchMode,

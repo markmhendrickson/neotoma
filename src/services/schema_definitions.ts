@@ -3858,6 +3858,7 @@ export const ENTITY_SCHEMAS: Record<string, EntitySchema> = {
             enum: ["public", "internal", "sensitive", "restricted"],
           },
         },
+        scoped_read_grant_max_duration_days: { type: "number", required: false },
         enforcement: {
           type: "string",
           required: false,
@@ -3882,6 +3883,7 @@ export const ENTITY_SCHEMAS: Record<string, EntitySchema> = {
         require_lawful_basis: { strategy: "last_write" },
         require_provenance: { strategy: "last_write" },
         max_sensitivity_class: { strategy: "last_write" },
+        scoped_read_grant_max_duration_days: { strategy: "last_write" },
         enforcement: { strategy: "last_write" },
         updated_at: { strategy: "last_write" },
         updated_by: { strategy: "last_write" },

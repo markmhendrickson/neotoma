@@ -63,13 +63,12 @@ Create `.env` in the project root if needed. For local storage, no env vars are 
 1. **Sign in** to the Neotoma web UI (http://localhost:5195)
 2. **Navigate** to MCP Setup page
 3. **Go to** "OAuth Connection" tab
-4. **Enter a connection ID** (or click "Generate"):
-   - Example: `claude-2025-01-21-abc123`
-5. **Click** "Start OAuth Flow"
-6. **Click** "Open Authorization Page" to open browser
-7. **Approve** the connection in your browser
-8. **Wait** for confirmation that connection is active
-9. **Copy** your `connection_id` for use in MCP configuration
+4. **Click** "Start OAuth Flow". The server assigns the connection ID; an ID you type in is ignored
+5. **Click** "Open Authorization Page" to open browser
+6. **Sign in** as the owner if asked, then **approve** the connection in your browser (on a local instance this is an explicit confirmation step)
+7. **Wait** for confirmation that connection is active
+8. If the page says the request is invalid or expired, start again from step 4: the old ID no longer works
+9. **Copy** the `connection_id` the server returned for use in MCP configuration
 
 **Benefits:**
 - Tokens automatically refresh (no manual updates)
@@ -134,7 +133,7 @@ Replace `/absolute/path/to/neotoma` with your repo path. No `cwd` or `args` need
       "cwd": "/absolute/path/to/neotoma",
       "env": {
         "NEOTOMA_ENV": "development",
-        "NEOTOMA_CONNECTION_ID": "claude-2025-01-21-abc123"
+        "NEOTOMA_CONNECTION_ID": "<connection-id-returned-by-the-server>"
       }
     }
   }
@@ -187,6 +186,16 @@ Show me all the people I've referenced recently.
 ```
 Can you upload this invoice PDF and extract the structured data?
 ```
+
+## After you connect: starter prompts
+
+The connection works. Paste this prompt for a first useful exchange built from your own data:
+
+```
+Look at what you have stored for me in Neotoma: the entity types and how many of each, and a few recent entities. Then suggest four starter prompts that use real names from my data: one lookup, one relationship question, one thing to save, and one scoped summary. Do not invent names. Count my data as empty when it holds no domain entities: ignore conversation bookkeeping types such as conversation, conversation_message, agent_message and conversation_turn, and any other type that only records chat turns. If my data is empty, say so and give the four prompts with placeholders.
+```
+
+[Starter prompts after you connect](mcp_starter_prompts.md) lists the four prompt kinds to copy directly and what to do on an empty instance.
 
 ## Step 7: Project Instructions (CLAUDE.md and .claude/)
 
@@ -363,10 +372,10 @@ The OAuth connection doesn't exist, was revoked, or the connection ID is incorre
 
 2. **If connection doesn't exist or was revoked:**
    - Create a new connection via web UI (MCP Setup → OAuth Connection tab)
-   - Follow OAuth flow: enter connection ID → Start OAuth Flow → Approve in browser
+   - Follow OAuth flow: Start OAuth Flow (the server assigns the ID) → Approve in browser
    - Wait for "active" status confirmation
 
-3. **Update config file** with the correct connection ID
+3. **Update config file** with the connection ID the server returned
 
 4. **Restart Claude Code** completely
 

@@ -6,6 +6,7 @@
 
 import { randomBytes, createHash, createCipheriv, createDecipheriv, randomUUID } from "node:crypto";
 import { getServiceRoleClient, db } from "../db.js";
+import { isReadUnavailable } from "./read_unavailable.js";
 import { logger } from "../utils/logger.js";
 import { connectionIdForLog } from "../utils/connection_id_log.js";
 import { config } from "../config.js";
@@ -14,6 +15,22 @@ import { clearDbCache, getDb } from "../repositories/db/connection.js";
 import type { LocalDbClient } from "../repositories/sqlite/local_db_adapter.js";
 import type { DbConnection } from "../repositories/db/driver.js";
 import { runtimeEnv } from "../config_embedded.js";
+import {
+  DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+  isCanonicalGrantId,
+  isOrdinaryConnectionRow,
+  parseScopedColumns,
+  parseUsableScopedRow,
+  scopedTokenDigest,
+  serializeScope,
+  MAX_SCOPED_READ_LIFETIME_DAYS,
+  ScopedGrantAlreadyRevokedError,
+  OrdinaryConnectionNotFoundError,
+  ScopedGrantNotFoundError,
+  ScopedGrantRequestError,
+} from "./scoped_read_connection.js";
+import { ScopedReadNotPermittedError } from "./mcp_auth.js";
+import { getInstancePolicyResult } from "./instance_policy.js";
 
 // Cached service role client instance
 let cachedServiceRoleClient: LocalDbClient | null = null;
@@ -126,12 +143,17 @@ interface LocalConnectionRow {
    *  written before the migration, where identity comes from `user_id`. */
   authenticated_user_id?: string | null;
   authenticated_email?: string | null;
+  access_mode: string | null;
+  allowed_entity_types: string | null;
+  grant_expires_at: string | null;
+  token_digest: string | null;
+  grant_id: string | null;
 }
 
 /** Columns every LocalConnectionRow SELECT reads. Kept in one place so adding a
  *  column cannot silently miss one of the three lookup helpers. */
 const LOCAL_CONNECTION_COLUMNS =
-  "id, user_id, connection_id, refresh_token, access_token, access_token_expires_at, client_name, last_used_at, created_at, revoked_at, authenticated_user_id, authenticated_email";
+  "id, user_id, connection_id, refresh_token, access_token, access_token_expires_at, client_name, last_used_at, created_at, revoked_at, authenticated_user_id, authenticated_email, access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -163,9 +185,127 @@ async function getLocalOAuthStateForConnection(
   return row ? (row as LocalOAuthStateRow) : null;
 }
 
-async function deleteLocalOAuthState(state: string): Promise<void> {
+interface LocalAuthorizationDetails {
+  state: string;
+  connectionId: string;
+  clientId: string;
+  clientName: string;
+  codeChallenge: string;
+  redirectUri: string;
+  expiresAt: string;
+}
+
+const localAuthorizationDetails = new Map<string, LocalAuthorizationDetails>();
+const localAuthorizationConfirmations = new Map<
+  string,
+  {
+    sessionToken: string;
+    details: LocalAuthorizationDetails;
+  }
+>();
+
+function rememberLocalAuthorization(details: LocalAuthorizationDetails): void {
+  for (const [state, entry] of localAuthorizationDetails) {
+    if (Date.parse(entry.expiresAt) <= Date.now()) localAuthorizationDetails.delete(state);
+  }
+  for (const [token, entry] of localAuthorizationConfirmations) {
+    if (Date.parse(entry.details.expiresAt) <= Date.now())
+      localAuthorizationConfirmations.delete(token);
+  }
+  localAuthorizationDetails.set(details.state, Object.freeze({ ...details }));
+}
+
+export async function getLocalAuthorizationDetails(
+  state: string
+): Promise<LocalAuthorizationDetails> {
+  validateState(state);
+  let row: LocalOAuthStateRow | null;
+  try {
+    row = await getLocalOAuthState(state);
+  } catch {
+    // A failed read is not the same as a missing or expired request: say the
+    // outcome is unknown so the person can try again. Still fail-closed.
+    throw createOAuthError.stateUnavailable();
+  }
+  const details = localAuthorizationDetails.get(state);
+  if (
+    !row ||
+    !details ||
+    Date.parse(row.expires_at) <= Date.now() ||
+    Date.parse(details.expiresAt) <= Date.now() ||
+    row.connection_id !== details.connectionId ||
+    row.code_challenge !== details.codeChallenge ||
+    (row.final_redirect_uri ?? row.redirect_uri) !== details.redirectUri
+  ) {
+    throw createOAuthError.stateInvalid("Authorization request is invalid or expired");
+  }
+  return { ...details };
+}
+
+export async function createLocalAuthorizationConfirmation(state: string, sessionToken: string) {
+  if (!sessionToken) throw createOAuthError.stateInvalid("Owner session is required");
+  const details = await getLocalAuthorizationDetails(state);
+  const confirmation = generateState();
+  localAuthorizationConfirmations.set(confirmation, { sessionToken, details });
+  return { ...details, confirmation };
+}
+
+export async function consumeLocalAuthorizationConfirmation(
+  state: string,
+  confirmation: string,
+  sessionToken: string
+): Promise<LocalAuthorizationDetails> {
+  const entry = localAuthorizationConfirmations.get(confirmation);
+  if (
+    !entry ||
+    !sessionToken ||
+    entry.sessionToken !== sessionToken ||
+    entry.details.state !== state
+  ) {
+    throw createOAuthError.stateInvalid("Confirmation is invalid or expired");
+  }
+  localAuthorizationConfirmations.delete(confirmation);
+  const details = await getLocalAuthorizationDetails(state);
+  if (JSON.stringify(details) !== JSON.stringify(entry.details)) {
+    throw createOAuthError.stateInvalid("Authorization request has changed");
+  }
+  return details;
+}
+
+export async function declineLocalAuthorization(state: string): Promise<void> {
+  await getLocalAuthorizationDetails(state);
+  if (!(await consumeLocalOAuthStateOrUnavailable(state))) {
+    throw createOAuthError.stateInvalid("Authorization request is invalid or expired");
+  }
+  localAuthorizationDetails.delete(state);
+  for (const [token, entry] of localAuthorizationConfirmations) {
+    if (entry.details.state === state) localAuthorizationConfirmations.delete(token);
+  }
+}
+
+async function consumeLocalOAuthState(state: string): Promise<LocalOAuthStateRow | null> {
   const db = await getDb();
-  await db.prepare("DELETE FROM mcp_oauth_state WHERE state = ?").run(state);
+  return db.transaction(async (tx) => {
+    const row = await tx.prepare("SELECT * FROM mcp_oauth_state WHERE state = ?").get(state);
+    if (!row) return null;
+    const deleted = await tx.prepare("DELETE FROM mcp_oauth_state WHERE state = ?").run(state);
+    return deleted.changes === 1 ? (row as LocalOAuthStateRow) : null;
+  });
+}
+
+/**
+ * Read and delete the pending request. The two steps run in one transaction, so a
+ * failure leaves the request as it was: report an unknown outcome the person can
+ * retry, not a missing or expired request.
+ */
+async function consumeLocalOAuthStateOrUnavailable(
+  state: string
+): Promise<LocalOAuthStateRow | null> {
+  try {
+    return await consumeLocalOAuthState(state);
+  } catch {
+    throw createOAuthError.stateUnavailable();
+  }
 }
 
 async function cleanupExpiredLocalStates(): Promise<void> {
@@ -339,6 +479,30 @@ async function redeemLocalOAuthCode(code: string, codeVerifier?: string): Promis
   return row.connection_id;
 }
 
+/**
+ * Ordinary lookups (connection id, access token, refresh token) never resolve a
+ * scoped or partially scoped row: a scoped row authenticates only through its
+ * credential digest (`validateSessionToken`), and refresh never touches it.
+ */
+function ordinaryRowOrNull(row: unknown): LocalConnectionRow | null {
+  if (!row) return null;
+  return isOrdinaryConnectionRow(row as Record<string, unknown>)
+    ? (row as LocalConnectionRow)
+    : null;
+}
+
+async function assertOrdinaryLocalConnectionId(connectionId: string): Promise<void> {
+  const localDb = await getDb();
+  const row = await localDb
+    .prepare(
+      "SELECT access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id FROM mcp_oauth_connections WHERE connection_id = ?"
+    )
+    .get(connectionId);
+  if (row && !isOrdinaryConnectionRow(row as Record<string, unknown>)) {
+    throw new ScopedReadNotPermittedError();
+  }
+}
+
 async function getLocalConnectionById(connectionId: string): Promise<LocalConnectionRow | null> {
   const db = await getDb();
   const row = await db
@@ -346,7 +510,7 @@ async function getLocalConnectionById(connectionId: string): Promise<LocalConnec
       `SELECT ${LOCAL_CONNECTION_COLUMNS} FROM mcp_oauth_connections WHERE connection_id = ? AND revoked_at IS NULL`
     )
     .get(connectionId);
-  return row ? (row as LocalConnectionRow) : null;
+  return ordinaryRowOrNull(row);
 }
 
 async function getLocalConnectionByAccessToken(
@@ -358,7 +522,7 @@ async function getLocalConnectionByAccessToken(
       `SELECT ${LOCAL_CONNECTION_COLUMNS} FROM mcp_oauth_connections WHERE access_token = ? AND revoked_at IS NULL`
     )
     .get(accessToken);
-  return row ? (row as LocalConnectionRow) : null;
+  return ordinaryRowOrNull(row);
 }
 
 async function getLocalConnectionByRefreshToken(
@@ -370,7 +534,7 @@ async function getLocalConnectionByRefreshToken(
       `SELECT ${LOCAL_CONNECTION_COLUMNS} FROM mcp_oauth_connections WHERE refresh_token = ? AND revoked_at IS NULL`
     )
     .get(refreshToken);
-  return row ? (row as LocalConnectionRow) : null;
+  return ordinaryRowOrNull(row);
 }
 
 async function upsertLocalConnection(payload: {
@@ -387,6 +551,7 @@ async function upsertLocalConnection(payload: {
   authenticatedEmail?: string | null;
 }): Promise<void> {
   const db = await getDb();
+  await assertOrdinaryLocalConnectionId(payload.connectionId);
   const existing = await getLocalConnectionById(payload.connectionId);
   if (existing) {
     // A refresh (which carries no identity) must not erase the identity a
@@ -439,6 +604,7 @@ async function upsertLocalConnection(payload: {
 
 async function updateLocalConnectionLastUsed(connectionId: string): Promise<void> {
   const db = await getDb();
+  await assertOrdinaryLocalConnectionId(connectionId);
   await db
     .prepare("UPDATE mcp_oauth_connections SET last_used_at = ? WHERE connection_id = ?")
     .run(nowIso(), connectionId);
@@ -446,11 +612,182 @@ async function updateLocalConnectionLastUsed(connectionId: string): Promise<void
 
 async function revokeLocalConnection(connectionId: string, userId: string): Promise<void> {
   const db = await getDb();
-  await db
+  await assertOrdinaryLocalConnectionId(connectionId);
+  const result = await db
     .prepare(
       "UPDATE mcp_oauth_connections SET revoked_at = ? WHERE connection_id = ? AND user_id = ?"
     )
     .run(nowIso(), connectionId, userId);
+  if (!result.changes) throw new OrdinaryConnectionNotFoundError();
+}
+
+/** Issue a credential only after its complete scoped row is durably readable. */
+export async function issueScopedReadGrant(
+  userId: string,
+  types: string[],
+  durationDays?: number
+): Promise<{
+  grant_id: string;
+  credential: string;
+  allowed_entity_types: string[];
+  expires_at: string;
+}> {
+  if (!userId) throw new ScopedReadNotPermittedError();
+  // The expiry bound is the instance policy's `scoped_read_grant_max_duration_days` (default 30,
+  // never above the absolute 90-day cap). An unreadable policy refuses issuance rather than
+  // guessing a bound.
+  const policyResult = await getInstancePolicyResult({ requireUnambiguous: true });
+  if (policyResult.lookup_failed) throw new Error("Instance policy could not be read");
+  const configured = policyResult.policy?.scoped_read_grant_max_duration_days;
+  if (configured === null) throw new Error("Instance policy grant duration bound is invalid");
+  const maxDays = Math.min(
+    configured ?? DEFAULT_SCOPED_READ_LIFETIME_DAYS,
+    MAX_SCOPED_READ_LIFETIME_DAYS
+  );
+  // An omitted duration is the 30-day default (or a lower instance bound); the policy is a ceiling.
+  const days = durationDays ?? Math.min(DEFAULT_SCOPED_READ_LIFETIME_DAYS, maxDays);
+  if (!Number.isInteger(days) || days < 1 || days > maxDays) {
+    throw new ScopedGrantRequestError(`duration_days must be a whole number from 1 to ${maxDays}`);
+  }
+  if (!Array.isArray(types) || types.length === 0) {
+    throw new ScopedGrantRequestError("allowed_entity_types must name at least one record type");
+  }
+  const { schemaRegistry } = await import("./schema_registry.js");
+  const registered = new Set<string>();
+  for (const type of types) {
+    if (typeof type !== "string" || !(await schemaRegistry.loadActiveSchema(type, userId))) {
+      throw new ScopedGrantRequestError("allowed_entity_types must all be registered record types");
+    }
+    registered.add(type);
+  }
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + days * 86400000).toISOString();
+  const scope = serializeScope(
+    types,
+    expiresAt,
+    MAX_SCOPED_READ_LIFETIME_DAYS,
+    (type) => registered.has(type),
+    now
+  );
+  const credential = randomBytes(32).toString("base64url");
+  const id = randomUUID();
+  const grantId = `grant_${randomBytes(16).toString("hex")}`;
+  const connectionId = `scoped_${randomBytes(16).toString("hex")}`;
+  const refreshPlaceholder = `scoped_refresh_${randomBytes(32).toString("hex")}`;
+  const createdAt = now.toISOString();
+  const row = {
+    id,
+    user_id: userId,
+    connection_id: connectionId,
+    refresh_token: refreshPlaceholder,
+    access_token: null,
+    access_token_expires_at: scope.grant_expires_at,
+    created_at: createdAt,
+    revoked_at: null,
+    token_digest: scopedTokenDigest(credential),
+    grant_id: grantId,
+    ...scope,
+  };
+  if (isLocalBackend) {
+    const localDb = await getDb();
+    await localDb.transaction(async (tx) => {
+      await tx
+        .prepare(
+          `INSERT INTO mcp_oauth_connections (${Object.keys(row).join(", ")}) VALUES (${Object.keys(
+            row
+          )
+            .map(() => "?")
+            .join(", ")})`
+        )
+        .run(...Object.values(row));
+      const stored = await tx
+        .prepare(
+          `SELECT ${LOCAL_CONNECTION_COLUMNS} FROM mcp_oauth_connections WHERE grant_id = ? AND user_id = ?`
+        )
+        .get(grantId, userId);
+      if (!stored || (stored as typeof row).token_digest !== row.token_digest)
+        throw new Error("Scoped grant read-back failed");
+      parseUsableScopedRow(stored as typeof row, new Date());
+    });
+  } else {
+    const { error } = await db.from("mcp_oauth_connections").insert(row);
+    if (error) throw error;
+    const { data: stored, error: readError } = await db
+      .from("mcp_oauth_connections")
+      .select("*")
+      .eq("grant_id", grantId)
+      .eq("user_id", userId)
+      .single();
+    if (readError || !stored || stored.token_digest !== row.token_digest)
+      throw new Error("Scoped grant read-back failed");
+    parseUsableScopedRow(stored, new Date());
+  }
+  auditLog("scoped_grant_issued", { grantId, success: true });
+  return {
+    grant_id: grantId,
+    credential,
+    allowed_entity_types: JSON.parse(scope.allowed_entity_types as string),
+    expires_at: scope.grant_expires_at as string,
+  };
+}
+
+/** Revoke by the operator-facing grant id; never disclose the private connection id. */
+export async function revokeScopedReadGrant(grantId: string, userId: string): Promise<void> {
+  if (!userId) throw new ScopedReadNotPermittedError();
+  if (!isCanonicalGrantId(grantId))
+    throw new ScopedGrantRequestError("grant_id is not a valid grant identifier");
+  const revokedAt = new Date().toISOString();
+  if (isLocalBackend) {
+    const localDb = await getDb();
+    const result = await localDb
+      .prepare(
+        "UPDATE mcp_oauth_connections SET revoked_at = ? WHERE grant_id = ? AND user_id = ? AND access_mode = 'read_only_types' AND revoked_at IS NULL"
+      )
+      .run(revokedAt, grantId, userId);
+    if (!result.changes) {
+      const existing = await localDb
+        .prepare(
+          "SELECT grant_id FROM mcp_oauth_connections WHERE grant_id = ? AND user_id = ? AND access_mode = 'read_only_types'"
+        )
+        .get(grantId, userId);
+      throw existing ? new ScopedGrantAlreadyRevokedError() : new ScopedGrantNotFoundError();
+    }
+    const stored = (await localDb
+      .prepare("SELECT revoked_at FROM mcp_oauth_connections WHERE grant_id = ? AND user_id = ?")
+      .get(grantId, userId)) as { revoked_at: string } | undefined;
+    if (stored?.revoked_at !== revokedAt) throw new Error("Scoped grant revoke read-back failed");
+  } else {
+    const { data, error } = await db
+      .from("mcp_oauth_connections")
+      .update({ revoked_at: revokedAt })
+      .eq("grant_id", grantId)
+      .eq("user_id", userId)
+      .eq("access_mode", "read_only_types")
+      .is("revoked_at", null)
+      .select("grant_id");
+    if (error) throw error;
+    if (data?.length !== 1) {
+      const { data: existing, error: lookupError } = await db
+        .from("mcp_oauth_connections")
+        .select("grant_id")
+        .eq("grant_id", grantId)
+        .eq("user_id", userId)
+        .eq("access_mode", "read_only_types");
+      if (lookupError) throw lookupError;
+      throw existing?.length
+        ? new ScopedGrantAlreadyRevokedError()
+        : new ScopedGrantNotFoundError();
+    }
+    const { data: stored, error: readError } = await db
+      .from("mcp_oauth_connections")
+      .select("revoked_at")
+      .eq("grant_id", grantId)
+      .eq("user_id", userId)
+      .single();
+    if (readError || stored?.revoked_at !== revokedAt)
+      throw new Error("Scoped grant revoke read-back failed");
+  }
+  auditLog("scoped_grant_revoked", { grantId, success: true });
 }
 
 /**
@@ -564,31 +901,25 @@ export function isRedirectUriInConfiguredAllowlist(redirectUri: string): boolean
 }
 
 /**
- * Redirect URIs allowed when the authorization request is from a tunnel (non-local Host).
- * Prevents sending the authorization code to a third-party site. Allows localhost, loopback,
- * known app schemes, trusted hosted OAuth callbacks (OpenAI/Claude), and any exact
- * callback URLs the operator configured via NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS
- * (empty by default, so this function's behaviour is unchanged unless an operator
- * opts in).
+ * Callback allow-list for every authorization request, including loopback.
+ * Includes supported app schemes, loopback, the configured HTTPS server origin,
+ * built-in hosted callbacks and exact NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS entries.
  */
-export function isRedirectUriAllowedForTunnel(redirectUri: string, selfHost?: string): boolean {
+export function isRedirectUriAllowedForTunnel(redirectUri: string): boolean {
   if (!redirectUri || typeof redirectUri !== "string") return false;
   try {
     const url = new URL(redirectUri);
     const protocol = url.protocol.toLowerCase();
     const host = (url.hostname || "").toLowerCase();
+    if (url.username || url.password) return false;
     if (protocol === "cursor:" || protocol === "vscode:" || protocol === "app:") return true;
     if (protocol !== "http:" && protocol !== "https:") return false;
     if (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1")
       return true;
-    // Same-origin callback: the Inspector SPA served by *this* instance registering
-    // its own `${origin}/oauth/callback`. The authorization code is handed back to
-    // the very server that issued it, so there is no third-party exfiltration risk
-    // (the exact threat this allowlist exists to prevent). Requires https to match
-    // how the instance is publicly served behind the tunnel.
-    if (selfHost && protocol === "https:") {
-      const self = selfHost.toLowerCase().replace(/:\d+$/, "");
-      if (host === self) return true;
+    // Compare the callback origin with the configured public server origin.
+    if (protocol === "https:") {
+      const publicBase = new URL(config.apiBase);
+      if (publicBase.protocol === "https:" && url.origin === publicBase.origin) return true;
     }
     if (isOpenAiCustomGptRedirectUri(redirectUri)) return true;
     if (
@@ -605,6 +936,8 @@ export function isRedirectUriAllowedForTunnel(redirectUri: string, selfHost?: st
     // checked only after every pre-existing rule has already declined.
     if (isRedirectUriInConfiguredAllowlist(redirectUri)) return true;
     if (
+      protocol === "https:" &&
+      url.port === "" &&
       (host === "claude.ai" || host === "www.claude.ai") &&
       (url.pathname === "/api/mcp/auth_callback" ||
         url.pathname === "/api/mcp/auth_callback/" ||
@@ -619,6 +952,24 @@ export function isRedirectUriAllowedForTunnel(redirectUri: string, selfHost?: st
   }
 }
 
+/**
+ * True only for client callbacks that receive the connection directly: the
+ * cursor app scheme or an exact loopback host, judged on the parsed URL.
+ */
+export function isDirectClientCallbackUri(redirectUri: string | undefined | null): boolean {
+  if (!redirectUri) return false;
+  try {
+    const url = new URL(redirectUri);
+    if (url.username || url.password) return false;
+    if (url.protocol === "cursor:") return true;
+    if (url.protocol !== "http:") return false;
+    const host = url.hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 /** True only for the hosted callback origins used by OpenAI Custom GPT actions. */
 export function isOpenAiCustomGptRedirectUri(redirectUri: string): boolean {
   try {
@@ -627,6 +978,8 @@ export function isOpenAiCustomGptRedirectUri(redirectUri: string): boolean {
     return (
       url.protocol.toLowerCase() === "https:" &&
       url.port === "" &&
+      !url.username &&
+      !url.password &&
       (host === "chatgpt.com" || host === "chat.openai.com") &&
       /^\/aip\/g-[^/]+\/oauth\/callback\/?$/.test(url.pathname)
     );
@@ -1235,6 +1588,15 @@ export async function initiateOAuthFlow(
       clientState: clientState ?? null,
       expiresAt: expiresAt.toISOString(),
     });
+    rememberLocalAuthorization({
+      state,
+      connectionId,
+      clientId: clientName ?? "MCP client",
+      clientName: clientName ?? "MCP client",
+      codeChallenge,
+      redirectUri: finalRedirectUri,
+      expiresAt: expiresAt.toISOString(),
+    });
     const authUrl = await createAuthUrl(state, codeChallenge, finalRedirectUri);
     logger.info(
       `[MCP OAuth] Initiated local OAuth flow for connection (${connectionIdForLog(connectionId)})`
@@ -1311,6 +1673,8 @@ export async function initiateOAuthFlow(
 
 export async function createLocalAuthorizationRequest(params: {
   connectionId: string;
+  clientId?: string;
+  clientName?: string;
   redirectUri: string;
   clientState?: string;
   codeChallenge: string;
@@ -1344,6 +1708,15 @@ export async function createLocalAuthorizationRequest(params: {
       params.authorizationCodeProvenance ?? OAUTH_CODE_PROVENANCE.CLIENT_PKCE,
   });
 
+  rememberLocalAuthorization({
+    state,
+    connectionId: params.connectionId,
+    clientId: params.clientId ?? "MCP client",
+    clientName: params.clientName ?? params.clientId ?? "MCP client",
+    codeChallenge: params.codeChallenge,
+    redirectUri: params.redirectUri,
+    expiresAt: expiresAt.toISOString(),
+  });
   const authUrl = await createAuthUrl(state, params.codeChallenge, params.redirectUri);
   return {
     authUrl,
@@ -1368,17 +1741,22 @@ export async function completeLocalAuthorization(
   }
 
   validateState(state);
-  const stateData = await getLocalOAuthState(state);
+  const stateData = await consumeLocalOAuthStateOrUnavailable(state);
   if (!stateData) {
     throw createOAuthError.stateInvalid(
       "This authorization link has expired or was already used. If you have not used it before, more than one server instance may be running and state was stored on a different instance. Use a single instance or enable sticky sessions for /mcp/oauth so the same instance handles the full flow. Otherwise, click Connect again in Cursor to start a new authorization."
     );
   }
 
-  await deleteLocalOAuthState(state);
+  const details = localAuthorizationDetails.get(state);
+  localAuthorizationDetails.delete(state);
 
   if (new Date(stateData.expires_at) < new Date()) {
     throw createOAuthError.stateExpired(state);
+  }
+
+  if (!stateData.code_challenge) {
+    throw createOAuthError.stateInvalid("Authorization state is missing a code_challenge");
   }
 
   const tokens = {
@@ -1396,7 +1774,7 @@ export async function completeLocalAuthorization(
     refreshToken: encryptedRefreshToken,
     accessToken: tokens.accessToken,
     accessTokenExpiresAt: expiresAt.toISOString(),
-    clientName: clientName ?? null,
+    clientName: clientName ?? details?.clientName ?? null,
     authenticatedUserId: identity?.authenticatedUserId ?? null,
     authenticatedEmail: identity?.authenticatedEmail ?? null,
   });
@@ -1406,16 +1784,9 @@ export async function completeLocalAuthorization(
   // This is the value returned as `code` — never stateData.connection_id,
   // which is a long-lived, guessable-by-repetition handle and must not double
   // as a bearer secret (see redeemLocalOAuthCode for the exchange side).
-  if (!stateData.code_challenge) {
-    // createLocalAuthorizationRequest always stores a non-null code_challenge
-    // (server-generated when the client sends none — see /mcp/oauth/authorize).
-    // A null value here means the state row was written by something else, or
-    // the schema regressed; refuse rather than mint a code no verifier can
-    // ever satisfy.
-    throw createOAuthError.stateInvalid("Authorization state is missing a code_challenge");
-  }
   const code = await insertLocalOAuthCode({
     connectionId: stateData.connection_id,
+    clientId: details?.clientId,
     codeChallenge: stateData.code_challenge,
     authorizationCodeProvenance:
       stateData.authorization_code_provenance === OAUTH_CODE_PROVENANCE.OPENAI_CUSTOM_GPT_NO_PKCE
@@ -1794,7 +2165,8 @@ export async function getAccessTokenForConnection(connectionId: string): Promise
     .is("revoked_at", null)
     .single();
 
-  if (error || !connection) {
+  // A connection id never authenticates a scoped row.
+  if (error || !connection || !isOrdinaryConnectionRow(connection)) {
     logger.error(
       `[MCP OAuth] Connection not found (${connectionIdForLog(connectionId)}) (storage: ${config.storageBackend}). Re-run neotoma auth login to create a connection for this backend.`
     );
@@ -1916,7 +2288,8 @@ export async function refreshAccessToken(refreshToken: string): Promise<OAuthTok
     .is("revoked_at", null)
     .single();
 
-  if (error || !connection) {
+  // Refresh never touches a scoped row (its refresh column is a placeholder).
+  if (error || !connection || !isOrdinaryConnectionRow(connection)) {
     throw createOAuthError.connectionNotFound("Connection not found for refresh token");
   }
 
@@ -2060,6 +2433,8 @@ export async function validateTokenAndGetConnectionId(
   accessToken: string
 ): Promise<{ connectionId: string; userId: string }> {
   if (isLocalBackend) {
+    const { bearerIsScopedCredential, ScopedReadNotPermittedError } = await import("./mcp_auth.js");
+    if (await bearerIsScopedCredential(accessToken)) throw new ScopedReadNotPermittedError();
     const connection = await getLocalConnectionByAccessToken(accessToken);
     if (!connection) {
       throw createOAuthError.connectionNotFound("Connection not found for access token");
@@ -2084,6 +2459,7 @@ export async function validateTokenAndGetConnectionId(
     .is("revoked_at", null)
     .single();
 
+  if (isReadUnavailable(error)) throw error;
   if (error || !connection) {
     throw createOAuthError.connectionNotFound("Connection not found for access token");
   }
@@ -2159,6 +2535,80 @@ export async function getConnectionStatus(
   return "active";
 }
 
+/** Public status lookup uses the operator-visible identifier, never the scoped connection id. */
+export async function getScopedGrantStatus(grantId: string): Promise<"active" | "expired"> {
+  if (!isCanonicalGrantId(grantId)) {
+    throw createOAuthError.stateInvalid("grant_id is not a valid grant identifier");
+  }
+  if (!isLocalBackend) {
+    const { data: row, error } = await db
+      .from("mcp_oauth_connections")
+      .select(
+        "user_id, access_mode, allowed_entity_types, token_digest, grant_id, revoked_at, grant_expires_at, access_token_expires_at"
+      )
+      .eq("grant_id", grantId)
+      .maybeSingle();
+    // A failed read is not a known outcome; only a confirmed missing row is reported as expired.
+    if (error) throw error;
+    if (!row) return "expired";
+    try {
+      parseUsableScopedRow(row, new Date());
+      return "active";
+    } catch {
+      return "expired";
+    }
+  }
+  const localDb = await getDb();
+  const row = (await localDb
+    .prepare(
+      "SELECT user_id, access_mode, allowed_entity_types, token_digest, grant_id, revoked_at, grant_expires_at, access_token_expires_at FROM mcp_oauth_connections WHERE grant_id = ?"
+    )
+    .get(grantId)) as
+    | {
+        user_id: string | null;
+        access_mode: string | null;
+        allowed_entity_types: string | null;
+        token_digest: string | null;
+        grant_id: string | null;
+        revoked_at: string | null;
+        grant_expires_at: string | null;
+        access_token_expires_at: string | null;
+      }
+    | undefined;
+  if (!row) return "expired";
+  try {
+    // The same validity decision authentication makes (revoked, owned, valid scope and lifetime),
+    // so a grant is reported active only when its credential would be accepted.
+    parseUsableScopedRow(row, new Date());
+    return "active";
+  } catch {
+    return "expired";
+  }
+}
+
+export async function isScopedConnectionIdentifier(connectionId: string): Promise<boolean> {
+  let row: Record<string, unknown> | null | undefined;
+  if (isLocalBackend) {
+    const localDb = await getDb();
+    row = (await localDb
+      .prepare(
+        "SELECT access_mode, grant_id, allowed_entity_types, grant_expires_at, token_digest FROM mcp_oauth_connections WHERE connection_id = ?"
+      )
+      .get(connectionId)) as Record<string, unknown> | undefined;
+  } else {
+    // A failed read must not read as "not scoped": the caller would then treat a scoped row as an
+    // ordinary connection and echo its internal id. Surface the error instead.
+    const { data, error } = await db
+      .from("mcp_oauth_connections")
+      .select("access_mode, grant_id, allowed_entity_types, grant_expires_at, token_digest")
+      .eq("connection_id", connectionId)
+      .maybeSingle();
+    if (error) throw error;
+    row = data as Record<string, unknown> | null;
+  }
+  return Boolean(row && Object.values(row).some((value) => value !== null));
+}
+
 /**
  * List user's MCP connections
  *
@@ -2171,32 +2621,90 @@ export async function getConnectionStatus(
  * const connections = await listConnections("44e026a5-...");
  * // connections: [{ connectionId: "cursor-...", clientName: "Cursor", ... }]
  */
+/** A stored scoped connection row is malformed, so the inventory cannot be produced safely. */
+export class ConnectionInventoryInvalidError extends Error {
+  constructor() {
+    super(
+      "Connection inventory is unavailable because a stored connection record is invalid. No connection details are shown."
+    );
+    this.name = "ConnectionInventoryInvalidError";
+  }
+}
+
 export async function listConnections(userId: string): Promise<
-  Array<{
-    connectionId: string;
-    clientName: string | null;
-    createdAt: string;
-    lastUsedAt: string | null;
-  }>
+  Array<
+    | {
+        connectionId: string;
+        clientName: string | null;
+        createdAt: string;
+        lastUsedAt: string | null;
+      }
+    | { grantId: string; clientName: string | null; createdAt: string; lastUsedAt: string | null }
+  >
 > {
+  const project = (conn: {
+    connection_id: string;
+    grant_id: string | null;
+    access_mode: string | null;
+    allowed_entity_types: string | null;
+    grant_expires_at: string | null;
+    access_token_expires_at?: string | null;
+    token_digest: string | null;
+    client_name: string | null;
+    created_at: string;
+    last_used_at: string | null;
+  }) => {
+    const scoped = [
+      conn.grant_id,
+      conn.access_mode,
+      conn.allowed_entity_types,
+      conn.grant_expires_at,
+      conn.token_digest,
+    ].some((value) => value !== null);
+    if (scoped) {
+      // Validate the complete scoped row with the authentication rule before projecting it, so a
+      // malformed row (missing types, noncanonical grant id, bad digest or expiry) fails closed.
+      // Expiry is not judged here: an expired but unrevoked grant stays listed so it can be revoked.
+      // The row is read as of just before its own expiry, and the lifetime ceiling is the absolute
+      // cap the authentication path also uses, never the 30-day issuing default: a grant issued
+      // under a longer instance-policy bound (up to 90 days), or under a bound lowered since, must
+      // still be listed so its holder can find and revoke it.
+      const expiry = Date.parse(conn.grant_expires_at ?? "");
+      if (Number.isNaN(expiry)) throw new ConnectionInventoryInvalidError();
+      try {
+        parseScopedColumns(
+          { ...conn, access_token_expires_at: conn.access_token_expires_at ?? null },
+          MAX_SCOPED_READ_LIFETIME_DAYS,
+          new Date(expiry - 1)
+        );
+      } catch {
+        throw new ConnectionInventoryInvalidError();
+      }
+    }
+    const shared = {
+      clientName: conn.client_name,
+      createdAt: conn.created_at,
+      lastUsedAt: conn.last_used_at,
+    };
+    return scoped
+      ? { grantId: conn.grant_id!, ...shared }
+      : { connectionId: conn.connection_id, ...shared };
+  };
   if (isLocalBackend) {
     const db = await getDb();
     const rows = await db
       .prepare(
-        "SELECT connection_id, client_name, created_at, last_used_at FROM mcp_oauth_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
+        "SELECT connection_id, grant_id, access_mode, allowed_entity_types, grant_expires_at, access_token_expires_at, token_digest, client_name, created_at, last_used_at FROM mcp_oauth_connections WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC"
       )
       .all(userId);
-    return (rows || []).map((conn: any) => ({
-      connectionId: conn.connection_id,
-      clientName: conn.client_name,
-      createdAt: conn.created_at,
-      lastUsedAt: conn.last_used_at,
-    }));
+    return (rows || []).map((conn: any) => project(conn));
   }
 
   const { data: connections, error } = await db
     .from("mcp_oauth_connections")
-    .select("connection_id, client_name, created_at, last_used_at")
+    .select(
+      "connection_id, grant_id, access_mode, allowed_entity_types, grant_expires_at, access_token_expires_at, token_digest, client_name, created_at, last_used_at"
+    )
     .eq("user_id", userId)
     .is("revoked_at", null)
     .order("created_at", { ascending: false });
@@ -2206,19 +2714,7 @@ export async function listConnections(userId: string): Promise<
     throw createOAuthError.connectionNotFound("Failed to list MCP connections");
   }
 
-  return (connections || []).map(
-    (conn: {
-      connection_id: string;
-      client_name: string | null;
-      created_at: string;
-      last_used_at: string | null;
-    }) => ({
-      connectionId: conn.connection_id,
-      clientName: conn.client_name,
-      createdAt: conn.created_at,
-      lastUsedAt: conn.last_used_at,
-    })
-  );
+  return (connections || []).map((conn: any) => project(conn));
 }
 
 /**
@@ -2249,16 +2745,38 @@ export async function revokeConnection(connectionId: string, userId: string): Pr
     return;
   }
 
-  const { error } = await db
+  const { data: existing, error: existingError } = await db
     .from("mcp_oauth_connections")
-    .update({ revoked_at: new Date().toISOString() })
+    .select("access_mode, allowed_entity_types, grant_expires_at, token_digest, grant_id")
     .eq("connection_id", connectionId)
-    .eq("user_id", userId);
-
-  if (error) {
-    logger.error(`[MCP OAuth] Failed to revoke connection: ${error.message}`);
-    throw createOAuthError.connectionNotFound(`Failed to revoke connection: ${error.message}`);
+    .eq("user_id", userId)
+    .maybeSingle();
+  // A failed read is a storage failure, never "not found".
+  if (existingError) {
+    throw createOAuthError.connectionNotFound("Failed to read connection before revoke");
   }
+  if (!existing) throw new OrdinaryConnectionNotFoundError();
+  if (!isOrdinaryConnectionRow(existing)) throw new ScopedReadNotPermittedError();
+  const revokedAt = new Date().toISOString();
+  const { data: changed, error } = await db
+    .from("mcp_oauth_connections")
+    .update({ revoked_at: revokedAt })
+    .eq("connection_id", connectionId)
+    .eq("user_id", userId)
+    .select("connection_id");
+
+  if (error || changed?.length !== 1) {
+    logger.error(`[MCP OAuth] Failed to revoke connection: ${error?.message ?? "no row changed"}`);
+    throw createOAuthError.connectionNotFound("Failed to revoke connection");
+  }
+  const { data: confirmed, error: confirmError } = await db
+    .from("mcp_oauth_connections")
+    .select("revoked_at")
+    .eq("connection_id", connectionId)
+    .eq("user_id", userId)
+    .single();
+  if (confirmError || confirmed?.revoked_at !== revokedAt)
+    throw new Error("Connection revoke read-back failed");
 
   logger.info(`[MCP OAuth] Connection revoked (${connectionIdForLog(connectionId)})`);
 

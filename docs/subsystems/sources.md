@@ -107,6 +107,8 @@ Example: `sources/usr_abc123/a1b2c3d4e5f6...`
 | `pending` | Initial upload failed; queued for retry |
 | `failed` | All retries exhausted; content not available |
 
+Local file paths returned for stored sources (`filesystem_absolute_path`, `file://` URLs) are for callers on the same host.
+
 ### 2.5 Deduplication
 
 Per-user deduplication via `(user_id, content_hash)` unique constraint:

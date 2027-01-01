@@ -39,6 +39,7 @@ import { showBackgroundQueryRefresh, showInitialQuerySkeleton } from "@/lib/quer
 import { QueryRefreshIndicator } from "@/components/shared/query_refresh_indicator";
 import { InspectorThemeToggle } from "@/components/shared/inspector_theme_toggle";
 import { isOAuthSignInSupported, startOAuthSignIn } from "@/lib/oauth_signin";
+import { storageDetailMessage } from "@/components/layout/storage_detail";
 
 const LOCAL_PROXY_PLACEHOLDER = "/api";
 
@@ -416,15 +417,22 @@ export default function SettingsPage() {
                   <>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Backend</span>
-                      <Badge variant="secondary">{me.data.storage.storage_backend}</Badge>
+                      <Badge variant="secondary">
+                        {me.data.storage.storage_backend}
+                        {me.data.storage.db_url_configured ? " (remote)" : ""}
+                      </Badge>
                     </div>
                     <div className="space-y-1">
                       <span className="text-muted-foreground">Data Dir</span>
-                      <p className="font-mono text-xs break-all">{me.data.storage.data_dir}</p>
+                      <p className="font-mono text-xs break-all">
+                        {me.data.storage.data_dir ?? "Not disclosed for this session."}
+                      </p>
                     </div>
                     <div className="space-y-1">
-                      <span className="text-muted-foreground">SQLite DB</span>
-                      <p className="font-mono text-xs break-all">{me.data.storage.sqlite_db}</p>
+                      <span className="text-muted-foreground">Database file</span>
+                      <p className="font-mono text-xs break-all">
+                        {me.data.storage.db_path ?? storageDetailMessage(me.data.storage)}
+                      </p>
                     </div>
                   </>
                 )}

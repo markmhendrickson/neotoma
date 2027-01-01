@@ -219,7 +219,8 @@ function buildReq(): any {
     originalUrl: "/mcp",
     headers: {
       signature: "sig=:abc:",
-      "signature-input": "sig=(\"@method\");created=1",
+      "signature-input": 'sig=("@method" "@path" "content-digest" "signature-key");created=1',
+      "content-digest": "sample-digest",
       "signature-key": "sk",
     },
     rawBody: Buffer.from(""),

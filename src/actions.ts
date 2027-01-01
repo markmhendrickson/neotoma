@@ -1,4 +1,25 @@
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import { buildStorageDisclosure } from "./services/storage_disclosure.js";
+import {
+  OrdinaryConnectionNotFoundError,
+  ScopedConnectionInvalidError,
+  ScopedGrantAlreadyRevokedError,
+  ScopedGrantNotFoundError,
+  ScopedGrantRequestError,
+  type ScopedReadPrincipal,
+} from "./services/scoped_read_connection.js";
+import {
+  handleScopedEntityRead,
+  isScopedEntityReadRoute,
+  SCOPED_REFUSAL_CODE,
+  scopedReadsEnabled,
+} from "./services/scoped_entity_reads.js";
+import { handleScopedMetaRead, isScopedMetaReadRoute } from "./services/scoped_meta_reads.js";
+import {
+  assertNoScopedCredentialInRequest,
+  resolveScopedReadBearer,
+  ScopedReadNotPermittedError,
+} from "./services/mcp_auth.js";
 import {
   assertCurrentAgentMayStoreEntityTypes,
   assertStoreEntityTypesNamed,
@@ -19,11 +40,18 @@ import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { db } from "./db.js";
 import { config } from "./config.js";
+import { appendCrashRecord } from "./services/crash_record.js";
 import fs from "fs";
 import path from "path";
 import { writeLocalHttpPortFile } from "./utils/local_http_port_file.js";
 import { buildContentDisposition } from "./utils/content_disposition.js";
 import { WorkerDbAbortError } from "./repositories/worker/worker_file_database.js";
+import {
+  isReadUnavailable,
+  READ_UNAVAILABLE_CODE,
+  READ_UNAVAILABLE_MESSAGE,
+  READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+} from "./services/read_unavailable.js";
 import { peekCachedDb } from "./repositories/db/connection.js";
 import yaml from "js-yaml";
 import {
@@ -47,7 +75,7 @@ import { aauthAdmission, getAAuthAdmissionFromRequest } from "./middleware/aauth
 import { buildSessionInfo, normalizeSessionOrigin } from "./services/session_info.js";
 import { evaluateStoreWarningRule } from "./services/store_warning_rule.js";
 import {
-  buildReadyResponse,
+  composeReadyResponse,
   buildStorageReadyResponse,
   createStorageWriteProbe,
   probeReadiness,
@@ -112,6 +140,20 @@ import {
   observeMcpLookupResponse,
 } from "./services/mcp_lookup_timing.js";
 import { redactMemberAttribution } from "./services/attribution_redaction.js";
+import {
+  SECRET_FIELD_NAMES,
+  withholdSecretFields,
+  holdsNameFields,
+  SecretFieldQueryError,
+  SECRET_FIELD_QUERY_HINT,
+  assertFilterablePreconditions,
+  isSecretRow,
+  isSecretRowValueKey,
+  isFileUploadSource,
+  mayMentionSecretName,
+  structuredSourceHoldsSecrets,
+} from "./services/secret_fields.js";
+import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import {
   createAgentIdentity as buildAgentIdentity,
   type ExternalActor,
@@ -365,6 +407,7 @@ import {
 import {
   installHttpReadLogWriter,
   readLogEnabled,
+  matchRestReadRoute,
   recordReadLogResult,
   restReadLog,
   restReadLogPlainBody,
@@ -397,6 +440,39 @@ export function getResolvedServerMode(): NeotomaSandboxModeName | null {
 export const app = express();
 // First, so every handler and nested request scope below sees where the call came from.
 app.use(connectionLocality(requestArrivedOnThisMachine));
+app.use(cookieParser());
+// Resolve scoped credentials before CORS preflight, static routes, or any
+// other handler can answer. Public liveness ignores credentials by design.
+app.use(async (req, res, next) => {
+  if (req.method === "GET" && req.path === "/health") return next();
+  try {
+    // A classified scoped read is answered after body parsing, from the
+    // scoped principal alone; every other scoped request is refused here.
+    // Admitted only once the instance opts in (default off); otherwise the
+    // scoped credential is refused below exactly as before.
+    if (
+      scopedReadsEnabled() &&
+      (isScopedEntityReadRoute(req.method, req.path) || isScopedMetaReadRoute(req.method, req.path))
+    ) {
+      const principal = await resolveScopedReadBearer(req);
+      if (principal) {
+        res.locals.scopedReadPrincipal = principal;
+        return next();
+      }
+    }
+    await assertNoScopedCredentialInRequest(req);
+    return next();
+  } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+    }
+    return next(error);
+  }
+});
 app.use(privateInstanceRobotsMiddleware());
 const mcpLookupReceiptObserver = createMcpLookupReceiptObserver();
 if (mcpLookupReceiptObserver) app.use(mcpLookupReceiptObserver);
@@ -560,7 +636,62 @@ if (accessLogFormat === "json") {
 if (readLogEnabled(runtimeEnv().NEOTOMA_ACCESS_LOG)) {
   app.use(restReadLog());
 }
-app.use(cookieParser());
+// A credential in a JSON body is available only after parsing. Check this
+// before shape validation and dispatch too.
+app.use(async (req, res, next) => {
+  if (req.method === "GET" && req.path === "/health") return next();
+  if (!req.body || typeof req.body !== "object") return next();
+  const body = req.body as Record<string, unknown>;
+  if (body.access_token === undefined && body.guest_access_token === undefined) return next();
+  try {
+    await assertNoScopedCredentialInRequest(req);
+    return next();
+  } catch (error) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+    }
+    return next(error);
+  }
+});
+// Scoped read principal (stamped above): answer from the type-scoped read
+// service and never fall through to the owner handlers.
+app.use(async (req, res, next) => {
+  const principal = res.locals.scopedReadPrincipal as ScopedReadPrincipal | undefined;
+  if (!principal) return next();
+  try {
+    const request = {
+      method: req.method,
+      path: req.path,
+      query: req.query as Record<string, unknown>,
+      body: req.body,
+    };
+    const result = isScopedMetaReadRoute(req.method, req.path)
+      ? await handleScopedMetaRead(principal, request)
+      : await handleScopedEntityRead(principal, request);
+    if (result.contentType) {
+      res.setHeader("Content-Type", result.contentType);
+      return res.status(result.status).send(result.body as string);
+    }
+    if (result.exact) return res.status(result.status).json(result.body);
+    if (result.status >= 400) {
+      // HTTP data routes answer the standard envelope, wrapped as
+      // `{ error: { error_code, message, timestamp } }`.
+      const { error_code, message } = (
+        result.body as { error: { error_code: string; message: string } }
+      ).error;
+      return res.status(result.status).json({ error: buildErrorEnvelope(error_code, message) });
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    logError("ScopedEntityRead", req, error);
+    return res.status(403).json({
+      error: buildErrorEnvelope(SCOPED_REFUSAL_CODE, "Scoped read could not be authorized"),
+    });
+  }
+});
 app.use(unknownFieldsGuard);
 
 // Sandbox-mode response header. Stamped on every response so clients can
@@ -1159,24 +1290,31 @@ app.get("/.well-known/aauth-resource.json", (_req, res) => {
 // Extended to include version, git_sha, and endpoints map so the Inspector
 // Settings page can surface "This instance" and "Endpoints" info without
 // requiring auth.
-app.get("/server-info", (req, res) => {
-  const httpPortEnv = runtimeEnv().NEOTOMA_HTTP_PORT || runtimeEnv().HTTP_PORT;
-  const httpPort = httpPortEnv ? parseInt(httpPortEnv, 10) : config.httpPort || 3080;
-  const mcpBase =
-    runtimeEnv().NEOTOMA_MCP_PROXY_URL || runtimeEnv().MCP_PROXY_URL || config.apiBase;
-  const base = mcpBase.replace(/\/$/, "");
-  const mcpUrl = base.endsWith("/mcp") ? base : `${base}/mcp`;
-  const mode = resolveLandingMode(req);
-  res.json({
-    httpPort,
-    apiBase: config.apiBase,
-    mcpUrl,
-    neotoma_env: readNeotomaConfigEnvironment(),
-    version: readPackageVersion(),
-    git_sha: readGitSha(),
-    endpoints: buildEndpointsMap(mode),
-  });
-});
+export function createServerInfoHandler(
+  resolvedMode: () => NeotomaSandboxModeName | null
+): express.RequestHandler {
+  return (req, res) => {
+    const httpPortEnv = runtimeEnv().NEOTOMA_HTTP_PORT || runtimeEnv().HTTP_PORT;
+    const httpPort = httpPortEnv ? parseInt(httpPortEnv, 10) : config.httpPort || 3080;
+    const mcpBase =
+      runtimeEnv().NEOTOMA_MCP_PROXY_URL || runtimeEnv().MCP_PROXY_URL || config.apiBase;
+    const base = mcpBase.replace(/\/$/, "");
+    const mcpUrl = base.endsWith("/mcp") ? base : `${base}/mcp`;
+    const mode = resolveLandingMode(req);
+    const serverMode = resolvedMode();
+    res.json({
+      httpPort,
+      apiBase: config.apiBase,
+      mcpUrl,
+      neotoma_env: readNeotomaConfigEnvironment(),
+      ...(serverMode ? { server_mode: serverMode } : {}),
+      version: readPackageVersion(),
+      git_sha: readGitSha(),
+      endpoints: buildEndpointsMap(mode),
+    });
+  };
+}
+app.get("/server-info", createServerInfoHandler(getResolvedServerMode));
 
 /**
  * Response header on GET /mcp-interaction-instructions naming the composition
@@ -2206,6 +2344,7 @@ function renderOauthPage(params: {
       code {
         font-family: "JetBrains Mono", "Fira Code", "Roboto Mono", "Courier New", monospace;
         font-size: 0.8125rem;
+        overflow-wrap: anywhere;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -2504,6 +2643,20 @@ app.all("/mcp", async (req, res) => {
     let bearerValidated = false;
     let primaryBearerValidated = false;
 
+    // A second credential must not turn a scoped bearer into an owner session.
+    try {
+      await assertNoScopedCredentialInRequest(req);
+    } catch (error) {
+      if (
+        error instanceof ScopedReadNotPermittedError ||
+        error instanceof ScopedConnectionInvalidError
+      ) {
+        return res.status(401).json({ error: "invalid_token" });
+      }
+      if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
+      throw error;
+    }
+
     // Development connection identities are assigned by this gate, not by the
     // client. A client-sent value is honoured only where the gate would assign
     // the same identity itself: a local caller in development mode. Anywhere
@@ -2586,7 +2739,8 @@ app.all("/mcp", async (req, res) => {
           setGateConnectionIdHeader(req, connectionId);
           connectionIdHeader = connectionId;
           bearerValidated = true;
-        } catch {
+        } catch (error) {
+          if (isReadUnavailable(error)) throw error;
           logger.info("[MCP HTTP] Invalid or expired Bearer token. Returning 401 invalid_token.");
           const desc =
             "Invalid or expired Bearer token. Remove Authorization from mcp.json and click Connect to re-authenticate.";
@@ -2944,6 +3098,7 @@ app.all("/mcp", async (req, res) => {
   } catch (error: any) {
     logger.error("[MCP HTTP] Request error:", error);
     if (!res.headersSent) {
+      if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
       res.status(500).json({
         jsonrpc: "2.0",
         error: { code: -32603, message: "Internal server error" },
@@ -2991,6 +3146,15 @@ function redactHeaders(headers: Record<string, unknown>): Record<string, unknown
 }
 
 function redactSensitiveFields(obj: unknown): unknown {
+  if (typeof obj === "string" && mayMentionSecretName(obj)) {
+    // A JSON-encoded parameter carries the same names one level down.
+    try {
+      const parsed = JSON.parse(obj) as unknown;
+      if (parsed && typeof parsed === "object") return redactSensitiveFields(parsed);
+    } catch {
+      return obj;
+    }
+  }
   if (!obj || typeof obj !== "object") {
     return obj;
   }
@@ -3000,11 +3164,17 @@ function redactSensitiveFields(obj: unknown): unknown {
   }
 
   const redacted = { ...(obj as Record<string, unknown>) };
+  const secretRow = isSecretRow(redacted);
   for (const key in redacted) {
     const lowerKey = key.toLowerCase();
-    if (SENSITIVE_FIELDS.has(key) || SENSITIVE_FIELDS.has(lowerKey)) {
+    if (
+      SENSITIVE_FIELDS.has(key) ||
+      SENSITIVE_FIELDS.has(lowerKey) ||
+      SECRET_FIELD_NAMES.has(lowerKey) ||
+      (secretRow && isSecretRowValueKey(key))
+    ) {
       redacted[key] = "[REDACTED]";
-    } else if (typeof redacted[key] === "object" && redacted[key] !== null) {
+    } else {
       redacted[key] = redactSensitiveFields(redacted[key]);
     }
   }
@@ -3114,6 +3284,34 @@ function sendError(
 
 /** Seconds a caller should wait before retrying after `ADMISSION_UNAVAILABLE`. */
 const ADMISSION_UNAVAILABLE_RETRY_AFTER_SECONDS = 3;
+function sendReadUnavailable(res: express.Response, req?: express.Request): express.Response {
+  res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+  // `/mcp` answers in JSON-RPC, as the other admission refusals on that route do. Some gates run
+  // before the body is parsed, so the request id is echoed only when it is known.
+  if (
+    req &&
+    req.method === "POST" &&
+    (req.originalUrl ?? req.path).split("?")[0].startsWith("/mcp")
+  ) {
+    const id =
+      req.body && typeof req.body === "object" ? (req.body as { id?: unknown }).id : undefined;
+    return res.status(503).json({
+      jsonrpc: "2.0",
+      error: {
+        code: -32001,
+        message: READ_UNAVAILABLE_MESSAGE,
+        data: {
+          error_code: READ_UNAVAILABLE_CODE,
+          retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+        },
+      },
+      id: id ?? null,
+    });
+  }
+  return sendError(res, 503, READ_UNAVAILABLE_CODE, READ_UNAVAILABLE_MESSAGE, {
+    retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+  });
+}
 const ADMISSION_UNAVAILABLE_MESSAGE =
   "The agent identity on this request could not be checked right now. " +
   "Retry the request unchanged.";
@@ -3249,11 +3447,14 @@ const storageWriteProbe = createStorageWriteProbe({
 });
 
 app.get("/ready", async (_req, res) => {
-  const [result, write] = await Promise.all([probeReadiness(db), storageWriteProbe.check()]);
-  if (!result.ok) {
-    logger.warn(`[Ready] database probe failed after ${result.latency_ms}ms: ${result.error}`);
+  const response = await composeReadyResponse(
+    probeReadiness(db),
+    storageWriteProbe.check(),
+    storageWriteProbe.config.requireForReady
+  );
+  if (response.body.checks.database === "failed") {
+    logger.warn(`[Ready] database probe failed after ${response.body.latency_ms}ms: read_failed`);
   }
-  const response = buildReadyResponse(result, write, storageWriteProbe.config.requireForReady);
   return res.status(response.status).json(response.body);
 });
 
@@ -3372,11 +3573,11 @@ app.get("/sandbox/report/status", async (req, res) => {
 // Initiate MCP OAuth flow
 app.post("/mcp/oauth/initiate", oauthInitiateLimit, async (req, res) => {
   try {
-    const { connection_id, client_name, redirect_uri } = req.body;
-
-    if (!connection_id || typeof connection_id !== "string") {
-      return sendError(res, 400, "VALIDATION_MISSING_FIELD", "connection_id is required");
+    const { client_name, redirect_uri } = req.body ?? {};
+    if (client_name !== undefined && typeof client_name !== "string") {
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "client_name must be a string");
     }
+    const connectionId = randomUUID();
 
     const { initiateOAuthFlow } = await import("./services/mcp_oauth.js");
 
@@ -3396,9 +3597,24 @@ app.post("/mcp/oauth/initiate", oauthInitiateLimit, async (req, res) => {
         : config.storageBackend === "local"
           ? `${frontendBase}/oauth`
           : `${config.apiBase}/mcp/oauth/callback`;
-    const result = await initiateOAuthFlow(connection_id, client_name, finalRedirectUri);
+    const { isRedirectUriAllowedForTunnel } = await import("./services/mcp_oauth.js");
+    if (!isRedirectUriAllowedForTunnel(finalRedirectUri)) {
+      return sendError(res, 400, "OAUTH_REDIRECT_URI_INVALID", oauthRedirectRefusal, {
+        hint: "Use a supported callback or configure its exact URL in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS.",
+      });
+    }
+    const result = await initiateOAuthFlow(connectionId, client_name, finalRedirectUri);
 
-    return res.json(result);
+    return res.json({
+      ...result,
+      ...(Object.prototype.hasOwnProperty.call(req.body ?? {}, "connection_id")
+        ? {
+            notes: [
+              "connection_id was ignored; use the returned connectionId for polling and configuration.",
+            ],
+          }
+        : {}),
+    });
   } catch (error: any) {
     logError("MCPOAuthInitiate", req, error);
 
@@ -3456,15 +3672,12 @@ app.get("/mcp/oauth/callback", oauthCallbackLimit, async (req, res) => {
       return res.status(400).send("Missing code or state parameter");
     }
 
-    const { handleOAuthCallback } = await import("./services/mcp_oauth.js");
+    const { handleOAuthCallback, isDirectClientCallbackUri } =
+      await import("./services/mcp_oauth.js");
     const { connectionId, redirectUri, clientState } = await handleOAuthCallback(code, state);
 
     // If client provided a redirect_uri (Cursor, CLI, or other), send code+state there
-    const isLocalCallback =
-      redirectUri &&
-      (redirectUri.startsWith("cursor://") ||
-        redirectUri.startsWith("http://127.0.0.1") ||
-        redirectUri.startsWith("http://localhost"));
+    const isLocalCallback = isDirectClientCallbackUri(redirectUri);
     if (isLocalCallback) {
       const params = new URLSearchParams({ code: connectionId, state: clientState ?? state });
       const redirectUrl = `${redirectUri}?${params.toString()}`;
@@ -3716,18 +3929,37 @@ app.get("/mcp/oauth/google/callback", async (req, res) => {
   const code = (req.query.code as string | undefined)?.trim();
   const nonceParam = (req.query.state as string | undefined)?.trim();
 
+  // The pending request this sign-in was started for, once the sign-in link's
+  // nonce is read. A failure page uses it to offer a retry that resumes the
+  // request instead of a route that needs parameters.
+  const nonceEntry = nonceParam ? consumeGoogleSigninNonce(nonceParam) : undefined;
+  const resumeNext = nonceEntry ? normalizeOauthNextPath(nonceEntry.next) : undefined;
+
   const failWith = (subtitle: string) => {
     // Same rule as the key/mnemonic/bearer form: a failed sign-in ends any
     // session this browser already holds.
     endOAuthKeySession(req, res);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
+    const actions: string[] = [];
+    if (resumeNext) {
+      actions.push(
+        `<a class="btn-link" href="/mcp/oauth/google/start?next=${encodeURIComponent(resumeNext)}">Try Google sign-in again</a>`
+      );
+    }
+    if (config.requireKeyForOauth && resumeNext) {
+      const keyAuthHref = `/mcp/oauth/key-auth?next=${encodeURIComponent(resumeNext)}`;
+      actions.push(
+        `<a class="btn-link secondary" href="${escapeHtml(keyAuthHref)}">Back to authentication</a>`
+      );
+    }
+    const contentHtml = actions.length
+      ? `<div class="actions">${actions.join("")}</div>`
+      : "<p>Start again from your client to request a new connection.</p>";
     return res.status(401).send(
       renderOauthPage({
         title: "Google sign-in failed",
         subtitle,
-        contentHtml: `<div class="actions">
-          <a class="btn-link secondary" href="/mcp/oauth/key-auth">Back to authentication</a>
-        </div>`,
+        contentHtml,
       })
     );
   };
@@ -3740,14 +3972,13 @@ app.get("/mcp/oauth/google/callback", async (req, res) => {
     return failWith("Missing code or state from Google callback.");
   }
 
-  const nonceEntry = consumeGoogleSigninNonce(nonceParam);
   if (!nonceEntry) {
     return failWith("This sign-in link has expired or was already used. Please try again.");
   }
   // Same nextPath contract as the key/mnemonic/bearer path above: normalized
   // back to a /mcp/oauth/* path (typically /mcp/oauth/authorize?...), never
   // an external URL.
-  const nextPath = normalizeOauthNextPath(nonceEntry.next);
+  const nextPath = resumeNext as string;
 
   const redirectUri = `${req.protocol}://${req.get("host") || ""}/mcp/oauth/google/callback`;
 
@@ -3822,21 +4053,7 @@ app.get("/mcp/oauth/google/callback", async (req, res) => {
   }
 });
 
-/**
- * Send an authorize-endpoint refusal as plain text.
- *
- * `res.send(string)` defaults to `text/html`, which makes the body an HTML sink.
- * That matters here because this endpoint is reached by a BROWSER, before any
- * authentication, with a `redirect_uri` supplied by whoever crafted the link —
- * so anything echoed from the request into an HTML body would execute on this
- * instance's own origin. Setting `text/plain` removes the sink rather than
- * filtering it, which is what makes it safe to name the rejected redirect_uri
- * in the body below.
- *
- * Plain text (rather than the canonical JSON ErrorEnvelope) is also the right
- * shape for the reader: this renders in a browser address bar mid-redirect, for
- * a human. Declared as `text/plain` in openapi.yaml under `mcpOAuthAuthorize`.
- */
+/** Send a browser-facing authorize refusal as plain text, as declared in openapi.yaml. */
 function sendAuthorizeRefusal(res: express.Response, status: number, message: string) {
   return res.status(status).type("text/plain").send(message);
 }
@@ -3880,6 +4097,15 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
         "code_challenge and code_challenge_method=S256 are required"
       );
     }
+    {
+      const { isRedirectUriAllowedForTunnel } = await import("./services/mcp_oauth.js");
+      if (!isRedirectUriAllowedForTunnel(redirect_uri)) {
+        logger.warn("[MCP OAuth] Authorize callback did not match the allow-list", {
+          trusted_callback_urls_configured: config.oauthTrustedCallbackUrls.length,
+        });
+        return sendAuthorizeRefusal(res, 400, oauthRedirectRefusal);
+      }
+    }
     if (config.requireKeyForOauth && !hasValidOAuthKeySession(req)) {
       const nextPath = normalizeOauthNextPath(req.originalUrl);
       return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(nextPath)}`);
@@ -3893,45 +4119,6 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
     }
 
     if (config.storageBackend === "local") {
-      // When reached via tunnel, only allow redirect_uri to localhost, app schemes, or OpenAI Custom GPT
-      if (!isLocalRequest(req)) {
-        const { isRedirectUriAllowedForTunnel } = await import("./services/mcp_oauth.js");
-        // Public host as seen from outside the tunnel (x-forwarded-host set by the
-        // proxy) so an Inspector callback on this instance's own origin is allowed.
-        const selfHost = req.header("x-forwarded-host")?.split(",")[0]?.trim() || req.get("host");
-        if (!isRedirectUriAllowedForTunnel(redirect_uri, selfHost)) {
-          // Name the config variable and whether it is even set: an operator who
-          // has configured a callback and still gets refused otherwise has no way
-          // to tell a typo from an unset variable from an exact-match miss.
-          const trustedCount = config.oauthTrustedCallbackUrls.length;
-          const sanitizedRedirectUri = sanitizeRedirectUriForLog(redirect_uri);
-          logger.warn("[MCP OAuth] Authorize rejected: redirect_uri not allowed for tunnel", {
-            redirect_uri: sanitizedRedirectUri,
-            trusted_callback_urls_configured: trustedCount,
-          });
-          return sendAuthorizeRefusal(
-            res,
-            400,
-            "redirect_uri is not allowed when connecting via a tunnel. Use cursor://, localhost, loopback, or trusted callback URLs (OpenAI/Claude). " +
-              // Echo what the server actually compared. An operator on a hosted
-              // deploy has no log access, and every likely failure here is a
-              // NEAR miss (trailing slash, port, case, a dot segment that
-              // resolved) — indistinguishable from a typo or a client-side bug
-              // without seeing the value the server saw. Safe to echo because
-              // this response is text/plain (see sendAuthorizeRefusal) and
-              // because the value is sanitized: scheme, host and path only,
-              // with query and fragment — where the code and state live —
-              // already stripped.
-              (sanitizedRedirectUri
-                ? `The server compared: ${sanitizedRedirectUri} (query and fragment ignored). `
-                : "") +
-              (trustedCount > 0
-                ? `This instance has ${trustedCount} operator-configured callback URL(s) in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS; none matched. That list is matched on the EXACT full callback URL: scheme, host, port and path must all agree. The host is compared case-insensitively and the path case-sensitively; a trailing slash and a default port (:443) are insignificant; query and fragment are ignored; and plaintext http: is only honoured for loopback hosts.`
-                : "To trust a self-hosted app's callback, set NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS to its exact full callback URL (for example https://app.example.com/auth/callback).")
-          );
-        }
-      }
-
       const { randomUUID } = await import("node:crypto");
       const connectionId = randomUUID();
       const {
@@ -3949,6 +4136,7 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
 
       const authRequest = await createLocalAuthorizationRequest({
         connectionId,
+        clientId: client_id,
         redirectUri: redirect_uri,
         clientState: state,
         codeChallenge: pkce ? pkce.codeChallenge : (code_challenge as string),
@@ -4004,8 +4192,74 @@ app.get("/mcp/oauth/authorize", async (req, res) => {
   }
 });
 
-// Local OAuth login page (local backend only)
-// With MCP-style auth: encryption off = auto dev-local, encryption on = Bearer token only (no OAuth)
+const oauthRedirectRefusal =
+  "The supplied redirect_uri, or the default callback when omitted, did not match the callback allow-list. " +
+  "The server compares it with the HTTPS origin configured by NEOTOMA_HOST_URL, supported client and loopback URLs, " +
+  "built-in hosted callbacks, and exact URLs in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS. " +
+  "URLs with user information are not accepted; built-in hosted callbacks require HTTPS without an explicit non-default port.";
+
+function sendOauthRestartPage(res: express.Response, status = 400) {
+  res.setHeader("Cache-Control", "no-store");
+  return res
+    .status(status)
+    .type("html")
+    .send(
+      renderOauthPage({
+        title: "Connection request unavailable",
+        subtitle: "This request is invalid, expired or no longer available in this server process.",
+        contentHtml: "<p>Start again from your client to request a new connection.</p>",
+      })
+    );
+}
+
+function sendOauthTryAgainPage(res: express.Response) {
+  res.setHeader("Cache-Control", "no-store");
+  return res
+    .status(503)
+    .type("html")
+    .send(
+      renderOauthPage({
+        title: "Connection request could not be checked",
+        subtitle: "Nothing was approved.",
+        contentHtml:
+          "<p>Try again in a moment by reopening this connection request from your client. Nothing is created until you approve it.</p>",
+      })
+    );
+}
+
+function sendOauthOwnerSessionPage(res: express.Response, nextPath: string) {
+  res.setHeader("Cache-Control", "no-store");
+  const googleHref = `/mcp/oauth/google/start?next=${encodeURIComponent(normalizeOauthNextPath(nextPath))}`;
+  const signIn = isGoogleSigninEnabled()
+    ? `<div class="actions"><a class="btn-link" href="${escapeHtml(googleHref)}">Sign in with Google</a></div><p>After you sign in, this request continues where it stopped.</p>`
+    : "<p>Google sign-in is not configured on this server, so set <code>NEOTOMA_REQUIRE_KEY_FOR_OAUTH=true</code> to enable key authentication, then start again from your client.</p>";
+  return res
+    .status(400)
+    .type("html")
+    .send(
+      renderOauthPage({
+        title: "Sign-in session required",
+        subtitle: "NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false does not create an owner session.",
+        contentHtml: signIn,
+      })
+    );
+}
+
+function allowOauthFormRedirect(res: express.Response, redirectUri: string): void {
+  const target = new URL(redirectUri);
+  if (!target.host) return;
+  const source = `${target.protocol}//${target.host}${target.pathname.replace(/[;'"\s]/g, (value) => encodeURIComponent(value).replace(/'/g, "%27"))}`;
+  const policy = String(res.getHeader("Content-Security-Policy") ?? "form-action 'self'");
+  res.setHeader(
+    "Content-Security-Policy",
+    policy.replace(
+      /(^|;)\s*form-action[^;]*/,
+      (_match, separator) => `${separator}form-action 'self' ${source}`
+    )
+  );
+}
+
+// Local OAuth confirmation page (local backend only).
 app.get("/mcp/oauth/local-login", async (req, res) => {
   if (config.storageBackend !== "local") {
     return res.status(404).send("Not found");
@@ -4013,7 +4267,7 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
 
   const state = (req.query.state as string | undefined)?.trim();
   if (!state) {
-    return res.status(400).send("state is required");
+    return sendOauthRestartPage(res);
   }
   if (config.requireKeyForOauth && !hasValidOAuthKeySession(req)) {
     const nextPath = normalizeOauthNextPath(req.originalUrl);
@@ -4043,64 +4297,83 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
     );
   }
 
-  // When encryption is off: local requests auto-approve; tunnel requests require explicit approval
-  const fromTunnel = !isLocalRequest(req);
-  if (fromTunnel && req.query.approve !== "1") {
+  if (!hasValidOAuthKeySession(req)) {
+    const nextPath = normalizeOauthNextPath(req.originalUrl);
+    if (!config.requireKeyForOauth) return sendOauthOwnerSessionPage(res, nextPath);
+    return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(nextPath)}`);
+  }
+  try {
+    const { createLocalAuthorizationConfirmation } = await import("./services/mcp_oauth.js");
+    const details = await createLocalAuthorizationConfirmation(
+      state,
+      readCookie(req, OAUTH_KEY_SESSION_COOKIE)!
+    );
+    allowOauthFormRedirect(res, details.redirectUri);
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    const base = `${req.protocol}://${req.get("host") || ""}`;
-    const approveUrl = `${base}${req.path}?${new URLSearchParams({ state, approve: "1" }).toString()}`;
     return res.send(
       renderOauthPage({
         title: "Approve connection",
-        subtitle:
-          "A client requested access to Neotoma. Approve only if you initiated this connection.",
+        subtitle: "Confirm access for this client using your signed-in account.",
         contentHtml: `
-          <div class="actions">
-            <a class="btn-link" href="${escapeHtml(approveUrl)}">Approve this connection</a>
-          </div>
-          <div class="notice">If you did not expect this request, close this tab. No access will be granted.</div>
-        `,
+        <p>Client (self-reported): <strong>${escapeHtml(details.clientName || details.clientId || "Unnamed client")}</strong></p>
+        ${details.clientId && details.clientId !== details.clientName ? `<p>Client ID: <code>${escapeHtml(details.clientId)}</code></p>` : ""}
+        <p>Redirect: <code>${escapeHtml(details.redirectUri)}</code></p>
+        <p>Access: read and write your Neotoma data as your account.</p>
+        <form method="post" action="/mcp/oauth/local-login">
+          <input type="hidden" name="state" value="${escapeHtml(state)}" />
+          <input type="hidden" name="confirmation" value="${escapeHtml(details.confirmation)}" />
+          <button type="submit" name="decision" value="approve">Approve this connection</button>
+          <button type="submit" name="decision" value="decline">Decline</button>
+        </form>
+        <p>If you did not expect this request, decline it or close this tab. No access is granted until you approve.</p>
+        <p>After approval, return to your client. You can close this tab when the client has connected.</p>`,
       })
     );
+  } catch (error: any) {
+    if (error?.code === "OAUTH_STATE_UNAVAILABLE") return sendOauthTryAgainPage(res);
+    return sendOauthRestartPage(res);
   }
+});
 
+app.post("/mcp/oauth/local-login", express.urlencoded({ extended: false }), async (req, res) => {
+  if (config.storageBackend !== "local") return res.status(404).send("Not found");
+  if (!hasValidOAuthKeySession(req)) {
+    const resumePath = "/mcp/oauth/local-login?state=" + encodeURIComponent(req.body?.state ?? "");
+    if (!config.requireKeyForOauth) return sendOauthOwnerSessionPage(res, resumePath);
+    return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(resumePath)}`);
+  }
+  if (config.encryption.enabled)
+    return res.status(400).send("OAuth is unavailable with encryption");
+  const state = typeof req.body?.state === "string" ? req.body.state : "";
+  const confirmation = typeof req.body?.confirmation === "string" ? req.body.confirmation : "";
   try {
-    // Defense in depth, independent of config.requireKeyForOauth: on a
-    // non-loopback request, the dev-user fallback below must never complete
-    // without EITHER a verified identity (Google sign-in) OR a valid key
-    // session. The requireKeyForOauth check above already refuses this when
-    // that config is true (the default) — but it is a config default, not a
-    // hard requirement, and this instance's own security_finding
-    // (neotoma-2229-oauth-key-gate-posture-hosted) records that an explicit
-    // `NEOTOMA_REQUIRE_KEY_FOR_OAUTH=false` on such a deployment would remove
-    // the only other gate in front of dev-user completion. This check does
-    // not depend on that variable's value at all, so it holds even if the
-    // config regresses. isLocalRequest / hasValidOAuthKeySession are the same
-    // primitives the requireKeyForOauth branch above already uses.
-    const googleIdentityForGate = getGoogleVerifiedIdentity(req);
-    if (!isLocalRequest(req) && !googleIdentityForGate && !hasValidOAuthKeySession(req)) {
-      logger.warn(
-        "[MCP OAuth] local-login refused: non-loopback request with no verified session",
-        {
-          host: req.header("host") ?? null,
-        }
+    const { consumeLocalAuthorizationConfirmation } = await import("./services/mcp_oauth.js");
+    const details = await consumeLocalAuthorizationConfirmation(
+      state,
+      confirmation,
+      readCookie(req, OAUTH_KEY_SESSION_COOKIE)!
+    );
+    if (req.body?.decision === "decline") {
+      const { declineLocalAuthorization } = await import("./services/mcp_oauth.js");
+      await declineLocalAuthorization(state);
+      res.setHeader("Cache-Control", "no-store");
+      return res.type("html").send(
+        renderOauthPage({
+          title: "Connection declined",
+          subtitle: "No connection was created. The client will not be signed in.",
+          contentHtml:
+            "<p>You can close this tab. To connect later, start again from your client.</p>",
+        })
       );
-      const nextPath = normalizeOauthNextPath(req.originalUrl);
-      return res.redirect(`/mcp/oauth/key-auth?next=${encodeURIComponent(nextPath)}`);
     }
-
-    // If this browser session was admitted via Google sign-in (see
-    // /mcp/oauth/google/callback), complete authorization as THAT verified
-    // user's own user_id instead of the shared dev user. Every other path
-    // (no Google session on this cookie — the default, and the only
-    // possibility when the Google feature flag is off) is unchanged.
-    // #2228: the session carries BOTH the graph scope and, under shared-graph
-    // mode, the verified identity of the signer. `resolvedUserId` stays the
-    // graph scope — it is what the connection row scopes data access to, and
-    // what every read and write continues to use. The identity rides alongside
-    // it onto the row so `/me` can report who is signed in without changing
-    // whose graph is operated on.
-    const googleIdentity = googleIdentityForGate;
+    if (req.body?.decision !== undefined && req.body.decision !== "approve") {
+      return sendOauthRestartPage(res);
+    }
+    allowOauthFormRedirect(res, details.redirectUri);
+    res.setHeader("Cache-Control", "no-store");
+    // Use the graph scope and identity recorded by the signed-in session.
+    const googleIdentity = getGoogleVerifiedIdentity(req);
     const resolvedUserId = googleIdentity?.graphUserId ?? (await ensureLocalDevUser()).id;
     const { completeLocalAuthorization } = await import("./services/mcp_oauth.js");
     const { connectionId, code, redirectUri, clientState } = await completeLocalAuthorization(
@@ -4129,27 +4402,31 @@ app.get("/mcp/oauth/local-login", async (req, res) => {
         code,
         state: clientState ?? "",
       });
-      return res.redirect(`${redirectUri}?${params.toString()}`);
+      const target = new URL(redirectUri);
+      for (const [key, value] of params) target.searchParams.set(key, value);
+      if (!target.host) {
+        return res.type("html").send(
+          renderOauthPage({
+            title: "Connection approved",
+            subtitle: "Return to your client to finish connecting.",
+            contentHtml: `<a class="btn-link" href="${escapeHtml(target.toString())}">Return to client</a><p>After returning to your client, you can close this tab.</p>`,
+          })
+        );
+      }
+      return res.redirect(target.toString());
     }
     return res.redirect(
       `${frontendOauth}?connection_id=${encodeURIComponent(connectionId)}&status=success`
     );
   } catch (error: any) {
-    logError("MCPLocalLoginDevStub", req, error);
+    logger.warn("[MCP OAuth] Local confirmation could not be completed", {
+      code: error?.code ?? "OAUTH_AUTHORIZATION_FAILED",
+    });
+    if (error?.code === "OAUTH_STATE_UNAVAILABLE") return sendOauthTryAgainPage(res);
     const status = error?.code === "OAUTH_STATE_INVALID" || error?.statusCode === 400 ? 400 : 401;
-    return res.status(status).send(
-      renderOauthPage({
-        title: "Authorization failed",
-        subtitle: error?.message ?? "Dev account authorization failed",
-        contentHtml: `<div class="actions">
-          <a class="btn-link secondary" href="/mcp/oauth/key-auth?next=${encodeURIComponent(req.originalUrl || "/mcp/oauth/authorize")}">Back to authentication</a>
-        </div>`,
-      })
-    );
+    return sendOauthRestartPage(res, status);
   }
 });
-
-// POST handler removed: local-login now auto-uses dev account (no email/password form)
 
 // RFC 8414 token endpoint (POST) for Cursor and other OAuth clients
 app.post(
@@ -4269,13 +4546,47 @@ app.post("/mcp/oauth/register", oauthRegisterLimit, async (req, res) => {
 // Get connection status
 app.get("/mcp/oauth/status", async (req, res) => {
   try {
-    const { connection_id } = req.query;
+    const { connection_id, grant_id } = req.query;
 
-    if (!connection_id || typeof connection_id !== "string") {
-      return sendError(res, 400, "VALIDATION_MISSING_FIELD", "connection_id is required");
+    for (const [name, value] of [
+      ["connection_id", connection_id],
+      ["grant_id", grant_id],
+    ] as const) {
+      if (value !== undefined && typeof value !== "string") {
+        return sendError(res, 400, "VALIDATION_INVALID_FIELD", `${name} must be a single value`);
+      }
+    }
+    // Count supplied keys, not truthy values: an empty value is still a supplied key.
+    if ((connection_id !== undefined ? 1 : 0) + (grant_id !== undefined ? 1 : 0) !== 1) {
+      return sendError(
+        res,
+        400,
+        "VALIDATION_MISSING_FIELD",
+        "Provide exactly one of connection_id or grant_id"
+      );
     }
 
-    const { getConnectionStatus } = await import("./services/mcp_oauth.js");
+    const { getConnectionStatus, getScopedGrantStatus, isScopedConnectionIdentifier } =
+      await import("./services/mcp_oauth.js");
+    const { isCanonicalGrantId } = await import("./services/scoped_read_connection.js");
+    if (typeof grant_id === "string") {
+      if (!isCanonicalGrantId(grant_id)) {
+        return sendError(
+          res,
+          400,
+          "VALIDATION_INVALID_FIELD",
+          "grant_id is not a valid grant identifier"
+        );
+      }
+      const status = await getScopedGrantStatus(grant_id);
+      return res.json({ status, grant_id });
+    }
+    if (typeof connection_id !== "string" || connection_id.length === 0) {
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "connection_id must not be empty");
+    }
+    if (await isScopedConnectionIdentifier(connection_id)) {
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", "Use grant_id for this status lookup");
+    }
     const status = await getConnectionStatus(connection_id);
 
     return res.json({ status, connection_id });
@@ -4286,8 +4597,128 @@ app.get("/mcp/oauth/status", async (req, res) => {
 });
 
 // List user's MCP connections (authenticated)
+/**
+ * A grant operation needs a verified signature from the instance operator's own key. The operator
+ * declares those keys in `NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS` (a comma-separated list of
+ * RFC 7638 thumbprints). The verified signer's thumbprint must be on it; the broader
+ * `operator_attested` tier means the operator vouches for a key, not that the signer is the
+ * operator, so it does not qualify, and neither does any other tier. With no list configured, every
+ * request is refused.
+ */
+export function hasOperatorSigner(req: express.Request): boolean {
+  const decision = getAttributionDecisionFromRequest(req);
+  if (decision?.signature_present !== true || decision.signature_verified !== true) return false;
+  const thumbprint = getAAuthContextFromRequest(req)?.thumbprint?.trim();
+  if (!thumbprint) return false;
+  const declared = (runtimeEnv().NEOTOMA_SCOPED_GRANT_OPERATOR_THUMBPRINTS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  return declared.includes(thumbprint);
+}
+
+// Issuance remains disabled in released builds until the scoped read surfaces ship.
+app.post("/mcp/oauth/scoped-grants", async (req, res) => {
+  try {
+    await assertNoScopedCredentialInRequest(req);
+    const header = req.headers.authorization;
+    if (!header?.startsWith("Bearer "))
+      return sendError(res, 401, "AUTH_REQUIRED", "Authorization header required");
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    let userId: string;
+    try {
+      ({ userId } = await validateOwnerSessionToken(header.substring(7)));
+    } catch {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    if (!hasOperatorSigner(req)) {
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Verified operator signer required"
+      );
+    }
+    if (runtimeEnv().NEOTOMA_SCOPED_GRANT_ISSUE_ENABLED !== "1") {
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Scoped grant issuance is disabled"
+      );
+    }
+    const { allowed_entity_types, duration_days } = req.body ?? {};
+    if (
+      !Array.isArray(allowed_entity_types) ||
+      allowed_entity_types.length === 0 ||
+      (duration_days !== undefined &&
+        (!Number.isInteger(duration_days) || duration_days < 1 || duration_days > 90))
+    ) {
+      return sendError(
+        res,
+        400,
+        "VALIDATION_INVALID_FIELD",
+        "A registered type allowlist and duration of at most 90 days are required"
+      );
+    }
+    const { issueScopedReadGrant } = await import("./services/mcp_oauth.js");
+    const grant = await issueScopedReadGrant(userId, allowed_entity_types, duration_days);
+    return res.status(201).json(grant);
+  } catch (error) {
+    if (error instanceof ScopedGrantRequestError)
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", error.message);
+    if (error instanceof ScopedReadNotPermittedError)
+      return sendError(res, 403, error.code, error.message);
+    if (error instanceof ScopedConnectionInvalidError)
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    logError("MCPOAuthIssueScopedGrant", req, error);
+    return sendError(res, 500, "DB_QUERY_FAILED", "Scoped grant issuance failed");
+  }
+});
+
+app.delete("/mcp/oauth/scoped-grants/:grant_id", async (req, res) => {
+  try {
+    await assertNoScopedCredentialInRequest(req);
+    const header = req.headers.authorization;
+    if (!header?.startsWith("Bearer "))
+      return sendError(res, 401, "AUTH_REQUIRED", "Authorization header required");
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    let userId: string;
+    try {
+      ({ userId } = await validateOwnerSessionToken(header.substring(7)));
+    } catch {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    if (!hasOperatorSigner(req))
+      return sendError(
+        res,
+        403,
+        "AUTH_SCOPED_READ_NOT_PERMITTED",
+        "Verified operator signer required"
+      );
+    const { revokeScopedReadGrant } = await import("./services/mcp_oauth.js");
+    await revokeScopedReadGrant(req.params.grant_id, userId);
+    return res.json({ success: true });
+  } catch (error) {
+    if (error instanceof ScopedGrantRequestError)
+      return sendError(res, 400, "VALIDATION_INVALID_FIELD", error.message);
+    if (
+      error instanceof ScopedGrantNotFoundError ||
+      error instanceof ScopedGrantAlreadyRevokedError
+    )
+      return sendError(res, 404, "NOT_FOUND", "Scoped grant not found or already revoked");
+    if (error instanceof ScopedReadNotPermittedError)
+      return sendError(res, 403, error.code, error.message);
+    if (error instanceof ScopedConnectionInvalidError)
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    logError("MCPOAuthRevokeScopedGrant", req, error);
+    return sendError(res, 500, "DB_QUERY_FAILED", "Scoped grant revocation failed");
+  }
+});
+
 app.get("/mcp/oauth/connections", async (req, res) => {
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -4297,15 +4728,33 @@ app.get("/mcp/oauth/connections", async (req, res) => {
     const token = authHeader.substring(7);
 
     // Validate token and get user
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    const { userId } = await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    const { userId } = await validateOwnerSessionToken(token);
 
     // List connections
-    const { listConnections } = await import("./services/mcp_oauth.js");
-    const connections = await listConnections(userId);
+    const { listConnections, ConnectionInventoryInvalidError } =
+      await import("./services/mcp_oauth.js");
+    let connections;
+    try {
+      connections = await listConnections(userId);
+    } catch (inventoryError) {
+      // A malformed stored record is a server-side data problem, not a permission refusal: the
+      // operator's credentials are valid, so say the inventory is unavailable.
+      if (inventoryError instanceof ConnectionInventoryInvalidError) {
+        logError("MCPOAuthListConnections", req, inventoryError);
+        return sendError(res, 500, "DB_QUERY_FAILED", inventoryError.message);
+      }
+      throw inventoryError;
+    }
 
     return res.json({ connections });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
     logError("MCPOAuthListConnections", req, error);
     return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
   }
@@ -4314,6 +4763,7 @@ app.get("/mcp/oauth/connections", async (req, res) => {
 // Revoke MCP connection (authenticated)
 app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -4324,8 +4774,8 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
     const { connection_id } = req.params;
 
     // Validate token and get user
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    const { userId } = await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    const { userId } = await validateOwnerSessionToken(token);
 
     // Revoke connection
     const { revokeConnection } = await import("./services/mcp_oauth.js");
@@ -4333,6 +4783,15 @@ app.delete("/mcp/oauth/connections/:connection_id", async (req, res) => {
 
     return res.json({ success: true });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    if (error instanceof OrdinaryConnectionNotFoundError) {
+      return sendError(res, 404, "NOT_FOUND", "Connection not found");
+    }
     logError("MCPOAuthRevokeConnection", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -4345,6 +4804,7 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
     `[MCP OAuth] Authorization details request: authorization_id=${req.query.authorization_id}`
   );
   try {
+    await assertNoScopedCredentialInRequest(req);
     // Extract bearer token
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -4359,8 +4819,8 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
     }
 
     // Validate token and get user (ensures user is authenticated)
-    const { validateSessionToken } = await import("./services/mcp_auth.js");
-    await validateSessionToken(token);
+    const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+    await validateOwnerSessionToken(token);
 
     const db = await getDb();
     const stateData = (await db
@@ -4382,6 +4842,12 @@ app.get("/mcp/oauth/authorization-details", async (req, res) => {
       redirect_uri: stateData.redirect_uri,
     });
   } catch (error: any) {
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
     logError("MCPOAuthAuthorizationDetails", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -5156,7 +5622,7 @@ installInspectorSpaShellEarly(app, runtimeEnv(), logger);
  * of a real response (cookies, `res.locals`, headers set for later handlers):
  * only the `next()` call and the principal it establishes reach the route.
  */
-async function restAuthMiddleware(
+export async function restAuthMiddleware(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction
@@ -5176,6 +5642,20 @@ async function restAuthMiddleware(
   }
 
   const headerAuth = (req.headers.authorization || req.headers.Authorization || "") as string;
+
+  // Run before local, sandbox cookie, AAuth, guest and connection admissions.
+  try {
+    await assertNoScopedCredentialInRequest(req);
+  } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
+    if (error instanceof ScopedReadNotPermittedError) {
+      return sendError(res, 403, error.code, error.message);
+    }
+    if (error instanceof ScopedConnectionInvalidError) {
+      return sendError(res, 401, "AUTH_INVALID", "Invalid or expired token");
+    }
+    throw error;
+  }
 
   // Local mode: when storage is local and request is from localhost, no Bearer → default user.
   // In local_sandbox mode (_localSandboxActive) use the per-install fingerprinted principal
@@ -5509,8 +5989,8 @@ async function restAuthMiddleware(
   } else {
     // Try to validate as session token
     try {
-      const { validateSessionToken } = await import("./services/mcp_auth.js");
-      const validated = await validateSessionToken(bearerToken);
+      const { validateOwnerSessionToken } = await import("./services/mcp_auth.js");
+      const validated = await validateOwnerSessionToken(bearerToken);
       // Attach user_id and email to request for user-scoped queries and /me.
       // The stamped principal remains the GRAPH SCOPE user_id — data scoping
       // must not move to the per-email identity (#2228). The identity fields
@@ -5527,6 +6007,16 @@ async function restAuthMiddleware(
         `[Auth] ${req.method} ${req.path} auth_method=session_bearer user_id=${validated.userId}`
       );
     } catch (authError) {
+      if (isReadUnavailable(authError)) return sendReadUnavailable(res, req);
+      // A scoped credential whose row is invalid, expired or revoked (or whose
+      // lookup failed) is refused outright: no guest-token or sandbox fallback.
+      if (authError instanceof ScopedReadNotPermittedError) {
+        return sendError(res, 403, authError.code, authError.message);
+      }
+      if (authError instanceof ScopedConnectionInvalidError) {
+        logWarn("AuthScopedReadInvalid", req);
+        return sendError(res, 401, "AUTH_INVALID", "Unauthorized - invalid authentication token");
+      }
       if (await maybeStampGuestPrincipal(req)) {
         setRequestAuthMethod(req, "guest_capability");
         logger.info(`[Auth] ${req.method} ${req.path} auth_method=guest_capability`);
@@ -5594,6 +6084,31 @@ app.use((req, res, next) => {
   next();
 });
 
+// Signing secrets are shown once when created and are not returned by later
+// reads. Applies to every principal. A handler that has just created a secret
+// sets `res.locals.revealSecretOnce`. Registered after
+// encryptResponseMiddleware so it runs first on send.
+app.use((req, res, next) => {
+  const sendJson = res.json.bind(res);
+  res.json = ((body?: unknown) => {
+    if (res.locals.revealSecretOnce === true) return sendJson(body);
+    const cleaned = withholdSecretFields(body);
+    if (!holdsNameFields(cleaned)) return sendJson(cleaned);
+    // Names are checked against stored values before the response is written.
+    withholdStoredNames(cleaned)
+      .then(sendJson)
+      .catch((error: unknown) => {
+        logger.error(
+          `Failed to prepare entity names: ${error instanceof Error ? error.message : String(error)}`
+        );
+        res.status(500);
+        sendJson(buildErrorEnvelope("DB_QUERY_FAILED", "Failed to prepare the response"));
+      });
+    return res;
+  }) as typeof res.json;
+  next();
+});
+
 // Sandbox-mode write gate: destructive routes blocked + tighter per-IP rate
 // limit on all write methods. No-op outside sandbox.
 app.use(sandboxWriteGate);
@@ -5609,16 +6124,7 @@ app.get("/me", async (req, res) => {
     // SECURITY: only disclose absolute filesystem paths to local callers.
     // Remote (tunnel) callers receive just the backend label. See
     // docs/reports/security_audit_2026_04_22.md S-10.
-    const storage =
-      config.storageBackend === "local"
-        ? isLocalRequest(req)
-          ? {
-              storage_backend: "local" as const,
-              data_dir: config.dataDir,
-              sqlite_db: config.sqlitePath,
-            }
-          : { storage_backend: "local" as const }
-        : undefined;
+    const storage = buildStorageDisclosure({ includePaths: isLocalRequest(req) });
     // Surface the boot-resolved server mode so clients (Inspector, CLI) can
     // dispatch UI/behavior without inferring from indirect signals. Falls back
     // to the legacy `_localSandboxActive` reading when the resolver has not
@@ -5747,6 +6253,8 @@ function handleApiError(
   errorCode: string = "DB_QUERY_FAILED",
   logContext?: string
 ): express.Response {
+  if (isReadUnavailable(error) && matchRestReadRoute(req.method, req.path) !== null)
+    return sendReadUnavailable(res);
   if (error instanceof GuestTokenInvalidError) {
     return sendError(res, 401, GUEST_TOKEN_INVALID_CODE, GUEST_TOKEN_INVALID_MESSAGE);
   }
@@ -5875,6 +6383,14 @@ function handleApiError(
         buildErrorEnvelope(e.code ?? "agent_grant_invalid", e.message, { field: e.field ?? null })
       );
   }
+  if (error instanceof SecretFieldQueryError) {
+    return res.status(400).json(
+      buildErrorEnvelope("INVALID_QUERY_FIELD", error.message, {
+        field: error.field,
+        hint: SECRET_FIELD_QUERY_HINT,
+      })
+    );
+  }
   // SECURITY (advisory 2026-08-07-sort-by-order-by-sql-injection): a rejected
   // snapshot field name (sort_by / snapshot_filters) or an unsafe column
   // reference caught by the sqlite adapter is a client input error, not a server
@@ -5965,6 +6481,7 @@ async function runEntitiesQuery(
       published_after,
       published_before,
       include_snapshots,
+      include_total,
       include_merged,
       updated_since,
       created_since,
@@ -5991,6 +6508,7 @@ async function runEntitiesQuery(
       entityTypes: entity_types,
       includeMerged: include_merged,
       includeSnapshots: include_snapshots,
+      includeTotal: include_total,
       sortBy: sort_by,
       sortOrder: sort_order,
       published,
@@ -6009,7 +6527,7 @@ async function runEntitiesQuery(
 
     return res.json({
       entities,
-      total,
+      ...(total === undefined ? {} : { total }),
       limit,
       offset,
       read_contract,
@@ -6075,7 +6593,13 @@ function coerceEntitiesQueryParams(query: express.Request["query"]): Record<stri
     }
   }
 
-  for (const key of ["published", "include_snapshots", "include_merged", "exclude_bookkeeping"]) {
+  for (const key of [
+    "published",
+    "include_snapshots",
+    "include_total",
+    "include_merged",
+    "exclude_bookkeeping",
+  ]) {
     const value = readString(key);
     if (value !== undefined) out[key] = parseBool(value);
   }
@@ -6212,6 +6736,7 @@ app.get("/entities/:id", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .single();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError || !entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -6282,7 +6807,11 @@ app.get("/entities/:id/markdown", async (req, res) => {
         entity_id: current.entity_id ?? entityId,
         entity_type: current.entity_type,
         schema_version: current.schema_version ?? "1.0",
-        snapshot: (current.snapshot as Record<string, unknown>) ?? {},
+        // Names and fields are checked against every stored version, as in the JSON reads.
+        snapshot: await withholdStoredSnapshot(
+          current.entity_id ?? entityId,
+          (current.snapshot as Record<string, unknown>) ?? {}
+        ),
         computed_at: current.computed_at ?? null,
         observation_count: current.observation_count ?? 0,
         last_observation_at: current.last_observation_at ?? null,
@@ -6490,6 +7019,7 @@ app.get("/entities/:id/observations", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .single();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError || !entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -6549,6 +7079,7 @@ app.get("/entities/:id/relationships", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .single();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError || !entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -6623,6 +7154,8 @@ app.get("/entities/:id/relationships", async (req, res) => {
             .in("id", idsArr)
             .eq("user_id", userId),
         ]);
+        if (isReadUnavailable(snapshotsResult.error)) throw snapshotsResult.error;
+        if (isReadUnavailable(entitiesResult.error)) throw entitiesResult.error;
 
         // Merge snapshot + entity rows so callers always get canonical_name
         // and entity_type even when the snapshot row is missing.
@@ -6991,6 +7524,7 @@ async function fetchLatestRelationshipAttribution(
     .in("relationship_key", relationshipKeys)
     .eq("user_id", userId)
     .order("observed_at", { ascending: false });
+  if (isReadUnavailable(error)) throw error;
   if (error || !data) return {};
   const out: Record<string, Record<string, unknown>> = {};
   for (const row of data as Array<{
@@ -7102,6 +7636,7 @@ app.get("/relationships", async (req, res) => {
         .in("id", Array.from(entityIds))
         .eq("user_id", userId); // SECURITY: Only return entities for authenticated user
 
+      if (isReadUnavailable(entityError)) throw entityError;
       if (!entityError && entities) {
         entityMap = new Map(
           entities.map((e: any) => [
@@ -8317,6 +8852,17 @@ app.get("/sources/:id/content", async (req, res) => {
       else if (f.endsWith(".webp")) mimeType = "image/webp";
     }
     const inline = /^(application\/pdf|text\/|image\/|audio\/)/i.test(mimeType);
+    // Stored bytes are served unaltered or not at all.
+    // Only a recognized plain file upload is served without a look at its content.
+    if (!isFileUploadSource(sourceToServe.provenance) && structuredSourceHoldsSecrets(buffer)) {
+      return sendError(
+        res,
+        403,
+        "SOURCE_CONTENT_WITHHELD",
+        "This source holds a signing secret, which is returned only when it is created, so its content cannot be downloaded.",
+        { hint: "Read the entities created from this source instead." }
+      );
+    }
 
     res.setHeader("Content-Type", mimeType);
     res.setHeader("Content-Length", buffer.length);
@@ -11115,6 +11661,7 @@ app.post("/peers", express.json(), async (req, res) => {
     const userId = await getAuthenticatedUserId(req);
     const { addPeerForUser } = await import("./services/sync/peer_ops.js");
     const out = await addPeerForUser({ userId, ...parsed.data });
+    res.locals.revealSecretOnce = true;
     return res.status(201).json(out);
   } catch (error) {
     if (error instanceof AgentCapabilityError) {
@@ -11346,6 +11893,7 @@ app.post("/observations/query", async (req, res) => {
       ...(narrowedByCapability ? { narrowed_by_capability: true } : {}),
     });
   } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
     }
@@ -11514,6 +12062,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -11576,6 +12125,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
     .single();
 
   if (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error.code === "PGRST116") {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -11620,6 +12170,7 @@ app.post("/list_observations", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -11643,6 +12194,7 @@ app.post("/list_observations", async (req, res) => {
     .range(offset, offset + limit - 1);
 
   if (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     logError("DbError:list_observations", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -11965,7 +12517,7 @@ app.post("/list_relationships", async (req, res) => {
 
     const { data, error, count } = await query;
     if (error) {
-      throw new Error(error.message);
+      throw Object.assign(new Error(error.message), { cause: error });
     }
 
     // `count` is the exact total of rows matching the (filtered) query — live
@@ -12172,6 +12724,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
           }
 
           const { data, error } = await query;
+          if (isReadUnavailable(error)) throw error;
           if (!error && data) {
             relationships.push(...data);
             for (const rel of data) {
@@ -12198,6 +12751,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
           }
 
           const { data, error } = await query;
+          if (isReadUnavailable(error)) throw error;
           if (!error && data) {
             relationships.push(...data);
             for (const rel of data) {
@@ -12235,6 +12789,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
         .order("id", { ascending: true })
         .in("id", Array.from(relatedIds));
 
+      if (isReadUnavailable(error)) throw error;
       if (!error && data) {
         entities = data;
       }
@@ -13759,6 +14314,7 @@ app.post("/corrections/transaction", async (req, res) => {
     const { applyCorrectionTransaction, CorrectionTransactionError } =
       await import("./services/correction_transaction.js");
     try {
+      assertFilterablePreconditions(req.body);
       return res.json(await applyCorrectionTransaction({ ...req.body, user_id: userId }));
     } catch (error) {
       if (error instanceof CorrectionTransactionError) {
@@ -14177,22 +14733,17 @@ app.post("/turn_summary", async (req, res) => {
 app.post("/get_authenticated_user", async (req, res) => {
   try {
     const userId = await getAuthenticatedUserId(req, undefined);
-    const storage =
-      config.storageBackend === "local"
-        ? {
-            storage_backend: "local" as const,
-            // Surface the active environment + DB so an agent can confirm it is
-            // on the intended graph before writing (#1905). On a fresh npm
-            // install the CLI local transport defaults to production while the
-            // server defaults to development; exposing `environment` here lets
-            // a caller detect the split (e.g. writing to dev while an unflagged
-            // CLI reads empty prod) instead of discovering it via silent-empty
-            // results.
-            environment: config.environment,
-            data_dir: config.dataDir,
-            sqlite_db: config.sqlitePath,
-          }
-        : undefined;
+    // Surface the active environment + DB so an agent can confirm it is on
+    // the intended graph before writing (#1905). On a fresh npm install the
+    // CLI local transport defaults to production while the server defaults to
+    // development; exposing `environment` here lets a caller detect the split
+    // instead of discovering it via silent-empty results. The driver and
+    // remote flag come from the shared builder (#2071).
+    // SECURITY: filesystem paths go to loopback callers only, as on GET /me.
+    const storage = buildStorageDisclosure({
+      includePaths: isLocalRequest(req),
+      includeEnvironment: true,
+    });
 
     logDebug("Success:get_authenticated_user", req, { user_id: userId });
     return res.json({ user_id: userId, storage });
@@ -14320,6 +14871,8 @@ app.post("/subscribe", guestWriteRateLimit, async (req, res) => {
         sync_peer_id: parsed.data.sync_peer_id,
       },
     });
+    // The one response that carries the new signing secret.
+    res.locals.revealSecretOnce = true;
     return res.json(result);
   } catch (error) {
     return handleApiError(
@@ -15745,6 +16298,7 @@ export function installAbandonedAbortContainment(): void {
     // default handler would and exit non-zero, matching the crash this
     // process would otherwise have had.
     console.error("[neotoma] unhandled rejection (not contained):", reason);
+    appendCrashRecord("unhandled_rejection", 1, reason, readPackageVersion());
     process.exit(1);
   });
 }
@@ -15753,6 +16307,10 @@ export function installAbandonedAbortContainment(): void {
 const isMainModule = import.meta.url === `file://${process.argv[1]}`;
 if (runtimeEnv().NEOTOMA_ACTIONS_DISABLE_AUTOSTART !== "1" && isMainModule) {
   installAbandonedAbortContainment();
+
+  process.on("uncaughtExceptionMonitor", (error) => {
+    appendCrashRecord("uncaught_exception", 1, error, readPackageVersion());
+  });
 
   // Exit diagnostics. A long-running server should never reach `beforeExit`:
   // that event only fires when the event loop has drained, i.e. nothing is
@@ -15784,6 +16342,7 @@ if (runtimeEnv().NEOTOMA_ACTIONS_DISABLE_AUTOSTART !== "1" && isMainModule) {
 
   process.on("exit", (code) => {
     console.error(`[neotoma] exit code=${code} uptime=${process.uptime().toFixed(1)}s`);
+    if (code !== 0) appendCrashRecord("exit", code, undefined, readPackageVersion());
   });
 
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {

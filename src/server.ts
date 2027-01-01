@@ -1,4 +1,17 @@
+import {
+  withholdSecretFields,
+  SecretFieldQueryError,
+  SECRET_FIELD_QUERY_HINT,
+  assertFilterablePreconditions,
+} from "./services/secret_fields.js";
+import { withholdStoredNames, withholdStoredSnapshot } from "./services/secret_names.js";
 import { getFieldProvenance, FieldProvenanceError } from "./services/field_provenance.js";
+import {
+  isReadUnavailable,
+  READ_UNAVAILABLE_CODE,
+  READ_UNAVAILABLE_MESSAGE,
+} from "./services/read_unavailable.js";
+import { buildStorageDisclosure } from "./services/storage_disclosure.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -391,6 +404,24 @@ export interface CompactRelatedEntity {
   id: string;
   entity_type: string;
   canonical_name: string | null;
+}
+
+/** Check the entity names in a tool result against stored values. */
+async function withholdStoredResultNames<T extends { content: Array<{ text: string }> }>(
+  result: T
+): Promise<T> {
+  for (const part of result.content) {
+    if (typeof part.text !== "string") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(part.text);
+    } catch {
+      continue;
+    }
+    const cleaned = await withholdStoredNames(parsed);
+    if (cleaned !== parsed) part.text = JSON.stringify(cleaned);
+  }
+  return result;
 }
 
 export class NeotomaServer {
@@ -1636,14 +1667,9 @@ export class NeotomaServer {
 
     // Get authenticated user_id (will throw if not authenticated)
     const userId = this.getAuthenticatedUserId();
-    const storage =
-      config.storageBackend === "local"
-        ? {
-            storage_backend: "local" as const,
-            data_dir: config.dataDir,
-            sqlite_db: config.sqlitePath,
-          }
-        : undefined;
+    // SECURITY: an HTTP MCP session may be remote, so only the stdio transport
+    // (the caller's own process) is shown filesystem paths.
+    const storage = buildStorageDisclosure({ includePaths: !this.isHTTPTransportSession });
 
     return this.buildTextResponse({
       user_id: userId,
@@ -2393,7 +2419,8 @@ export class NeotomaServer {
           sync_peer_id: parsed.sync_peer_id,
         },
       });
-      return this.buildTextResponse(result);
+      // The one response that carries the new signing secret.
+      return this.buildTextResponse(result, { revealSecretOnce: true });
     } catch (err: unknown) {
       throw new McpError(
         ErrorCode.InvalidParams,
@@ -2545,7 +2572,7 @@ export class NeotomaServer {
     const { addPeerForUser } = await import("./services/sync/peer_ops.js");
     try {
       const out = await addPeerForUser({ userId, ...parsed });
-      return this.buildTextResponse(out);
+      return this.buildTextResponse(out, { revealSecretOnce: true });
     } catch (err: unknown) {
       throw new McpError(
         ErrorCode.InvalidParams,
@@ -2643,22 +2670,6 @@ export class NeotomaServer {
       guest_access_token: parsed.guest_access_token,
     });
     return this.buildTextResponse(result);
-  }
-
-  /**
-   * Validate session token and extract user_id
-   * @param token - access_token (JWT)
-   * @returns user_id extracted from token
-   * @throws McpError if token is invalid
-   */
-  private async validateSessionToken(token: string): Promise<string> {
-    try {
-      const { validateSessionToken } = await import("./services/mcp_auth.js");
-      const { userId } = await validateSessionToken(token);
-      return userId;
-    } catch (error: any) {
-      throw new McpError(ErrorCode.InvalidParams, `Invalid session token: ${error.message}`);
-    }
   }
 
   private setupToolHandlers(): void {
@@ -2852,6 +2863,12 @@ export class NeotomaServer {
             hint: error.hint,
             details: error.details,
           });
+        }
+        if (isReadUnavailable(error)) {
+          throw new McpError(
+            ErrorCode.InternalError,
+            `${READ_UNAVAILABLE_CODE}: ${READ_UNAVAILABLE_MESSAGE}`
+          );
         }
         const { StoreConditionError } = await import("./services/store_condition_keys.js");
         if (error instanceof StoreConditionError) {
@@ -3082,7 +3099,20 @@ export class NeotomaServer {
     // written while the tool runs; otherwise a plain call.
     return runWithRetrieveAuditOperation(
       { tool: name, operation: retrieveOperationIdForTool(name) },
-      () => this.executeToolUnlabeled(name, args)
+      async () => {
+        try {
+          return await withholdStoredResultNames(await this.executeToolUnlabeled(name, args));
+        } catch (error) {
+          if (error instanceof SecretFieldQueryError) {
+            throw new McpError(ErrorCode.InvalidParams, error.message, {
+              code: "INVALID_QUERY_FIELD",
+              field: error.field,
+              hint: SECRET_FIELD_QUERY_HINT,
+            });
+          }
+          throw error;
+        }
+      }
     );
   }
 
@@ -3506,7 +3536,13 @@ export class NeotomaServer {
             (result) => result
           );
           return {
-            contents: [{ uri, mimeType: "application/json", text: JSON.stringify(data) }],
+            contents: [
+              {
+                uri,
+                mimeType: "application/json",
+                text: JSON.stringify(withholdSecretFields(await withholdStoredNames(data))),
+              },
+            ],
           };
         }
 
@@ -3554,7 +3590,7 @@ export class NeotomaServer {
             {
               uri,
               mimeType: "application/json",
-              text: JSON.stringify(data),
+              text: JSON.stringify(withholdSecretFields(await withholdStoredNames(data))),
             },
           ],
         };
@@ -3714,7 +3750,10 @@ export class NeotomaServer {
     };
   }
 
-  private buildTextResponse(data: unknown): {
+  private buildTextResponse(
+    data: unknown,
+    options: { revealSecretOnce?: boolean } = {}
+  ): {
     content: Array<{ type: string; text: string }>;
   } {
     // Use replacer to handle BigInt values (convert to number)
@@ -3726,7 +3765,15 @@ export class NeotomaServer {
     };
     // Use compact JSON (no indentation) to reduce response size and avoid Cursor file-writing threshold
     return {
-      content: [{ type: "text", text: JSON.stringify(data, replacer) }],
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            options.revealSecretOnce ? data : withholdSecretFields(data),
+            replacer
+          ),
+        },
+      ],
     };
   }
 
@@ -4129,7 +4176,8 @@ export class NeotomaServer {
           entity_id: payload.entity_id,
           entity_type: payload.entity_type,
           schema_version: payload.schema_version,
-          snapshot: payload.snapshot,
+          // Names and fields are checked against every stored version, as in the JSON form.
+          snapshot: await withholdStoredSnapshot(payload.entity_id, payload.snapshot),
           computed_at: payload.computed_at ?? null,
           observation_count: payload.observation_count,
           last_observation_at: payload.last_observation_at ?? null,
@@ -4265,6 +4313,7 @@ export class NeotomaServer {
       .order("observed_at", { ascending: false })
       .range(parsed.offset, parsed.offset + parsed.limit - 1);
 
+    if (isReadUnavailable(error)) throw error;
     if (error) {
       throw new McpError(ErrorCode.InternalError, `Failed to list observations: ${error.message}`);
     }
@@ -4551,6 +4600,7 @@ export class NeotomaServer {
         relationshipColumns,
         userId
       );
+      if (isReadUnavailable(error)) throw error;
       if (!error && data) {
         relationships.push(...data.map((r: any) => decorate(r)));
       }
@@ -4580,6 +4630,8 @@ export class NeotomaServer {
           userId
         );
 
+        if (isReadUnavailable(outboundError)) throw outboundError;
+
         if (!outboundError && outbound) {
           relationships.push(...outbound.map((r: any) => decorate(r, "outbound")));
         }
@@ -4607,6 +4659,8 @@ export class NeotomaServer {
           relationshipColumns,
           userId
         );
+
+        if (isReadUnavailable(inboundError)) throw inboundError;
 
         if (!inboundError && inbound) {
           relationships.push(...inbound.map((r: any) => decorate(r, "inbound")));
@@ -4702,6 +4756,7 @@ export class NeotomaServer {
       .eq("user_id", userId)
       .maybeSingle();
 
+    if (isReadUnavailable(error)) throw error;
     if (error) {
       throw new McpError(
         ErrorCode.InternalError,
@@ -4714,12 +4769,13 @@ export class NeotomaServer {
     }
 
     // Also get the observations for this relationship to show provenance
-    const { data: observations } = await db
+    const { data: observations, error: observationsError } = await db
       .from("relationship_observations")
       .select("id, source_id, observed_at, specificity_score, source_priority, metadata")
       .eq("relationship_key", relationshipKey)
       .eq("user_id", userId)
       .order("observed_at", { ascending: false });
+    if (isReadUnavailable(observationsError)) throw observationsError;
 
     return this.buildTextResponse({
       snapshot,
@@ -4773,6 +4829,7 @@ export class NeotomaServer {
       entityTypes: parsed.entity_types,
       includeMerged: parsed.include_merged,
       includeSnapshots: parsed.include_snapshots,
+      includeTotal: parsed.include_total,
       sortBy: parsed.sort_by,
       sortOrder: parsed.sort_order,
       published: parsed.published,
@@ -4845,7 +4902,7 @@ export class NeotomaServer {
 
       return this.buildTextResponse({
         entities: [...collapsed, ...noKey],
-        total,
+        ...(total === undefined ? {} : { total }),
         read_contract: collapsedEntityReadContract(read_contract, collapsed.length + noKey.length),
         excluded_merged,
         collapsed_by: "canonical_key",
@@ -4859,7 +4916,7 @@ export class NeotomaServer {
 
     return this.buildTextResponse({
       entities,
-      total,
+      ...(total === undefined ? {} : { total }),
       excluded_merged,
       read_contract,
       ...(applied_search_strategies ? { applied_search_strategies } : {}),
@@ -5090,6 +5147,8 @@ export class NeotomaServer {
 
           const { data: outbound, error: outError } = await outboundQuery;
 
+          if (isReadUnavailable(outError)) throw outError;
+
           if (!outError && outbound) {
             allRelationships.push(...outbound);
             for (const rel of outbound) {
@@ -5116,6 +5175,8 @@ export class NeotomaServer {
           }
 
           const { data: inbound, error: inError } = await inboundQuery;
+
+          if (isReadUnavailable(inError)) throw inError;
 
           if (!inError && inbound) {
             allRelationships.push(...inbound);
@@ -5157,6 +5218,8 @@ export class NeotomaServer {
         .order("id", { ascending: true })
         .in("id", Array.from(relatedEntityIds));
 
+      if (isReadUnavailable(entityError)) throw entityError;
+
       if (!entityError && entityData) {
         entities = entityData;
 
@@ -5166,6 +5229,8 @@ export class NeotomaServer {
           .select("*")
           .eq("user_id", userId)
           .in("entity_id", Array.from(relatedEntityIds));
+
+        if (isReadUnavailable(snapError)) throw snapError;
 
         if (!snapError && snapshots) {
           const snapshotMap = new Map(
@@ -5220,6 +5285,8 @@ export class NeotomaServer {
         .eq("user_id", userId)
         .single();
 
+      if (isReadUnavailable(entityError)) throw entityError;
+
       if (entityError || !entity) {
         throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.node_id}`);
       }
@@ -5246,6 +5313,8 @@ export class NeotomaServer {
           .or(`source_entity_id.eq.${parsed.node_id},target_entity_id.eq.${parsed.node_id}`)
           .eq("user_id", userId);
 
+        if (isReadUnavailable(relError)) throw relError;
+
         if (!relError && relationships) {
           const narrowedEdges = await filterEdgesToScope(relationships as any[], userId);
           if (narrowedEdges) {
@@ -5271,6 +5340,8 @@ export class NeotomaServer {
               .in("id", Array.from(relatedEntityIds))
               .eq("user_id", userId);
 
+            if (isReadUnavailable(relEntError)) throw relEntError;
+
             if (!relEntError && relatedEntities) {
               result.related_entities = relatedEntities;
             }
@@ -5287,6 +5358,8 @@ export class NeotomaServer {
           .eq("user_id", userId)
           .order("observed_at", { ascending: false })
           .limit(100);
+
+        if (isReadUnavailable(obsError)) throw obsError;
 
         if (!obsError && observations) {
           result.observations = observations;
@@ -8969,6 +9042,7 @@ export class NeotomaServer {
       args as import("./services/correction_transaction.js").CorrectionTransactionOptions;
     const userId = this.getAuthenticatedUserId(body?.user_id);
     try {
+      assertFilterablePreconditions(body);
       return this.buildTextResponse(await applyCorrectionTransaction({ ...body, user_id: userId }));
     } catch (error) {
       if (error instanceof CorrectionTransactionError)

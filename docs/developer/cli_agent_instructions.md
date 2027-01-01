@@ -38,9 +38,10 @@ Instance skills / scripts (CLI-only, no MCP tool — materialization writes to t
 
 - **When MCP is available (installed and running):** Prefer **MCP** for Neotoma operations (**`store`**, `create_relationship`, retrieval tools, etc.) per the MCP instruction block. Deprecated aliases `store_structured` / `store_unstructured` still work but map to the same **`store`** handler.
 - **When both neotoma-dev and neotoma MCP servers are configured:** Default to **neotoma** (production) for retrieval/store/instruction precedence. Use **neotoma-dev** only when the user explicitly requests development behavior or the task is clearly dev-only.
+- **Which database backs the instance:** `neotoma auth whoami` returns the same `storage` block as the MCP `get_authenticated_user` tool. Read the backend from `storage_backend` (`sqlite` or `libsql`) plus `db_url_configured`; check it once before the first write of a session; the normative rule, including how to confirm a remote database, is in `docs/developer/mcp/instructions.md`. This is a transport-layer pointer only.
 - **When MCP is not available:** Use the **Neotoma CLI** as backup. Data commands are offline-first with in-process local transport by default. Use `--api-only` to require remote API; `--offline` forces local transport. For server commands (`api start`, `api stop`, `api logs`, `watch`), always pass `--env dev` or `--env prod`.
 - **Restored file source:** A file replay through `neotoma upload --local --json` can return `bytes_restored: true` with the original `source_id`. Report that the source bytes were restored and verify them with `neotoma sources content <source_id>` before claiming the repair succeeded. The canonical store rule is in `docs/developer/mcp/instructions.md` under `[STORE RECIPES]`. A reference-only store (`source_storage: "reference"`) never restores bytes.
-- **CLI with an AAuth key configured** (`~/.neotoma/aauth/private.jwk` or `NEOTOMA_AAUTH_PRIVATE_JWK_PATH`): every CLI HTTP request is signed and carries no bearer. If the instance answers 401 because it does not accept that signature, rerun with `--with-bearer` to also send `NEOTOMA_BEARER_TOKEN` or the stored login. With `NEOTOMA_CLI_AAUTH_DISABLE=1` or `NEOTOMA_CLI_AAUTH_ENABLE=0` set and a key configured, the CLI refuses to send; unset the variable or pass `--with-bearer`.
+- **CLI with an AAuth key configured** (`~/.neotoma/aauth/private.jwk` or `NEOTOMA_AAUTH_PRIVATE_JWK_PATH`): every CLI HTTP request is signed and carries no bearer. If the instance answers 401 `AAUTH_SIGNATURE_INVALID`, the signature itself was refused and a bearer sent beside it is not consulted: read `details.reason`, fix the key or the clock, or run without the key (move it aside, or point `NEOTOMA_AAUTH_PRIVATE_JWK_PATH` at no file) to authenticate with `NEOTOMA_BEARER_TOKEN` or the stored login alone. Use `--with-bearer` only when the instance accepts the signature and also requires the bearer. With `NEOTOMA_CLI_AAUTH_DISABLE=1` or `NEOTOMA_CLI_AAUTH_ENABLE=0` set and a key configured, the CLI refuses to send; unset the variable or pass `--with-bearer`.
 - **MCP 2026-07-28 clients over HTTP** (#2070): `POST /mcp` is dual-era. A request with no `Mcp-Session-Id` whose `params._meta` carries `io.modelcontextprotocol/protocolVersion` (plus `clientCapabilities`, and `clientInfo` for attribution) is served statelessly: no `initialize`, no session, identity from that request's own credentials. Call `server/discover` for instructions, capabilities and supported versions; it carries no per-user data (standing rules, instance skills), so read those with `retrieve_entities` (`entity_type: "standing_rule"` / `"skill"`). `Mcp-Method` / `Mcp-Name` carry only the method and the tool/resource/prompt name; a 400 naming either header means the value looked like a credential or personal data, so resend without it (credentials go only in `Authorization`). Legacy `initialize` + session clients are unchanged. Full normative rule lives in the MCP fenced block (`docs/developer/mcp/instructions.md` → `[INITIALIZATION]`); this is a transport-layer pointer only.
 
 ## CLI startup protocol (use-existing)
@@ -171,7 +172,7 @@ A list carrying `narrowed_by_capability: true` may be narrowed to the types you 
 
 **Agent-initiated file reads and dangling source-file citations:** see `docs/developer/mcp/instructions.md` [PROVENANCE] (search "Agent-initiated file reads") and [QA REFLECTION] (search "Dangling source-file citation check"). The persistence obligation for a file the agent reads itself (not just user-attached files) is identical in the CLI backup path, including its exception for secret-bearing files, whose bytes are never persisted: run `neotoma instructions print` to see the canonical behavioral rule before relying on a `source_file`-style field without a stored file asset.
 
-**Deep pagination:** use `--cursor`, not `--offset`. Offset paging re-scans every prior row, so deep pages get slower the further you go and are rejected past a bounded depth (2000). Pass the `next_cursor` from the previous response to `--cursor` to page in constant time at any depth:
+**Deep pagination:** use `--cursor`, not `--offset`. Offset paging re-scans every prior row, so deep pages get slower the further you go and are rejected past a bounded depth (2000). Read the total on page one if needed, then use `--no-total` on continuation pages to skip recounting; default continuations recount and can show count drift. Pass the `next_cursor` from the previous response to `--cursor` to page in constant time at any depth:
 
 A full walk, including the error branch — this is the canonical shape:
 
@@ -185,7 +186,7 @@ while :; do
   if [ -z "$cursor" ]; then
     out=$(neotoma entities list --type contact --limit 100 --json 2>&1)
   else
-    out=$(neotoma entities list --type contact --limit 100 --cursor "$cursor" --json 2>&1)
+    out=$(neotoma entities list --type contact --limit 100 --cursor "$cursor" --no-total --json 2>&1)
   fi
 
   # Every rejection carries a machine-readable code — branch on it, never on prose.
@@ -203,6 +204,8 @@ while :; do
   [ -z "$cursor" ] && break                           # absent next_cursor = listing exhausted
 done
 ```
+
+A `READ_UNAVAILABLE` result means the answer is unknown, not that the record is absent; retry after a few seconds.
 
 **Stream discipline:** with `--json`, a successful response is written to **stdout** and an error envelope to **stderr**. Any capture that reads stdout only (`out=$(cmd)`) will see an empty string on a rejection and — if it branches on `.hint.code` — mistake it for success. Always capture both (`2>&1`), as the loop above does, or check the exit status before parsing.
 

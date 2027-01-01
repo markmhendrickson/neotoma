@@ -19,6 +19,7 @@ import {
 } from "../sqlite/sqlite_client.js";
 import { AsyncSqliteDatabase } from "../sqlite/sqlite_driver.js";
 import type { DbDatabase } from "./driver.js";
+import { fileUrlToPath, isLocalFileDbUrl } from "./file_url.js";
 
 let cachedDb: DbDatabase | null = null;
 let opening: Promise<DbDatabase> | null = null;
@@ -86,8 +87,8 @@ export function sqliteUrlMisconfig(
 }
 
 function ensureParentDirForFileUrl(url: string): void {
-  if (!url.startsWith("file:")) return;
-  const filePath = url.slice("file:".length).replace(/^\/\//, "/");
+  if (!isLocalFileDbUrl(url)) return;
+  const filePath = fileUrlToPath(url);
   mkdirSync(path.dirname(filePath), { recursive: true });
 }
 
@@ -102,7 +103,7 @@ async function openDb(): Promise<DbDatabase> {
     });
     // Connection PRAGMAs are per-connection concepts; remote sqld manages its
     // own journal mode and lock handling, so only apply them to local files.
-    if (url.startsWith("file:")) {
+    if (isLocalFileDbUrl(url)) {
       await applyConnectionPragmas(db);
     }
     await ensureSchema(db);

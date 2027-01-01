@@ -29,10 +29,9 @@ import {
 } from "../db/driver.js";
 import { WorkerFileDatabase } from "../worker/worker_file_database.js";
 
-/** Convert a file: URL (file:/path, file:///path) to a filesystem path. */
-export function fileUrlToPath(url: string): string {
-  return url.slice("file:".length).replace(/^\/\//, "/");
-}
+import { fileUrlToPath } from "../db/file_url.js";
+
+export { fileUrlToPath };
 
 /**
  * Open the libsql backend for a connection URL.

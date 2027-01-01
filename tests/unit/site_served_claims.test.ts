@@ -17,7 +17,6 @@ import {
   findClaimProblems,
 } from "../../scripts/docs_viewer/claim_patterns";
 import { resolveSeoMetadata } from "../../frontend/src/site/seo_metadata";
-import { REPO_VERSION } from "../../frontend/src/site/site_data";
 import {
   EVALUATE_SUBPAGE_EN,
   EVALUATE_SUBPAGE_ES,
@@ -111,7 +110,7 @@ describe("/install", () => {
     expect(steps).toHaveLength(0);
     expect(resolveSeoMetadata("/install").jsonLd.some((e) => e["@type"] === "WebPage")).toBe(true);
   });
-  it("keeps remaining setup-specific HowTo routes pinned", () => {
+  it("keeps remaining setup-specific HowTo routes versionless", () => {
     const routes = [
       "/neotoma-with-claude-connect-desktop",
       "/neotoma-with-codex-connect-local-stdio",
@@ -122,8 +121,8 @@ describe("/install", () => {
       );
       expect(steps.length, route).toBeGreaterThan(0);
       const text = steps.map((step) => step.text).join(" ");
-      expect(text, route).toContain(`npm install -g neotoma@${REPO_VERSION}`);
-      expect(text, route).not.toMatch(/npm install -g neotoma(?:['\s]|$)/);
+      expect(text, route).toContain(`npm install -g neotoma`);
+      expect(text, route).not.toContain("npm install -g neotoma@");
       expect(text, route).not.toContain("setup --tool openclaw");
     }
     const desktop = resolveSeoMetadata("/neotoma-with-claude-connect-desktop")

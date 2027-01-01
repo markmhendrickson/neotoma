@@ -961,7 +961,7 @@ const ROUTE_METADATA: Record<string, SeoRouteMetadata> = {
     howToSteps: [
       {
         name: "Install Neotoma",
-        text: `Run 'npm install -g neotoma@${REPO_VERSION}' to install the published CLI globally.`,
+        text: `Run 'npm install -g neotoma' to install the published CLI globally.`,
       },
       {
         name: "Start the API server",
@@ -1098,7 +1098,7 @@ const ROUTE_METADATA: Record<string, SeoRouteMetadata> = {
     howToSteps: [
       {
         name: "Install Neotoma",
-        text: `Run 'npm install -g neotoma@${REPO_VERSION}' to install the published CLI globally.`,
+        text: `Run 'npm install -g neotoma' to install the published CLI globally.`,
       },
       {
         name: "Configure Codex",

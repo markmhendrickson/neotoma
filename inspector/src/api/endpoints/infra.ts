@@ -1,12 +1,12 @@
-import { get, post, type FetchOptions } from "../client";
+import { get, getWithBaseVerifiedOrigin, post, type FetchOptions } from "../client";
 import type { ServerInfo, UserInfo, HealthCheckResult } from "@/types/api";
 
 export function healthCheck(fetch?: FetchOptions) {
   return get<{ ok: boolean }>("/health", undefined, fetch);
 }
 
-export function getServerInfo(fetch?: FetchOptions) {
-  return get<ServerInfo>("/server-info", undefined, fetch);
+export function getServerInfo(apiBase: string, fetch?: FetchOptions) {
+  return getWithBaseVerifiedOrigin<ServerInfo>(apiBase, "/server-info", fetch);
 }
 
 export function getMe(fetch?: FetchOptions) {

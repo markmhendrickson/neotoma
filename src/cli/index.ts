@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { withholdLocalRows, withholdLocalSnapshot } from "../services/secret_names.js";
 import { Command, Option } from "commander";
 import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -1564,6 +1565,11 @@ export function formatAlreadySignedIn(
 function formatApiError(error: unknown): string {
   if (error && typeof error === "object") {
     const o = error as Record<string, unknown>;
+    // A read the server could not complete must stay recognisable as such, so a
+    // caller can tell "unknown, retry shortly" from a missing record.
+    if (o.error_code === "READ_UNAVAILABLE" && typeof o.message === "string") {
+      return `READ_UNAVAILABLE: ${o.message}`;
+    }
     if (typeof o.message === "string") return o.message;
     if (typeof o.detail === "string") return o.detail;
     if (typeof o.error === "string") return o.error;
@@ -4142,7 +4148,7 @@ function _formatWatchLiveLine(e: WatchEvent, ref: Date): string {
 }
 
 /** Start background watch for dev + prod DBs; call onEvent for each change. Returns stop(). */
-async function startSessionWatch(
+export async function startSessionWatch(
   repoRoot: string,
   onEvent: (event: WatchEvent) => void,
   preferredEnv: "dev" | "prod" = "dev"
@@ -4239,7 +4245,7 @@ async function startSessionWatch(
         canonical_name: string;
         entity_type?: string;
       }[];
-      for (const r of rows) map.set(r.id, r.canonical_name);
+      for (const r of await withholdLocalRows(db, rows)) map.set(r.id, r.canonical_name);
     } catch {
       // ignore
     }
@@ -4340,7 +4346,8 @@ async function startSessionWatch(
         const stmt = db.prepare(
           `SELECT * FROM ${table} WHERE ${tsCol} IS NOT NULL AND ${tsCol} > ? AND ${userClause} ORDER BY ${tsCol} ASC LIMIT 100`
         );
-        const rows = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
+        const found = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
+        const rows = await withholdLocalRows(db, found);
         const entityIds = collectEntityIds(table, rows);
         const entityNames = await fetchEntityNames(db, entityIds, userId);
         const entityTypes = await fetchEntityTypes(db, entityIds, userId);
@@ -9479,13 +9486,13 @@ program
             .map(() => "?")
             .join(",");
           const stmt = db.prepare(
-            `SELECT id, canonical_name FROM entities WHERE id IN (${placeholders}) AND user_id = ?`
+            `SELECT id, canonical_name, entity_type FROM entities WHERE id IN (${placeholders}) AND user_id = ?`
           );
           const rows = (await stmt.all(...entityIds, forUserId)) as {
             id: string;
             canonical_name: string;
           }[];
-          for (const r of rows) map.set(r.id, r.canonical_name);
+          for (const r of await withholdLocalRows(db, rows)) map.set(r.id, r.canonical_name);
         } catch {
           // entities table may not exist or may lack user_id
         }
@@ -9617,7 +9624,8 @@ program
             const stmt = db.prepare(
               `SELECT * FROM ${table} WHERE ${tsCol} IS NOT NULL AND ${tsCol} > ? AND ${userClause} ORDER BY ${tsCol} ASC LIMIT 100`
             );
-            const rows = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
+            const found = (await stmt.all(cursor, userId)) as Record<string, unknown>[];
+            const rows = await withholdLocalRows(db, found);
             const entityNames = await fetchEntityNames(collectEntityIds(table, rows), userId);
 
             for (const row of rows) {
@@ -13565,6 +13573,7 @@ entitiesCommand
     "Opaque pagination cursor from a previous response's next_cursor. Pages in constant time regardless of depth. Only valid with the default entity_id sort; cannot be combined with --offset or --search."
   )
   .option("--include-merged", "Include merged entities")
+  .option("--no-total", "Omit total; skip counting for non-search listings")
   .option(
     "--since <iso>",
     "Return only entities whose updated_at is >= this ISO 8601 timestamp (alias for --updated-since)"
@@ -13597,6 +13606,7 @@ entitiesCommand
       offset?: string;
       cursor?: string;
       includeMerged?: boolean;
+      total?: boolean;
       since?: string;
       updatedSince?: string;
       createdSince?: string;
@@ -13690,6 +13700,7 @@ entitiesCommand
         limit: Number(opts.limit ?? "100"),
         ...(opts.cursor ? { cursor: opts.cursor } : { offset: Number(opts.offset ?? "0") }),
         include_merged: Boolean(opts.includeMerged),
+        ...(opts.total === false ? { include_total: false } : {}),
         ...(updatedSince ? { updated_since: updatedSince } : {}),
         ...(opts.createdSince ? { created_since: opts.createdSince } : {}),
         ...(opts.status
@@ -18483,7 +18494,7 @@ async function getLocalIntroStats(
  * Load entity by id from local SQLite (same DB as Recent events). Used when API returns 404
  * so the user can still see entity details from local DB.
  */
-async function getEntityFromLocalDb(
+export async function getEntityFromLocalDb(
   repoRoot: string,
   preferredEnv: "dev" | "prod",
   userId: string,
@@ -18528,11 +18539,18 @@ async function getEntityFromLocalDb(
     } catch {
       // entity_snapshots may not exist
     }
+    const [shown] = await withholdLocalRows(db, [
+      {
+        id: resolvedId,
+        entity_type: entity.entity_type,
+        canonical_name: entity.canonical_name,
+      },
+    ]);
     return {
       id: entity.id,
       entity_type: entity.entity_type,
-      canonical_name: entity.canonical_name,
-      ...(snapshot ? { snapshot } : {}),
+      canonical_name: shown!.canonical_name,
+      ...(snapshot ? { snapshot: await withholdLocalSnapshot(db, resolvedId, snapshot) } : {}),
     };
   } finally {
     await db.close();
@@ -18623,6 +18641,19 @@ async function getRelationshipFromLocalDb(
 const WATCH_INITIAL_EVENT_LIMIT = 10;
 
 /**
+ * The snapshot a recent-event label is built from: the same withheld view as
+ * every other read of a record, or none when the row holds no snapshot object.
+ */
+export async function watchLabelSnapshot(
+  local: Parameters<typeof withholdLocalSnapshot>[0],
+  entityId: string,
+  raw: unknown
+): Promise<Record<string, unknown> | undefined> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  return withholdLocalSnapshot(local, entityId, raw as Record<string, unknown>);
+}
+
+/**
  * Last N watch entries: sourced from the local SQLite DB (same tables the watch command polls).
  * Returns WatchEvent[] for display with formatWatchTable (Recent events box).
  * When tagEnv is set, each event is tagged with that env (for cross-env merged display).
@@ -18705,7 +18736,7 @@ async function getLastNWatchEntries(
         entity_type: string;
         canonical_name: string;
       }[];
-      for (const r of entityRows) {
+      for (const r of await withholdLocalRows(db, entityRows)) {
         entityMeta.set(r.id, { entity_type: r.entity_type, canonical_name: r.canonical_name });
       }
       try {
@@ -18715,9 +18746,8 @@ async function getLastNWatchEntries(
           )
           .all(...entityIds, userId)) as { entity_id: string; snapshot: unknown }[];
         for (const r of snapshotRows) {
-          if (r.snapshot && typeof r.snapshot === "object" && !Array.isArray(r.snapshot)) {
-            entitySnapshot.set(r.entity_id, r.snapshot as Record<string, unknown>);
-          }
+          const shown = await watchLabelSnapshot(db, r.entity_id, r.snapshot);
+          if (shown) entitySnapshot.set(r.entity_id, shown);
         }
       } catch {
         // entity_snapshots may not exist or column may differ
@@ -18758,6 +18788,9 @@ async function getLastNWatchEntries(
       const v = r[k];
       return v != null && typeof v === "string" ? v : undefined;
     };
+    for (const entry of topN) {
+      [entry.row] = await withholdLocalRows(db, [entry.row]);
+    }
     return topN.map(({ table, ts, id, row }) => {
       const out: WatchEvent = {
         ts,

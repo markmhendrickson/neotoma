@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { db } from "../db.js";
 import { logger } from "../utils/logger.js";
 import { isSandboxMode } from "./sandbox_mode.js";
+import { SECRET_FIELD_NAMES } from "./secret_fields.js";
 import {
   schemaRegistry,
   type CanonicalNameRule,
@@ -624,7 +625,7 @@ export function deriveCanonicalNameFromFieldsWithTrace(
 
     const sortedKeys = Object.keys(fields).sort();
     for (const key of sortedKeys) {
-      if (rejectKeys.has(key)) continue;
+      if (rejectKeys.has(key) || SECRET_FIELD_NAMES.has(key)) continue;
       const v = fields[key];
       if (typeof v !== "string") continue;
       const s = v.trim();

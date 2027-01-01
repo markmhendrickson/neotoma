@@ -122,6 +122,12 @@ so first paint matches the configured palette.
 
 ## Sandbox mode & session handoff
 
+The shared page header shows the API server's hostname and its public instance
+mode on every route, including before sign-in. It reads `server_mode` and
+`apiBase` from the unauthenticated `/server-info` response. Hosted sandbox,
+local sandbox, and installed or production modes appear as Public sandbox,
+Demo, and Private instance respectively. It does not show user or account names.
+
 On the hosted sandbox (`sandbox.neotoma.io`), the Inspector is served at `/` on
 the same origin as the API. Ephemeral sessions are created via the landing page
 pack picker and handed off to the Inspector via a one-time code in the hash

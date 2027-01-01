@@ -95,6 +95,16 @@ neotoma store --json='[{"entity_type":"task","title":"Follow up","status":"open"
 - `retrieve_entities` returns data
 - `store` creates a test record and can be read back
 
+## After you connect: starter prompts
+
+The connection works. Paste this prompt for a first useful exchange built from your own data:
+
+```
+Look at what you have stored for me in Neotoma: the entity types and how many of each, and a few recent entities. Then suggest four starter prompts that use real names from my data: one lookup, one relationship question, one thing to save, and one scoped summary. Do not invent names. Count my data as empty when it holds no domain entities: ignore conversation bookkeeping types such as conversation, conversation_message, agent_message and conversation_turn, and any other type that only records chat turns. If my data is empty, say so and give the four prompts with placeholders.
+```
+
+[Starter prompts after you connect](mcp_starter_prompts.md) lists the four prompt kinds to copy directly and what to do on an empty instance.
+
 ## Troubleshooting
 
 - If tools do not appear, verify path and executable permissions for the stdio script

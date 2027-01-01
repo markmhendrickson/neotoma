@@ -30,6 +30,43 @@ components:
         AUTH_SIGNATURE_REPLAYED, AUTH_SIGNATURE_MALFORMED;
         403 AUTH_INVALID). See docs/subsystems/auth.md.
   responses:
+    ReadUnavailable:
+      description: >
+        Database read did not complete. Retry the same request after the indicated delay; the result is unknown.
+        Also returned by any authenticated route, writes included, when the lookup that checks the caller's
+        credential cannot complete. The request was not run, so retrying it is safe.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          required: true
+          schema: { type: integer, enum: [3] }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+          example:
+            error_code: READ_UNAVAILABLE
+            message: The database read was not completed; retry the request.
+            details:
+              retry_after_seconds: 3
+    ScopedReadNotFound:
+      description: >
+        Not found, in the standard error envelope (wrapped as `{ error: {...} }`). For a read-only scoped
+        sign-in every named lookup (entity, snapshot, observations, rendered
+        forms, field provenance, exact-id identifier lookup) answers the same
+        envelope, `error_code` RESOURCE_NOT_FOUND with the fixed message "Not
+        found or not available to this sign-in" and no other field (no timestamp), whether the
+        record is missing, outside the sign-in's allowed types, in a mixed merge
+        chain, or in an undecidable (unavailable) chain. An explicit entity_type
+        filter or a schema read naming an unregistered or excluded type answers
+        it too. Scoped reads are reachable only when NEOTOMA_SCOPED_READS_ENABLED=1.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ScopedErrorEnvelope"
+          example:
+            error:
+              error_code: RESOURCE_NOT_FOUND
+              message: Not found or not available to this sign-in
     GuestTokenInvalid:
       description: >
         A guest link was presented and is not valid: unknown, malformed, expired,
@@ -340,6 +377,7 @@ components:
                 value:
                   type: integer
                   minimum: 0
+                  nullable: true
                 relation:
                   type: string
                   enum:
@@ -404,7 +442,7 @@ components:
               enum: [false]
             collection_and_total:
               type: string
-              enum: [separate_acquisitions, candidate_derived]
+              enum: [separate_acquisitions, candidate_derived, not_requested]
         diagnostics:
           type: array
           items:
@@ -534,13 +572,17 @@ components:
                 version: { type: string }
     ReadinessResult:
       type: object
-      description: Result of the /ready database probe.
+      additionalProperties: false
+      required: [ok, checks, latency_ms]
+      description: Result of the bounded /ready database read and storage write probes.
       properties:
         ok:
           type: boolean
-          description: True only when the database completed the probe read.
+          description: True when the read completes within its deadline and any required storage probe succeeds.
         checks:
           type: object
+          additionalProperties: false
+          required: [database, storage_write]
           properties:
             database:
               type: string
@@ -550,8 +592,9 @@ components:
               enum: [ok, failed, skipped]
               description: >-
                 Cached result of the storage write probe (free-space floor
-                plus a synced probe file next to the database file). Does not
-                change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
+                plus a synced probe file next to the database file), or skipped
+                when the database read fails before the storage result is known.
+                Does not change the status code unless NEOTOMA_READY_REQUIRE_WRITE=1.
         storage_write_reason:
           $ref: "#/components/schemas/StorageWriteReason"
         latency_ms:
@@ -561,16 +604,18 @@ components:
             is progressive, so the trend matters as much as the verdict.
         error:
           type: string
-          description: Failure reason. Present only when ok is false.
+          enum: [read_failed]
+          description: Fixed read failure reason code. Present only when the read fails.
     StorageWriteReason:
       type: string
       description: >-
         Short fixed reason for a storage write result other than ok. Paths,
         sizes and raw error text are logged, never returned.
-      enum:
-        [below_free_space_floor, free_space_check_failed, write_failed, write_timeout, disabled]
+      enum: [below_free_space_floor, free_space_check_failed, write_failed, write_timeout, disabled]
     StorageReadinessResult:
       type: object
+      additionalProperties: false
+      required: [ok, checks]
       description: Result of the /ready/storage check.
       properties:
         ok:
@@ -578,6 +623,8 @@ components:
           description: False only when the storage write probe failed.
         checks:
           type: object
+          additionalProperties: false
+          required: [storage_write]
           properties:
             storage_write:
               type: string
@@ -595,6 +642,56 @@ components:
       properties:
         error:
           type: string
+    ScopedReadIdentity:
+      type: object
+      additionalProperties: false
+      description: |
+        Identity returned to a read-only scoped sign-in by `GET /me`,
+        `GET /session` and `POST /get_authenticated_user`: the access mode,
+        the effective allowed record types and the grant expiry only. It has
+        no user id, email, credential or count. Reachable only when
+        NEOTOMA_SCOPED_READS_ENABLED=1.
+      required: [access_mode, allowed_entity_types, grant_expires_at]
+      properties:
+        access_mode:
+          type: string
+          enum: [read_only_types]
+        allowed_entity_types:
+          type: array
+          items: { type: string }
+        grant_expires_at:
+          type: string
+          format: date-time
+    ScopedSchemaProjection:
+      type: object
+      additionalProperties: false
+      description: |
+        Schema of one allowed type as a read-only scoped sign-in sees it:
+        the type name and the field names the grant's safe-field set and the
+        live schema both allow, each with its declared type only. No
+        description, metadata or reference target.
+      required: [entity_type, fields]
+      properties:
+        entity_type: { type: string }
+        fields:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required: [type]
+            properties:
+              type: { type: string }
+    ScopedErrorEnvelope:
+      type: object
+      description: |
+        Standard error envelope as sent on HTTP data routes for a read-only
+        scoped sign-in: the inner `ErrorEnvelope` under `error`. The scoped
+        not-found carries only `error_code` and `message`, so replies are
+        byte-identical.
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorEnvelope"
     ErrorEnvelope:
       type: object
       properties:
@@ -1068,6 +1165,15 @@ components:
             field whose schema declares a class above this threshold is denied
             with `field_sensitivity_exceeded`. Read from the schema declaration,
             never from a hardcoded per-type list.
+        scoped_read_grant_max_duration_days:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 90
+          description: |
+            Longest read-only scoped grant this instance will issue, in days.
+            Absent means 30; the value never exceeds 90. `null` means a stored
+            value is invalid, and grant issuance is refused until it is corrected.
         enforcement:
           type: string
           enum:
@@ -2160,7 +2266,22 @@ components:
         the complete immutable row. Other fields, internal operation receipts and
         unrecognised provenance keys are withheld. Metadata is recorded evidence,
         not a credibility score. Nullable metadata remains unknown for legacy rows.
-      required: [id, entity_id, entity_type, schema_version, source_id, interpretation_id, observed_at, created_at, specificity_score, source_priority, observation_source, idempotency_key, fields]
+      required:
+        [
+          id,
+          entity_id,
+          entity_type,
+          schema_version,
+          source_id,
+          interpretation_id,
+          observed_at,
+          created_at,
+          specificity_score,
+          source_priority,
+          observation_source,
+          idempotency_key,
+          fields,
+        ]
       properties:
         id:
           type: string
@@ -2191,7 +2312,18 @@ components:
         observation_source:
           type: string
           nullable: true
-          enum: [sensor, llm_summary, workflow_state, human, import, sync, unspecified, correction, null]
+          enum:
+            [
+              sensor,
+              llm_summary,
+              workflow_state,
+              human,
+              import,
+              sync,
+              unspecified,
+              correction,
+              null,
+            ]
         idempotency_key:
           type: string
           nullable: true
@@ -2240,14 +2372,24 @@ components:
         select the most recent contributor, not a single winner of a merged field.
         source is that contributor's source or null, a legal source-less state.
         Any unresolved contributor or non-null source refuses the entire chain.
-      required: [field, entity_id, value, observation_ids, observations, sources, source_observation, source, observed_at]
+      required:
+        [
+          field,
+          entity_id,
+          observation_ids,
+          observations,
+          sources,
+          source_observation,
+          source,
+          observed_at,
+        ]
       properties:
         field:
           type: string
         entity_id:
           type: string
         value:
-          description: The current snapshot value; not recomputed from the representative alias.
+          description: The current snapshot value; not recomputed from the representative alias. Omitted for fields that are not returned by reads, such as signing secrets.
         observation_ids:
           type: array
           minItems: 1
@@ -2515,6 +2657,16 @@ components:
                     type: boolean
                   description:
                     type: string
+                  scoped_safe:
+                    type: boolean
+                    description: |
+                      Read-only scoped sign-in classification. A scoped read may return this
+                      field's value only when it is `true` here AND the field is named in the
+                      grant's issuance-time safe-field set. Absent means unsafe. Accepted as
+                      `true` only on a `string`, `number`, `boolean` or `date` field that is not
+                      a reference field and whose name is not internal (source, file,
+                      interpretation, agent, provenance or id carriers); registration rejects
+                      any other use.
     Interpretation:
       type: object
       properties:
@@ -3984,31 +4136,46 @@ components:
     OAuthInitiateRequest:
       type: object
       additionalProperties: false
-      required: [connection_id]
       properties:
         connection_id:
           type: string
+          description: Ignored client value. The server assigns connectionId; use the returned value for polling and configuration. A supplied value adds a response note.
         client_name:
           type: string
         redirect_uri:
           type: string
     OAuthInitiateResponse:
+      description: The initiate response uses authUrl, connectionId and expiresAt in place of auth_url, connection_id and expires_at, respectively.
       type: object
+      required: [authUrl, connectionId, expiresAt]
       properties:
-        auth_url:
+        authUrl:
           type: string
-        connection_id:
+        connectionId:
           type: string
-        expires_at:
+          description: Server-assigned ID to use for polling and configuration.
+        expiresAt:
           type: string
           format: date-time
+        notes:
+          type: array
+          description: Guidance when a caller-supplied connection_id was ignored.
+          items: { type: string }
     OAuthStatusResponse:
-      type: object
-      properties:
-        status:
-          type: string
-        connection_id:
-          type: string
+      description: Ordinary connections return connection_id; scoped grants return grant_id instead.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [status, connection_id]
+          properties:
+            status: { type: string }
+            connection_id: { type: string }
+        - type: object
+          additionalProperties: false
+          required: [status, grant_id]
+          properties:
+            status: { type: string }
+            grant_id: { type: string }
 paths:
   /get_file_url:
     get:
@@ -4067,11 +4234,12 @@ paths:
     get:
       summary: Readiness check
       description: >-
-        Runs a bounded real read against the database. Returns 503 when that
-        read errors or exceeds NEOTOMA_READY_DB_TIMEOUT_MS (default 20s). This
-        is the endpoint Fly health checks target. A 200 means the process is up
-        and the database completed a trivial indexed read within the bound; it
-        does not prove that heavier queries or writes succeed.
+        Runs a bounded real database read and reports the separate storage write
+        probe. If the read fails before the storage probe settles, returns 503
+        immediately with storage_write skipped and no storage_write_reason.
+        A storage write failure also returns 503 when
+        NEOTOMA_READY_REQUIRE_WRITE=1. A passing read does not prove writes or
+        that heavier queries succeed.
       operationId: readinessCheck
       security: []
       responses:
@@ -4082,7 +4250,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ReadinessResult"
         "503":
-          description: Database read failed or timed out
+          description: Database read failed or timed out, or required storage write failed
           content:
             application/json:
               schema:
@@ -4145,6 +4313,10 @@ paths:
                   neotoma_env:
                     type: string
                     description: Resolved NEOTOMA_ENV for this process (development or production).
+                  server_mode:
+                    type: string
+                    enum: [local, production, local_sandbox, hosted_sandbox, refuse]
+                    description: Boot-resolved instance mode. Omitted until mode resolution completes. Public so signed-out Inspector visitors can identify the server.
 
   /mcp-interaction-instructions:
     get:
@@ -4271,10 +4443,14 @@ paths:
             Authentication required or credential invalid (`-32001`). On the
             2026-07-28 path this includes a credential that passed the gate but
             resolved to no user (`error.data.error_code` `MCP_AUTH_CONNECTION_INVALID`
-            or `MCP_AUTH_UNRESOLVED`), returned before any method runs.
+            or `MCP_AUTH_UNRESOLVED`), returned before any method runs. A scoped
+            credential refused before admission returns OAuth `invalid_token`.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/McpJsonRpcResponse" }
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/McpJsonRpcResponse"
+                  - $ref: "#/components/schemas/OAuthInvalidTokenEnvelope"
         "404":
           description: |
             Modern: `-32601` method not found. Legacy: unknown or expired `Mcp-Session-Id`
@@ -4312,12 +4488,17 @@ paths:
             schema: { $ref: "#/components/schemas/OAuthInitiateRequest" }
       responses:
         "200":
-          description: OAuth initiation result
+          description: OAuth initiation result using authUrl, connectionId and expiresAt in place of auth_url, connection_id and expires_at, respectively.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OAuthInitiateResponse" }
         "400":
-          description: Invalid request
+          description: >-
+            Invalid client_name or OAUTH_REDIRECT_URI_INVALID when the supplied or
+            default redirect does not match the callback allow-list, which applies
+            to every request. OAUTH_INVALID_REDIRECT_URI is the service's separate
+            URL-format or unsupported-scheme validation error; registration exposes
+            that error as invalid_redirect_uri.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -4371,7 +4552,7 @@ paths:
             Emitted for: a missing `redirect_uri`; a missing `state`; a missing
             or non-S256 PKCE challenge on a non-OpenAI redirect; a `dev_stub`
             request while dev_stub is disabled; and a `redirect_uri` that is not
-            on the tunnel allowlist (built-in entries plus any exact callback
+            on the callback allow-list for any request (built-in entries plus any exact callback
             URLs configured in NEOTOMA_OAUTH_TRUSTED_CALLBACK_URLS).
           content:
             text/plain:
@@ -4436,52 +4617,74 @@ paths:
       operationId: getMe
       responses:
         "200":
-          description: Current user details
+          description: Current user details, or the scoped identity for a read-only scoped sign-in
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  user_id:
-                    type: string
-                    description: >-
-                      Graph scope: the user_id all reads and writes are scoped
-                      to. Under shared-graph mode this is the shared graph
-                      owner, not the signed-in user.
-                  email:
-                    type: string
-                    description: >-
-                      Email of the signed-in user when known. Under shared-graph
-                      mode this is the verified address of the teammate who
-                      signed in, not the graph owner's. May be absent when the
-                      signed-in identity was never recorded (pre-migration
-                      shared-graph residual); consumers must treat absence as
-                      unknown, not as the graph owner.
-                  authenticated_user_id:
-                    type: string
-                    description: >-
-                      Per-email user_id of the signed-in user. Present only when
-                      it differs from user_id (fully remapped shared-graph
-                      session). Omitted on non-shared-graph sessions and on
-                      degraded shared-graph residuals that have no recorded
-                      signer (shared_graph may still be true).
-                  shared_graph:
-                    type: boolean
-                    description: >-
-                      True when this session operates on a shared graph. May be
-                      true without authenticated_user_id when the connection row
-                      predates identity columns (degraded residual until
-                      re-auth). Omitted on non-shared-graph sessions.
-                  storage:
-                    type: object
+                anyOf:
+                  - $ref: "#/components/schemas/ScopedReadIdentity"
+                  - type: object
                     properties:
-                      storage_backend:
+                      user_id:
                         type: string
-                        enum: [local]
-                      data_dir:
+                        description: >-
+                          Graph scope: the user_id all reads and writes are scoped
+                          to. Under shared-graph mode this is the shared graph
+                          owner, not the signed-in user.
+                      email:
                         type: string
-                      sqlite_db:
+                        description: >-
+                          Email of the signed-in user when known. Under shared-graph
+                          mode this is the verified address of the teammate who
+                          signed in, not the graph owner's. May be absent when the
+                          signed-in identity was never recorded (pre-migration
+                          shared-graph residual); consumers must treat absence as
+                          unknown, not as the graph owner.
+                      authenticated_user_id:
                         type: string
+                        description: >-
+                          Per-email user_id of the signed-in user. Present only when
+                          it differs from user_id (fully remapped shared-graph
+                          session). Omitted on non-shared-graph sessions and on
+                          degraded shared-graph residuals that have no recorded
+                          signer (shared_graph may still be true).
+                      shared_graph:
+                        type: boolean
+                        description: >-
+                          True when this session operates on a shared graph. May be
+                          true without authenticated_user_id when the connection row
+                          predates identity columns (degraded residual until
+                          re-auth). Omitted on non-shared-graph sessions.
+                      storage:
+                        type: object
+                        properties:
+                          storage_backend:
+                            type: string
+                            description: >-
+                              Active database driver (NEOTOMA_DB_BACKEND). Not a
+                              locality signal on its own: libsql may open a local
+                              file or a remote server; see db_url_configured.
+                            enum: [sqlite, libsql]
+                          db_url_configured:
+                            type: boolean
+                            description: >-
+                              True when a remote database URL (non-file:
+                              NEOTOMA_DB_URL) is configured. The URL, host and any
+                              token are never returned.
+                          db_in_memory:
+                            type: boolean
+                            description: >-
+                              Present and true only when the database is opened in
+                              process (`:memory:`): it is not remote and no file
+                              exists, so there is no db_path.
+                          data_dir:
+                            type: string
+                            description: Absolute data directory. Local requests only.
+                          db_path:
+                            type: string
+                            description: >-
+                              Absolute path of the database file in use. Local
+                              requests only; omitted when the database is remote.
         "401":
           description: Not authenticated
           content:
@@ -4495,7 +4698,13 @@ paths:
       parameters:
         - in: query
           name: connection_id
-          required: true
+          description: Ordinary connection identifier. Supply exactly one of connection_id and grant_id.
+          required: false
+          schema: { type: string }
+        - in: query
+          name: grant_id
+          description: Scoped grant identifier for status lookup; never use its private connection id.
+          required: false
           schema: { type: string }
       responses:
         "200":
@@ -4505,6 +4714,21 @@ paths:
               schema: { $ref: "#/components/schemas/OAuthStatusResponse" }
         "400":
           description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "401":
+          description: A presented scoped credential is invalid, expired or revoked (AUTH_INVALID)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "500":
+          description: The status could not be read (DB_QUERY_FAILED); never reported as active
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -4524,13 +4748,40 @@ paths:
                   connections:
                     type: array
                     items:
-                      type: object
-                      additionalProperties: true
+                      oneOf:
+                        - type: object
+                          description: Ordinary connection
+                          additionalProperties: false
+                          required: [connectionId, createdAt]
+                          properties:
+                            connectionId: { type: string }
+                            clientName: { type: string, nullable: true }
+                            createdAt: { type: string }
+                            lastUsedAt: { type: string, nullable: true }
+                        - type: object
+                          description: Scoped grant; private connection id and token material are omitted
+                          additionalProperties: false
+                          required: [grantId, createdAt]
+                          properties:
+                            grantId: { type: string }
+                            clientName: { type: string, nullable: true }
+                            createdAt: { type: string }
+                            lastUsedAt: { type: string, nullable: true }
         "401":
           description: Unauthorized
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "500":
+          description: A stored connection record is invalid, so the inventory is unavailable (DB_QUERY_FAILED); no connection details are shown
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /mcp/oauth/connections/{connection_id}:
     delete:
@@ -4551,6 +4802,130 @@ paths:
                 properties:
                   success:
                     type: boolean
+        "401":
+          description: Invalid or expired credential
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: No connection with this id belongs to the caller (unknown and another owner's ids answer alike)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "500":
+          description: The connection could not be read, or its revocation could not be written or read back (DB_QUERY_FAILED); never reported as revoked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+  /mcp/oauth/scoped-grants:
+    post:
+      summary: Issue a read-only type-scoped grant (disabled by default)
+      operationId: mcpOAuthIssueScopedGrant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [allowed_entity_types]
+              properties:
+                allowed_entity_types:
+                  type: array
+                  minItems: 1
+                  items: { type: string }
+                duration_days:
+                  type: integer
+                  minimum: 1
+                  maximum: 90
+                  default: 30
+      responses:
+        "201":
+          description: Grant created; credential is returned once
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [grant_id, credential, allowed_entity_types, expires_at]
+                properties:
+                  grant_id: { type: string }
+                  credential: { type: string }
+                  allowed_entity_types:
+                    type: array
+                    items: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "401":
+          description: Invalid or absent owner session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Operator signer required or issuance disabled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "400":
+          description: Invalid allowlist (empty or not registered record types) or a duration above the instance bound (VALIDATION_INVALID_FIELD). An omitted duration is 30 days, or the instance bound when lower; the bound never exceeds 90
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "500":
+          description: Grant storage or read-back failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+  /mcp/oauth/scoped-grants/{grant_id}:
+    delete:
+      summary: Revoke a read-only type-scoped grant
+      operationId: mcpOAuthRevokeScopedGrant
+      parameters:
+        - in: path
+          name: grant_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Revoked and read back
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success: { type: boolean }
+        "401":
+          description: Invalid or absent owner session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Operator signer required or scoped credential refused
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "400":
+          description: grant_id is not a valid grant identifier (VALIDATION_INVALID_FIELD)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: The grant does not exist for the signed-in owner, or is already revoked; the response does not say which (NOT_FOUND)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "500":
+          description: Revocation or read-back failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /.well-known/oauth-authorization-server:
     get:
@@ -4715,11 +5090,82 @@ paths:
 
   /mcp/oauth/local-login:
     get:
-      summary: Local login for development (auto-creates dev user)
+      summary: Show confirmation for a pending local connection
       operationId: mcpOAuthLocalLogin
+      description: |
+        Shows the pending client, redirect target and access requested. An owner
+        session is required. Pending details and confirmations are process-local
+        and expire after ten minutes; start again from the client after a restart
+        or a request routed to another process. With key authentication disabled
+        and no existing owner session, returns a page explaining how to sign in.
+      parameters:
+        - in: query
+          name: state
+          required: true
+          schema: { type: string }
       responses:
+        "200":
+          description: Confirmation page for the signed-in owner, or encryption guidance
+          content:
+            text/html:
+              schema: { type: string }
         "302":
-          description: Redirect after local login
+          description: Redirect to owner sign-in when key authentication is enabled
+        "400":
+          description: Missing, invalid or expired state, or an owner session is unavailable
+          content:
+            text/html:
+              schema: { type: string }
+        "404":
+          description: Local sign-in is unavailable on this backend
+        "503":
+          description: The request could not be checked just now and nothing was approved. Try again, or start again from the client
+          content:
+            text/html:
+              schema: { type: string }
+    post:
+      summary: Confirm or decline a pending local connection
+      operationId: mcpOAuthLocalLoginConfirm
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              description: Browser form body. Fields other than those listed are ignored, so a form that adds its own fields still confirms or declines normally.
+              required: [state, confirmation]
+              properties:
+                state: { type: string }
+                confirmation: { type: string }
+                decision:
+                  type: string
+                  enum: [approve, decline]
+                  default: approve
+      responses:
+        "200":
+          description: Connection declined, or a Return to client page for a callback without a host
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: Redirect after confirmation or to owner sign-in
+        "400":
+          description: Confirmation is invalid or expired, encryption is enabled, or an owner session is unavailable
+          content:
+            text/html:
+              schema: { type: string }
+        "401":
+          description: Authorization could not be completed
+          content:
+            text/html:
+              schema: { type: string }
+        "404":
+          description: Local sign-in is unavailable on this backend
+        "503":
+          description: The request could not be checked just now and nothing was approved. Try again, or start again from the client
+          content:
+            text/html:
+              schema: { type: string }
 
   /mcp/oauth/register:
     post:
@@ -4756,6 +5202,16 @@ paths:
             application/json:
               schema:
                 type: object
+        "401":
+          description: Invalid or expired credential
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "403":
+          description: Scoped read credential is not permitted for this operation (AUTH_SCOPED_READ_NOT_PERMITTED)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
 
   /auth/dev-signin:
     post:
@@ -4877,6 +5333,11 @@ paths:
           description: When false, omit snapshot/provenance/raw_fragments payloads for lighter responses.
           schema: { type: boolean }
         - in: query
+          name: include_total
+          required: false
+          description: When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates.
+          schema: { type: boolean, default: true }
+        - in: query
           name: include_merged
           required: false
           schema: { type: boolean }
@@ -4922,6 +5383,8 @@ paths:
             `{"status":{"op":"eq","value":"active"}}`.
           schema: { type: string }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity list
           content:
@@ -4941,6 +5404,31 @@ paths:
                     type: integer
                   offset:
                     type: integer
+                  search:
+                    type: object
+                    description: |
+                      Present only for a read-only scoped sign-in that sent a
+                      non-empty `search`. Search matches the canonical name only,
+                      and only for types whose canonical name is exposable to
+                      the sign-in. `supported: false` means no requested type
+                      allowed name search and nothing was evaluated, which is
+                      different from a search that found no match.
+                    properties:
+                      matched_fields:
+                        type: array
+                        items:
+                          type: string
+                          enum: [canonical_name]
+                      searched_types:
+                        type: array
+                        items:
+                          type: string
+                      unsearched_types:
+                        type: array
+                        items:
+                          type: string
+                      supported:
+                        type: boolean
                   next_cursor:
                     type: string
                     nullable: true
@@ -4969,7 +5457,10 @@ paths:
                       (`NEOTOMA_ENFORCE_AGENT_RETRIEVE=1`). Totals and pagination describe
                       the narrowed result. Omitted otherwise.
         "400":
-          description: Invalid query parameters
+          description: |
+            Invalid query parameters. `INVALID_QUERY_FIELD` when a filter or sort
+            names a signing-secret field; `details` carries `field` and `hint`.
+            Query on other fields.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -5078,6 +5569,10 @@ paths:
                 include_snapshots:
                   type: boolean
                   description: When false, omit snapshot/provenance/raw_fragments payloads for lighter responses.
+                include_total:
+                  type: boolean
+                  default: true
+                  description: When false, omit `total` from the response and skip counting for non-search listings. Search still counts matches while gathering candidates.
                 include_merged:
                   type: boolean
                 user_id:
@@ -5157,6 +5652,8 @@ paths:
                           - contains_word
                       value: {}
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity list
           content:
@@ -5178,6 +5675,31 @@ paths:
                     type: integer
                   offset:
                     type: integer
+                  search:
+                    type: object
+                    description: |
+                      Present only for a read-only scoped sign-in that sent a
+                      non-empty `search`. Search matches the canonical name only,
+                      and only for types whose canonical name is exposable to
+                      the sign-in. `supported: false` means no requested type
+                      allowed name search and nothing was evaluated, which is
+                      different from a search that found no match.
+                    properties:
+                      matched_fields:
+                        type: array
+                        items:
+                          type: string
+                          enum: [canonical_name]
+                      searched_types:
+                        type: array
+                        items:
+                          type: string
+                      unsearched_types:
+                        type: array
+                        items:
+                          type: string
+                      supported:
+                        type: boolean
                   next_cursor:
                     type: string
                     nullable: true
@@ -5228,6 +5750,8 @@ paths:
           description: |
             Invalid request. Error codes:
 
+            - `INVALID_QUERY_FIELD` — a filter or sort named a signing-secret
+              field, which cannot be queried. `details` carries `field` and `hint`.
             - `INVALID_CURSOR` — the `cursor` is malformed, carries an
               unsupported version, or was minted under a different `sort_order`
               than this request (#1943). `details` carries `code`, `message`,
@@ -5266,16 +5790,13 @@ paths:
           description: Optional guest read-back token scoped to this entity.
           schema: { type: string }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Entity
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EntitySnapshot" }
-        "404":
-          description: Entity not found
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "403":
           $ref: "#/components/responses/GuestTokenScope"
         "401":
@@ -5312,11 +5833,7 @@ paths:
           $ref: "#/components/responses/GuestTokenInvalid"
         "403":
           $ref: "#/components/responses/GuestTokenScope"
-        "404":
-          description: Entity not found or not a rendered_page
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "503":
           description: |
             `ADMISSION_UNAVAILABLE`: the request carried a verified AAuth signature and no
@@ -5346,6 +5863,7 @@ paths:
           required: true
           schema: { type: string }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Observations
           content:
@@ -5357,11 +5875,7 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/Observation"
-        "404":
-          description: Entity not found or deleted
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "403":
           $ref: "#/components/responses/GuestTokenScope"
         "401":
@@ -5397,6 +5911,7 @@ paths:
             and must never hold entity content.
           schema: { type: boolean }
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Relationships
           content:
@@ -5718,6 +6233,39 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Source" }
 
+  /sources/{id}/content:
+    get:
+      summary: Download stored source content
+      operationId: getSourceContent
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: query
+          name: user_id
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: The stored bytes, unaltered.
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "403":
+          description: |
+            `SOURCE_CONTENT_WITHHELD` when the source holds a signing-secret field
+            and is not a recognized plain file upload. Read the records created
+            from the source instead.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+        "404":
+          description: Source or stored content not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
   /sources/{id}/relationships:
     get:
       summary: List relationships tied to a source
@@ -5780,6 +6328,7 @@ paths:
           required: false
           schema: { type: integer }
       responses:
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
           content:
@@ -5832,6 +6381,8 @@ paths:
                     ISO 8601 timestamp. Return only observations whose
                     observed_at is greater than or equal to this value.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
           content:
@@ -6728,18 +7279,31 @@ paths:
         schema_definition.planning when declared. For a full planning-level census,
         request summary=true without keyword or entity_type and with enough limit
         to return the whole catalog; require registry_coverage.state=complete.
+
+        Read-only scoped sign-in: only `entity_type`, `keyword`, `limit` and
+        `offset` are accepted (`user_id` and `summary` are refused with
+        `AUTH_SCOPED_READ_NOT_PERMITTED`). `keyword` is a case-insensitive
+        substring match on allowed type names only, with no semantic search, and a
+        miss on an allowed type is an empty list. Each entry is a
+        `ScopedSchemaProjection`. Its `fields` holds a field only when the
+        grant's issuance-time safe-field set names it and the live schema still
+        marks it `scoped_safe: true` on a plain string, number, boolean or date;
+        an empty `fields` means none qualify, not that the type has no fields.
       operationId: listSchemas
       parameters:
         - in: query
           name: user_id
           required: false
+          description: Refused for a read-only scoped sign-in.
           schema: { type: string }
         - in: query
           name: keyword
           required: false
           description: |
             Optional keyword for hybrid keyword + semantic search across
-            entity_type names and schema field summaries.
+            entity_type names and schema field summaries. For a read-only scoped
+            sign-in it is a case-insensitive substring match on allowed type
+            names only.
           schema: { type: string }
         - in: query
           name: summary
@@ -6748,6 +7312,7 @@ paths:
             When true, return summary-only response (entity_type,
             schema_version, field_count) even when `keyword` is supplied.
             Defaults to false when `keyword` is present, true when it is not.
+            Refused for a read-only scoped sign-in.
           schema: { type: boolean }
         - in: query
           name: entity_type
@@ -6777,8 +7342,15 @@ paths:
                   offset: { type: integer }
                   schemas:
                     type: array
+                    description: |
+                      For a read-only scoped sign-in, only allowed registered
+                      types, each as a `ScopedSchemaProjection`; `total` counts
+                      allowed types only and `registry_coverage` is omitted.
                     items:
-                      $ref: "#/components/schemas/EntitySchema"
+                      anyOf:
+                        - $ref: "#/components/schemas/EntitySchema"
+                        - $ref: "#/components/schemas/ScopedSchemaProjection"
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
 
   /schemas/{entity_type}:
     get:
@@ -6790,6 +7362,13 @@ paths:
         before storing structured data to learn the exact field names and which
         fields are required, so the first `store` lands with no
         `unknown_fields` and no `required_fields_missing` warnings.
+
+        Read-only scoped sign-in: returns a `ScopedSchemaProjection` for an
+        allowed, registered type (the type name and the field names that the
+        grant names and the live schema marks `scoped_safe`, each with its
+        declared type only; an empty `fields` means none qualify). An excluded
+        or unregistered type answers the identical `ScopedReadNotFound` 404, and
+        `user_id` is refused.
       operationId: getSchemaByEntityType
       parameters:
         - in: path
@@ -6799,13 +7378,18 @@ paths:
         - in: query
           name: user_id
           required: false
+          description: Refused for a read-only scoped sign-in.
           schema: { type: string }
       responses:
         "200":
-          description: Schema
+          description: Schema, or the scoped projection for a read-only scoped sign-in
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/EntitySchema" }
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/EntitySchema"
+                  - $ref: "#/components/schemas/ScopedSchemaProjection"
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
 
   /instance-policy:
     get:
@@ -7154,6 +7738,8 @@ paths:
                     deterministic markdown for KV-cache stability. `json` returns the raw
                     snapshot payload for programmatic callers.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity snapshot
           content:
@@ -7188,6 +7774,8 @@ paths:
                     ISO 8601 timestamp. Return only observations whose
                     observed_at is greater than or equal to this value.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Observations
           content:
@@ -7222,12 +7810,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FieldProvenanceResponse"
-        "404":
-          description: Entity or field unavailable, including a cross-owner miss.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "500":
           description: PROVENANCE_INTEGRITY_ERROR for unavailable contributor/source references; DB_QUERY_FAILED for query failures. No partial chain is returned.
           content:
@@ -7475,6 +8058,7 @@ paths:
                     Optional user_id override (scoped to callers with privilege to query on
                     behalf of another user). When omitted, the authenticated user is used.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Relationships
           content:
@@ -7665,7 +8249,14 @@ paths:
               properties:
                 identifier:
                   type: string
-                  description: Identifier to search for (name, email, etc.)
+                  description: >
+                    Identifier to search for (name, email, etc.). For a
+                    read-only scoped sign-in the lookup is narrowed to an exact
+                    entity id, plus the canonical name for types whose name is
+                    exposable to the sign-in; stored field values such as an
+                    email are not searched, and `by` is refused. The scoped
+                    reply lists what was matched in `scoped_match_fields` and
+                    `scoped_name_match_types`.
                 entity_type:
                   type: string
                   description: Optional entity type to limit search
@@ -7701,6 +8292,8 @@ paths:
                     Maximum observations to attach per entity when
                     include_observations is true. Ignored otherwise.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
+        "404": { $ref: "#/components/responses/ScopedReadNotFound" }
         "200":
           description: Entity search results
           content:
@@ -7727,6 +8320,25 @@ paths:
                                 additionalProperties: true
                   total:
                     type: integer
+                  scoped_match_fields:
+                    type: array
+                    items:
+                      type: string
+                      enum: [entity_id, canonical_name]
+                    description: |
+                      Present only for a read-only scoped sign-in. Names what
+                      this lookup matched on: `entity_id`, and `canonical_name`
+                      only when at least one requested type exposes its name to
+                      the sign-in. A caller can tell an unsupported lookup kind,
+                      such as an email, from no match.
+                  scoped_name_match_types:
+                    type: array
+                    items:
+                      type: string
+                    description: |
+                      Present only for a read-only scoped sign-in. The requested
+                      types whose canonical names this lookup matched; empty
+                      when name matching was not available for any of them.
                   match_mode:
                     type: string
                     description: |
@@ -7758,7 +8370,9 @@ paths:
                       `get_authenticated_user` with the account that owns the graph the
                       instructions came from. Omitted for every other result.
         "400":
-          description: Invalid request
+          description: |
+            Invalid request. `INVALID_QUERY_FIELD` when `by` names a signing-secret
+            field, which cannot be matched on; `details` carries `field` and `hint`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -7896,7 +8510,9 @@ paths:
                       Entity types actually searched. May be wider than the
                       caller's input when synonym expansion fires.
         "400":
-          description: Invalid request
+          description: |
+            Invalid request. `INVALID_QUERY_FIELD` when `signals` names a
+            signing-secret field, which cannot be matched on. Query on other fields.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ErrorEnvelope" }
@@ -7955,6 +8571,7 @@ paths:
                     carries an `as_of` echo of the cutoffs applied. Replays observations in
                     memory, so it costs more than a current read.
       responses:
+        "503": { $ref: "#/components/responses/ReadUnavailable" }
         "200":
           description: Related entities
           content:
@@ -9496,6 +10113,28 @@ paths:
                   properties:
                     planning:
                       $ref: "#/components/schemas/PlanningDeclaration"
+                    fields:
+                      type: object
+                      description: Map of field name to its declaration.
+                      additionalProperties:
+                        type: object
+                        additionalProperties: true
+                        properties:
+                          type:
+                            type: string
+                            enum: [string, number, date, boolean, array, object]
+                          required:
+                            type: boolean
+                          scoped_safe:
+                            type: boolean
+                            description: |
+                              Read-only scoped sign-in classification. A scoped read may return this
+                              field's value only when it is `true` here AND the field is named in the
+                              grant's issuance-time safe-field set. Absent means unsafe. Accepted as
+                              `true` only on a `string`, `number`, `boolean` or `date` field that is not
+                              a reference field and whose name is not internal (source, file,
+                              interpretation, agent, provenance or id carriers); registration rejects
+                              any other use.
                 reducer_config:
                   type: object
                   additionalProperties: true
@@ -9657,7 +10296,9 @@ paths:
                         snapshot: { type: object, additionalProperties: true }
                         observation_count: { type: integer }
         "400":
-          description: Invalid transaction, undeclared fields or instance policy denial; nothing committed.
+          description: >-
+            Invalid transaction, undeclared fields or instance policy denial; nothing committed.
+            `INVALID_QUERY_FIELD` when `expected_snapshot` names a signing-secret field.
           content:
             application/json:
               schema:
@@ -10269,31 +10910,52 @@ paths:
               type: object
       responses:
         "200":
-          description: User ID
+          description: User ID, or the scoped identity for a read-only scoped sign-in
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  user_id:
-                    type: string
-                  storage:
-                    type: object
+                anyOf:
+                  - $ref: "#/components/schemas/ScopedReadIdentity"
+                  - type: object
                     properties:
-                      storage_backend:
+                      user_id:
                         type: string
-                        enum: [local]
-                      environment:
-                        type: string
-                        description: |
-                          Active NEOTOMA_ENV for the local backend
-                          (development vs production), so a caller can
-                          confirm which graph it resolved to before writing.
-                        enum: [development, production]
-                      data_dir:
-                        type: string
-                      sqlite_db:
-                        type: string
+                      storage:
+                        type: object
+                        properties:
+                          storage_backend:
+                            type: string
+                            description: >-
+                              Active database driver (NEOTOMA_DB_BACKEND). Not a
+                              locality signal on its own: libsql may open a local
+                              file or a remote server; see db_url_configured.
+                            enum: [sqlite, libsql]
+                          db_url_configured:
+                            type: boolean
+                            description: >-
+                              True when a remote database URL (non-file:
+                              NEOTOMA_DB_URL) is configured. The URL, host and any
+                              token are never returned.
+                          db_in_memory:
+                            type: boolean
+                            description: >-
+                              Present and true only when the database is opened in
+                              process (`:memory:`): it is not remote and no file
+                              exists, so there is no db_path.
+                          environment:
+                            type: string
+                            description: |
+                              Active NEOTOMA_ENV for the local backend
+                              (development vs production), so a caller can
+                              confirm which graph it resolved to before writing.
+                            enum: [development, production]
+                          data_dir:
+                            type: string
+                          db_path:
+                            type: string
+                            description: >-
+                              Absolute path of the database file in use; omitted
+                              when the database is remote.
 
   /session:
     get:
@@ -10328,11 +10990,13 @@ paths:
           required: false
       responses:
         "200":
-          description: Session attribution + policy
+          description: Session attribution + policy, or the scoped identity for a read-only scoped sign-in
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SessionInfo"
+                anyOf:
+                  - $ref: "#/components/schemas/SessionInfo"
+                  - $ref: "#/components/schemas/ScopedReadIdentity"
 
   /guest-access-tokens/{id}/revoke:
     post:
@@ -10602,6 +11266,7 @@ paths:
                     type: string
                   webhook_secret:
                     type: string
+                    description: Returned only in this response; later reads omit it.
         "401":
           $ref: "#/components/responses/GuestTokenInvalid"
         "403":
@@ -10822,7 +11487,9 @@ paths:
                   description: Optional. Authenticated user_id on the peer instance for outbound POST /sync/webhook target_user_id.
       responses:
         "201":
-          description: Peer created
+          description: |
+            Peer created. A shared secret is returned only in this response; later reads
+            omit it. To set a new one, correct shared_secret on the peer_config entity.
           content:
             application/json:
               schema:

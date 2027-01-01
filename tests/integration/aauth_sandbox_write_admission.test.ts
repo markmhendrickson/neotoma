@@ -34,16 +34,7 @@
 
 import { AddressInfo } from "node:net";
 import express from "express";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@hellocoop/httpsig", () => ({
   expressVerify: vi.fn(),
@@ -51,25 +42,22 @@ vi.mock("@hellocoop/httpsig", () => ({
 
 import { expressVerify } from "@hellocoop/httpsig";
 import { aauthVerify } from "../../src/middleware/aauth_verify.js";
-import {
-  SANDBOX_PUBLIC_USER_ID,
-  ensureSandboxAauthUser,
-} from "../../src/services/local_auth.js";
+import { SANDBOX_PUBLIC_USER_ID, ensureSandboxAauthUser } from "../../src/services/local_auth.js";
 
 const verifyMock = vi.mocked(expressVerify);
 
 type Server = ReturnType<express.Application["listen"]>;
 
 function buildSignedVerifyResult(thumbprint: string): unknown {
-  const headerB64 = Buffer.from(
-    JSON.stringify({ alg: "ES256", typ: "aa-agent+jwt" }),
-  ).toString("base64url");
+  const headerB64 = Buffer.from(JSON.stringify({ alg: "ES256", typ: "aa-agent+jwt" })).toString(
+    "base64url"
+  );
   const payloadB64 = Buffer.from(
     JSON.stringify({
       sub: `agent:${thumbprint}`,
       iss: "https://agent.example",
       exp: Math.floor(Date.now() / 1000) + 3600,
-    }),
+    })
   ).toString("base64url");
   return {
     verified: true,
@@ -89,7 +77,14 @@ function buildSignedVerifyResult(thumbprint: string): unknown {
  */
 function makeSandboxWriteApp(): express.Application {
   const app = express();
-  app.use(express.json());
+  app.use(
+    express.json({
+      limit: "10mb",
+      verify: (req, _res, buffer) => {
+        (req as { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+      },
+    })
+  );
   app.use(aauthVerify({ authority: "neotoma.io" }));
 
   const aauthRequired: express.RequestHandler = (req, res, next) => {
@@ -136,7 +131,14 @@ function makeSandboxWriteApp(): express.Application {
  */
 function makeNonSandboxApp(): express.Application {
   const app = express();
-  app.use(express.json());
+  app.use(
+    express.json({
+      limit: "10mb",
+      verify: (req, _res, buffer) => {
+        (req as { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+      },
+    })
+  );
   app.use(aauthVerify({ authority: "neotoma.io" }));
   app.use((_req, res) => {
     res.status(404).json({ error_code: "NOT_FOUND" });
@@ -190,7 +192,8 @@ describe("γ-write: POST /sandbox/aauth-only/store (sandbox-only AAuth admission
       headers: {
         "Content-Type": "application/json",
         signature: "sig=:abc:",
-        "signature-input": 'sig=("@method");created=1',
+        "signature-input": 'sig=("@method" "@path" "content-digest" "signature-key");created=1',
+        "content-digest": "sample-digest",
         "signature-key": "sk",
       },
       body: JSON.stringify({
@@ -199,19 +202,18 @@ describe("γ-write: POST /sandbox/aauth-only/store (sandbox-only AAuth admission
     });
     expect(res.status).toBe(401);
     const body = (await res.json()) as { error_code: string };
-    expect(body.error_code).toBe("AAUTH_REQUIRED");
+    expect(body.error_code).toBe("AAUTH_SIGNATURE_INVALID");
   });
 
   it("admits AAuth-signed POSTs and attributes them to the thumbprint-derived user", async () => {
-    verifyMock.mockResolvedValue(
-      buildSignedVerifyResult("tp-gamma-write-1") as never,
-    );
+    verifyMock.mockResolvedValue(buildSignedVerifyResult("tp-gamma-write-1") as never);
     const res = await fetch(`${baseUrl}/sandbox/aauth-only/store`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         signature: "sig=:abc:",
-        "signature-input": 'sig=("@method");created=1',
+        "signature-input": 'sig=("@method" "@path" "content-digest" "signature-key");created=1',
+        "content-digest": "sample-digest",
         "signature-key": "sk",
       },
       body: JSON.stringify({
@@ -266,15 +268,14 @@ describe("γ-write: route is sandbox-only (404 in non-sandbox deployments)", () 
   });
 
   it("still returns 404 even when a valid AAuth signature is supplied (route absence dominates)", async () => {
-    verifyMock.mockResolvedValue(
-      buildSignedVerifyResult("tp-non-sandbox") as never,
-    );
+    verifyMock.mockResolvedValue(buildSignedVerifyResult("tp-non-sandbox") as never);
     const res = await fetch(`${baseUrl}/sandbox/aauth-only/store`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         signature: "sig=:abc:",
-        "signature-input": 'sig=("@method");created=1',
+        "signature-input": 'sig=("@method" "@path" "content-digest" "signature-key");created=1',
+        "content-digest": "sample-digest",
         "signature-key": "sk",
       },
       body: JSON.stringify({ entities: [] }),

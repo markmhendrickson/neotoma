@@ -9,9 +9,15 @@
  * `src/repositories/sqlite/local_db_adapter.ts` for the write-time fill.
  */
 import { db } from "../db.js";
+import {
+  SECRET_FIELD_NAMES,
+  collectWithheldValues,
+  nameHoldsValue,
+  withholdSecretFieldsInText,
+} from "../services/secret_fields.js";
 import { normalizeSearchText } from "./search_normalization.js";
 
-export function stringifySnapshot(snapshot: unknown): string {
+function stringifyAll(snapshot: unknown): string {
   if (typeof snapshot === "string") {
     return snapshot;
   }
@@ -25,6 +31,19 @@ export function stringifySnapshot(snapshot: unknown): string {
   }
 }
 
+/** Snapshot text for matching and storing: secret fields are left out. */
+export function stringifySnapshot(snapshot: unknown): string {
+  return withholdSecretFieldsInText(stringifyAll(snapshot), "");
+}
+
+/**
+ * `canonicalName` for matching: empty when it contains the value of a withheld
+ * field found in `data`.
+ */
+export function searchableName(canonicalName: string, data: unknown): string {
+  return nameHoldsValue(canonicalName, collectWithheldValues(data)) ? "" : canonicalName;
+}
+
 /** Canonical lexical haystack: canonical_name + snapshot + optional raw_fragments text. */
 export function buildEntityLexicalSearchText(
   canonicalName: string,
@@ -32,9 +51,35 @@ export function buildEntityLexicalSearchText(
   rawFragmentText?: string
 ): string {
   return buildEntityLexicalSearchTextFromNormalized(
-    normalizeSearchText(canonicalName),
+    normalizeSearchText(searchableName(canonicalName, snapshot)),
     normalizeSearchText(stringifySnapshot(snapshot)),
     rawFragmentText
+  );
+}
+
+/**
+ * The text rows written before secret fields were left out may hold. Only for
+ * validating a stored value; never for matching or writing.
+ */
+export function buildUnfilteredEntityLexicalSearchText(
+  canonicalName: string,
+  snapshot: unknown,
+  rows: Array<{ fragment_key: string; fragment_value: unknown }>
+): string {
+  const fragmentText = rows
+    .map((row) =>
+      `${row.fragment_key} ${
+        row.fragment_value != null && typeof row.fragment_value !== "object"
+          ? String(row.fragment_value)
+          : stringifyAll(row.fragment_value)
+      }`.trim()
+    )
+    .filter(Boolean)
+    .join(" ");
+  return buildEntityLexicalSearchTextFromNormalized(
+    normalizeSearchText(canonicalName),
+    normalizeSearchText(stringifyAll(snapshot)),
+    fragmentText
   );
 }
 
@@ -52,6 +97,11 @@ export function buildEntityLexicalSearchTextFromNormalized(
   return `${normalizedCanonical} ${normalizedSnapshot} ${normalizedFragments}`.trim();
 }
 
+/** JSON text kept as a string: its secret fields are left out, as for an object. */
+function withholdFragmentText(text: string): string {
+  return withholdSecretFieldsInText(text);
+}
+
 /**
  * Text form of a raw_fragments value for the lexical haystack. The db adapter
  * parses JSON columns, so object and array values arrive as objects; serialise
@@ -62,7 +112,7 @@ function rawFragmentValueText(value: unknown): string {
     return "";
   }
   if (typeof value === "string") {
-    return value;
+    return withholdFragmentText(value);
   }
   if (typeof value === "object") {
     return stringifySnapshot(value);
@@ -72,6 +122,7 @@ function rawFragmentValueText(value: unknown): string {
 
 /** One fragment's contribution to the haystack ("" when it adds nothing). */
 export function rawFragmentPieceText(fragmentKey: string, fragmentValue: unknown): string {
+  if (SECRET_FIELD_NAMES.has(fragmentKey)) return "";
   return `${fragmentKey} ${rawFragmentValueText(fragmentValue)}`.trim();
 }
 
