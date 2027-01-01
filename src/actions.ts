@@ -12362,7 +12362,12 @@ app.post("/list_relationships", async (req, res) => {
     // their records. See docs/security/advisories/2026-05-21-relationship-
     // endpoint-tenant-isolation.md for context.
     const userId = await getAuthenticatedUserId(req, parsed.data.user_id);
-    if (entity_id && !(await isVisibleEntityForRead(entity_id, userId)))
+    if (
+      entity_id &&
+      !(await isVisibleEntityForRead(entity_id, userId, {
+        asOf: hasAsOfCutoff({ at, at_ingested }),
+      }))
+    )
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
 
     // Opt-in agent-grant retrieve scope: only edges with both endpoints of an
@@ -12638,6 +12643,8 @@ app.post("/retrieve_related_entities", async (req, res) => {
     // Record-wide as-of read (#2700): edges, endpoint existence and entity
     // snapshots are all answered as recorded by the cutoff.
     if (hasAsOfCutoff({ at, at_ingested })) {
+      if (!(await isVisibleEntityForRead(entity_id, userId, { asOf: true })))
+        return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
       enforceFullRetrieveScope("retrieve_related_entities with an as-of cutoff");
       const result = await retrieveRelatedEntitiesAsOf(
         {

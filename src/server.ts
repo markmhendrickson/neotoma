@@ -4473,7 +4473,12 @@ export class NeotomaServer {
     // See docs/security/advisories/2026-05-21-relationship-endpoint-
     // tenant-isolation.md for context.
     const userId = this.getAuthenticatedUserId(parsed.user_id);
-    if (parsed.entity_id && !(await isVisibleEntityForRead(parsed.entity_id, userId)))
+    if (
+      parsed.entity_id &&
+      !(await isVisibleEntityForRead(parsed.entity_id, userId, {
+        asOf: hasAsOfCutoff({ at: parsed.at, at_ingested: parsed.at_ingested }),
+      }))
+    )
       throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
 
     const normalizedDirection =
@@ -5103,6 +5108,8 @@ export class NeotomaServer {
     // snapshots are all answered as recorded by the cutoff.
     const asOf = { at: parsed.at, at_ingested: parsed.at_ingested };
     if (hasAsOfCutoff(asOf)) {
+      if (!(await isVisibleEntityForRead(parsed.entity_id, userId, { asOf: true })))
+        throw new McpError(ErrorCode.InvalidParams, `Entity not found: ${parsed.entity_id}`);
       enforceFullRetrieveScope("retrieve_related_entities with an as-of cutoff");
       const result = await retrieveRelatedEntitiesAsOf(
         {

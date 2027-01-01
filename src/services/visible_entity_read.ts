@@ -10,7 +10,8 @@ import { isEntityDeleted } from "./deletion.js";
  *
  * A read as of an earlier time (`asOf`) shows what was visible at that time, as it always has, so it
  * is not refused for being hidden now; it still requires the root to exist and be owned, so a
- * missing or foreign id answers not found the same way.
+ * missing or foreign id answers not found the same way. An unresolved merge chain is never
+ * visible, including for historical reads.
  */
 export async function isVisibleEntityForRead(
   entityId: string,
@@ -18,6 +19,8 @@ export async function isVisibleEntityForRead(
   options: { asOf?: boolean } = {}
 ): Promise<boolean> {
   if (options.asOf) {
+    const resolved = await resolveAttachmentTarget(entityId, userId);
+    if (resolved.truncated) return false;
     const { data: root, error } = await db
       .from("entities")
       .select("id")
