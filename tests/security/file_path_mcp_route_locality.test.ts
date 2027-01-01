@@ -4,18 +4,22 @@
  * A request that arrives over loopback with no forwarding marks is judged local;
  * one carrying a forwarding header is not. Both MCP transports (stateless and
  * session) and both `store` shapes (file only, and entities plus a file) go
- * through the same shared check. The loopback case names a missing file, so it
- * is refused for the missing file, never for where the call came from, and writes
- * nothing.
+ * through the same shared check. Real-file cases assert stored bytes and
+ * forwarded refusal without an added source; missing-file cases isolate the
+ * locality verdict from the file-read result.
  *
  * Agent admission is injected the way agent_retrieve_audit_run_id.test.ts does it.
  */
 
 import { createServer, type Server } from "node:http";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { modernPost } from "../helpers/mcp_http_modern.js";
+import { db } from "../../src/db.js";
 
 const GRANT_HEADER = "x-test-locality-grant";
 const THUMBPRINT_PREFIX = "tp-locality-";
@@ -74,12 +78,41 @@ function storeArgs(shape: Shape, key: string): Record<string, unknown> {
   };
 }
 
+function storeResult(text: string): Record<string, unknown> {
+  const data = text.trimStart().startsWith("{")
+    ? text
+    : text
+        .split("\n")
+        .find((line) => line.startsWith("data:"))
+        ?.slice(5)
+        .trim();
+  if (!data) throw new Error(`Missing MCP response data: ${text}`);
+  const rpc = JSON.parse(data) as {
+    result?: { isError?: boolean; content?: Array<{ type: string; text: string }> };
+  };
+  expect(rpc.result?.isError).not.toBe(true);
+  const content = rpc.result?.content?.find((item) => item.type === "text");
+  if (!content) throw new Error(`Missing store result: ${text}`);
+  return JSON.parse(content.text) as Record<string, unknown>;
+}
+
+async function sourceCount(filename: string): Promise<number> {
+  const { count, error } = await db
+    .from("sources")
+    .select("id", { count: "exact", head: true })
+    .eq("original_filename", filename);
+  if (error) throw error;
+  return count ?? 0;
+}
+
 describe("file_path over the /mcp route", () => {
   let httpServer: Server;
   let baseUrl: string;
+  let folder: string;
 
   beforeAll(async () => {
     delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
+    folder = await mkdtemp(path.join(os.tmpdir(), "neotoma-mcp-locality-"));
     httpServer = createServer(app);
     await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
     const address = httpServer.address();
@@ -89,6 +122,7 @@ describe("file_path over the /mcp route", () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await rm(folder, { recursive: true, force: true });
   });
 
   async function stateless(args: Record<string, unknown>, extra: Record<string, string>) {
@@ -188,6 +222,41 @@ describe("file_path over the /mcp route", () => {
 
   for (const [transport, call] of transports) {
     for (const shape of ["file-only", "file+entities"] as const) {
+      it(`${transport} ${shape}: loopback stores real file bytes; forwarding refuses the same file without a source`, async () => {
+        const key = `real-file-${transport}-${shape}`;
+        const filename = `${key}-${path.basename(folder)}.txt`;
+        const file = path.join(folder, filename);
+        const content = `synthetic MCP locality source content ${filename}`;
+        await writeFile(file, content);
+        const args = {
+          ...storeArgs(shape, key),
+          file_path: file,
+          original_filename: filename,
+          file_idempotency_key: `${key}-file`,
+        };
+        const before = await sourceCount(filename);
+        const stored = storeResult(await call(args, {}));
+        const source = (shape === "file+entities" ? stored.unstructured : stored) as
+          | Record<string, unknown>
+          | undefined;
+        expect(typeof source?.source_id).toBe("string");
+        expect(await sourceCount(filename)).toBe(before + 1);
+        const download = await fetch(`${baseUrl}/sources/${source!.source_id}/content`);
+        expect(download.status).toBe(200);
+        expect(await download.text()).toBe(content);
+
+        const refused = await call(
+          {
+            ...args,
+            idempotency_key: `${key}-forwarded`,
+            file_idempotency_key: `${key}-forwarded-file`,
+          },
+          { "x-forwarded-for": "203.0.113.9" }
+        );
+        expect(refused).toContain(CODE);
+        expect(await sourceCount(filename)).toBe(before + 1);
+      });
+
       it(`${transport} ${shape}: a forwarded request is refused as server-local`, async () => {
         const text = await call(storeArgs(shape, `locality-fwd-${transport}-${shape}`), {
           "x-forwarded-for": "203.0.113.9",

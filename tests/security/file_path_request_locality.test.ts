@@ -9,6 +9,8 @@ import { app, requestArrivedOnThisMachine } from "../../src/actions.js";
 import { NeotomaServer } from "../../src/server.js";
 import { runWithCallerOnThisMachine } from "../../src/services/request_locality.js";
 import { isFilesystemLocalToCaller } from "../../src/services/file_input_diagnostics.js";
+import { downloadRawContent } from "../../src/services/raw_storage.js";
+import { db } from "../../src/db.js";
 
 function fakeRequest(options: {
   local?: string;
@@ -228,11 +230,13 @@ describe("REST store with file_path on a listener set up without tryListen", () 
   let port = 0;
   let folder = "";
   let file = "";
+  let filename = "";
   const lan = lanAddress();
 
   beforeAll(async () => {
     folder = await mkdtemp(path.join(os.tmpdir(), "neotoma-locality-"));
-    file = path.join(folder, "note.txt");
+    filename = `${path.basename(folder)}.txt`;
+    file = path.join(folder, filename);
     await writeFile(file, "hello");
     server = createServer(buildStoreHarness());
     await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));
@@ -244,6 +248,52 @@ describe("REST store with file_path on a listener set up without tryListen", () 
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(folder, { recursive: true, force: true });
+  });
+
+  async function sourceCount(): Promise<number> {
+    const { count, error } = await db
+      .from("sources")
+      .select("id", { count: "exact", head: true })
+      .eq("original_filename", filename);
+    if (error) throw error;
+    return count ?? 0;
+  }
+
+  it("stores a real file over loopback and refuses the same forwarded file without a source", async () => {
+    const before = await sourceCount();
+    const args = {
+      file_path: file,
+      mime_type: "text/plain",
+      original_filename: filename,
+      idempotency_key: "rest-real-file-locality",
+      file_idempotency_key: "rest-real-file-locality-file",
+    };
+    const stored = await postStore("127.0.0.1", port, args);
+    expect(stored.status).toBe(200);
+    expect(typeof stored.body.source_id).toBe("string");
+    expect(await sourceCount()).toBe(before + 1);
+    const { data: source, error } = await db
+      .from("sources")
+      .select("storage_url")
+      .eq("id", stored.body.source_id)
+      .single();
+    expect(error).toBeNull();
+    expect((await downloadRawContent(source!.storage_url as string)).toString("utf8")).toBe(
+      "hello"
+    );
+
+    const refused = await postStore(
+      "127.0.0.1",
+      port,
+      {
+        ...args,
+        idempotency_key: "rest-real-file-locality-forwarded",
+        file_idempotency_key: "rest-real-file-locality-forwarded-file",
+      },
+      { "x-forwarded-for": "203.0.113.9" }
+    );
+    expect(errorCode(refused.body)).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
+    expect(await sourceCount()).toBe(before + 1);
   });
 
   it("refuses a forwarded request even though the socket is loopback", async () => {
