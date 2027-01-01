@@ -125,13 +125,13 @@ describe("soft-deleted direct-read roots", () => {
     await createEntity(foreign, `other_${suffix}`);
     await createEntity(cycleA, PARITY_USER_ID);
     await createEntity(cycleB, PARITY_USER_ID);
-    // The cutoffs below fall after the records were written and before the delete.
-    beforeDelete = new Date().toISOString();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect((await softDeleteEntity(hidden, type, PARITY_USER_ID)).success).toBe(true);
     // A merge cycle, and a chain longer than the resolver follows (the root is a full record).
-    await db.from("entities").update({ merged_to_entity_id: cycleB }).eq("id", cycleA);
-    await db.from("entities").update({ merged_to_entity_id: cycleA }).eq("id", cycleB);
+    expect(
+      (await db.from("entities").update({ merged_to_entity_id: cycleB }).eq("id", cycleA)).error
+    ).toBeNull();
+    expect(
+      (await db.from("entities").update({ merged_to_entity_id: cycleA }).eq("id", cycleB)).error
+    ).toBeNull();
     await createEntity(deepRoot, PARITY_USER_ID);
     for (let i = 1; i < chainLength; i++)
       expect(
@@ -156,6 +156,11 @@ describe("soft-deleted direct-read roots", () => {
     expect(
       (await db.from("entities").update({ merged_to_entity_id: hidden }).eq("id", alias)).error
     ).toBeNull();
+    // Both anomalous roots have observations before the historical cutoff. A refusal
+    // therefore tests the guard, not an empty replay caused by a too-early cutoff.
+    beforeDelete = new Date().toISOString();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await softDeleteEntity(hidden, type, PARITY_USER_ID)).success).toBe(true);
   });
   afterAll(async () => {
     for (const id of [live, hidden, alias, foreign, cycleA, cycleB, ...deepIds]) {
@@ -233,26 +238,37 @@ describe("soft-deleted direct-read roots", () => {
   describe("a read as of an earlier time", () => {
     // A cutoff after the record was written and before it was deleted.
     const asOf = () => beforeDelete;
-    const historical = [
-      [
-        "REST snapshot",
-        (id: string) => post("/get_entity_snapshot", { entity_id: id, at: asOf() }),
-      ],
-      [
-        "REST snapshot by ingestion time",
-        (id: string) => post("/get_entity_snapshot", { entity_id: id, at_ingested: asOf() }),
-      ],
-      [
-        "MCP snapshot",
-        (id: string) =>
-          tool("retrieve_entity_snapshot", { entity_id: id, at: asOf(), format: "json" }),
-      ],
-      [
-        "MCP snapshot by ingestion time",
-        (id: string) =>
-          tool("retrieve_entity_snapshot", { entity_id: id, at_ingested: asOf(), format: "json" }),
-      ],
-    ] as const;
+    // Historical direct-read roots with cutoff support: snapshot, relationship list and
+    // related-entity traversal. Provenance, observations, graph and resources have no cutoffs.
+    const historical: Array<[string, (id: string) => Promise<unknown>]> = ["at", "at_ingested"].flatMap(
+      (cutoff) => [
+        [
+          `REST snapshot ${cutoff}`,
+          (id: string) => post("/get_entity_snapshot", { entity_id: id, [cutoff]: asOf() }),
+        ],
+        [
+          `MCP snapshot ${cutoff}`,
+          (id: string) =>
+            tool("retrieve_entity_snapshot", { entity_id: id, [cutoff]: asOf(), format: "json" }),
+        ],
+        [
+          `REST relationships ${cutoff}`,
+          (id: string) => post("/list_relationships", { entity_id: id, [cutoff]: asOf() }),
+        ],
+        [
+          `MCP relationships ${cutoff}`,
+          (id: string) => tool("list_relationships", { entity_id: id, [cutoff]: asOf() }),
+        ],
+        [
+          `REST related entities ${cutoff}`,
+          (id: string) => post("/retrieve_related_entities", { entity_id: id, [cutoff]: asOf() }),
+        ],
+        [
+          `MCP related entities ${cutoff}`,
+          (id: string) => tool("retrieve_related_entities", { entity_id: id, [cutoff]: asOf() }),
+        ],
+      ] as Array<[string, (id: string) => Promise<unknown>]>
+    );
 
     it.each(historical)(
       "%s still shows what was visible then for an owned entity that is hidden now",
@@ -274,6 +290,24 @@ describe("soft-deleted direct-read roots", () => {
       "%s answers not found for a missing or foreign entity",
       async (_name, read) => {
         for (const id of [missing, foreign]) {
+          const answer = await outcome(read, id);
+          if (answer instanceof Error) expect(answer.message).toMatch(/not found/i);
+          else expect(answer).toMatchObject({ status: 404 });
+          expect(JSON.stringify(answer)).not.toContain(title);
+        }
+      }
+    );
+
+    it.each(historical)(
+      "%s refuses cyclic and over-deep merge chains without returning content",
+      async (_name, read) => {
+        // This control proves the historical branch is active for this surface;
+        // a current-read guard would reject the hidden root for the wrong reason.
+        const earlier = await outcome(read, hidden);
+        expect(earlier).not.toBeInstanceOf(Error);
+        if (typeof earlier === "object" && earlier !== null && "status" in earlier)
+          expect(earlier).toMatchObject({ status: 200 });
+        for (const id of [cycleA, deepRoot]) {
           const answer = await outcome(read, id);
           if (answer instanceof Error) expect(answer.message).toMatch(/not found/i);
           else expect(answer).toMatchObject({ status: 404 });
