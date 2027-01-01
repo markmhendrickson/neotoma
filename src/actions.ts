@@ -41,11 +41,18 @@ import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { db } from "./db.js";
 import { config } from "./config.js";
+import { appendCrashRecord } from "./services/crash_record.js";
 import fs from "fs";
 import path from "path";
 import { writeLocalHttpPortFile } from "./utils/local_http_port_file.js";
 import { buildContentDisposition } from "./utils/content_disposition.js";
 import { WorkerDbAbortError } from "./repositories/worker/worker_file_database.js";
+import {
+  isReadUnavailable,
+  READ_UNAVAILABLE_CODE,
+  READ_UNAVAILABLE_MESSAGE,
+  READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+} from "./services/read_unavailable.js";
 import { peekCachedDb } from "./repositories/db/connection.js";
 import yaml from "js-yaml";
 import {
@@ -400,6 +407,7 @@ import {
 import {
   installHttpReadLogWriter,
   readLogEnabled,
+  matchRestReadRoute,
   recordReadLogResult,
   restReadLog,
   restReadLogPlainBody,
@@ -453,6 +461,7 @@ app.use(async (req, res, next) => {
     await assertNoScopedCredentialInRequest(req);
     return next();
   } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -2596,6 +2605,7 @@ app.all("/mcp", async (req, res) => {
       ) {
         return res.status(401).json({ error: "invalid_token" });
       }
+      if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
       throw error;
     }
 
@@ -2681,7 +2691,8 @@ app.all("/mcp", async (req, res) => {
           setGateConnectionIdHeader(req, connectionId);
           connectionIdHeader = connectionId;
           bearerValidated = true;
-        } catch {
+        } catch (error) {
+          if (isReadUnavailable(error)) throw error;
           logger.info("[MCP HTTP] Invalid or expired Bearer token. Returning 401 invalid_token.");
           const desc =
             "Invalid or expired Bearer token. Remove Authorization from mcp.json and click Connect to re-authenticate.";
@@ -3039,6 +3050,7 @@ app.all("/mcp", async (req, res) => {
   } catch (error: any) {
     logger.error("[MCP HTTP] Request error:", error);
     if (!res.headersSent) {
+      if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
       res.status(500).json({
         jsonrpc: "2.0",
         error: { code: -32603, message: "Internal server error" },
@@ -3224,6 +3236,34 @@ function sendError(
 
 /** Seconds a caller should wait before retrying after `ADMISSION_UNAVAILABLE`. */
 const ADMISSION_UNAVAILABLE_RETRY_AFTER_SECONDS = 3;
+function sendReadUnavailable(res: express.Response, req?: express.Request): express.Response {
+  res.setHeader("Retry-After", String(READ_UNAVAILABLE_RETRY_AFTER_SECONDS));
+  // `/mcp` answers in JSON-RPC, as the other admission refusals on that route do. Some gates run
+  // before the body is parsed, so the request id is echoed only when it is known.
+  if (
+    req &&
+    req.method === "POST" &&
+    (req.originalUrl ?? req.path).split("?")[0].startsWith("/mcp")
+  ) {
+    const id =
+      req.body && typeof req.body === "object" ? (req.body as { id?: unknown }).id : undefined;
+    return res.status(503).json({
+      jsonrpc: "2.0",
+      error: {
+        code: -32001,
+        message: READ_UNAVAILABLE_MESSAGE,
+        data: {
+          error_code: READ_UNAVAILABLE_CODE,
+          retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+        },
+      },
+      id: id ?? null,
+    });
+  }
+  return sendError(res, 503, READ_UNAVAILABLE_CODE, READ_UNAVAILABLE_MESSAGE, {
+    retry_after_seconds: READ_UNAVAILABLE_RETRY_AFTER_SECONDS,
+  });
+}
 const ADMISSION_UNAVAILABLE_MESSAGE =
   "The agent identity on this request could not be checked right now. " +
   "Retry the request unchanged.";
@@ -5559,6 +5599,7 @@ export async function restAuthMiddleware(
   try {
     await assertNoScopedCredentialInRequest(req);
   } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res, req);
     if (error instanceof ScopedReadNotPermittedError) {
       return sendError(res, 403, error.code, error.message);
     }
@@ -5918,6 +5959,7 @@ export async function restAuthMiddleware(
         `[Auth] ${req.method} ${req.path} auth_method=session_bearer user_id=${validated.userId}`
       );
     } catch (authError) {
+      if (isReadUnavailable(authError)) return sendReadUnavailable(res, req);
       // A scoped credential whose row is invalid, expired or revoked (or whose
       // lookup failed) is refused outright: no guest-token or sandbox fallback.
       if (authError instanceof ScopedReadNotPermittedError) {
@@ -6163,6 +6205,8 @@ function handleApiError(
   errorCode: string = "DB_QUERY_FAILED",
   logContext?: string
 ): express.Response {
+  if (isReadUnavailable(error) && matchRestReadRoute(req.method, req.path) !== null)
+    return sendReadUnavailable(res);
   if (error instanceof GuestTokenInvalidError) {
     return sendError(res, 401, GUEST_TOKEN_INVALID_CODE, GUEST_TOKEN_INVALID_MESSAGE);
   }
@@ -6644,6 +6688,7 @@ app.get("/entities/:id", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .maybeSingle();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError) throw entityError;
     if (!entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
@@ -6932,6 +6977,7 @@ app.get("/entities/:id/observations", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .maybeSingle();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError) throw entityError;
     if (!entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
@@ -6994,6 +7040,7 @@ app.get("/entities/:id/relationships", async (req, res) => {
       .eq("user_id", userId) // SECURITY: Only return if belongs to authenticated user
       .maybeSingle();
 
+    if (isReadUnavailable(entityError)) return sendReadUnavailable(res);
     if (entityError) throw entityError;
     if (!entity) {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
@@ -7071,6 +7118,8 @@ app.get("/entities/:id/relationships", async (req, res) => {
             .in("id", idsArr)
             .eq("user_id", userId),
         ]);
+        if (isReadUnavailable(snapshotsResult.error)) throw snapshotsResult.error;
+        if (isReadUnavailable(entitiesResult.error)) throw entitiesResult.error;
 
         // Merge snapshot + entity rows so callers always get canonical_name
         // and entity_type even when the snapshot row is missing.
@@ -7439,6 +7488,7 @@ async function fetchLatestRelationshipAttribution(
     .in("relationship_key", relationshipKeys)
     .eq("user_id", userId)
     .order("observed_at", { ascending: false });
+  if (isReadUnavailable(error)) throw error;
   if (error || !data) return {};
   const out: Record<string, Record<string, unknown>> = {};
   for (const row of data as Array<{
@@ -7550,6 +7600,7 @@ app.get("/relationships", async (req, res) => {
         .in("id", Array.from(entityIds))
         .eq("user_id", userId); // SECURITY: Only return entities for authenticated user
 
+      if (isReadUnavailable(entityError)) throw entityError;
       if (!entityError && entities) {
         entityMap = new Map(
           entities.map((e: any) => [
@@ -11790,6 +11841,7 @@ app.post("/observations/query", async (req, res) => {
       ...(narrowedByCapability ? { narrowed_by_capability: true } : {}),
     });
   } catch (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error instanceof Error && error.message.includes("Not authenticated")) {
       return sendError(res, 401, "AUTH_REQUIRED", error.message);
     }
@@ -11958,6 +12010,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -12028,6 +12081,7 @@ app.post("/get_entity_snapshot", async (req, res) => {
     .single();
 
   if (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     if (error.code === "PGRST116") {
       return sendError(res, 404, "RESOURCE_NOT_FOUND", "Entity not found");
     }
@@ -12072,6 +12126,7 @@ app.post("/list_observations", async (req, res) => {
   try {
     userId = await getAuthenticatedUserId(req);
   } catch (err) {
+    if (isReadUnavailable(err)) return sendReadUnavailable(res);
     return sendError(res, 401, "UNAUTHORIZED", (err as Error).message);
   }
 
@@ -12097,6 +12152,7 @@ app.post("/list_observations", async (req, res) => {
     .range(offset, offset + limit - 1);
 
   if (error) {
+    if (isReadUnavailable(error)) return sendReadUnavailable(res);
     logError("DbError:list_observations", req, error);
     return sendError(res, 500, "DB_QUERY_FAILED", error.message);
   }
@@ -12421,7 +12477,7 @@ app.post("/list_relationships", async (req, res) => {
 
     const { data, error, count } = await query;
     if (error) {
-      throw new Error(error.message);
+      throw Object.assign(new Error(error.message), { cause: error });
     }
 
     // `count` is the exact total of rows matching the (filtered) query — live
@@ -12628,6 +12684,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
           }
 
           const { data, error } = await query;
+          if (isReadUnavailable(error)) throw error;
           if (!error && data) {
             relationships.push(...data);
             for (const rel of data) {
@@ -12654,6 +12711,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
           }
 
           const { data, error } = await query;
+          if (isReadUnavailable(error)) throw error;
           if (!error && data) {
             relationships.push(...data);
             for (const rel of data) {
@@ -12691,6 +12749,7 @@ app.post("/retrieve_related_entities", async (req, res) => {
         .order("id", { ascending: true })
         .in("id", Array.from(relatedIds));
 
+      if (isReadUnavailable(error)) throw error;
       if (!error && data) {
         entities = data;
       }
@@ -16200,6 +16259,7 @@ export function installAbandonedAbortContainment(): void {
     // default handler would and exit non-zero, matching the crash this
     // process would otherwise have had.
     console.error("[neotoma] unhandled rejection (not contained):", reason);
+    appendCrashRecord("unhandled_rejection", 1, reason, readPackageVersion());
     process.exit(1);
   });
 }
@@ -16208,6 +16268,10 @@ export function installAbandonedAbortContainment(): void {
 const isMainModule = import.meta.url === `file://${process.argv[1]}`;
 if (runtimeEnv().NEOTOMA_ACTIONS_DISABLE_AUTOSTART !== "1" && isMainModule) {
   installAbandonedAbortContainment();
+
+  process.on("uncaughtExceptionMonitor", (error) => {
+    appendCrashRecord("uncaught_exception", 1, error, readPackageVersion());
+  });
 
   // Exit diagnostics. A long-running server should never reach `beforeExit`:
   // that event only fires when the event loop has drained, i.e. nothing is
@@ -16239,6 +16303,7 @@ if (runtimeEnv().NEOTOMA_ACTIONS_DISABLE_AUTOSTART !== "1" && isMainModule) {
 
   process.on("exit", (code) => {
     console.error(`[neotoma] exit code=${code} uptime=${process.uptime().toFixed(1)}s`);
+    if (code !== 0) appendCrashRecord("exit", code, undefined, readPackageVersion());
   });
 
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {

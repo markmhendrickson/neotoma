@@ -3,6 +3,7 @@ import type { EntityReadTrace } from "../shared/entity_read_contract.js";
 // Provenance chain, merged entity exclusion
 
 import { db } from "../db.js";
+import { isReadUnavailable } from "./read_unavailable.js";
 import { assertFilterableFields } from "./secret_fields.js";
 import type { LifecycleTarget } from "./entity_lifecycle_authority.js";
 import {
@@ -229,7 +230,9 @@ async function getLegacyDeletedEntityIds(
   const { data: rows, error } = await snapshotQuery;
 
   if (error) {
-    throw new Error(`Failed to resolve deleted entities: ${error.message}`);
+    throw Object.assign(new Error(`Failed to resolve deleted entities: ${error.message}`), {
+      cause: error,
+    });
   }
 
   const alive = new Set<string>((rows || []).map((row: { entity_id: string }) => row.entity_id));
@@ -265,7 +268,10 @@ async function getLegacyDeletedEntityIds(
           .all(...part, ...(userId ? [userId] : []))) as Array<{ id: string }>;
         for (const row of rows) observed.add(row.id);
       } catch (observedError) {
-        throw new Error(`Failed to resolve deleted entities: ${(observedError as Error).message}`);
+        throw Object.assign(
+          new Error(`Failed to resolve deleted entities: ${(observedError as Error).message}`),
+          { cause: observedError }
+        );
       }
     }
   }
@@ -308,6 +314,7 @@ async function getDeletedEntityIds(
       .in("id", ids);
     if (userId) query = query.eq("user_id", userId);
     const { data, error } = await query;
+    if (isReadUnavailable(error)) throw error;
     if (error)
       throw new Error("Entity lifecycle authority acquisition is incomplete or inconsistent");
     const rows = new Map(
@@ -427,7 +434,10 @@ export async function queryEntities(
     }
     const { data: obsRows, error: obsErr } = await obsQuery;
     if (obsErr) {
-      throw new Error(`Failed to prefilter entities by identity_basis: ${obsErr.message}`);
+      throw Object.assign(
+        new Error(`Failed to prefilter entities by identity_basis: ${obsErr.message}`),
+        { cause: obsErr }
+      );
     }
     const distinct = new Set<string>(
       (obsRows || []).map((r: { entity_id: string }) => r.entity_id)
@@ -562,7 +572,9 @@ export async function queryEntities(
     }
     const { data, error } = await query;
     if (error) {
-      throw new Error(`Failed to query entities: ${error.message}`);
+      throw Object.assign(new Error(`Failed to query entities: ${error.message}`), {
+        cause: error,
+      });
     }
     return data || [];
   };
@@ -658,7 +670,10 @@ export async function queryEntities(
 
       const { data: snapshotRows, error: snapshotError } = await snapshotQuery;
       if (snapshotError) {
-        throw new Error(`Failed to query snapshot candidates: ${snapshotError.message}`);
+        throw Object.assign(
+          new Error(`Failed to query snapshot candidates: ${snapshotError.message}`),
+          { cause: snapshotError }
+        );
       }
 
       const rows = snapshotRows || [];
@@ -706,7 +721,9 @@ export async function queryEntities(
       rangeStart + limit - 1
     );
     if (entitiesError) {
-      throw new Error(`Failed to query entities: ${entitiesError.message}`);
+      throw Object.assign(new Error(`Failed to query entities: ${entitiesError.message}`), {
+        cause: entitiesError,
+      });
     }
     entities = pagedEntities || [];
   } else {
@@ -739,7 +756,9 @@ export async function queryEntities(
         ? chunkQuery.range(0, scanChunkSize - 1)
         : chunkQuery.range(scanOffset, scanOffset + scanChunkSize - 1));
       if (chunkError) {
-        throw new Error(`Failed to query entities: ${chunkError.message}`);
+        throw Object.assign(new Error(`Failed to query entities: ${chunkError.message}`), {
+          cause: chunkError,
+        });
       }
 
       const rows = chunk || [];
@@ -797,7 +816,9 @@ export async function queryEntities(
     .in("entity_id", entityIds);
 
   if (snapshotsError) {
-    throw new Error(`Failed to query snapshots: ${snapshotsError.message}`);
+    throw Object.assign(new Error(`Failed to query snapshots: ${snapshotsError.message}`), {
+      cause: snapshotsError,
+    });
   }
 
   const snapshotMap = new Map<string, EntitySnapshotRow>(
@@ -825,13 +846,15 @@ export async function queryEntities(
           userId
         ))
           merged.set(entityId, byKey);
-      } catch {
+      } catch (error) {
+        if (isReadUnavailable(error)) throw error;
         readTrace?.reasons.add("raw_fragments_unavailable");
       }
       let legacyPresent = false;
       try {
         legacyPresent = await hasLegacyFragments(entityType);
-      } catch {
+      } catch (error) {
+        if (isReadUnavailable(error)) throw error;
         readTrace?.reasons.add("raw_fragments_unavailable");
       }
       if (legacyPresent) {
@@ -1075,6 +1098,7 @@ export async function getEntityWithProvenance(
   }
   const { data: entity, error: entityError } = await entityQuery.single();
 
+  if (isReadUnavailable(entityError)) throw entityError;
   if (entityError || !entity) {
     return null;
   }
@@ -1105,6 +1129,7 @@ export async function getEntityWithProvenance(
   }
   const { data: snapshot, error: snapshotError } = await snapshotQuery.single();
 
+  if (isReadUnavailable(snapshotError)) throw snapshotError;
   let effectiveSnapshot: EntitySnapshotRow | null = snapshot as EntitySnapshotRow | null;
   if (snapshotError && snapshotError.code !== "PGRST116") {
     console.warn(
@@ -1184,6 +1209,7 @@ export async function getEntityWithProvenance(
       primaryFields = ordered.slice(0, 8);
     }
   } catch (err) {
+    if (isReadUnavailable(err)) throw err;
     // Non-fatal: leave enrichments unset.
     console.warn(
       `Failed to compute schema enrichments for entity ${entityId}:`,

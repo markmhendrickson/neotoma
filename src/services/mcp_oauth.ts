@@ -6,6 +6,7 @@
 
 import { randomBytes, createHash, createCipheriv, createDecipheriv, randomUUID } from "node:crypto";
 import { getServiceRoleClient, db } from "../db.js";
+import { isReadUnavailable } from "./read_unavailable.js";
 import { logger } from "../utils/logger.js";
 import { connectionIdForLog } from "../utils/connection_id_log.js";
 import { config } from "../config.js";
@@ -2458,6 +2459,7 @@ export async function validateTokenAndGetConnectionId(
     .is("revoked_at", null)
     .single();
 
+  if (isReadUnavailable(error)) throw error;
   if (error || !connection) {
     throw createOAuthError.connectionNotFound("Connection not found for access token");
   }
