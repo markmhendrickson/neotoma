@@ -61,8 +61,8 @@ flowchart TD
 - Do not hand-edit suite inventory entries in this file. Update the generator or the repository tree, then regenerate.
 
 ## Repo-wide summary
-- Total automated test files: **966**
-- Backend and repo Vitest files: **912**
+- Total automated test files: **967**
+- Backend and repo Vitest files: **913**
 - Frontend Vitest files: **27**
 - Playwright spec files: **27**
 
@@ -72,7 +72,7 @@ flowchart TD
 | Vitest unit tests | 280 |
 | Vitest service tests | 72 |
 | Source-adjacent tests | 73 |
-| Vitest integration tests | 290 |
+| Vitest integration tests | 291 |
 | Vitest CLI tests | 101 |
 | Vitest contract tests | 35 |
 | Vitest security tests | 41 |
@@ -556,7 +556,7 @@ flowchart TD
 **Runner:** `vitest`
 **Command:** `npm run test:integration` or `npx vitest run tests/integration`
 **Requirements:** Database configured; remote-dependent subsets additionally need `RUN_REMOTE_TESTS=1`.
-**Files (290):**
+**Files (291):**
 - `tests/integration/aauth_admission_lookup_failed.test.ts`
 - `tests/integration/aauth_admitted_entity_detail_read.test.ts`
 - `tests/integration/aauth_attribution_stamping.test.ts`
@@ -599,6 +599,7 @@ flowchart TD
 - `tests/integration/correct_array_replaces.test.ts`
 - `tests/integration/correct_http_mcp_parity.test.ts`
 - `tests/integration/correct_unknown_field_append.test.ts`
+- `tests/integration/correction_empty_snapshot_2375.test.ts`
 - `tests/integration/correction_identity_rest_observations_create.test.ts`
 - `tests/integration/correction_incremental_snapshot_lifecycle_cutover.test.ts`
 - `tests/integration/correction_scalar_tiebreak_surfaces.test.ts`
