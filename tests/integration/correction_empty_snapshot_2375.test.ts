@@ -112,8 +112,20 @@ describe("correction keeps a rendered page's current view (#2375)", () => {
     const id = await seed();
     const before = await current(id);
     expect(before.observation_count).toBeGreaterThan(0);
+    const { data: original } = await db
+      .from("observations")
+      .select("observation_source")
+      .eq("entity_id", id)
+      .limit(1)
+      .single();
     const result = await correct(id, "body", "Corrected body");
     expect(typeof result.observation_id).toBe("string");
+    const { data: correction } = await db
+      .from("observations")
+      .select("observation_source")
+      .eq("id", result.observation_id)
+      .single();
+    expect(correction?.observation_source).not.toBe(original?.observation_source);
     const after = await current(id);
     expect(after.snapshot.body).toBe("Corrected body");
     expect(after.snapshot.title).toBe(before.snapshot.title);
@@ -133,7 +145,11 @@ describe("correction keeps a rendered page's current view (#2375)", () => {
 
   it("refuses a correction claimed by another owner without changing observations", async () => {
     const id = await seed();
-    const { data: before } = await db.from("observations").select("id").eq("entity_id", id);
+    const { data: before } = await db
+      .from("observations")
+      .select("id")
+      .eq("entity_id", id)
+      .order("id");
     await expect(
       createCorrection({
         entity_id: id,
@@ -145,7 +161,11 @@ describe("correction keeps a rendered page's current view (#2375)", () => {
         idempotency_key: `page-2375-wrong-owner-${process.pid}-${++sequence}`,
       })
     ).rejects.toThrow();
-    const { data: after } = await db.from("observations").select("id").eq("entity_id", id);
+    const { data: after } = await db
+      .from("observations")
+      .select("id")
+      .eq("entity_id", id)
+      .order("id");
     expect(after).toEqual(before);
     expect((await current(id)).snapshot.body).toBe("Original body");
   });
