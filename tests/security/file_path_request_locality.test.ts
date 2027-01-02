@@ -9,7 +9,7 @@ import { app, requestArrivedOnThisMachine } from "../../src/actions.js";
 import { NeotomaServer } from "../../src/server.js";
 import { runWithCallerOnThisMachine } from "../../src/services/request_locality.js";
 import { isFilesystemLocalToCaller } from "../../src/services/file_input_diagnostics.js";
-import { downloadRawContent } from "../../src/services/raw_storage.js";
+import { computeContentHash } from "../../src/services/raw_storage.js";
 import { db } from "../../src/db.js";
 
 function fakeRequest(options: {
@@ -209,18 +209,26 @@ function errorCode(body: any): string | undefined {
  * caller is.
  */
 function buildStoreHarness(): express.Express {
-  const layer = (app as unknown as { _router: { stack: any[] } })._router.stack.find(
-    (l: any) => l.route?.path === "/store" && l.route?.methods?.post
+  const stack = (app as unknown as { _router: { stack: any[] } })._router.stack;
+  const storeLayer = stack.find((l: any) => l.route?.path === "/store" && l.route?.methods?.post);
+  const contentLayer = stack.find(
+    (l: any) => l.route?.path === "/sources/:id/content" && l.route?.methods?.get
   );
-  if (!layer) throw new Error("could not locate the POST /store route layer");
-  const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+  if (!storeLayer || !contentLayer) throw new Error("could not locate the source route layers");
+  const storeHandler = storeLayer.route.stack[storeLayer.route.stack.length - 1].handle;
+  const contentHandler = contentLayer.route.stack[contentLayer.route.stack.length - 1].handle;
   const harness = express();
   harness.use(express.json());
   const userId = randomUUID();
   harness.post("/store", (req, res, next) => {
     (req as any).authenticatedUserId = userId;
     (req as any).principal = { kind: "user", userId };
-    return handler(req, res, next);
+    return storeHandler(req, res, next);
+  });
+  harness.get("/sources/:id/content", (req, res, next) => {
+    (req as any).authenticatedUserId = userId;
+    (req as any).principal = { kind: "user", userId };
+    return contentHandler(req, res, next);
   });
   return harness;
 }
@@ -235,9 +243,10 @@ describe("REST store with file_path on a listener set up without tryListen", () 
 
   beforeAll(async () => {
     folder = await mkdtemp(path.join(os.tmpdir(), "neotoma-locality-"));
-    filename = `${path.basename(folder)}.txt`;
+    const nonce = randomUUID();
+    filename = `locality-${nonce}.txt`;
     file = path.join(folder, filename);
-    await writeFile(file, "hello");
+    await writeFile(file, `synthetic locality fixture ${nonce}`);
     server = createServer(buildStoreHarness());
     await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));
     const address = server.address();
@@ -250,50 +259,51 @@ describe("REST store with file_path on a listener set up without tryListen", () 
     await rm(folder, { recursive: true, force: true });
   });
 
-  async function sourceCount(): Promise<number> {
+  async function sourceCount(content: string): Promise<number> {
     const { count, error } = await db
       .from("sources")
       .select("id", { count: "exact", head: true })
-      .eq("original_filename", filename);
+      .eq("content_hash", computeContentHash(Buffer.from(content)));
     if (error) throw error;
     return count ?? 0;
   }
 
   it("stores a real file over loopback and refuses the same forwarded file without a source", async () => {
-    const before = await sourceCount();
+    const nonce = randomUUID();
+    const testFilename = `rest-real-file-locality-${nonce}.txt`;
+    const testFile = path.join(folder, testFilename);
+    const content = `synthetic REST locality source content ${nonce}`;
+    await writeFile(testFile, content);
+    const before = await sourceCount(content);
     const args = {
-      file_path: file,
+      file_path: testFile,
       mime_type: "text/plain",
-      original_filename: filename,
-      idempotency_key: "rest-real-file-locality",
-      file_idempotency_key: "rest-real-file-locality-file",
+      original_filename: testFilename,
+      idempotency_key: `rest-real-file-locality-${nonce}`,
+      file_idempotency_key: `rest-real-file-locality-file-${nonce}`,
     };
     const stored = await postStore("127.0.0.1", port, args);
     expect(stored.status).toBe(200);
     expect(typeof stored.body.source_id).toBe("string");
-    expect(await sourceCount()).toBe(before + 1);
-    const { data: source, error } = await db
-      .from("sources")
-      .select("storage_url")
-      .eq("id", stored.body.source_id)
-      .single();
-    expect(error).toBeNull();
-    expect((await downloadRawContent(source!.storage_url as string)).toString("utf8")).toBe(
-      "hello"
+    expect(await sourceCount(content)).toBe(before + 1);
+    const download = await fetch(
+      `http://127.0.0.1:${port}/sources/${stored.body.source_id}/content`
     );
+    expect(download.status).toBe(200);
+    expect(await download.text()).toBe(content);
 
     const refused = await postStore(
       "127.0.0.1",
       port,
       {
         ...args,
-        idempotency_key: "rest-real-file-locality-forwarded",
-        file_idempotency_key: "rest-real-file-locality-forwarded-file",
+        idempotency_key: `rest-real-file-locality-forwarded-${nonce}`,
+        file_idempotency_key: `rest-real-file-locality-forwarded-file-${nonce}`,
       },
       { "x-forwarded-for": "203.0.113.9" }
     );
     expect(errorCode(refused.body)).toBe("ERR_FILE_PATH_IS_SERVER_LOCAL");
-    expect(await sourceCount()).toBe(before + 1);
+    expect(await sourceCount(content)).toBe(before + 1);
   });
 
   it("refuses a forwarded request even though the socket is loopback", async () => {

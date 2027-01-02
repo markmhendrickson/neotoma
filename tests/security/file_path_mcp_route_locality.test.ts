@@ -12,6 +12,7 @@
  */
 
 import { createServer, type Server } from "node:http";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { modernPost } from "../helpers/mcp_http_modern.js";
 import { db } from "../../src/db.js";
+import { computeContentHash } from "../../src/services/raw_storage.js";
 
 const GRANT_HEADER = "x-test-locality-grant";
 const THUMBPRINT_PREFIX = "tp-locality-";
@@ -96,11 +98,11 @@ function storeResult(text: string): Record<string, unknown> {
   return JSON.parse(content.text) as Record<string, unknown>;
 }
 
-async function sourceCount(filename: string): Promise<number> {
+async function sourceCount(content: string): Promise<number> {
   const { count, error } = await db
     .from("sources")
     .select("id", { count: "exact", head: true })
-    .eq("original_filename", filename);
+    .eq("content_hash", computeContentHash(Buffer.from(content)));
   if (error) throw error;
   return count ?? 0;
 }
@@ -223,10 +225,11 @@ describe("file_path over the /mcp route", () => {
   for (const [transport, call] of transports) {
     for (const shape of ["file-only", "file+entities"] as const) {
       it(`${transport} ${shape}: loopback stores real file bytes; forwarding refuses the same file without a source`, async () => {
-        const key = `real-file-${transport}-${shape}`;
-        const filename = `${key}-${path.basename(folder)}.txt`;
+        const nonce = randomUUID();
+        const key = `real-file-${transport}-${shape}-${nonce}`;
+        const filename = `${key}.txt`;
         const file = path.join(folder, filename);
-        const content = `synthetic MCP locality source content ${filename}`;
+        const content = `synthetic MCP locality source content ${nonce}`;
         await writeFile(file, content);
         const args = {
           ...storeArgs(shape, key),
@@ -234,14 +237,16 @@ describe("file_path over the /mcp route", () => {
           original_filename: filename,
           file_idempotency_key: `${key}-file`,
         };
-        const before = await sourceCount(filename);
+        const before = await sourceCount(content);
         const stored = storeResult(await call(args, {}));
         const source = (shape === "file+entities" ? stored.unstructured : stored) as
           | Record<string, unknown>
           | undefined;
         expect(typeof source?.source_id).toBe("string");
-        expect(await sourceCount(filename)).toBe(before + 1);
-        const download = await fetch(`${baseUrl}/sources/${source!.source_id}/content`);
+        expect(await sourceCount(content)).toBe(before + 1);
+        const download = await fetch(`${baseUrl}/sources/${source!.source_id}/content`, {
+          headers: { [GRANT_HEADER]: "1" },
+        });
         expect(download.status).toBe(200);
         expect(await download.text()).toBe(content);
 
@@ -254,7 +259,7 @@ describe("file_path over the /mcp route", () => {
           { "x-forwarded-for": "203.0.113.9" }
         );
         expect(refused).toContain(CODE);
-        expect(await sourceCount(filename)).toBe(before + 1);
+        expect(await sourceCount(content)).toBe(before + 1);
       });
 
       it(`${transport} ${shape}: a forwarded request is refused as server-local`, async () => {
