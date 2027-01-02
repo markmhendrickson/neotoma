@@ -1,0 +1,5 @@
+{
+  "file_path": "/tmp/neotoma-legacy-file-path.txt",
+  "mime_type": "text/plain",
+  "idempotency_key": "legacy-file-path-nonlocal"
+}

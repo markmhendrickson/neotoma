@@ -1,0 +1,8 @@
+endpoint: "POST /store"
+outcome: rejected
+error_code: ERR_FILE_PATH_IS_SERVER_LOCAL
+hint_match: "/file_content.*source_storage/i"
+filesystem_local: false
+notes: |
+  With the server configured as nonlocal, file_path follows the server listener.
+  Send file_content with mime_type and source_storage inline.

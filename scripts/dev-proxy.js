@@ -125,6 +125,13 @@ function scanBranchPorts() {
   }
 }
 
+function forwardedFor(req) {
+  const existing = req.headers['x-forwarded-for'];
+  const chain = Array.isArray(existing) ? existing.join(', ') : existing;
+  const client = req.socket?.remoteAddress || 'unknown';
+  return chain ? `${chain}, ${client}` : client;
+}
+
 function proxyRequest(req, res, targetPort, rewritePath = null) {
   const targetUrl = `http://localhost:${targetPort}${rewritePath || req.url || '/'}`;
   const url = new URL(targetUrl);
@@ -137,6 +144,8 @@ function proxyRequest(req, res, targetPort, rewritePath = null) {
     headers: {
       ...req.headers,
       host: `${url.hostname}:${url.port}`,
+      // Marks the request as forwarded, so the server does not take it for a local caller.
+      'x-forwarded-for': forwardedFor(req),
     },
   };
 
@@ -164,6 +173,7 @@ function proxyWebSocket(req, socket, head, targetPort) {
     headers: {
       ...req.headers,
       host: `localhost:${targetPort}`,
+      'x-forwarded-for': forwardedFor(req),
     },
   });
 

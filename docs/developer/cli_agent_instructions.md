@@ -74,6 +74,8 @@ Each object in the array must be **flat** (all fields alongside `entity_type`). 
 
 For long payloads, use `neotoma store --observation-source llm_summary --file <path>` with a JSON file containing the entities array.
 
+Combined-store files: the server reads `file_path` only when the request arrived on its own machine, or `NEOTOMA_FILESYSTEM_LOCAL=true` says caller and server share a filesystem. Otherwise `store` returns `ERR_FILE_PATH_IS_SERVER_LOCAL`; send `file_content` (base64) with `mime_type` instead (and `original_filename` when known).
+
 If a keyed store times out or fails transiently, retry it with the same `idempotency_key` and the same payload: the retry finishes an interrupted write or replays a finished one; do not change either. **`ERR_STORE_WRITE_INCOMPLETE`** is the exception: the request carried an `interpretation`, so the same key cannot finish it and a same-key retry returns this error again. Resend only the entities at `missing_entity_indexes` under a new key (an empty list means every entity is stored; resend none). None of the request's relationships were written: recreate them by entity id, looking up each id by the entity's identifying fields with `neotoma entities search`. A request without an `interpretation` never returns this code.
 `store` reply with `write_committed: true` + `store_write_completion: "unconfirmed"`: writes committed; treat as success, don't retry. Replay the same `idempotency_key` once only if `store_write_completion_note` says so; no key: no action.
 

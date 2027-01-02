@@ -70,3 +70,8 @@ Format: one bullet per flip, keyed by the Neotoma version that introduced the ne
 ## v0.33.1
 
 - `v0.33.x/oauth_initiate_callback` is `rejected` with `OAUTH_REDIRECT_URI_INVALID` and a callback-configuration hint. Initiate validates the supplied or default callback for every request.
+
+## v0.33.0 file_path handling
+
+- `v0.32.x/store_file_path_nonlocal` seeded as `rejected`. A POST /store request with a file_path is refused when the server is configured as nonlocal. The response carries `ERR_FILE_PATH_IS_SERVER_LOCAL` and a structured `details.hint` directing callers to file_content, mime_type, and inline storage.
+

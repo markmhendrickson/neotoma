@@ -52,7 +52,7 @@ Look at what you have stored for me in Neotoma: the entity types and how many of
 
 ## File storage across the connection
 
-For `store`, a `file_path` names a path on the Neotoma server. A path on the Codex machine is not available to a remote instance and is rejected with `ERR_FILE_PATH_IS_SERVER_LOCAL`. Send bytes as `file_content` (base64) with `mime_type`, as shown in the [MCP overview](mcp_overview.md#store-a-file-over-remote-http-mcp), or use the REST multipart upload route for a larger file.
+For `store`, the server reads `file_path` only when the request arrived on its own machine, or `NEOTOMA_FILESYSTEM_LOCAL=true` says caller and server share a filesystem. Otherwise it returns `ERR_FILE_PATH_IS_SERVER_LOCAL`. Send `file_content` (base64) with `mime_type`, as shown in the [MCP overview](mcp_overview.md#store-a-file-over-remote-http-mcp).
 
 ## Testing requirements
 
