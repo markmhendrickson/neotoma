@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { modernPost } from "../helpers/mcp_http_modern.js";
 import { db } from "../../src/db.js";
+import { config } from "../../src/config.js";
 import { computeContentHash } from "../../src/services/raw_storage.js";
 
 const GRANT_HEADER = "x-test-locality-grant";
@@ -111,10 +112,19 @@ describe("file_path over the /mcp route", () => {
   let httpServer: Server;
   let baseUrl: string;
   let folder: string;
+  let previousDataDir: string | undefined;
+  let previousConfigDataDir: string;
+  let previousRawStorageDir: string;
 
   beforeAll(async () => {
     delete process.env.NEOTOMA_FILESYSTEM_LOCAL;
     folder = await mkdtemp(path.join(os.tmpdir(), "neotoma-mcp-locality-"));
+    previousDataDir = process.env.NEOTOMA_DATA_DIR;
+    previousConfigDataDir = config.dataDir;
+    previousRawStorageDir = config.rawStorageDir;
+    process.env.NEOTOMA_DATA_DIR = folder;
+    config.dataDir = folder;
+    config.rawStorageDir = path.join(folder, "sources");
     httpServer = createServer(app);
     await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
     const address = httpServer.address();
@@ -124,6 +134,10 @@ describe("file_path over the /mcp route", () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    if (previousDataDir === undefined) delete process.env.NEOTOMA_DATA_DIR;
+    else process.env.NEOTOMA_DATA_DIR = previousDataDir;
+    config.dataDir = previousConfigDataDir;
+    config.rawStorageDir = previousRawStorageDir;
     await rm(folder, { recursive: true, force: true });
   });
 

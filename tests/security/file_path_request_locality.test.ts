@@ -11,6 +11,7 @@ import { runWithCallerOnThisMachine } from "../../src/services/request_locality.
 import { isFilesystemLocalToCaller } from "../../src/services/file_input_diagnostics.js";
 import { computeContentHash } from "../../src/services/raw_storage.js";
 import { db } from "../../src/db.js";
+import { config } from "../../src/config.js";
 
 function fakeRequest(options: {
   local?: string;
@@ -239,10 +240,19 @@ describe("REST store with file_path on a listener set up without tryListen", () 
   let folder = "";
   let file = "";
   let filename = "";
+  let previousDataDir: string | undefined;
+  let previousConfigDataDir: string;
+  let previousRawStorageDir: string;
   const lan = lanAddress();
 
   beforeAll(async () => {
     folder = await mkdtemp(path.join(os.tmpdir(), "neotoma-locality-"));
+    previousDataDir = process.env.NEOTOMA_DATA_DIR;
+    previousConfigDataDir = config.dataDir;
+    previousRawStorageDir = config.rawStorageDir;
+    process.env.NEOTOMA_DATA_DIR = folder;
+    config.dataDir = folder;
+    config.rawStorageDir = path.join(folder, "sources");
     const nonce = randomUUID();
     filename = `locality-${nonce}.txt`;
     file = path.join(folder, filename);
@@ -256,6 +266,10 @@ describe("REST store with file_path on a listener set up without tryListen", () 
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (previousDataDir === undefined) delete process.env.NEOTOMA_DATA_DIR;
+    else process.env.NEOTOMA_DATA_DIR = previousDataDir;
+    config.dataDir = previousConfigDataDir;
+    config.rawStorageDir = previousRawStorageDir;
     await rm(folder, { recursive: true, force: true });
   });
 
